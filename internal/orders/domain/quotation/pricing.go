@@ -3,6 +3,7 @@ package quotation
 import (
 	"errors"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/common/drugschedule"
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
@@ -73,6 +74,8 @@ type CatalogPrice struct {
 	MRPMissingBatch BatchRef
 	// HSN is the product's HSN code: the line carries it to the invoice.
 	HSN string
+	// Schedule is the product's drug schedule; empty when it has none that restricts a sale.
+	Schedule drugschedule.Schedule
 }
 
 // missing is the gap of field on this product that stops quoting it.
@@ -175,6 +178,7 @@ func PriceLine(req LineRequest, price CatalogPrice) (LineItem, error) {
 		UnitSalePaise:  sale,
 		GstRateBps:     price.GstRateBps,
 		HSN:            price.HSN,
+		Schedule:       price.Schedule,
 		RateOverridden: req.RatePaise != 0,
 	}
 	if price.MrpPaise > 0 && list > price.MrpPaise {

@@ -70,6 +70,10 @@ type Commands struct {
 	ConvertLead           command.ConvertLeadHandler
 	LoseLead              command.LoseLeadHandler
 	ReopenLead            command.ReopenLeadHandler
+	LeadContacts          command.LeadContacts
+	LeadLicences          command.LeadLicences
+	MergeLeads            command.MergeLeadsHandler
+	ConversionUndo        command.ConversionUndo
 	CreateReminder        command.CreateReminderHandler
 	MarkReminderSent      command.MarkReminderSentHandler
 	CancelReminder        command.CancelReminderHandler
@@ -96,6 +100,8 @@ type Queries struct {
 	ListFollowUps query.ListFollowUpsHandler
 	// GetFollowUp is one reminder as its worklist row: the answer of a write to a reminder.
 	GetFollowUp query.GetFollowUpHandler
+	// LeadDepth reads a lead's contacts, licences and possible duplicates.
+	LeadDepth query.LeadDepthReader
 	// ListAssignmentHistory and ListCallLogs are the audit reads of one lead (ADR 0076 section 5.3).
 	ListAssignmentHistory query.ListAssignmentHistoryHandler
 	ListCallLogs          query.ListCallLogsHandler

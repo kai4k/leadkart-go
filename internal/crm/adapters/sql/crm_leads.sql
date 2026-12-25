@@ -28,7 +28,7 @@ INSERT INTO crm.crm_leads (
     lost_at, lost_by_membership_id, lost_reason, lost_reason_code,
     created_at, created_by_membership_id,
     assignment_version,
-    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key, import_kind
+    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key, import_kind, channel, campaign
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -42,7 +42,7 @@ INSERT INTO crm.crm_leads (
     $30, $31,
     $32,
     $33, $34, $35, $36, $37, $38, $39, $40, $41,
-    $42
+    $42, $43, $44
 );
 
 -- name: GetCrmLeadByID :one
@@ -60,7 +60,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -81,7 +82,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -104,7 +106,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -123,6 +126,13 @@ SET    stage                      = $2,
        lost_by_membership_id      = $9,
        lost_reason                = $10,
        lost_reason_code           = $37,
+       channel                    = $38,
+       campaign                   = $39,
+       merged_into_id             = $40,
+       merged_at                  = $41,
+       converted_from_stage       = $42,
+       conversion_undo_requested_at  = $43,
+       conversion_undo_failed_reason = $44,
        extra_profile              = $11,
        contact_name               = $12,
        phone_e164                 = $13,
@@ -193,6 +203,7 @@ FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  contact_name_key >= lower(sqlc.arg('name_prefix')::text)
   AND  contact_name_key <  (lower(sqlc.arg('name_prefix')::text) || chr(1114111))
+  AND  stage <> 'merged'
 ORDER  BY contact_name_key, id
 LIMIT  sqlc.arg('row_limit')::int;
 
@@ -216,6 +227,7 @@ CROSS  JOIN LATERAL (SELECT ld.id
                        AND  ld.assignee_membership_id = m.id
                        AND  ld.contact_name_key >= lower(sqlc.arg('name_prefix')::text)
                        AND  ld.contact_name_key <  (lower(sqlc.arg('name_prefix')::text) || chr(1114111))
+                       AND  ld.stage <> 'merged'
                      ORDER  BY ld.contact_name_key
                      LIMIT  sqlc.arg('row_limit')::int) l
 LIMIT  sqlc.arg('row_limit')::int;
@@ -247,6 +259,7 @@ SELECT stage, count(*)::bigint AS leads
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id = $2
+  AND  stage <> 'merged'
 GROUP  BY stage;
 
 -- name: ListMembersHoldingLeads :many
@@ -257,7 +270,8 @@ FROM   unnest(sqlc.arg('member_ids')::uuid[]) AS m(id)
 WHERE  EXISTS (
     SELECT 1 FROM crm.crm_leads l
     WHERE  l.tenant_id = sqlc.arg('tenant_id')
-      AND  l.assignee_membership_id = m.id);
+      AND  l.assignee_membership_id = m.id
+      AND  l.stage <> 'merged');
 
 -- name: CountPendingRemindersOnLeadsOf :one
 -- Pending reminders on the leads one member holds, whoever each reminds.
@@ -379,7 +393,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')
-  AND  assignee_membership_id = ANY(sqlc.arg('member_ids')::uuid[]);
+  AND  assignee_membership_id = ANY(sqlc.arg('member_ids')::uuid[])
+  AND  stage <> 'merged';
 
 -- name: ListCrmLeadIDsByPendingOwners :many
 -- The owner relink (lane OW): the company's customers waiting on one of the member keys, oldest first, at
@@ -436,7 +451,8 @@ CROSS  JOIN LATERAL (
            gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
            pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
     FROM   crm.crm_leads ld
     WHERE  ld.id = x.id
     FOR    UPDATE) l
@@ -494,6 +510,7 @@ FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  phone_key >= sqlc.arg('digits')::text
   AND  phone_key <  (sqlc.arg('digits')::text || chr(1114111))
+  AND  stage <> 'merged'
 ORDER  BY phone_key, id
 LIMIT  sqlc.arg('row_limit')::int;
 
@@ -509,6 +526,7 @@ CROSS  JOIN LATERAL (SELECT ld.id
                        AND  ld.assignee_membership_id = m.id
                        AND  ld.phone_key >= sqlc.arg('digits')::text
                        AND  ld.phone_key <  (sqlc.arg('digits')::text || chr(1114111))
+                       AND  ld.stage <> 'merged'
                      ORDER  BY ld.phone_key
                      LIMIT  sqlc.arg('row_limit')::int) l
 LIMIT  sqlc.arg('row_limit')::int;
@@ -525,6 +543,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  assignee_membership_id IS NULL
   AND  contact_name_key >= lower(sqlc.arg('name_prefix')::text)
   AND  contact_name_key <  (lower(sqlc.arg('name_prefix')::text) || chr(1114111))
+  AND  stage <> 'merged'
 ORDER  BY contact_name_key, id
 LIMIT  sqlc.arg('row_limit')::int;
 
@@ -535,6 +554,7 @@ SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  gstin_key = sqlc.arg('gstin')::text
+  AND  stage <> 'merged'
 ORDER  BY id
 LIMIT  sqlc.arg('row_limit')::int;
 
@@ -546,6 +566,7 @@ FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  gstin_key = sqlc.arg('gstin')::text
   AND  assignee_membership_id = ANY(sqlc.arg('assignees')::uuid[])
+  AND  stage <> 'merged'
 ORDER  BY id
 LIMIT  sqlc.arg('row_limit')::int;
 
@@ -557,6 +578,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  assignee_membership_id IS NULL
   AND  phone_key >= sqlc.arg('digits')::text
   AND  phone_key <  (sqlc.arg('digits')::text || chr(1114111))
+  AND  stage <> 'merged'
 ORDER  BY phone_key, id
 LIMIT  sqlc.arg('row_limit')::int;
 
@@ -612,7 +634,40 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  id = ANY(sqlc.arg('ids')::uuid[]);
+
+-- name: ListLeadIDsMergedInto :many
+-- The duplicates a lead absorbed (idx_crm_leads_merged_into).
+SELECT id FROM crm.crm_leads WHERE tenant_id = $1 AND merged_into_id = sqlc.arg('winner')::uuid ORDER BY id;
+
+-- name: ListDuplicateCandidates :many
+-- The leads that may be the same customer as the given details: the phone of the lead or of one of its contacts,
+-- the GSTIN, or a name starting alike in the same city. Every branch walks its own (tenant_id, key) index; an empty
+-- key matches nothing. Merged leads are not offered again. name_from/name_to bound the name prefix.
+WITH matches AS (
+    SELECT c.id, 'phone'::text AS reason FROM crm.crm_leads c
+     WHERE c.tenant_id = sqlc.arg('tenant_id')::uuid AND sqlc.arg('phone_key')::text <> '' AND c.phone_key = sqlc.arg('phone_key')::text
+    UNION
+    SELECT p.lead_id, 'phone'::text FROM crm.lead_contacts p
+     WHERE p.tenant_id = sqlc.arg('tenant_id')::uuid AND sqlc.arg('phone_key')::text <> '' AND p.active AND p.phone_key <> '' AND p.phone_key = sqlc.arg('phone_key')::text
+    UNION
+    SELECT g.id, 'gstin'::text FROM crm.crm_leads g
+     WHERE g.tenant_id = sqlc.arg('tenant_id')::uuid AND sqlc.arg('gstin_key')::text <> '' AND g.gstin_key = sqlc.arg('gstin_key')::text
+    UNION
+    SELECT n.id, 'name_and_city'::text FROM crm.crm_leads n
+     WHERE n.tenant_id = sqlc.arg('tenant_id')::uuid AND sqlc.arg('name_from')::text <> '' AND sqlc.arg('city_key')::text <> ''
+       AND n.contact_name_key >= sqlc.arg('name_from')::text AND n.contact_name_key < sqlc.arg('name_to')::text
+       AND n.city_key = sqlc.arg('city_key')::text
+)
+SELECT l.id, l.contact_name, l.phone_e164, l.city, l.gstin, l.stage, l.assignee_membership_id,
+       array_agg(DISTINCT m.reason ORDER BY m.reason)::text[] AS reasons
+FROM   matches m
+JOIN   crm.crm_leads l ON l.tenant_id = sqlc.arg('tenant_id')::uuid AND l.id = m.id
+WHERE  l.stage <> 'merged' AND l.id <> sqlc.arg('exclude')::uuid
+GROUP  BY l.id, l.tenant_id
+ORDER  BY count(*) DESC, l.id DESC
+LIMIT  50;

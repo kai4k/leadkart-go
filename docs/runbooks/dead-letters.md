@@ -227,6 +227,13 @@ columns of the Check query below).
     and one that never settled settles it as the person chose. Until it does, the order's money waits (its pending
     tokens, its invoice frozen as a credit source and target) and accounts must not chase the invoice. Tell the
     company's accounts and the owner.
+  - `orders.subscribers.CustomerCloseRequested` (a lead stays converted with its conversion undo pending, and it cannot be
+    asked again; check
+    `SELECT conversion_undo_requested_at FROM crm.crm_leads WHERE tenant_id = '<tenant>' AND id = '<lead_id>';`): replay
+    it; the close and its answer to CRM are one transaction, so a dead letter means neither happened.
+  - `orders.subscribers.CustomerReopened` and `orders.subscribers.CustomerLicencesChanged` (a re-converted customer stays
+    closed, or Orders checks old drug licences): replay them; a reopen only opens a customer closed before the
+    conversion, and licences are stored only when newer.
   - a `notifications.subscribers.*` notice (`Mfa*` included): the notice was not sent. For a security notice (a
     second-factor lock, a factor replaced, new recovery codes, a reset, a recovery code used) LeadKart staff tell the
     person by email, and replay it once the cause is fixed; for any other notice nothing else is needed.

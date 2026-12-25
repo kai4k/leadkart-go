@@ -56,6 +56,10 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 	pageArgs := func(st pgtest.Statement) []any {
 		return st.Args(t, []any{tenantID, leadID}, map[string]any{"page_size": 51})
 	}
+	// the call log also reads the leads merged into this one, so it names the lead id
+	mergedPageArgs := func(st pgtest.Statement) []any {
+		return st.Args(t, []any{tenantID}, map[string]any{"lead_id": leadID, "page_size": 51})
+	}
 	// the import's keys among the company's calls: a probe of the unique key per key, never the company's calls
 	keyArgs := func(st pgtest.Statement) []any {
 		return st.Args(t, []any{tenantID}, map[string]any{"keys": []string{"k21", "k42", "k63", "k84", "nope"}})
@@ -64,7 +68,7 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 		file, name, index string
 		args              func(pgtest.Statement) []any
 	}{
-		{"sql/call_logs.sql", "ListCallLogsPageByLead", "idx_call_logs_tenant_lead_logged", pageArgs},
+		{"sql/call_logs.sql", "ListCallLogsPageByLead", "idx_call_logs_tenant_lead_logged", mergedPageArgs},
 		{"sql/assignment_history.sql", "ListAssignmentHistoryPageByLead", "idx_assignment_history_tenant_lead_assigned", pageArgs},
 		{"sql/call_logs.sql", "ListCallLogIDsBySourceKeys", "uq_call_logs_source_key", keyArgs},
 	} {

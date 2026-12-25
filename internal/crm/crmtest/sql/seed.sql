@@ -251,6 +251,14 @@ SELECT gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, 'new', 'warm', CASE W
        CASE WHEN g > sqlc.arg(nulls)::int THEN now() - (g || ' hours')::interval END
 FROM generate_series(1, sqlc.arg(nulls)::int + 100) g;
 
+-- name: SeedMergedNoteLeads :exec
+-- The leads SeedNotes' notes belong to, two of them merged into lead 20 (all three in company 0).
+INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, merged_into_id, created_at)
+SELECT left(encode(sha256(convert_to('nl' || g, 'UTF8')), 'hex'), 32)::uuid, left(encode(sha256(convert_to('nt' || (g % 20), 'UTF8')), 'hex'), 32)::uuid,
+       CASE WHEN g IN (40, 60) THEN 'merged' ELSE 'new' END, 'warm', 'Store ' || g, '+9194' || lpad(g::text, 8, '0'),
+       CASE WHEN g IN (40, 60) THEN left(encode(sha256(convert_to('nl20', 'UTF8')), 'hex'), 32)::uuid END, now()
+FROM generate_series(0, 1999) g;
+
 -- name: SeedNotes :exec
 INSERT INTO crm.lead_notes (id, tenant_id, lead_id, body, created_by_membership_id, created_at)
 SELECT gen_random_uuid(), left(encode(sha256(convert_to('nt' || (g % 20), 'UTF8')), 'hex'), 32)::uuid, left(encode(sha256(convert_to('nl' || (g % 2000), 'UTF8')), 'hex'), 32)::uuid, 'a note',

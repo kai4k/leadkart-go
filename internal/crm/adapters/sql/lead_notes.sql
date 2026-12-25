@@ -13,11 +13,19 @@ ON CONFLICT (tenant_id, import_id, source_key) WHERE import_id IS NOT NULL DO NO
 -- One keyset page of a lead's notes, newest first on (created_at, id) per ADR 0038 (LIMIT is page_size + 1:
 -- peek one extra). The explicit tenant_id is what lets the (tenant_id, lead_id, ...) index serve the read:
 -- the RLS policy is an OR with is_platform(), which never becomes an index condition.
-SELECT id, tenant_id, lead_id, body, created_by_membership_id, by_name, import_id, source_key, created_at
-FROM   crm.lead_notes
-WHERE  tenant_id = $1
-  AND  lead_id = $2
-  AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
-        (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
-ORDER  BY created_at DESC, id DESC
+-- The lead and the leads merged into it (at most 19) each give one index-ordered page; the outer sort
+-- therefore sees at most 20 pages, however long the histories are.
+SELECT n.id, n.tenant_id, n.lead_id, n.body, n.created_by_membership_id, n.by_name, n.import_id, n.source_key, n.created_at
+FROM   unnest(ARRAY(SELECT m.id FROM crm.crm_leads m WHERE m.tenant_id = $1 AND m.merged_into_id = sqlc.arg('lead_id')::uuid LIMIT 19) || sqlc.arg('lead_id')::uuid) AS ids(id)
+CROSS  JOIN LATERAL (
+    SELECT id, tenant_id, lead_id, body, created_by_membership_id, by_name, import_id, source_key, created_at
+    FROM   crm.lead_notes t
+    WHERE  t.tenant_id = $1
+      AND  t.lead_id = ids.id
+      AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
+            (t.created_at, t.id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
+    ORDER  BY t.created_at DESC, t.id DESC
+    LIMIT  sqlc.arg('page_size')::int
+) n
+ORDER  BY n.created_at DESC, n.id DESC
 LIMIT  sqlc.arg('page_size')::int;

@@ -174,6 +174,7 @@ type CreateQuotationHandler struct {
 	standard   StandardTermsReader
 	now        func() time.Time
 	newID      func() quotation.ID
+	standing   CustomerStandingReader
 }
 
 // NewCreateQuotationHandler wires the handler. The quotation's human number is allocated inside the
@@ -197,6 +198,30 @@ func NewCreateQuotationHandler(
 	}
 }
 
+// WithStanding makes the handler refuse a customer whose conversion is undone or being undone.
+func (h CreateQuotationHandler) WithStanding(s CustomerStandingReader) CreateQuotationHandler {
+	h.standing = s
+	return h
+}
+
+// refuseClosed takes the customer's money lock, which a close also takes, and refuses a closed customer.
+func (h CreateQuotationHandler) refuseClosed(ctx context.Context, tenantID tenancy.ID, leadID string) error {
+	if h.standing == nil {
+		return nil
+	}
+	if err := h.standing.LockMoney(ctx, tenantID, leadID); err != nil {
+		return fmt.Errorf("lock customer: %w", err)
+	}
+	closed, err := h.standing.IsClosed(ctx, tenantID, leadID)
+	if err != nil {
+		return err
+	}
+	if closed {
+		return ErrCustomerClosed
+	}
+	return nil
+}
+
 // Handle creates + persists the quotation, returning its new ID. The number is allocated and the
 // quotation stored in one transaction: a draft the domain refuses rolls its number back.
 func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationCommand) (quotation.ID, error) {
@@ -211,6 +236,9 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 	}
 	id := h.newID()
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := h.refuseClosed(ctx, cmd.TenantID, cmd.CustomerLeadID); err != nil {
+			return err
+		}
 		if err := checkAskedTerms(ctx, h.standard, cmd.TenantID, cmd.CustomerLeadID, cmd.CreditTermsDays, cmd.CanManageCredit); err != nil {
 			return err
 		}

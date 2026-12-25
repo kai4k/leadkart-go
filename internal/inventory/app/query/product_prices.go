@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/drugschedule"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -36,6 +38,9 @@ type ProductPrice struct {
 	// HSN is the product's HSN code: the sales line carries it to the invoice (PUR-I26); "" when
 	// an import left it missing.
 	HSN string
+	// ScheduleClassID is the company's drug schedule class of the product; Schedule is what it restricts.
+	ScheduleClassID string
+	Schedule        drugschedule.Schedule
 }
 
 // ProductPriceReader reads the prices of a set of products in one statement; minSellable is the
@@ -90,6 +95,9 @@ func (h ProductPricesHandler) Handle(ctx context.Context, q ProductPricesQuery) 
 		return nil, fmt.Errorf("product prices: %w", err)
 	}
 	for _, p := range rows {
+		if c, ok := w.Policy.DrugSchedule.ScheduleClassByID(p.ScheduleClassID); ok {
+			p.Schedule = commercepolicy.PrescriptionSchedule(c)
+		}
 		out[p.ProductID] = p
 	}
 	return out, nil

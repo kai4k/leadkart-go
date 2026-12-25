@@ -64,8 +64,14 @@ type LeadDto struct {
 	LostByMembershipID      string         `json:"lost_by_membership_id,omitzero"`
 	LostReason              string         `json:"lost_reason,omitzero"`
 	LostReasonCode          string         `json:"lost_reason_code,omitzero"`
-	CreatedAt               time.Time      `json:"created_at"`
-	CreatedByMembershipID   string         `json:"created_by_membership_id,omitzero"`
+	Channel                 string         `json:"channel,omitzero"`
+	Campaign                string         `json:"campaign,omitzero"`
+	MergedIntoID            string         `json:"merged_into_id,omitzero"`
+	// ConversionUndo is "pending" while an undo waits for Orders; ConversionUndoFailedReason why the last one was refused.
+	ConversionUndo             string    `json:"conversion_undo,omitzero"`
+	ConversionUndoFailedReason string    `json:"conversion_undo_failed_reason,omitzero"`
+	CreatedAt                  time.Time `json:"created_at"`
+	CreatedByMembershipID      string    `json:"created_by_membership_id,omitzero"`
 
 	// LastContactedAt is the latest call logged on the lead, NextFollowUpAt the earliest due time of its
 	// pending reminders; absent = never contacted / none pending.
@@ -112,6 +118,10 @@ type CreateLeadRequest struct {
 	ContactPerson      string `json:"contact_person,omitzero"`
 	Email              string `json:"email,omitzero"`
 	PanNumber          string `json:"pan_number,omitzero"`
+	// Channel is how the lead reached the company (walk_in, phone, whatsapp, website, referral, exhibition,
+	// field, other); Campaign a label up to 80 characters.
+	Channel  string `json:"channel,omitzero"`
+	Campaign string `json:"campaign,omitzero"`
 }
 
 // CreateLeadResponse is the 201 body of POST /api/v1/crm/leads.
@@ -137,6 +147,8 @@ type UpdateLeadRequest struct {
 	ContactPerson      *string `json:"contact_person"`
 	Email              *string `json:"email"`      // "" clears it
 	PanNumber          *string `json:"pan_number"` // "" clears it; a GSTIN on the lead fills it again
+	Channel            *string `json:"channel"`    // "" clears it
+	Campaign           *string `json:"campaign"`   // "" clears it
 }
 
 // AssignLeadRequest is the body for POST /api/v1/crm/leads/{leadId}/assign.
@@ -395,6 +407,13 @@ const (
 	errCodeReasonRequired        = "reason_required"
 	errCodeInvalidReasonCode     = "invalid_reason_code"
 	errCodeLeadNotLost           = "lead_not_lost"
+	errCodeContactNotFound       = "contact_not_found"
+	errCodeTooManyMerged         = "too_many_merged"
+	errCodeLeadMerged            = "lead_merged"
+	errCodeMergeLoserConverted   = "merge_loser_converted"
+	errCodeLeadNotConverted      = "lead_not_converted"
+	errCodeConversionTooOld      = "conversion_too_old"
+	errCodeConversionUndoPending = "conversion_undo_pending"
 	errCodeForbidden             = "forbidden"
 	errCodeUnauthenticated       = "unauthenticated"
 	errCodeInternalError         = "internal_error"

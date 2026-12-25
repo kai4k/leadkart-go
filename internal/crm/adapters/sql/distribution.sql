@@ -46,6 +46,7 @@ FROM (
     WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
     AND    assignee_membership_id = ANY(sqlc.arg(members)::uuid[])
     AND    stage NOT IN ('converted', 'lost')
+    AND    stage <> 'merged'
     GROUP  BY assignee_membership_id
     UNION ALL
     SELECT p.member, count(*)
@@ -59,6 +60,7 @@ FROM (
     WHERE  l.tenant_id = sqlc.arg(tenant_id)::uuid
     AND    l.assignee_membership_id IS NULL
     AND    l.stage NOT IN ('converted', 'lost')
+    AND    l.stage <> 'merged'
     AND    p.member = ANY(sqlc.arg(members)::uuid[])
     GROUP  BY p.member
 ) t

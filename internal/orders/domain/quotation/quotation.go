@@ -19,6 +19,7 @@ package quotation
 import (
 	"errors"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/common/drugschedule"
 	"strings"
 	"time"
 
@@ -73,7 +74,9 @@ type LineItem struct {
 	GstRateBps    int32 // basis points (18% = 1800)
 	// HSN is the product's HSN code from the product master, stamped when the line is priced (the
 	// invoice prints it; GSTR-1 summarises by it).
-	HSN            string
+	HSN string
+	// Schedule is stamped with the price, so a confirm judges the goods as they were quoted.
+	Schedule       drugschedule.Schedule
 	RateOverridden bool
 	// SchemeID is the free-quantity scheme the line was priced under, "" when none. FreeQuantity are
 	// the units it gives: reserved and shipped with Quantity, worth nothing. SchemeValuation is how the

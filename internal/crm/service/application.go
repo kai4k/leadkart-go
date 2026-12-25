@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/contactperson"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
@@ -61,6 +62,8 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 	newBatchID := func() string { return ids.NewV7().String() }
 
 	reads := adapters.NewLeadReads(pool, tx)
+	contacts := adapters.NewLeadContactRepository(pool, tx)
+	licences := adapters.NewLeadLicenceRepository(pool, tx)
 	assignLead := command.NewAssignLeadHandler(leads, history, reminders, tx, n.Team, now, newHistoryID)
 	importCustomers := command.NewImportCustomersHandler(tx, leads, leads, n.HeldRows, adapters.NewOutboxEnqueuer(), now, newCrmLeadID, ids.NewV7).
 		WithOwners(n.Owners, history, newHistoryID)
@@ -91,6 +94,10 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 			ConvertLead:           command.NewConvertLeadHandler(leads, now),
 			LoseLead:              command.NewLoseLeadHandler(leads, now),
 			ReopenLead:            command.NewReopenLeadHandler(leads, now),
+			LeadContacts:          command.NewLeadContacts(leads, contacts, now, func() contactperson.ID { return contactperson.ID(ids.NewV7().String()) }),
+			LeadLicences:          command.NewLeadLicences(leads, licences, now),
+			MergeLeads:            command.NewMergeLeadsHandler(leads, leads, tx, now),
+			ConversionUndo:        command.NewConversionUndo(leads, now),
 			CreateReminder:        command.NewCreateReminderHandler(leads, reminders, tx, now, newReminderID),
 			MarkReminderSent:      command.NewMarkReminderSentHandler(reminders, leads, now),
 			CancelReminder:        command.NewCancelReminderHandler(reminders, leads, now),
@@ -102,13 +109,14 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 		},
 		Queries: app.Queries{
 			GetLead:       query.NewGetLeadHandler(leads),
+			LeadDepth:     query.NewLeadDepthReader(leads, contacts, licences, leads),
 			ListLeads:     query.NewListLeadsHandler(leads, n.Team, n.BusinessDay, now),
 			ListFollowUps: query.NewListFollowUpsHandler(reminders, leadDirectory, leadDirectory, n.Team, n.BusinessDay, now),
 			GetFollowUp:   query.NewGetFollowUpHandler(reminders, reads, leadDirectory),
 
 			ListAssignmentHistory: query.NewListAssignmentHistoryHandler(history),
 			ListCallLogs:          query.NewListCallLogsHandler(calls),
-			ListLeadHistory:       query.NewListLeadHistoryHandler(n.History),
+			ListLeadHistory:       query.NewListLeadHistoryHandler(n.History, leads),
 			ListLeadNotes:         query.NewListLeadNotesHandler(notes),
 
 			ListReminderAssignments: query.NewListReminderAssignmentsHandler(adapters.NewReminderAssignmentHistoryPG(pool, tx)),

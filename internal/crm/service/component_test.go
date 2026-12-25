@@ -395,7 +395,7 @@ func (fakeBusinessDay) OffsetMinutes(context.Context, tenancy.ID) (int, error) {
 
 type fakeHistory struct{}
 
-func (fakeHistory) ForLead(context.Context, tenancy.ID, crmlead.ID, pagination.Cursor, int) (pagination.Page[query.LeadHistoryEvent], error) {
+func (fakeHistory) ForLead(context.Context, tenancy.ID, []crmlead.ID, pagination.Cursor, int) (pagination.Page[query.LeadHistoryEvent], error) {
 	return pagination.Page[query.LeadHistoryEvent]{}, nil
 }
 

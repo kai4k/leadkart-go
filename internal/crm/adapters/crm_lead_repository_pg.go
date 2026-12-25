@@ -363,6 +363,8 @@ func insertLeadRow(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) error
 		ImportID:                uuidParamOpt(l.ImportID()),
 		SourceKey:               pgconv.ZeroToNil(sourceKeyOf(l)),
 		ImportKind:              pgconv.ZeroToNil(string(l.ImportKind())),
+		Channel:                 p.Channel,
+		Campaign:                p.Campaign,
 		OperatorPersonID:        pgconv.PgUUIDOrNull(l.OperatorPersonID()),
 	})
 }
@@ -415,6 +417,13 @@ func persistLeadState(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) er
 		ContactPerson:                pgconv.ZeroToNil(p.ContactPerson),
 		PendingOwnerMobile:           pgconv.ZeroToNil(l.PendingOwner().Mobile),
 		PendingOwnerEmail:            pgconv.ZeroToNil(l.PendingOwner().Email),
+		Channel:                      p.Channel,
+		Campaign:                     p.Campaign,
+		MergedIntoID:                 uuidParamOpt(l.MergedInto().String()),
+		MergedAt:                     pgconv.PgTimestamp(l.MergedAt()),
+		ConvertedFromStage:           l.ConvertedFrom().String(),
+		ConversionUndoRequestedAt:    pgconv.PgTimestamp(l.ConversionUndoRequestedAt()),
+		ConversionUndoFailedReason:   l.ConversionUndoFailedReason(),
 	})
 }
 
@@ -461,9 +470,9 @@ func rowToLead(row db.CrmCrmLead) (*crmlead.CrmLead, error) {
 			return nil, fmt.Errorf("crm lead repo: decode extra_profile: %w", err)
 		}
 	}
-	stage, err := crmlead.ParseStage(row.Stage)
-	if err != nil {
-		return nil, fmt.Errorf("crm lead repo: stored stage %q invalid: %w", row.Stage, err)
+	stage := crmlead.Stage(row.Stage)
+	if !stage.IsValid() && stage != crmlead.StageMerged {
+		return nil, fmt.Errorf("crm lead repo: stored stage %q invalid", row.Stage)
 	}
 	temp, err := crmlead.ParseTemperature(row.Temperature)
 	if err != nil {
@@ -497,22 +506,29 @@ func rowToLead(row db.CrmCrmLead) (*crmlead.CrmLead, error) {
 			AddressLine2:       deref(row.AddressLine2),
 			DrugLicenceNumbers: deref(row.DrugLicenceNumbers),
 			ContactPerson:      deref(row.ContactPerson),
+			Channel:            row.Channel,
+			Campaign:           row.Campaign,
 			Extra:              extra,
 		},
-		AssigneeMembershipID:    uuidStringOrEmpty(row.AssigneeMembershipID),
-		AssignedAt:              pgconv.TimeFromPg(row.AssignedAt),
-		AssignmentVersion:       row.AssignmentVersion,
-		ConvertedAt:             pgconv.TimeFromPg(row.ConvertedAt),
-		ConvertedByMembershipID: uuidStringOrEmpty(row.ConvertedByMembershipID),
-		LostAt:                  pgconv.TimeFromPg(row.LostAt),
-		LostByMembershipID:      uuidStringOrEmpty(row.LostByMembershipID),
-		LostReason:              row.LostReason,
-		LostReasonCode:          crmlead.LostReasonCode(row.LostReasonCode),
-		CreatedAt:               pgconv.TimeFromPg(row.CreatedAt),
-		PendingOwner:            crmlead.OwnerKeys{Mobile: deref(row.PendingOwnerMobile), Email: deref(row.PendingOwnerEmail)},
-		CreatedByMembershipID:   uuidStringOrEmpty(row.CreatedByMembershipID),
-		Origin:                  originOf(row),
-		OperatorPersonID:        pgconv.UUIDFromPg(row.OperatorPersonID),
+		MergedInto:                 crmlead.ID(uuidStringOrEmpty(row.MergedIntoID)),
+		MergedAt:                   pgconv.TimeFromPg(row.MergedAt),
+		ConvertedFrom:              crmlead.Stage(row.ConvertedFromStage),
+		ConversionUndoRequestedAt:  pgconv.TimeFromPg(row.ConversionUndoRequestedAt),
+		ConversionUndoFailedReason: row.ConversionUndoFailedReason,
+		AssigneeMembershipID:       uuidStringOrEmpty(row.AssigneeMembershipID),
+		AssignedAt:                 pgconv.TimeFromPg(row.AssignedAt),
+		AssignmentVersion:          row.AssignmentVersion,
+		ConvertedAt:                pgconv.TimeFromPg(row.ConvertedAt),
+		ConvertedByMembershipID:    uuidStringOrEmpty(row.ConvertedByMembershipID),
+		LostAt:                     pgconv.TimeFromPg(row.LostAt),
+		LostByMembershipID:         uuidStringOrEmpty(row.LostByMembershipID),
+		LostReason:                 row.LostReason,
+		LostReasonCode:             crmlead.LostReasonCode(row.LostReasonCode),
+		CreatedAt:                  pgconv.TimeFromPg(row.CreatedAt),
+		PendingOwner:               crmlead.OwnerKeys{Mobile: deref(row.PendingOwnerMobile), Email: deref(row.PendingOwnerEmail)},
+		CreatedByMembershipID:      uuidStringOrEmpty(row.CreatedByMembershipID),
+		Origin:                     originOf(row),
+		OperatorPersonID:           pgconv.UUIDFromPg(row.OperatorPersonID),
 
 		ProfileUpdatedAt:             pgconv.TimeFromPg(row.ProfileUpdatedAt),
 		ProfileUpdatedByMembershipID: uuidStringOrEmpty(row.ProfileUpdatedByMembershipID),

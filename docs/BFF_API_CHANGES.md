@@ -2619,3 +2619,13 @@ ITC summary; orders, receivables, customer accounts, invoices, quotations, chequ
 follow-ups; products, batches; payables, suppliers, purchase orders, goods receipts, bills, debit notes, supplier
 payments, materials, job-work challans. A list export takes its list's query parameters except `cursor` and `page_size`,
 plus `format`.
+
+## 5zz. CRM depth: contacts, licences, duplicates, merge, undo conversion (PBI-26)
+
+- New: `GET|POST /api/v1/crm/leads/{leadId}/contacts`, `PATCH .../contacts/{contactId}`, `POST .../contacts/{contactId}/deactivate`. Body `{name, role, phone_e164, email}`; list `{items:[{id, name, role?, phone_e164?, email?, active, created_at, updated_at}]}`; 404 `contact_not_found`.
+- New: `GET|PUT /api/v1/crm/leads/{leadId}/licences`: `{items:[{number, forms, valid_from?, valid_to?, active}]}`, dates `YYYY-MM-DD`; the PUT replaces the whole list.
+- New: `GET /api/v1/crm/leads/{leadId}/duplicates` and `GET /api/v1/crm/lead-duplicates?phone=&gstin=&name=&city=` (before saving): `{items:[{id, contact_name, phone_e164?, city?, gstin?, stage, assignee_membership_id?, reasons}], hidden_matches}`. `hidden_matches` counts matches outside the caller's scope.
+- New: `POST /api/v1/crm/leads/{leadId}/merge` `{loser_id}` (the path lead survives): 409 `lead_merged`, `merge_loser_converted`, `too_many_merged`. A merged lead has stage `merged` and `merged_into_id`, leaves the lists, search and counts, and its history reads on the survivor.
+- New: `POST /api/v1/crm/leads/{leadId}/undo-convert` (within 7 days): 409 `lead_not_converted`, `conversion_too_old`, `conversion_undo_pending`. Orders answers asynchronously: poll the lead's `conversion_undo` and `conversion_undo_failed_reason`.
+- Orders: a quotation with Schedule H/H1 goods carries `licence_warning` (`none|expired|expiring_soon|unknown_expiry|missing`). Order confirm: 422 `licence_missing`, `licence_expired`. Quotation create: 409 `customer_not_active` for a closed company.
+

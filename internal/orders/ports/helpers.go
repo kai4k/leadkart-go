@@ -26,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/customerlicence"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -392,6 +393,8 @@ func mapQuotationMutation(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 	case mapPricing(w, err):
 	case errors.Is(err, command.ErrTermsNeedManage):
 		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeTermsNeedManage, err.Error())
+	case errors.Is(err, command.ErrCustomerClosed):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeCustomerNotActive, err.Error())
 	case errors.Is(err, textlimit.ErrInvalid):
 		te, _ := textlimit.Of(err)
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
@@ -486,6 +489,21 @@ func writeStockRefusal(w http.ResponseWriter, err error) bool {
 	return true
 }
 
+// writeConfirmRefusal answers a confirm refused for want of a drug licence or of the override permission.
+func writeConfirmRefusal(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, customerlicence.ErrMissing):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeLicenceMissing, err.Error())
+	case errors.Is(err, customerlicence.ErrExpired):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeLicenceExpired, err.Error())
+	case errors.Is(err, command.ErrCreditOverrideDenied):
+		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeCreditOverrideDenied, err.Error())
+	default:
+		return false
+	}
+	return true
+}
+
 // mapOrderMutation maps a failed order write (err is never nil).
 func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	var hold *command.CreditHoldError
@@ -507,10 +525,9 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 			Reasons: reasons, ExposurePaise: hold.ExposurePaise, LimitPaise: hold.LimitPaise, CreditToApplyPaise: hold.CreditToApplyPaise,
 		})
 	case writeAdvanceNotMet(w, err):
+	case writeConfirmRefusal(w, err):
 	case errors.Is(err, command.ErrTermsNeedManage):
 		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeTermsNeedManage, err.Error())
-	case errors.Is(err, command.ErrCreditOverrideDenied):
-		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeCreditOverrideDenied, err.Error())
 	case errors.Is(err, order.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 	case writeStockRefusal(w, err):
@@ -619,7 +636,8 @@ func approvalToDto(v query.ApprovalView) ApprovalDto {
 
 func quotationToDto(v query.QuotationView) QuotationDto {
 	return QuotationDto{
-		ID: v.ID, TenantID: v.TenantID, NumberDisplay: v.NumberDisplay, CustomerLeadID: v.CustomerLeadID,
+		LicenceWarning: v.LicenceWarning,
+		ID:             v.ID, TenantID: v.TenantID, NumberDisplay: v.NumberDisplay, CustomerLeadID: v.CustomerLeadID,
 		CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164, State: v.State,
 		RevisionNumber: v.RevisionNumber, Items: viewItemsToDto(v.Items),
 		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise, SalesTaxDto: salesTaxToDto(v.Tax),

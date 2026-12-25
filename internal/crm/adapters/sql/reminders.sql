@@ -67,7 +67,7 @@ FOR UPDATE;
 -- Rewrites the mutable columns: the lifecycle, the assignee (a pending
 -- reminder follows its lead to the lead's new assignee, ADR 0076 W7), and what a
 -- reschedule changes: the due time, the note and the due notice.
--- tenant_id + lead_id + created_by + source_call_log_id + type + created_at
+-- A merge of two leads also moves lead_id. tenant_id + created_by + source_call_log_id + type + created_at
 -- are aggregate-immutable — this query
 -- intentionally does NOT write them.
 UPDATE crm.reminders
@@ -79,6 +79,7 @@ SET    state                       = $2,
        cancel_reason               = $7,
        assigned_to_membership_id   = $8,
        responsible_membership_id   = $9,
+       lead_id                     = sqlc.arg('lead_id')::uuid,
        due_at                      = $10,
        notes                       = $11,
        due_notified_at             = $12

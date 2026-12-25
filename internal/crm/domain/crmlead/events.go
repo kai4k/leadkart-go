@@ -145,3 +145,34 @@ type ReopenedEvent struct {
 }
 
 func (ReopenedEvent) isCrmLeadEvent() {}
+
+// MergedEvent records a duplicate folded into another lead.
+type MergedEvent struct {
+	LoserID, WinnerID    ID
+	TenantID             tenancy.ID
+	MergedByMembershipID string
+	At                   time.Time
+}
+
+func (MergedEvent) isCrmLeadEvent() {}
+
+// ConversionUndoRequestedEvent asks Orders whether the customer can be given back.
+type ConversionUndoRequestedEvent struct {
+	LeadID                  ID
+	TenantID                tenancy.ID
+	RequestedByMembershipID string
+	At                      time.Time
+}
+
+func (ConversionUndoRequestedEvent) isCrmLeadEvent() {}
+
+// ConversionUndoneEvent records a lead that is no longer a customer.
+type ConversionUndoneEvent struct {
+	LeadID               ID
+	TenantID             tenancy.ID
+	ToStage              Stage
+	UndoneByMembershipID string
+	At                   time.Time
+}
+
+func (ConversionUndoneEvent) isCrmLeadEvent() {}

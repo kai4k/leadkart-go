@@ -21,7 +21,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  id IN (SELECT h.lead_id FROM crm.assignment_history h
@@ -240,6 +241,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -304,6 +306,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -378,6 +381,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -442,6 +446,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -514,6 +519,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -574,6 +580,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -646,6 +653,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -705,6 +713,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -772,6 +781,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -832,6 +842,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -904,6 +915,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -963,6 +975,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1032,6 +1045,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1093,6 +1107,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1165,6 +1180,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1225,6 +1241,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1294,6 +1311,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1355,6 +1373,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1426,6 +1445,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1487,6 +1507,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1560,6 +1581,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1621,6 +1643,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1690,6 +1713,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1754,6 +1778,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1828,6 +1853,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1892,6 +1918,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -1964,6 +1991,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2024,6 +2052,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2096,6 +2125,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2155,6 +2185,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2222,6 +2253,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2282,6 +2314,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2354,6 +2387,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2413,6 +2447,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2482,6 +2517,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2543,6 +2579,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2615,6 +2652,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2675,6 +2713,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2744,6 +2783,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2805,6 +2845,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2876,6 +2917,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -2937,6 +2979,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -3010,6 +3053,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)
@@ -3071,6 +3115,7 @@ WITH RECURSIVE walk AS (
                  SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+             AND    stage <> 'merged'
              AND    (sqlc.arg('walk')::text <> 'assignee' OR assignee_membership_id = sqlc.narg('walk_member')::uuid)
              AND    (sqlc.arg('walk')::text <> 'pool' OR assignee_membership_id IS NULL)
              AND    (sqlc.arg('walk')::text <> 'city' OR city_key = sqlc.narg('walk_city')::text)

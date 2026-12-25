@@ -290,6 +290,13 @@ type CrmCrmLead struct {
 	ImportKind                   *string
 	ImportedAssigneeMembershipID *uuid.UUID
 	LostReasonCode               string
+	Channel                      string
+	Campaign                     string
+	MergedIntoID                 *uuid.UUID
+	MergedAt                     pgtype.Timestamptz
+	ConvertedFromStage           string
+	ConversionUndoRequestedAt    pgtype.Timestamptz
+	ConversionUndoFailedReason   string
 }
 
 // no-author: append-only log of what the rules decided for a lead; the rules author is on crm.distribution_rules
@@ -311,6 +318,34 @@ type CrmDistributionRule struct {
 	Version               int64
 	UpdatedAt             pgtype.Timestamptz
 	UpdatedByMembershipID uuid.UUID
+}
+
+// no-author: the HTTP audit trail records who wrote it
+type CrmLeadContact struct {
+	ID        uuid.UUID
+	TenantID  uuid.UUID
+	LeadID    uuid.UUID
+	Name      string
+	Role      string
+	PhoneE164 string
+	Email     string
+	Active    bool
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+	PhoneKey  *string
+}
+
+// no-author: the HTTP audit trail records who wrote it
+type CrmLeadLicence struct {
+	TenantID  uuid.UUID
+	LeadID    uuid.UUID
+	Number    string
+	Forms     []string
+	ValidFrom pgtype.Date
+	ValidTo   pgtype.Date
+	Active    bool
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
 }
 
 // LeadNote aggregate (W3 lists 3b). Append-only: written once, never edited or removed. Tenant-scoped FORCE RLS.
@@ -1385,6 +1420,21 @@ type OrdersCustomerAccountHistory struct {
 	ChangedAt             pgtype.Timestamptz
 	// The LeadKart staff person who made the change inside operator scope (an import, ADR 0080); NULL otherwise.
 	OperatorPersonID *uuid.UUID
+}
+
+// no-author: projection of CRM events
+type OrdersCustomerClosure struct {
+	TenantID       uuid.UUID
+	CustomerLeadID uuid.UUID
+	ClosedAt       pgtype.Timestamptz
+}
+
+// no-author: projection of CRM events
+type OrdersCustomerLicenceReplica struct {
+	TenantID        uuid.UUID
+	CustomerLeadID  uuid.UUID
+	Licences        []byte
+	EventOccurredAt pgtype.Timestamptz
 }
 
 // A bank deposit slip (DS-0001): the in-hand cheques paid into one company bank account on one day.

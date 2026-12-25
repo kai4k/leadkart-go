@@ -492,6 +492,30 @@ func (r *Reminder) ReassignAs(to, by, actOperatorID, reason, batchID string, now
 	return nil
 }
 
+// MoveToLead moves a pending reminder of a merged lead to the lead it was merged into, and to that lead's
+// owner (to; empty keeps the assignee).
+func (r *Reminder) MoveToLead(leadID crmlead.ID, to, by, reason string, now time.Time) error {
+	if leadID.IsZero() || by == "" {
+		return fmt.Errorf("%w: lead and mover required", ErrInvalid)
+	}
+	if err := r.requirePending("move"); err != nil {
+		return err
+	}
+	if r.leadID == leadID {
+		return nil
+	}
+	previous, from := r.assignedToMembershipID, r.leadID
+	if to != "" && to != previous {
+		r.assignedToMembershipID, r.responsibleMembershipID = to, ""
+	}
+	r.leadID = leadID
+	r.recordEvent(ReassignedEvent{
+		ReminderID: r.id, TenantID: r.tenantID, LeadID: leadID, FromLeadID: from,
+		PreviousAssignee: previous, NewAssignee: r.assignedToMembershipID, ReassignedByMembershipID: by, Reason: reason, At: now.UTC(),
+	})
+	return nil
+}
+
 // Reschedule moves a PENDING reminder to a later time (`to` must be after now), optionally replacing its
 // note, and re-arms its due notice: the reminder notifies again at the new time. Rescheduling to the time it
 // already has changes nothing and raises nothing. A sent or cancelled reminder is history: [ErrNotPending].

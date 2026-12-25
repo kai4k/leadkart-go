@@ -185,6 +185,9 @@ type QuotationView struct {
 	CreatedAt       time.Time
 	// CreditTermsDays is the credit terms the quotation asks for (nil = the customer's standard terms).
 	CreditTermsDays *int
+	// LicenceWarning is the single read's judgement of the customer's drug licences; empty when no
+	// line needs one or nothing is wrong to say.
+	LicenceWarning string
 }
 
 // InvoiceView is the read projection of an Invoice aggregate.
@@ -366,6 +369,7 @@ type GetQuotationHandler struct {
 	quotations QuotationLoader
 	leads      LeadSource
 	customers  customerNames
+	warner     licenceWarner
 }
 
 // NewGetQuotationHandler wires the handler. leads answers who a lead is assigned to.
@@ -376,7 +380,8 @@ func NewGetQuotationHandler(quotations QuotationLoader, leads LeadSource, opts .
 	if leads == nil {
 		panic("query: NewGetQuotationHandler leads required")
 	}
-	return GetQuotationHandler{quotations: quotations, leads: leads, customers: customerNames{newSettings(opts).customers}}
+	s := newSettings(opts)
+	return GetQuotationHandler{quotations: quotations, leads: leads, customers: customerNames{s.customers}, warner: s.warner}
 }
 
 // Handle returns the quotation read model or [ErrQuotationNotFound].
@@ -397,6 +402,9 @@ func (h GetQuotationHandler) Handle(ctx context.Context, q GetQuotationQuery) (*
 	}
 	v, err := QuotationViewOf(quo)
 	if err != nil {
+		return nil, fmt.Errorf("orders get_quotation: %w", err)
+	}
+	if v.LicenceWarning, err = h.warner.warning(ctx, q.TenantID, quo); err != nil {
 		return nil, fmt.Errorf("orders get_quotation: %w", err)
 	}
 	one := []QuotationView{v}

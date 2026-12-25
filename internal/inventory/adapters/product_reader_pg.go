@@ -71,6 +71,7 @@ func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenancy.ID, 
 				ProductID: uuid.UUID(row.ID.Bytes).String(), SKU: row.Sku, Name: row.Name, Active: row.IsActive,
 				MrpPaise: row.MrpPaise, MRPMissing: row.MrpMissing, DefaultSaleRatePaise: row.DefaultSaleRatePaise,
 				GstRateBps: derefInt32(row.GstRateBps), GSTRateSet: row.GstRateBps != nil, HSN: derefText(row.HsnCode),
+				ScheduleClassID: uuidString(row.DrugScheduleClassID),
 			}
 			if row.MrpMissing {
 				p.MRPMissingBatch = query.BatchRef{ID: row.NoMrpBatchID, Number: row.NoMrpBatchNumber}

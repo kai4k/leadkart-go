@@ -149,6 +149,8 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 	cheques := ordersadapters.NewChequeRepository(pool, tx)
 	newChequeID := func() cheque.ID { return cheque.ID(ids.NewV7().String()) }
 	policyReplica := ordersadapters.NewPolicyReplicaRepository(pool, tx)
+	customerStanding := ordersadapters.NewCustomerStandingRepository(pool, tx)
+	licenceWarning := ordersquery.WithLicenceWarning(customerStanding, policyReplica, now)
 	customerAccounts := ordersadapters.NewCustomerAccountRepository(pool, tx)
 	depositSlips := ordersadapters.NewDepositSlipRepository(pool, tx)
 	standardTerms := orderscommand.NewStandardTerms(customerAccounts, policyReplica)
@@ -213,7 +215,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 		LeadTeam: n.Team,
 		Leads:    n.Leads,
 		Commands: ordersapp.Commands{
-			CreateQuotation:         orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, n.Prices, policyReplica, n.SupplyStates, standardTerms, now, newQuotationID).WithSchemes(schemes),
+			CreateQuotation:         orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, n.Prices, policyReplica, n.SupplyStates, standardTerms, now, newQuotationID).WithSchemes(schemes).WithStanding(customerStanding),
 			ReviseQuotation:         orderscommand.NewReviseQuotationHandler(tx, quotations, approvals, n.Prices, policyReplica, n.SupplyStates, standardTerms, now).WithSchemes(schemes),
 			ApproveQuotation:        orderscommand.NewApproveQuotationHandler(tx, quotations, orders, approvals, documentNumbers, policyReplica, n.Leads, now, newOrderID),
 			RejectQuotation:         orderscommand.NewRejectQuotationHandler(tx, quotations, approvals, now),
@@ -222,7 +224,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 				newWriteOffID, newApprovalID),
 			DecideApproval:              decideApproval,
 			BulkApprove:                 orderscommand.NewBulkApproveHandler(decideApproval),
-			ConfirmOrder:                orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, receipts, orderMoney, enqueuer, customerAccounts, customerAccounts, policyReplica, now, func() string { return ids.NewV7().String() }),
+			ConfirmOrder:                orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, receipts, orderMoney, enqueuer, customerAccounts, customerAccounts, policyReplica, now, func() string { return ids.NewV7().String() }).WithLicenceGate(customerStanding, policyReplica),
 			PackOrder:                   orderscommand.NewPackOrderHandler(tx, orders, enqueuer, n.Stock, now),
 			InvoiceOrder:                orderscommand.NewInvoiceOrderHandler(tx, orders, invoices, allocator, invoiceGuards, now, newInvoiceID),
 			AttachConsignment:           orderscommand.NewAttachConsignmentHandler(orders),
@@ -290,7 +292,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			SalesRegister:            lists.Queries.SalesRegister,
 			Gstr1:                    lists.Queries.Gstr1,
 			ListQuotationsPage:       ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), n.Leads, customers, businessDay, ordersquery.WithTeam(n.Team), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), p.Log)),
-			GetQuotation:             ordersquery.NewGetQuotationHandler(quotations, n.Leads, customers),
+			GetQuotation:             ordersquery.NewGetQuotationHandler(quotations, n.Leads, customers, licenceWarning),
 			GetInvoiceByOrder:        ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, creditNotes, n.Leads),
 			GetInvoice:               ordersquery.NewGetInvoiceHandler(orders, invoices, creditNotes, n.Leads),
 			ListInvoices:             ordersquery.NewListInvoicesPageHandler(ordersadapters.NewInvoiceListReader(pool, tx), n.Leads, customers, businessDay, ordersquery.WithClock(now), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), p.Log)),

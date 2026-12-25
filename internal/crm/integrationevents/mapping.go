@@ -2,6 +2,7 @@ package integrationevents
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -9,6 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadlicence"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
@@ -43,6 +45,66 @@ func FromDomainEvent(d any) (Event, error) {
 
 	case crmlead.Registered:
 		return leadsRegistered(e)
+
+	case crmlead.MergedEvent:
+		winner, err := parseUUID("winner_id", e.WinnerID.String())
+		if err != nil {
+			return nil, err
+		}
+		loser, err := parseUUID("loser_id", e.LoserID.String())
+		if err != nil {
+			return nil, err
+		}
+		tid, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, err
+		}
+		by, err := parseUUID("by", e.MergedByMembershipID)
+		if err != nil {
+			return nil, err
+		}
+		return CrmLeadsMergedV1{WinnerID: winner, LoserID: loser, TenantIDClaim: tid, MergedByMembershipID: by, OccurredAtUTC: e.At}, nil
+
+	case crmlead.ConversionUndoRequestedEvent:
+		lead, err := parseUUID("lead_id", e.LeadID.String())
+		if err != nil {
+			return nil, err
+		}
+		tid, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, err
+		}
+		by, err := parseUUID("by", e.RequestedByMembershipID)
+		if err != nil {
+			return nil, err
+		}
+		return CrmLeadConversionUndoRequestedV1{LeadID: lead, TenantIDClaim: tid, RequestedByMembershipID: by, OccurredAtUTC: e.At}, nil
+
+	case crmlead.ConversionUndoneEvent:
+		lead, err := parseUUID("lead_id", e.LeadID.String())
+		if err != nil {
+			return nil, err
+		}
+		tid, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, err
+		}
+		by, err := parseUUID("by", e.UndoneByMembershipID)
+		if err != nil {
+			return nil, err
+		}
+		return CrmLeadConversionUndoneV1{LeadID: lead, TenantIDClaim: tid, ToStage: string(e.ToStage), UndoneByMembershipID: by, OccurredAtUTC: e.At}, nil
+
+	case leadlicence.ChangedEvent:
+		lead, err := parseUUID("lead_id", e.LeadID.String())
+		if err != nil {
+			return nil, err
+		}
+		tid, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, err
+		}
+		return CrmLeadLicencesChangedV1{LeadID: lead, TenantIDClaim: tid, Licences: leadLicences(e.Licences), OccurredAtUTC: e.At}, nil
 
 	case crmlead.CustomerPhoneSetEvent:
 		leadID, err := parseUUID("lead_id", e.LeadID.String())
@@ -408,6 +470,14 @@ func FromDomainEvent(d any) (Event, error) {
 		}, nil
 
 	case reminder.ReassignedEvent:
+		var fromLead uuid.UUID
+		if e.FromLeadID != "" {
+			u, err := parseUUID("from_lead_id", e.FromLeadID.String())
+			if err != nil {
+				return nil, err
+			}
+			fromLead = u
+		}
 		reminderID, err := parseUUID("reminder_id", e.ReminderID.String())
 		if err != nil {
 			return nil, err
@@ -433,6 +503,7 @@ func FromDomainEvent(d any) (Event, error) {
 			return nil, err
 		}
 		return CrmReminderReassignedV1{
+			FromLeadID: fromLead,
 			ReminderID: reminderID, TenantIDClaim: tenantID, LeadID: leadID,
 			PreviousAssignee: previous, NewAssigneeMembershipID: next, ReassignedByMembershipID: by, ActOperatorID: operator,
 			Reason: e.Reason, BatchID: e.BatchID, OccurredAtUTC: e.At.UTC(),
@@ -601,4 +672,18 @@ func mergeBatch(first, later Event) Event {
 		return first
 	}
 	return f.merge(l)
+}
+
+func leadLicences(in []leadlicence.Licence) []LeadLicence {
+	day := func(t *time.Time) string {
+		if t == nil {
+			return ""
+		}
+		return t.Format(time.DateOnly)
+	}
+	out := make([]LeadLicence, len(in))
+	for i, l := range in {
+		out[i] = LeadLicence{Number: l.Number, Forms: l.Forms, ValidFrom: day(l.ValidFrom), ValidTo: day(l.ValidTo), Active: l.Active}
+	}
+	return out
 }

@@ -55,7 +55,8 @@ SELECT c.member::uuid AS member_id,
         FROM   crm.crm_leads l
         WHERE  l.tenant_id = $1::uuid
           AND  l.assignee_membership_id = c.member
-          AND  l.stage NOT IN ('converted', 'lost'))::bigint AS open_leads,
+          AND  l.stage NOT IN ('converted', 'lost')
+          AND  l.stage <> 'merged')::bigint AS open_leads,
        (SELECT h.assigned_at
         FROM   crm.assignment_history h
         WHERE  h.tenant_id = $1::uuid

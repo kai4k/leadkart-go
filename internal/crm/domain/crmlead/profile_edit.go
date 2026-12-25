@@ -38,6 +38,8 @@ type ProfilePatch struct {
 	MedicineSystem *MedicineSystem
 	// The customer-profile columns (Ruling 11); "" clears one.
 	GSTIN, AddressLine1, AddressLine2, DrugLicenceNumbers, ContactPerson *string
+	// Channel and Campaign say where the lead came from; "" clears one.
+	Channel, Campaign *string
 	// Email and PanNumber live in [ExtraProfile]; "" clears one.
 	Email, PanNumber *string
 }
@@ -76,6 +78,9 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 	if err := validateUUIDString("changed-by membership id", strings.TrimSpace(by)); err != nil {
 		return false, err
 	}
+	if l.stage == StageMerged {
+		return false, ErrMerged
+	}
 	next := l.profile
 	if patch.BusinessType != nil {
 		next.BusinessType = *patch.BusinessType
@@ -89,6 +94,7 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 		{&next.GSTIN, patch.GSTIN}, {&next.AddressLine1, patch.AddressLine1}, {&next.AddressLine2, patch.AddressLine2},
 		{&next.DrugLicenceNumbers, patch.DrugLicenceNumbers}, {&next.ContactPerson, patch.ContactPerson},
 		{&next.Extra.Email, patch.Email}, {&next.Extra.PanNumber, patch.PanNumber},
+		{&next.Channel, patch.Channel}, {&next.Campaign, patch.Campaign},
 	} {
 		if f.in != nil {
 			*f.dst = *f.in
@@ -145,7 +151,8 @@ func sameProfile(a, b Profile) bool {
 		a.BusinessType == b.BusinessType && a.MedicineSystem == b.MedicineSystem &&
 		a.GSTIN == b.GSTIN && a.AddressLine1 == b.AddressLine1 && a.AddressLine2 == b.AddressLine2 &&
 		a.DrugLicenceNumbers == b.DrugLicenceNumbers && a.ContactPerson == b.ContactPerson &&
-		a.Extra.Email == b.Extra.Email && a.Extra.PanNumber == b.Extra.PanNumber
+		a.Extra.Email == b.Extra.Email && a.Extra.PanNumber == b.Extra.PanNumber &&
+		a.Channel == b.Channel && a.Campaign == b.Campaign
 }
 
 // ProfileUpdatedAt is when the contact or profile was last edited by hand; zero when never.

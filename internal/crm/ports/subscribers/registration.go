@@ -96,6 +96,21 @@ func LeadLostHandlers(sub *LeadLostSubscriber) []cqrs.EventHandler {
 	return []cqrs.EventHandler{messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadLostReminders, sub.Handle))}
 }
 
+// LeadDepthHandlers returns the cqrs handlers of contacts, licences, merge and undo. Nil subscribers register none.
+func LeadDepthHandlers(sub *LeadDepthSubscriber, licences *ImportedLicencesSubscriber) []cqrs.EventHandler {
+	if sub == nil || licences == nil {
+		return nil
+	}
+	// Replay-safe: each changes only what is still pending or not yet recorded.
+	return []cqrs.EventHandler{
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerImportedLicences, licences.Handle)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMergedLeadReminders, sub.HandleMerged)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerUndoneConversion, sub.HandleUndone)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerConversionUndoAccepted, sub.HandleAccountClosed)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerConversionUndoRefused, sub.HandleAccountCloseRefused)),
+	}
+}
+
 // DistributionHandlers returns the cqrs handlers of the distribution rules: a new lead is routed, a routed lead is assigned, and an
 // assigned lead gets its first-call reminder. A nil subscriber registers none.
 func DistributionHandlers(route *RouteRegisteredLeadsSubscriber, assign *AssignRoutedLeadSubscriber, firstCall *FirstCallReminderSubscriber) []cqrs.EventHandler {

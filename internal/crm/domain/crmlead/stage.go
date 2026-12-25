@@ -23,13 +23,16 @@ const (
 	StageNegotiation Stage = "negotiation"
 	StageConverted   Stage = "converted"
 	StageLost        Stage = "lost"
+	// StageMerged is a duplicate folded into another lead ([CrmLead.MergeInto]). Not in the catalogue a
+	// caller may name ([Stage.IsValid]): no list filter or transition takes it.
+	StageMerged Stage = "merged"
 )
 
 // String returns the wire form for logging + integration events.
 func (s Stage) String() string { return string(s) }
 
 // IsTerminal reports whether the stage allows NO further transitions.
-func (s Stage) IsTerminal() bool { return s == StageConverted || s == StageLost }
+func (s Stage) IsTerminal() bool { return s == StageConverted || s == StageLost || s == StageMerged }
 
 // IsValid reports whether s is a known catalogue entry. Used by the
 // HTTP layer to reject untrusted input before it reaches the aggregate.

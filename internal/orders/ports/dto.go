@@ -179,6 +179,9 @@ type QuotationDto struct {
 	Discount *QuotationDiscountDto `json:"discount,omitzero"`
 	// CreditTermsDays is the credit terms the quotation asks for; absent means the customer's standard terms.
 	CreditTermsDays *int `json:"credit_terms_days,omitzero"`
+	// LicenceWarning is none, expired, expiring_soon, unknown_expiry or missing, on the single read and
+	// every write answer of a quotation with Schedule H/H1 goods; absent otherwise.
+	LicenceWarning string `json:"licence_warning,omitzero"`
 }
 
 // ----- Order ----------------------------------------------------------------

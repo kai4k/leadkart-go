@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
@@ -120,11 +121,12 @@ func TestLeadNoteReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 	q := seeddb.New(owner)
 	require.NoError(t, q.SeedReplicaRole(ctx))
 	require.NoError(t, q.SeedNotes(ctx))
-	pgtest.SeedTail(t, owner, tail, "crm.lead_notes")
+	require.NoError(t, q.SeedMergedNoteLeads(ctx))
+	pgtest.SeedTail(t, owner, tail, "crm.lead_notes", "crm.crm_leads")
 
 	tenantID, leadID := crmtest.SeedUUID("nt0"), crmtest.SeedUUID("nl20")
 	named := func(over map[string]any) map[string]any {
-		m := map[string]any{"page_size": 51}
+		m := map[string]any{"lead_id": leadID, "page_size": 51}
 		for k, v := range over {
 			m[k] = v
 		}
@@ -134,11 +136,15 @@ func TestLeadNoteReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 		return pgtest.SortGateRow{
 			Name:        name,
 			Statement:   pgtest.ShippedStatement(t, "sql/lead_notes.sql", "ListLeadNotesPageByLead"),
-			Positional:  []any{tenantID, leadID},
+			Positional:  []any{tenantID},
 			Named:       named(over),
 			Tenant:      tenantID.String(),
 			Modes:       []pgtest.PlanMode{pgtest.Custom, pgtest.Generic},
-			WantIndexes: []string{"idx_lead_notes_tenant_lead_created"},
+			WantIndexes: []string{"idx_crm_leads_merged_into", "idx_lead_notes_tenant_lead_created"},
+			WantSorts:   1,
+			SortBound:   "one page per lead id: the lead and the leads merged into it",
+			MinRows:     51,
+			Merged:      &pgtest.MergedWalks{Parties: 3, MaxParties: audit.MaxRecordIDs},
 		}
 	}
 	pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{

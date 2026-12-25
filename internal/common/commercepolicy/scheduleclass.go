@@ -4,6 +4,7 @@ import (
 	_ "embed" // defaults.json: the starting values of a company with no stored policy
 	"encoding/json"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/common/drugschedule"
 	"slices"
 	"strings"
 	"sync"
@@ -100,6 +101,22 @@ func (d DrugSchedule) ScheduleClassByID(id string) (ScheduleClass, bool) {
 		}
 	}
 	return ScheduleClass{}, false
+}
+
+// PrescriptionSchedule is the prescription schedule (H or H1) a class stands for, or "" for any other. The
+// shipped classes are known by id, so a rename keeps them; a company's own class is known by its label.
+func PrescriptionSchedule(c ScheduleClass) drugschedule.Schedule {
+	for _, d := range defaultData().DrugScheduleClasses {
+		for _, s := range []struct {
+			label    string
+			schedule drugschedule.Schedule
+		}{{"Schedule H", drugschedule.ScheduleH}, {"Schedule H1", drugschedule.ScheduleH1}} {
+			if d.Label == s.label && (c.ID == d.ID || SameScheduleLabel(c.Label, s.label)) {
+				return s.schedule
+			}
+		}
+	}
+	return ""
 }
 
 // validateScheduleClasses checks the list as stored: each entry valid, no
