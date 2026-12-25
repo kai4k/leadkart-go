@@ -118,5 +118,9 @@ func addExportRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, ve
 
 // ExportBuilders are the builders of the inventory lists' files, for the export job and the download.
 func ExportBuilders(exporter *tablehttp.Exporter, a app.Application, log *slog.Logger) []tablehttp.Builder {
-	return []tablehttp.Builder{productsExport(log, a).Builder(exporter), batchesExport(log, a).Builder(exporter)}
+	out := []tablehttp.Builder{productsExport(log, a).Builder(exporter), batchesExport(log, a).Builder(exporter)}
+	for _, report := range stockReports(log, a) {
+		out = append(out, report.Builder(exporter))
+	}
+	return out
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app"
@@ -43,10 +44,12 @@ import (
 //
 //	read:   dispatch.consignment_notes.read
 //	manage: dispatch.consignment_notes.manage (create + all transitions)
-func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
+func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator, exporter *tablehttp.Exporter, requests tablehttp.Requester) {
 	if verifier == nil || stampValidator == nil {
 		return
 	}
+	addReportRoutes(mux, log, a, verifier, stampValidator, exporter, requests)
+
 	read := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Dispatch.ConsignmentNotes.Read)
 	manage := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Dispatch.ConsignmentNotes.Manage)
 

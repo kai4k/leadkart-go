@@ -298,6 +298,9 @@ type CrmCrmLead struct {
 	ConvertedFromStage           string
 	ConversionUndoRequestedAt    pgtype.Timestamptz
 	ConversionUndoFailedReason   string
+	ContactedAt                  pgtype.Timestamptz
+	InterestedAt                 pgtype.Timestamptz
+	NegotiationAt                pgtype.Timestamptz
 }
 
 // no-author: append-only log of what the rules decided for a lead; the rules author is on crm.distribution_rules

@@ -133,3 +133,26 @@ SELECT count(*) FROM (
     AND    (sqlc.narg('supplier_id')::uuid IS NULL OR b.supplier_id = sqlc.narg('supplier_id')::uuid)
     AND    (sqlc.arg('item_kind')::text = '' OR l.e->>'kind' = sqlc.arg('item_kind')::text)
     LIMIT  sqlc.arg('row_cap')) lines;
+
+-- name: ListMSMEOutstanding :many
+-- Unpaid bills and opening bills of micro and small suppliers, the earliest MSME due date first. MSMED Act:
+-- 15 days without an agreed term, never more than 45 days. Served by the payables' partial indexes.
+SELECT x.id, x.kind, x.supplier_id, s.name AS supplier_name, s.msme_category, s.msme_udyam, x.number_seq, x.number,
+       x.bill_date, x.due_on, x.outstanding_paise,
+       (x.bill_date + CASE WHEN x.due_on <= x.bill_date THEN 15 ELSE LEAST(x.due_on - x.bill_date, 45) END)::date AS msme_due
+FROM  (SELECT b.id, 'bill'::text AS kind, b.supplier_id, b.number_seq, ''::text AS number, b.bill_date, b.due_on, b.outstanding_paise
+       FROM   purchase.bills b
+       WHERE  b.tenant_id = sqlc.arg('tenant_id') AND b.status = 'live' AND b.outstanding_paise > 0
+       UNION ALL
+       SELECT o.id, 'opening'::text, o.supplier_id, 0::bigint, o.number, o.bill_date, o.due_on, o.outstanding_paise
+       FROM   purchase.opening_payables o
+       WHERE  o.tenant_id = sqlc.arg('tenant_id') AND o.outstanding_paise > 0) x
+JOIN   purchase.suppliers s ON s.tenant_id = sqlc.arg('tenant_id') AND s.id = x.supplier_id
+WHERE  s.msme_category IN ('micro','small')
+AND    x.bill_date <= sqlc.arg('date_to')::date
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR x.supplier_id = sqlc.narg('supplier_id')::uuid)
+AND    (sqlc.arg('category')::text = '' OR s.msme_category = sqlc.arg('category')::text)
+AND    (sqlc.narg('due_before')::date IS NULL
+        OR x.bill_date + CASE WHEN x.due_on <= x.bill_date THEN 15 ELSE LEAST(x.due_on - x.bill_date, 45) END < sqlc.narg('due_before')::date)
+ORDER  BY msme_due, x.bill_date, x.id
+LIMIT  sqlc.arg('row_limit');

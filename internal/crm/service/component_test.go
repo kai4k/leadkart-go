@@ -181,7 +181,7 @@ func newStack(t *testing.T) *stack {
 	tx := pg.NewTransactor(pool)
 	log := slog.New(slog.DiscardHandler)
 	s := &stack{pool: pool, tx: tx, tenant: uuid.Must(uuid.NewV7()), team: &fakeTeam{managers: map[string]string{}}, tokens: tokens{}}
-	neighbours := crmservice.Neighbours{Team: s.team, Owners: fakeOwners{}, HeldRows: fakeHeldRows{}, BusinessDay: fakeBusinessDay{}, History: fakeHistory{}}
+	neighbours := crmservice.Neighbours{Team: s.team, Owners: fakeOwners{}, HeldRows: fakeHeldRows{}, BusinessDay: fakeBusinessDay{}, History: fakeHistory{}, Members: fakeMembers{}}
 
 	application := crmservice.NewApplication(pool, tx, time.Now, neighbours)
 	mux := http.NewServeMux()
@@ -419,3 +419,9 @@ func (freshStamps) IsFresh(context.Context, string, string, string) (stampFresh,
 type noBudget struct{}
 
 func (noBudget) Allow(string) (bool, time.Duration) { return true, 0 }
+
+type fakeMembers struct{}
+
+func (fakeMembers) MemberNames(context.Context, tenancy.ID, []string) (map[string]string, error) {
+	return map[string]string{}, nil
+}

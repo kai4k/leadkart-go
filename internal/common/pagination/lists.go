@@ -45,6 +45,8 @@ const (
 	ListCrmPendingReminders    = "crm.pending_reminders"
 	ListCrmAssignmentHistory   = "crm.assignment_history"
 	ListCrmCallLogs            = "crm.call_logs"
+	ListCrmCalls               = "crm.calls"
+	ListCrmCallsOldest         = "crm.calls_oldest"
 	ListCrmLeadNotes           = "crm.lead_notes"
 	ListCrmReminderAssignments = "crm.reminder_assignments"
 	ListCrmClosedReminders     = "crm.closed_reminders"

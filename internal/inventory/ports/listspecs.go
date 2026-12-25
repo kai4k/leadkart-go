@@ -3,6 +3,8 @@ package ports
 import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 )
 
 // ListSpecs are the inventory module's lists in the one list-key namespace (ADR 0089, list sort and
@@ -13,7 +15,7 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{productListSpec, batchRegisterSpec, movementRegisterSpec}
+	return []*listquery.ListSpec{productListSpec, batchRegisterSpec, movementRegisterSpec, stockSummarySpec, stockPositionSpec, nearExpirySpec}
 }
 
 // productListSpec is GET /inventory/products: the medicines, newest first by default, or by name, units held, soonest
@@ -86,3 +88,29 @@ var movementRegisterSpec = &listquery.ListSpec{
 		"occurred_to":   listquery.Date(),
 	},
 }
+
+// stockReportSpec is the spec of a stock report: every column sorts it.
+func stockReportSpec(path string, columns func(int) []tablehttp.Column[query.StockRow], extra map[string]listquery.Param, dimensions ...string) *listquery.ListSpec {
+	s := &listquery.ListSpec{
+		Key: "reports." + path, Route: "GET " + reportsPath + path, Sorts: tablehttp.ReportSorts(columns(0)),
+		Filters: []string{"from", "to", "product_id", "schedule_id", "manufacturer", "group", "compare"},
+		URLValues: map[string]listquery.Param{
+			"from": listquery.Date(), "to": listquery.Date(), "product_id": listquery.ID(), "schedule_id": listquery.ID(),
+			"group":   listquery.Enum(dimensions...),
+			"compare": listquery.Enum(tablehttp.ComparePreviousPeriod, tablehttp.ComparePreviousYear),
+		},
+	}
+	for key, param := range extra {
+		s.Filters = append(s.Filters, key)
+		s.URLValues[key] = param
+	}
+	return s
+}
+
+var (
+	stockSummarySpec = stockReportSpec("stock-summaries", stockSummaryColumns,
+		map[string]listquery.Param{"with_movement": listquery.Bool()}, "manufacturer", "product")
+	stockPositionSpec = stockReportSpec("stock-positions", stockPositionColumns,
+		map[string]listquery.Param{"expiry_from": listquery.Date(), "expiry_to": listquery.Date()}, "manufacturer", "product")
+	nearExpirySpec = stockReportSpec("near-expiries", nearExpiryColumns, nil, "expiry_month", "manufacturer")
+)

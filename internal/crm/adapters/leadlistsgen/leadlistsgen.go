@@ -114,7 +114,8 @@ const modelColumns = `id, tenant_id, source_purchase_id, source_platform_lead_id
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
        pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
-       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason`
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason,
+       contacted_at, interested_at, negotiation_at`
 
 // The walk selector: which index a step seeks, folded to its equality under the custom plans the reader runs.
 const (

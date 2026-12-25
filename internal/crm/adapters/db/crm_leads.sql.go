@@ -161,7 +161,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
        pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
-       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at
 FROM   crm.crm_leads
 WHERE  id = $1
 `
@@ -233,6 +233,9 @@ func (q *Queries) GetCrmLeadByID(ctx context.Context, id pgtype.UUID) (CrmCrmLea
 		&i.ConvertedFromStage,
 		&i.ConversionUndoRequestedAt,
 		&i.ConversionUndoFailedReason,
+		&i.ContactedAt,
+		&i.InterestedAt,
+		&i.NegotiationAt,
 	)
 	return i, err
 }
@@ -253,7 +256,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
        pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
-       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE
@@ -328,6 +331,9 @@ func (q *Queries) GetCrmLeadByIDForUpdate(ctx context.Context, id pgtype.UUID) (
 		&i.ConvertedFromStage,
 		&i.ConversionUndoRequestedAt,
 		&i.ConversionUndoFailedReason,
+		&i.ContactedAt,
+		&i.InterestedAt,
+		&i.NegotiationAt,
 	)
 	return i, err
 }
@@ -348,7 +354,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
        pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
-       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1
 `
@@ -423,6 +429,9 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 		&i.ConvertedFromStage,
 		&i.ConversionUndoRequestedAt,
 		&i.ConversionUndoFailedReason,
+		&i.ContactedAt,
+		&i.InterestedAt,
+		&i.NegotiationAt,
 	)
 	return i, err
 }
@@ -1024,7 +1033,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
        pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
-       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  id = ANY($2::uuid[])
@@ -1109,6 +1118,9 @@ func (q *Queries) ListCrmLeadsByIDs(ctx context.Context, arg ListCrmLeadsByIDsPa
 			&i.ConvertedFromStage,
 			&i.ConversionUndoRequestedAt,
 			&i.ConversionUndoFailedReason,
+			&i.ContactedAt,
+			&i.InterestedAt,
+			&i.NegotiationAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1121,7 +1133,7 @@ func (q *Queries) ListCrmLeadsByIDs(ctx context.Context, arg ListCrmLeadsByIDsPa
 }
 
 const listCrmLeadsForUpdate = `-- name: ListCrmLeadsForUpdate :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank, l.pending_note, l.pending_follow_up_at, l.import_kind, l.imported_assignee_membership_id, l.lost_reason_code, l.channel, l.campaign, l.merged_into_id, l.merged_at, l.converted_from_stage, l.conversion_undo_requested_at, l.conversion_undo_failed_reason
+SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank, l.pending_note, l.pending_follow_up_at, l.import_kind, l.imported_assignee_membership_id, l.lost_reason_code, l.channel, l.campaign, l.merged_into_id, l.merged_at, l.converted_from_stage, l.conversion_undo_requested_at, l.conversion_undo_failed_reason, l.contacted_at, l.interested_at, l.negotiation_at
 FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id ORDER BY id) x
 CROSS  JOIN LATERAL (
     SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
@@ -1139,7 +1151,7 @@ CROSS  JOIN LATERAL (
            pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
        pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
-       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at
     FROM   crm.crm_leads ld
     WHERE  ld.id = x.id
     FOR    UPDATE) l
@@ -1231,6 +1243,9 @@ func (q *Queries) ListCrmLeadsForUpdate(ctx context.Context, arg ListCrmLeadsFor
 			&i.ConvertedFromStage,
 			&i.ConversionUndoRequestedAt,
 			&i.ConversionUndoFailedReason,
+			&i.ContactedAt,
+			&i.InterestedAt,
+			&i.NegotiationAt,
 		); err != nil {
 			return nil, err
 		}

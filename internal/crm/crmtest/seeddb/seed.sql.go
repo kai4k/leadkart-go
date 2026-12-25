@@ -899,6 +899,78 @@ func (q *Queries) SeedReplicaRole(ctx context.Context) error {
 	return err
 }
 
+const seedReportCall = `-- name: SeedReportCall :exec
+INSERT INTO crm.call_logs (id, tenant_id, lead_id, outcome, logged_by_membership_id, logged_at)
+VALUES (gen_random_uuid(), $1, $2, $3, $4, $5)
+`
+
+type SeedReportCallParams struct {
+	TenantID pgtype.UUID
+	LeadID   pgtype.UUID
+	Outcome  string
+	LoggedBy pgtype.UUID
+	LoggedAt pgtype.Timestamptz
+}
+
+func (q *Queries) SeedReportCall(ctx context.Context, arg SeedReportCallParams) error {
+	_, err := q.db.Exec(ctx, seedReportCall,
+		arg.TenantID,
+		arg.LeadID,
+		arg.Outcome,
+		arg.LoggedBy,
+		arg.LoggedAt,
+	)
+	return err
+}
+
+const seedReportLead = `-- name: SeedReportLead :exec
+INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, created_at)
+VALUES ($1, $2, 'new', 'hot', 'Asha Medicals', $3, $4, $5)
+`
+
+type SeedReportLeadParams struct {
+	ID        pgtype.UUID
+	TenantID  pgtype.UUID
+	Phone     *string
+	Assignee  pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) SeedReportLead(ctx context.Context, arg SeedReportLeadParams) error {
+	_, err := q.db.Exec(ctx, seedReportLead,
+		arg.ID,
+		arg.TenantID,
+		arg.Phone,
+		arg.Assignee,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const seedReportLeadContacted = `-- name: SeedReportLeadContacted :exec
+UPDATE crm.crm_leads SET stage = 'contacted' WHERE id = $1
+`
+
+func (q *Queries) SeedReportLeadContacted(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, seedReportLeadContacted, id)
+	return err
+}
+
+const seedReportLeadLost = `-- name: SeedReportLeadLost :exec
+UPDATE crm.crm_leads SET stage = 'lost', lost_at = $1, lost_by_membership_id = $2 WHERE id = $3
+`
+
+type SeedReportLeadLostParams struct {
+	LostAt pgtype.Timestamptz
+	LostBy pgtype.UUID
+	ID     pgtype.UUID
+}
+
+func (q *Queries) SeedReportLeadLost(ctx context.Context, arg SeedReportLeadLostParams) error {
+	_, err := q.db.Exec(ctx, seedReportLeadLost, arg.LostAt, arg.LostBy, arg.ID)
+	return err
+}
+
 const seedTeamLeadOwners = `-- name: SeedTeamLeadOwners :exec
 UPDATE crm.crm_leads l SET assignee_membership_id = left(encode(sha256(convert_to('bm' || (n.rn % 200), 'UTF8')), 'hex'), 32)::uuid
 FROM (SELECT id, row_number() OVER (ORDER BY id) AS rn FROM crm.crm_leads

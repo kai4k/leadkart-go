@@ -45,6 +45,7 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 		LeadAssignments: n.LeadAssignments,
 		OrderLeads:      n.OrderLeads,
 		EwayRule:        n.EwayRule,
+		BusinessDay:     n.BusinessDay,
 		Commands: app.Commands{
 			CreateConsignmentNote: newCreate(pool, tx, now),
 			RequestDispatch:       request,
@@ -59,6 +60,8 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 			GetConsignmentNoteByOrder: query.NewGetConsignmentNoteByOrderHandler(repo, noteReads...),
 			ListConsignmentNotes: query.NewListConsignmentNotesPageHandler(
 				adapters.NewConsignmentNoteReader(pool, tx), n.LeadAssignments, n.LeadTeam, n.Customers, n.BusinessDay, noteReads...),
+			DispatchRegister: query.NewDispatchRegisterHandler(
+				adapters.NewConsignmentNoteReader(pool, tx), n.LeadAssignments, n.Numbers, n.Contacts, n.BusinessDay),
 		},
 	}
 }

@@ -153,5 +153,9 @@ func addExportRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, ve
 
 // ExportBuilders are the builders of the CRM lists' files, for the export job and the download.
 func ExportBuilders(exporter *tablehttp.Exporter, a app.Application, names query.MemberNameReader, log *slog.Logger) []tablehttp.Builder {
-	return []tablehttp.Builder{leadsExport(log, a, names).Builder(exporter), remindersExport(log, a, names).Builder(exporter)}
+	return []tablehttp.Builder{
+		leadsExport(log, a, names).Builder(exporter), remindersExport(log, a, names).Builder(exporter),
+		funnelReport(log, a).Builder(exporter), lostReasonsReport(log, a).Builder(exporter),
+		leadAgeingReport(log, a, exporter.Now).Builder(exporter), callsByHourReport(log, a).Builder(exporter),
+	}
 }

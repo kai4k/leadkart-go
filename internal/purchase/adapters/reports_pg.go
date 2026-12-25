@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -207,4 +208,48 @@ func (r *Reader) CountPurchaseLines(ctx context.Context, q query.PurchaseLinesQu
 		return 0, fmt.Errorf("purchase reader: purchase lines count: %w", err)
 	}
 	return n, nil
+}
+
+var _ query.MSMEOutstandingReader = (*Reader)(nil)
+
+// MSMEOutstanding reads the unpaid bills of micro and small suppliers.
+func (r *Reader) MSMEOutstanding(ctx context.Context, tid tenancy.ID, f query.MSMEOutstandingFilter, limit int) ([]query.MSMEOutstandingRow, error) {
+	tenant, err := tenantUUID(tid)
+	if err != nil {
+		return nil, err
+	}
+	supplier, err := optUUID(f.SupplierID)
+	if err != nil {
+		return nil, err
+	}
+	params := db.ListMSMEOutstandingParams{TenantID: tenant, DateTo: pgconv.PgDate(f.To), SupplierID: supplier,
+		Category: f.Category, RowLimit: int32(min(limit, math.MaxInt32))} //nolint:gosec // clamped
+	if !f.DueBefore.IsZero() {
+		params.DueBefore = pgconv.PgDate(f.DueBefore)
+	}
+	var out []query.MSMEOutstandingRow
+	err = r.readList(ctx, tid, func(q *db.Queries) error {
+		rows, err := q.ListMSMEOutstanding(ctx, params)
+		if err != nil {
+			return err
+		}
+		out = make([]query.MSMEOutstandingRow, 0, len(rows))
+		for _, v := range rows {
+			number := v.Number
+			if v.Kind == query.RegisterBill {
+				number = docnumber.Format(docnumber.KindBill, v.NumberSeq)
+			}
+			out = append(out, query.MSMEOutstandingRow{
+				ID: idStr(v.ID), Kind: v.Kind, SupplierID: idStr(v.SupplierID), SupplierName: v.SupplierName,
+				Category: v.MsmeCategory, Udyam: v.MsmeUdyam, Number: number,
+				BillDate: pgconv.TimeFromPgDate(v.BillDate), AgreedDue: pgconv.TimeFromPgDate(v.DueOn),
+				MSMEDue: pgconv.TimeFromPgDate(v.MsmeDue), OutstandingPaise: v.OutstandingPaise,
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("purchase reader: msme outstanding: %w", err)
+	}
+	return out, nil
 }

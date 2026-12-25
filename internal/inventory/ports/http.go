@@ -72,6 +72,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		permission.IdentityPermissions.Inventory.Stock.Manage,
 		permission.IdentityPermissions.Inventory.Stock.Approve)
 	addExportRoutes(mux, log, a, verifier, stampValidator, exporter, requests)
+	addReportRoutes(mux, log, a, verifier, stampValidator, exporter, requests)
 
 	// ----- Products -----------------------------------------------------------
 	mux.Handle("POST /api/v1/inventory/products",

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -53,6 +54,24 @@ type Report[T, Q any] struct { // arch-test:bare-any-generic — T is a report's
 	// Fail answers an error of Rows.
 	Fail       func(http.ResponseWriter, *http.Request, error)
 	Dimensions []Dimension[T]
+}
+
+// Whole returns the report reading its rows in one go: load reads at most limit of them, and the
+// file holds them all, with a Total row.
+func (x Report[T, Q]) Whole(load func(ctx context.Context, q Q, limit int) ([]T, error)) Report[T, Q] {
+	x.Totals = true
+	x.Count = func(ctx context.Context, q Q, limit int) (int, error) {
+		rows, err := load(ctx, q, limit)
+		return min(len(rows), limit), err
+	}
+	// shortcut: the file is read as one page, add a keyset when a report outgrows memory
+	x.Page = func(ctx context.Context, q Q) ([]T, string, error) {
+		rows, err := load(ctx, q, math.MaxInt32)
+		return rows, "", err
+	}
+	// one row past the cap, so a period that does not fit is refused
+	x.Rows = func(ctx context.Context, q Q) ([]T, error) { return load(ctx, q, reportperiod.MaxReportRows+1) }
+	return x
 }
 
 // view is what the v1 parameters of a request ask for.

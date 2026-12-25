@@ -58,6 +58,8 @@ type Queries struct {
 	ListBatchesByProduct  query.ListBatchesByProductHandler
 	// ListBatchRegister is every batch of the company (the batch register).
 	ListBatchRegister query.ListBatchRegisterHandler
+	// StockReports are the stock summary, the stock on a day and the near-expiry reports.
+	StockReports query.StockReports
 	// ListMovementRegister is the stock movements of the whole company (the movement register).
 	ListMovementRegister   query.ListMovementRegisterHandler
 	ListBatchMovementsPage query.ListBatchMovementsPageHandler

@@ -5825,6 +5825,216 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationError' }
 
+  /api/v1/inventory/reports/stock-summaries:
+    get:
+      x-list-key: reports.stock-summaries
+      tags: [inventory]
+      summary: Stock summary
+      x-required-permissions: [reports.stock.view, inventory.stock.read]
+      description: |
+        Opening, in, out, adjusted and closing quantity over the period from the stock ledger, per product; per batch when `product_id`, `manufacturer` or `group` is given. Values are at each batch's current purchase price.
+        Money needs `purchase.bills.read`, else its cells are empty. `value_known` is false when a stocked batch has no price.
+        The caller's own company only.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: schedule_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: manufacturer, in: query, required: false, schema: { type: string }, description: 'Exact, case-insensitive' }
+        - { name: with_movement, in: query, required: false, schema: { type: boolean }, description: 'Default true: leaves out batches that held and moved nothing' }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns. A grouped report has only its group and summed columns (`400 invalid_sort`).
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['product:asc', 'product:desc', 'batch_number:asc', 'batch_number:desc', 'expiry:asc', 'expiry:desc', 'opening:asc', 'opening:desc', 'in:asc', 'in:desc', 'out:asc', 'out:desc', 'adjusted:asc', 'adjusted:desc', 'closing:asc', 'closing:desc', 'opening_value:asc', 'opening_value:desc', 'closing_value:asc', 'closing_value:desc', 'value_known:asc', 'value_known:desc'] }
+            default: 'product:asc'
+        - { name: group, in: query, required: false, schema: { type: string, enum: [manufacturer, product] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '200':
+          description: The report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/inventory/reports/stock-summaries/export:
+    post:
+      tags: [inventory]
+      summary: Export Stock summary
+      x-required-permissions: [reports.stock.view, reports.stock.export, inventory.stock.read]
+      description: |
+        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: schedule_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: manufacturer, in: query, required: false, schema: { type: string }, description: 'Exact, case-insensitive' }
+        - { name: with_movement, in: query, required: false, schema: { type: boolean }, description: 'Default true: leaves out batches that held and moved nothing' }
+        - { name: group, in: query, required: false, schema: { type: string, enum: [manufacturer, product] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileCreated' }
+        '400': { description: "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { description: "`export_pending_limit` or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/inventory/reports/stock-positions:
+    get:
+      x-list-key: reports.stock-positions
+      tags: [inventory]
+      summary: Stock on a day
+      x-required-permissions: [reports.stock.view, inventory.stock.read]
+      description: |
+        The quantity of each batch at the end of day `to`, from the stock ledger (`from` only bounds the period rules).
+        Money needs `purchase.bills.read`, else its cells are empty. `value_known` is false when a stocked batch has no price.
+        The caller's own company only.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: schedule_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: manufacturer, in: query, required: false, schema: { type: string }, description: 'Exact, case-insensitive' }
+        - { name: expiry_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: expiry_to, in: query, required: false, schema: { type: string, format: date } }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns. A grouped report has only its group and summed columns (`400 invalid_sort`).
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['product:asc', 'product:desc', 'batch_number:asc', 'batch_number:desc', 'expiry:asc', 'expiry:desc', 'closing:asc', 'closing:desc', 'value_cost:asc', 'value_cost:desc', 'value_mrp:asc', 'value_mrp:desc', 'value_known:asc', 'value_known:desc'] }
+            default: 'product:asc'
+        - { name: group, in: query, required: false, schema: { type: string, enum: [manufacturer, product] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '200':
+          description: The report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/inventory/reports/stock-positions/export:
+    post:
+      tags: [inventory]
+      summary: Export Stock on a day
+      x-required-permissions: [reports.stock.view, reports.stock.export, inventory.stock.read]
+      description: |
+        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: schedule_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: manufacturer, in: query, required: false, schema: { type: string }, description: 'Exact, case-insensitive' }
+        - { name: expiry_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: expiry_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: group, in: query, required: false, schema: { type: string, enum: [manufacturer, product] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileCreated' }
+        '400': { description: "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { description: "`export_pending_limit` or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/inventory/reports/near-expiries:
+    get:
+      x-list-key: reports.near-expiries
+      tags: [inventory]
+      summary: Near expiry stock
+      x-required-permissions: [reports.stock.view, inventory.stock.read]
+      description: |
+        Batches in stock today that expire on or before `to`, soonest first; `days_left` counts from today. `from` is not used beyond the period rules.
+        Money needs `purchase.bills.read`, else its cells are empty. `value_known` is false when a stocked batch has no price.
+        The caller's own company only.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: schedule_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: manufacturer, in: query, required: false, schema: { type: string }, description: 'Exact, case-insensitive' }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns. A grouped report has only its group and summed columns (`400 invalid_sort`).
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['expiry:asc', 'expiry:desc', 'product:asc', 'product:desc', 'batch_number:asc', 'batch_number:desc', 'days_left:asc', 'days_left:desc', 'quantity:asc', 'quantity:desc', 'quarantined:asc', 'quarantined:desc', 'value_cost:asc', 'value_cost:desc', 'value_mrp:asc', 'value_mrp:desc', 'value_known:asc', 'value_known:desc'] }
+            default: 'expiry:asc'
+        - { name: group, in: query, required: false, schema: { type: string, enum: [expiry_month, manufacturer] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '200':
+          description: The report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/inventory/reports/near-expiries/export:
+    post:
+      tags: [inventory]
+      summary: Export Near expiry stock
+      x-required-permissions: [reports.stock.view, reports.stock.export, inventory.stock.read]
+      description: |
+        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: schedule_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: manufacturer, in: query, required: false, schema: { type: string }, description: 'Exact, case-insensitive' }
+        - { name: group, in: query, required: false, schema: { type: string, enum: [expiry_month, manufacturer] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileCreated' }
+        '400': { description: "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { description: "`export_pending_limit` or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/inventory/products:
     post:
       parameters:
@@ -7259,6 +7469,317 @@ paths:
         '409': { description: "`count_wrong_state` or a concurrency conflict", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
   # ===== CRM ============================================================
+  /api/v1/crm/calls:
+    get:
+      x-list-key: crm.calls
+      tags: [crm]
+      summary: List the company's calls
+      x-required-permissions: [crm.leads.read]
+      description: |
+        The calls logged on the days asked by members in the caller's lead scope. Calls on merged leads
+        are included, under the lead they now belong to. lead_id, lead_name and notes are empty for a lead outside the caller's
+        scope, and a lead_id filter naming such a lead is 404 lead_not_found.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: logged_by, in: query, required: false, schema: { type: string, format: uuid }, description: 'A member outside the scope is 404 `member_not_found`' }
+        - { name: outcome, in: query, required: false, schema: { type: string } }
+        - { name: lead_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['logged:desc', 'logged:asc'] }
+            default: 'logged:desc'
+        - { $ref: '#/components/parameters/PageSize' }
+        - { name: cursor, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: One page of calls
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, has_more, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, lead_id, lead_name, outcome, notes, logged_by_membership_id, logged_by_name, logged_at]
+                      properties:
+                        id: { type: string, format: uuid }
+                        lead_id: { type: string, format: uuid }
+                        lead_name: { type: string }
+                        outcome: { type: string }
+                        notes: { type: string }
+                        logged_by_membership_id: { type: string, format: uuid }
+                        logged_by_name: { type: string }
+                        logged_at: { type: string, format: date-time }
+                  has_more: { type: boolean }
+                  next_cursor: { type: string }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: "`member_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/reports/funnels:
+    get:
+      x-list-key: reports.crm-funnels
+      tags: [crm]
+      summary: Lead funnel
+      x-required-permissions: [reports.crm.view, crm.leads.read]
+      description: |
+        Leads created in the period, by the furthest stage they reached. Merged leads are excluded. Stage times are recorded from this release on; older leads count only the stages still known.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: rep, in: query, required: false, schema: { type: string }, description: "Membership ids, comma separated; narrows within the caller's lead scope" }
+        - { name: source, in: query, required: false, schema: { type: string, enum: [purchased, manual, imported] } }
+        - { name: state, in: query, required: false, schema: { type: string }, description: 'GST state code' }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns. A grouped report has only its group and summed columns (`400 invalid_sort`).
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['stage:asc', 'stage:desc', 'reached:asc', 'reached:desc', 'to_next_bps:asc', 'to_next_bps:desc', 'median_days_to_next:asc', 'median_days_to_next:desc', 'lost_here:asc', 'lost_here:desc'] }
+            default: 'stage:asc'
+      responses:
+        '200':
+          description: The report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/reports/funnels/export:
+    post:
+      tags: [crm]
+      summary: Export Lead funnel
+      x-required-permissions: [reports.crm.view, reports.crm.export, crm.leads.read]
+      description: |
+        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: rep, in: query, required: false, schema: { type: string }, description: "Membership ids, comma separated; narrows within the caller's lead scope" }
+        - { name: source, in: query, required: false, schema: { type: string, enum: [purchased, manual, imported] } }
+        - { name: state, in: query, required: false, schema: { type: string }, description: 'GST state code' }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileCreated' }
+        '400': { description: "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { description: "`export_pending_limit` or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/reports/lost-reasons:
+    get:
+      x-list-key: reports.lost-reasons
+      tags: [crm]
+      summary: Lost reasons
+      x-required-permissions: [reports.crm.view, crm.leads.read]
+      description: |
+        Leads lost in the period by reason. Merged leads are excluded.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: rep, in: query, required: false, schema: { type: string }, description: "Membership ids, comma separated; narrows within the caller's lead scope" }
+        - { name: source, in: query, required: false, schema: { type: string, enum: [purchased, manual, imported] } }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns. A grouped report has only its group and summed columns (`400 invalid_sort`).
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['reason:asc', 'reason:desc', 'leads:asc', 'leads:desc', 'share_bps:asc', 'share_bps:desc', 'median_days_to_lose:asc', 'median_days_to_lose:desc'] }
+            default: 'reason:asc'
+        - { name: group, in: query, required: false, schema: { type: string, enum: [rep, source] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '200':
+          description: The report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/reports/lost-reasons/export:
+    post:
+      tags: [crm]
+      summary: Export Lost reasons
+      x-required-permissions: [reports.crm.view, reports.crm.export, crm.leads.read]
+      description: |
+        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: rep, in: query, required: false, schema: { type: string }, description: "Membership ids, comma separated; narrows within the caller's lead scope" }
+        - { name: source, in: query, required: false, schema: { type: string, enum: [purchased, manual, imported] } }
+        - { name: group, in: query, required: false, schema: { type: string, enum: [rep, source] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileCreated' }
+        '400': { description: "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { description: "`export_pending_limit` or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/reports/lead-ageings:
+    get:
+      x-list-key: reports.lead-ageings
+      tags: [crm]
+      summary: Lead ageing
+      x-required-permissions: [reports.crm.view, crm.leads.read]
+      description: |
+        Open leads created on or before `to`, aged to today by creation or last contact. `from` is required but does not narrow. Merged leads are excluded.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: basis, in: query, required: false, schema: { type: string, enum: [created, last_contact] } }
+        - { name: rep, in: query, required: false, schema: { type: string }, description: "Membership ids, comma separated; narrows within the caller's lead scope" }
+        - { name: stage, in: query, required: false, schema: { type: string, enum: [new, contacted, interested, negotiation] } }
+        - { name: temperature, in: query, required: false, schema: { type: string, enum: [hot, warm, cold, dead] } }
+        - { name: source, in: query, required: false, schema: { type: string, enum: [purchased, manual, imported] } }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns. A grouped report has only its group and summed columns (`400 invalid_sort`).
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['bucket:asc', 'bucket:desc', 'open_leads:asc', 'open_leads:desc', 'hot:asc', 'hot:desc', 'never_called:asc', 'never_called:desc'] }
+            default: 'bucket:asc'
+        - { name: group, in: query, required: false, schema: { type: string, enum: [rep, stage] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+      responses:
+        '200':
+          description: The report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/reports/lead-ageings/export:
+    post:
+      tags: [crm]
+      summary: Export Lead ageing
+      x-required-permissions: [reports.crm.view, reports.crm.export, crm.leads.read]
+      description: |
+        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: basis, in: query, required: false, schema: { type: string, enum: [created, last_contact] } }
+        - { name: rep, in: query, required: false, schema: { type: string }, description: "Membership ids, comma separated; narrows within the caller's lead scope" }
+        - { name: stage, in: query, required: false, schema: { type: string, enum: [new, contacted, interested, negotiation] } }
+        - { name: temperature, in: query, required: false, schema: { type: string, enum: [hot, warm, cold, dead] } }
+        - { name: source, in: query, required: false, schema: { type: string, enum: [purchased, manual, imported] } }
+        - { name: group, in: query, required: false, schema: { type: string, enum: [rep, stage] } }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileCreated' }
+        '400': { description: "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { description: "`export_pending_limit` or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/reports/hourly-calls:
+    get:
+      x-list-key: reports.hourly-calls
+      tags: [crm]
+      summary: Calls by hour
+      x-required-permissions: [reports.crm.view, crm.leads.read]
+      description: |
+        Calls logged in the period by weekday and hour in the company's time zone.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: rep, in: query, required: false, schema: { type: string }, description: "Membership ids, comma separated; narrows within the caller's lead scope" }
+        - { name: outcome, in: query, required: false, schema: { type: string }, description: 'Outcomes, comma separated' }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns. A grouped report has only its group and summed columns (`400 invalid_sort`).
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['weekday:asc', 'weekday:desc', 'hour:asc', 'hour:desc', 'calls:asc', 'calls:desc', 'connected:asc', 'connected:desc', 'connected_bps:asc', 'connected_bps:desc'] }
+            default: 'weekday:asc'
+      responses:
+        '200':
+          description: The report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/reports/hourly-calls/export:
+    post:
+      tags: [crm]
+      summary: Export Calls by hour
+      x-required-permissions: [reports.crm.view, reports.crm.export, crm.leads.read]
+      description: |
+        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: rep, in: query, required: false, schema: { type: string }, description: "Membership ids, comma separated; narrows within the caller's lead scope" }
+        - { name: outcome, in: query, required: false, schema: { type: string }, description: 'Outcomes, comma separated' }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileCreated' }
+        '400': { description: "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { description: "`export_pending_limit` or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/crm/leads:
     post:
       tags: [crm]
@@ -8940,6 +9461,72 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /api/v1/dispatch/reports/dispatch-registers:
+    get:
+      x-list-key: reports.dispatch-registers
+      tags: [Dispatch]
+      summary: Dispatch register
+      x-required-permissions: [reports.dispatch.view, dispatch.consignment_notes.read]
+      description: |
+        One row per consignment note created in the period (company business days), within the caller's orders lead scope. `late` is a note that arrived after its expected day, or has not arrived and that day has passed. Withdrawn notes are listed without boxes and weight, so they stay out of the totals.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: carrier, in: query, required: false, schema: { type: string } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed, withdrawn] } }
+        - { name: late_only, in: query, required: false, schema: { type: boolean } }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns. A grouped report has only its group and summed columns (`400 invalid_sort`).
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['created:asc', 'created:desc', 'order_number:asc', 'order_number:desc', 'customer:asc', 'customer:desc', 'city:asc', 'city:desc', 'carrier:asc', 'carrier:desc', 'docket:asc', 'docket:desc', 'boxes:asc', 'boxes:desc', 'weight_grams:asc', 'weight_grams:desc', 'packed:asc', 'packed:desc', 'dispatched:asc', 'dispatched:desc', 'expected:asc', 'expected:desc', 'delivered:asc', 'delivered:desc', 'days_in_transit:asc', 'days_in_transit:desc', 'late:asc', 'late:desc', 'status:asc', 'status:desc'] }
+            default: 'created:asc'
+        - { name: group, in: query, required: false, schema: { type: string, enum: [carrier, customer, status] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '200':
+          description: The report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/dispatch/reports/dispatch-registers/export:
+    post:
+      tags: [Dispatch]
+      summary: Export Dispatch register
+      x-required-permissions: [reports.dispatch.view, reports.dispatch.export, dispatch.consignment_notes.read]
+      description: |
+        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: carrier, in: query, required: false, schema: { type: string } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed, withdrawn] } }
+        - { name: late_only, in: query, required: false, schema: { type: boolean } }
+        - { name: group, in: query, required: false, schema: { type: string, enum: [carrier, customer, status] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileCreated' }
+        '400': { description: "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { description: "`export_pending_limit` or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/dispatch/consignment-notes:
     post:
       tags: [dispatch]
@@ -18651,6 +19238,72 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { description: "`period_too_long` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { description: "`export_pending_limit` or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/reports/msme-outstandings:
+    get:
+      x-list-key: reports.msme-outstandings
+      tags: [purchase]
+      summary: MSME outstanding (43B(h))
+      x-required-permissions: [reports.purchase.view]
+      description: |
+        Unpaid bills and opening bills of micro and small suppliers dated on or before `to` (`from` is not used): what is owed now. The MSME due date is 15 days after the bill without an agreed term, else the agreed term, never more than 45 days. `at_risk_43bh` is the amount whose MSME date falls on or before the end of the financial year of `to`.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: supplier_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: category, in: query, required: false, schema: { type: string, enum: [micro, small] } }
+        - { name: overdue_only, in: query, required: false, schema: { type: boolean } }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns. A grouped report has only its group and summed columns (`400 invalid_sort`).
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['msme_due:asc', 'msme_due:desc', 'supplier:asc', 'supplier:desc', 'category:asc', 'category:desc', 'udyam:asc', 'udyam:desc', 'bill_number:asc', 'bill_number:desc', 'bill_date:asc', 'bill_date:desc', 'agreed_due:asc', 'agreed_due:desc', 'days_past_msme_due:asc', 'days_past_msme_due:desc', 'outstanding:asc', 'outstanding:desc', 'at_risk_43bh:asc', 'at_risk_43bh:desc'] }
+            default: 'msme_due:asc'
+        - { name: group, in: query, required: false, schema: { type: string, enum: [supplier, category] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '200':
+          description: The report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/reports/msme-outstandings/export:
+    post:
+      tags: [purchase]
+      summary: Export MSME outstanding (43B(h))
+      x-required-permissions: [reports.purchase.view, reports.purchase.export]
+      description: |
+        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: supplier_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: category, in: query, required: false, schema: { type: string, enum: [micro, small] } }
+        - { name: overdue_only, in: query, required: false, schema: { type: boolean } }
+        - { name: group, in: query, required: false, schema: { type: string, enum: [supplier, category] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
+        - { name: compare, in: query, required: false, schema: { type: string, enum: [previous_period, previous_year] }, description: 'Needs `group` (`400 compare_not_supported`, `invalid_compare`)' }
+      responses:
+        '202':
+          description: The export is queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileCreated' }
+        '400': { description: "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
         '429': { description: "`export_pending_limit` or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/reports/itc-summaries:

@@ -82,6 +82,7 @@ type Queries struct {
 	PurchaseRegister      query.PurchaseRegisterHandler
 	PurchaseLines         query.PurchaseLinesHandler
 	ITCSummary            query.CreditSummaryHandler
+	MSMEOutstanding       query.MSMEOutstandingHandler
 	ListPayments          query.ListPaymentsHandler
 	GetPayment            query.GetPaymentHandler
 	// ListCreditApplications lists a supplier's, a source's or a target's credit applications and reversals.

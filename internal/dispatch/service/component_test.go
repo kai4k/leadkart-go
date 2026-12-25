@@ -183,7 +183,7 @@ func newComponent(t *testing.T) component {
 		SecurityStamp: "stamp", FamilyID: ids.NewV7().String(),
 	}}
 	mux := http.NewServeMux()
-	ports.AddRoutes(mux, log, service.NewApplication(pool, tx, time.Now, n), tokens, freshStamps{})
+	ports.AddRoutes(mux, log, service.NewApplication(pool, tx, time.Now, n), tokens, freshStamps{}, nil, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 

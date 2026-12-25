@@ -16,7 +16,7 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{paymentsSpec, purchaseRegisterSpec, purchaseLinesSpec}
+	return []*listquery.ListSpec{paymentsSpec, purchaseRegisterSpec, purchaseLinesSpec, msmeSpec}
 }
 
 // paymentsSpec is GET /purchase/payments (AC3b part 3): the payment's date (paid_on, its default, newest first) and its
@@ -77,6 +77,20 @@ var purchaseLinesSpec = &listquery.ListSpec{
 		"item_kind": listquery.Enum(string(goodsreceipt.LineProduct), string(goodsreceipt.LineMaterial)),
 		"group":     listquery.Enum("item", "hsn"),
 		"compare":   listquery.Enum(tablehttp.ComparePreviousPeriod, tablehttp.ComparePreviousYear),
+	},
+}
+
+// msmeSpec is the MSME outstanding report, a report like [purchaseRegisterSpec].
+var msmeSpec = &listquery.ListSpec{
+	Key:     "reports.msme-outstandings",
+	Route:   "GET /api/v1/purchase/reports/msme-outstandings",
+	Sorts:   tablehttp.ReportSorts(msmeColumns(0)),
+	Filters: []string{"from", "to", "supplier_id", "category", "overdue_only", "group", "compare"},
+	URLValues: map[string]listquery.Param{
+		"from": listquery.Date(), "to": listquery.Date(), "overdue_only": listquery.Bool(),
+		"category": listquery.Enum("micro", "small"),
+		"group":    listquery.Enum("supplier", "category"),
+		"compare":  listquery.Enum(tablehttp.ComparePreviousPeriod, tablehttp.ComparePreviousYear),
 	},
 }
 

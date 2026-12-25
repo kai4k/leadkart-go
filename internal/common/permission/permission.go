@@ -358,6 +358,7 @@ type reportsGroupPermissions struct{ View, Export string }
 // reportsPermissions are the report families. GST answers the whole company.
 type reportsPermissions struct {
 	Sales, GST, Purchase reportsGroupPermissions
+	Stock, Dispatch, CRM reportsGroupPermissions
 	Performance          performanceReportsPermissions
 }
 
@@ -658,6 +659,9 @@ var IdentityPermissions = struct {
 		Sales:       reportsGroupPermissions{View: "reports.sales.view", Export: "reports.sales.export"},
 		GST:         reportsGroupPermissions{View: "reports.gst.view", Export: "reports.gst.export"},
 		Purchase:    reportsGroupPermissions{View: "reports.purchase.view", Export: "reports.purchase.export"},
+		Stock:       reportsGroupPermissions{View: "reports.stock.view", Export: "reports.stock.export"},
+		Dispatch:    reportsGroupPermissions{View: "reports.dispatch.view", Export: "reports.dispatch.export"},
+		CRM:         reportsGroupPermissions{View: "reports.crm.view", Export: "reports.crm.export"},
 		Performance: performanceReportsPermissions{View: "reports.performance.view", ViewTeam: "reports.performance.view_team"},
 	},
 
@@ -759,6 +763,8 @@ func allNames() []string {
 		// Reports and list export (ADR 0092).
 		p.Reports.Sales.View, p.Reports.Sales.Export, p.Reports.GST.View, p.Reports.GST.Export,
 		p.Reports.Purchase.View, p.Reports.Purchase.Export,
+		p.Reports.Stock.View, p.Reports.Stock.Export, p.Reports.Dispatch.View, p.Reports.Dispatch.Export,
+		p.Reports.CRM.View, p.Reports.CRM.Export,
 		p.Reports.Performance.View, p.Reports.Performance.ViewTeam, p.Analytics.ActivityTargets.Manage,
 		p.Orders.Quotations.Export, p.Orders.Orders.Export, p.Orders.Payments.Export, p.Orders.Invoices.Export,
 		p.Purchase.Suppliers.Export, p.Purchase.Orders.Export, p.Purchase.Bills.Export, p.Purchase.Payments.Export,

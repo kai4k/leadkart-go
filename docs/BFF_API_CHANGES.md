@@ -2,6 +2,17 @@ Asks Inventory again for a `short` order, or sends an unanswered (`awaiting`) re
 
 Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority.md); it is the one list of every API change on branch `fix/identity-authz-and-bff-security` that the BFF or the web UI has to act on. Status: as built at the end of the final fix round (after fix round 13). The contract itself is `api/openapi.yaml` (regenerate the web types from it); local setup is [docs/LOCAL_BACKEND.md](LOCAL_BACKEND.md). Codes in the `status / code` column are the `error` field of the JSON body; switch on it, never on the message (messages are fixed strings and may change).
 
+## Stock, dispatch and CRM reports (PBI-35)
+
+- New, on report contract v1 (below), each with `POST .../export`: `GET /api/v1/inventory/reports/stock-summaries`, `stock-positions`, `near-expiries`; `GET /api/v1/purchase/reports/msme-outstandings`; `GET /api/v1/dispatch/reports/dispatch-registers`; `GET /api/v1/crm/reports/funnels`, `lost-reasons`, `lead-ageings`, `hourly-calls`.
+- New: `GET /api/v1/crm/calls?from&to[&logged_by][&outcome][&lead_id][&sort=logged:desc|asc][&page_size][&cursor]` (`crm.leads.read`): `{items:[{id, lead_id, lead_name, outcome, notes, logged_by_membership_id, logged_by_name, logged_at}], has_more, next_cursor}`. 404 `member_not_found` for a `logged_by` outside the caller's scope, 404 `lead_not_found` for a `lead_id` outside it. `lead_id`, `lead_name` and `notes` are empty on a call whose lead the caller cannot see.
+- New permissions: `reports.{stock,dispatch,crm}.{view,export}`. Default grants: Senior Manager: dispatch and CRM; Sales Manager: CRM; Accounts Manager and Purchase Manager: stock; Dispatch Manager: stock and dispatch; Team Lead and Sales Executive: `reports.crm.view`; Owner and administrators: all. Existing companies are not rewritten: re-seed dev data.
+- Each report also needs the module's read permission (see `x-required-permissions` in the spec). Stock costs are empty without `purchase.bills.read`.
+- Every report requires `from` and `to`. The stock position, near expiry, MSME and lead ageing reports are snapshots read at `to` (near expiry: batches expiring on or before it); `from` does not narrow them. Lead ageing is aged to today.
+- The funnel counts stage times recorded from this release; older leads count only the stages still known. Merged leads are excluded from the lead reports.
+- A dispatch register row of a withdrawn note has blank boxes and weight.
+- Columns, filters and groups of each are in `api/openapi.yaml`.
+
 ## Sales and money reports (PBI-34)
 
 - New, on report contract v1 (below), each with `POST .../export`: `GET /api/v1/orders/reports/sales-lines`, `sales-batches`, `scheduled-drug-sales` (Rule 65), `collections`, `receivable-ageings`, `discounts-write-offs`, `cheque-bounces`.

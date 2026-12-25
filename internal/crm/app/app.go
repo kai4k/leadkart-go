@@ -97,6 +97,7 @@ type Commands struct {
 type Queries struct {
 	GetLead       query.GetLeadHandler
 	ListLeads     query.ListLeadsHandler
+	Reports       query.Reports
 	ListFollowUps query.ListFollowUpsHandler
 	// GetFollowUp is one reminder as its worklist row: the answer of a write to a reminder.
 	GetFollowUp query.GetFollowUpHandler

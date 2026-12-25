@@ -4,6 +4,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/gststate"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 )
 
@@ -14,7 +15,9 @@ import (
 // one unexported package var here, answered as the same pointer on every call: the registry seals it
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
-func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{leadsList, followUpsList} }
+func ListSpecs() []*listquery.ListSpec {
+	return []*listquery.ListSpec{leadsList, followUpsList, callsSpec, funnelSpec, lostReasonsSpec, leadAgeingSpec, callsByHourSpec}
+}
 
 func currentStateCodes() []string {
 	states := gststate.Current()
@@ -101,5 +104,74 @@ var followUpsList = &listquery.ListSpec{
 		"due_from": listquery.Date(),
 		"due_to":   listquery.Date(),
 		"type":     listquery.Enum("callback", "mature_lead", "manual", "first_call"),
+	},
+}
+
+// callsSpec is GET /api/v1/crm/calls, the company's calls, newest first by default.
+var callsSpec = &listquery.ListSpec{
+	Key:   "crm.calls",
+	Route: "GET /api/v1/crm/calls",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "logged", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "logged", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+	},
+	Filters: []string{"from", "to", "logged_by", "outcome", "lead_id"},
+	URLValues: map[string]listquery.Param{
+		"from": listquery.Date(), "to": listquery.Date(), "logged_by": listquery.ID(), "lead_id": listquery.ID(),
+		"outcome": listquery.Enum(callOutcomes()...),
+	},
+}
+
+func callOutcomes() []string {
+	return []string{"connected", "no_answer", "busy", "wrong_number", "not_interested", "interested", "callback_requested", "converted", "other"}
+}
+
+func compareParam() listquery.Param {
+	return listquery.Enum(tablehttp.ComparePreviousPeriod, tablehttp.ComparePreviousYear)
+}
+
+var funnelSpec = &listquery.ListSpec{
+	Key:     "reports.crm-funnels",
+	Route:   "GET /api/v1/crm/reports/funnels",
+	Sorts:   tablehttp.ReportSorts(funnelColumns(0)),
+	Filters: []string{"from", "to", "rep", "source", "state"},
+	URLValues: map[string]listquery.Param{
+		"from": listquery.Date(), "to": listquery.Date(), "rep": listquery.ID(),
+		"source": listquery.Enum("purchased", "manual", "imported"), "state": listquery.Enum(currentStateCodes()...),
+	},
+}
+
+var lostReasonsSpec = &listquery.ListSpec{
+	Key:     "reports.lost-reasons",
+	Route:   "GET /api/v1/crm/reports/lost-reasons",
+	Sorts:   tablehttp.ReportSorts(lostReasonColumns(0)),
+	Filters: []string{"from", "to", "rep", "source", "group", "compare"},
+	URLValues: map[string]listquery.Param{
+		"from": listquery.Date(), "to": listquery.Date(), "rep": listquery.ID(), "compare": compareParam(),
+		"source": listquery.Enum("purchased", "manual", "imported"), "group": listquery.Enum("rep", "source"),
+	},
+}
+
+var leadAgeingSpec = &listquery.ListSpec{
+	Key:     "reports.lead-ageings",
+	Route:   "GET /api/v1/crm/reports/lead-ageings",
+	Sorts:   tablehttp.ReportSorts(leadAgeingColumns(0)),
+	Filters: []string{"from", "to", "basis", "rep", "stage", "temperature", "source", "group"},
+	URLValues: map[string]listquery.Param{
+		"from": listquery.Date(), "to": listquery.Date(), "rep": listquery.ID(),
+		"basis": listquery.Enum("created", "last_contact"), "stage": listquery.Enum("new", "contacted", "interested", "negotiation"),
+		"temperature": listquery.Enum("hot", "warm", "cold", "dead"), "source": listquery.Enum("purchased", "manual", "imported"),
+		"group": listquery.Enum("rep", "stage"),
+	},
+}
+
+var callsByHourSpec = &listquery.ListSpec{
+	Key:     "reports.hourly-calls",
+	Route:   "GET /api/v1/crm/reports/hourly-calls",
+	Sorts:   tablehttp.ReportSorts(callsByHourColumns(0)),
+	Filters: []string{"from", "to", "rep", "outcome"},
+	URLValues: map[string]listquery.Param{
+		"from": listquery.Date(), "to": listquery.Date(), "rep": listquery.ID(),
+		"outcome": listquery.Enum(callOutcomes()...),
 	},
 }

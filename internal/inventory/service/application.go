@@ -73,6 +73,7 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours) app.App
 			GetBatch:                 query.NewGetBatchHandler(batches, policyReplica, now),
 			ListBatchesByProduct:     query.NewListBatchesByProductHandler(batches, policyReplica, now),
 			ListBatchRegister:        query.NewListBatchRegisterHandler(adapters.NewBatchRegisterReader(pool, tx), policyReplica, now),
+			StockReports:             query.NewStockReports(adapters.NewStockLedgerReader(pool, tx), policyReplica, now),
 			ListMovementRegister:     query.NewListMovementRegisterHandler(adapters.NewMovementRegisterReader(pool, tx), policyReplica),
 			ListBatchMovementsPage:   query.NewListBatchMovementsPageHandler(movements),
 			ListProductMovementsPage: query.NewListProductMovementsPageHandler(adapters.NewProductMovementReader(pool, tx)),
