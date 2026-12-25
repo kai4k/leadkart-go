@@ -51,6 +51,17 @@ type Registered struct {
 
 func (Registered) isCrmLeadEvent() {}
 
+// CustomerPhoneSetEvent fires when a customer (a converted lead) has a phone: it converted, was imported converted, or its
+// phone was changed. The marketplace stops offering the company the listings of its own customers' numbers (PBI-19).
+type CustomerPhoneSetEvent struct {
+	LeadID    ID
+	TenantID  tenancy.ID
+	PhoneE164 string
+	At        time.Time
+}
+
+func (CustomerPhoneSetEvent) isCrmLeadEvent() {}
+
 // AssignedEvent fires when [Assign] changes the current assignee.
 // PreviousAssignee is empty for the first assignment.
 type AssignedEvent struct {

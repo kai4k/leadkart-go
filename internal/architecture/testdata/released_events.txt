@@ -183,6 +183,13 @@ crm.call_logged.v1 logged_by_membership_id string required
 crm.call_logged.v1 occurred_at_utc string required
 crm.call_logged.v1 outcome string required
 crm.call_logged.v1 tenant_id string required
+crm.customer_phones_set.v1 $ object required
+crm.customer_phones_set.v1 items array required
+crm.customer_phones_set.v1 items[] object required
+crm.customer_phones_set.v1 items[].lead_id string required
+crm.customer_phones_set.v1 items[].phone_e164 string required
+crm.customer_phones_set.v1 occurred_at_utc string required
+crm.customer_phones_set.v1 tenant_id string required
 crm.customers_imported.v1 $ object required
 crm.customers_imported.v1 actor_membership_id string optional
 crm.customers_imported.v1 already_there integer optional

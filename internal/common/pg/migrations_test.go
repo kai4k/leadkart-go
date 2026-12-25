@@ -497,9 +497,10 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"platform.lead_tiers":          {"SELECT", "INSERT", "UPDATE"},
 		"platform.lead_discount_rule":  {"SELECT", "INSERT", "UPDATE"},
 		// A note on a lead is written once, never edited or removed (W3 lists 3b, notes).
-		"crm.lead_notes":           {"SELECT", "INSERT"},
-		"crm.lead_purchase_links":  {"SELECT", "INSERT"},
-		"platform.contact_uploads": {"SELECT", "INSERT", "UPDATE"},
+		"crm.lead_notes":                  {"SELECT", "INSERT"},
+		"crm.lead_purchase_links":         {"SELECT", "INSERT"},
+		"platform.contact_uploads":        {"SELECT", "INSERT", "UPDATE"},
+		"platform.tenant_customer_phones": {"SELECT", "INSERT", "UPDATE"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)

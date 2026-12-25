@@ -31,6 +31,9 @@
 -- reader sees a lead's count and its purchases together; and a purchase that turns failed while the lead is still full only keeps the
 -- lead out of the list until the same save frees the slot. The anti join's own condition ends with `exclusive IS NOT TRUE`, which
 -- folds to false at plan time when the filter is on and leaves the join with an empty inner side.
+-- The company's own customers (a lead it converted in CRM, by number) are left out too, `exclusive` or not. It is a scalar subquery,
+-- not a NOT EXISTS, so it stays a per-row probe on the walk: as an anti join the planner may hash it and then Sort the whole set.
+--
 -- The plan gates (browse_reader_explain_integration_test.go) hold every filter, alone, under every sort to its sort index (no Seq Scan,
 -- no Sort), and every sort, with and without `exclusive`, at cursors 10, 50 and 90 % through the set over three sizes of the exclusive
 -- tier, with its keyset in the Index Cond of the scan node.
@@ -44,6 +47,8 @@ FROM   platform.platform_leads pl
 WHERE  (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
+  AND (SELECT true FROM platform.tenant_customer_phones c
+       WHERE c.tenant_id = sqlc.arg(tenant)::uuid AND c.mobile_e164 = pl.mobile_e164 LIMIT 1) IS NOT TRUE
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
 AND    (sqlc.narg(districts)::text[] IS NULL OR pl.district = ANY(sqlc.narg(districts)::text[]))
 AND    (sqlc.narg(cities)::text[] IS NULL OR pl.city = ANY(sqlc.narg(cities)::text[]))
@@ -80,6 +85,8 @@ FROM   platform.platform_leads pl
 WHERE  (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
+  AND (SELECT true FROM platform.tenant_customer_phones c
+       WHERE c.tenant_id = sqlc.arg(tenant)::uuid AND c.mobile_e164 = pl.mobile_e164 LIMIT 1) IS NOT TRUE
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
 AND    (sqlc.narg(districts)::text[] IS NULL OR pl.district = ANY(sqlc.narg(districts)::text[]))
 AND    (sqlc.narg(cities)::text[] IS NULL OR pl.city = ANY(sqlc.narg(cities)::text[]))
@@ -116,6 +123,8 @@ FROM   platform.platform_leads pl
 WHERE  (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
+  AND (SELECT true FROM platform.tenant_customer_phones c
+       WHERE c.tenant_id = sqlc.arg(tenant)::uuid AND c.mobile_e164 = pl.mobile_e164 LIMIT 1) IS NOT TRUE
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
 AND    (sqlc.narg(districts)::text[] IS NULL OR pl.district = ANY(sqlc.narg(districts)::text[]))
 AND    (sqlc.narg(cities)::text[] IS NULL OR pl.city = ANY(sqlc.narg(cities)::text[]))
@@ -152,6 +161,8 @@ FROM   platform.platform_leads pl
 WHERE  (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
+  AND (SELECT true FROM platform.tenant_customer_phones c
+       WHERE c.tenant_id = sqlc.arg(tenant)::uuid AND c.mobile_e164 = pl.mobile_e164 LIMIT 1) IS NOT TRUE
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
 AND    (sqlc.narg(districts)::text[] IS NULL OR pl.district = ANY(sqlc.narg(districts)::text[]))
 AND    (sqlc.narg(cities)::text[] IS NULL OR pl.city = ANY(sqlc.narg(cities)::text[]))
@@ -189,6 +200,8 @@ FROM   platform.platform_leads pl
 WHERE  (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
+  AND (SELECT true FROM platform.tenant_customer_phones c
+       WHERE c.tenant_id = sqlc.arg(tenant)::uuid AND c.mobile_e164 = pl.mobile_e164 LIMIT 1) IS NOT TRUE
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
 AND    (sqlc.narg(districts)::text[] IS NULL OR pl.district = ANY(sqlc.narg(districts)::text[]))
 AND    (sqlc.narg(cities)::text[] IS NULL OR pl.city = ANY(sqlc.narg(cities)::text[]))
@@ -229,7 +242,9 @@ SELECT pl.id, pl.source_contact_id, pl.masked_name, pl.masked_pincode, pl.city, 
 FROM   platform.platform_leads pl
 LEFT   JOIN platform.lead_purchases lp
        ON lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed'
-WHERE  pl.id = sqlc.arg(id)::uuid;
+WHERE  pl.id = sqlc.arg(id)::uuid
+  AND (lp.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM platform.tenant_customer_phones c
+                                        WHERE c.tenant_id = sqlc.arg(tenant)::uuid AND c.mobile_e164 = pl.mobile_e164));
 
 -- name: ListLeadVerificationHistory :many
 -- What the storefront shows of a lead's verification: when each call happened and how it ended. Never the notes, never the
@@ -241,4 +256,11 @@ ORDER  BY logged_at ASC, id ASC;
 
 -- name: MarketplaceLeadVisible :one
 -- Whether the company may see the lead at all, read under its own scope (row level security): an existence probe, no lead column.
-SELECT EXISTS (SELECT 1 FROM platform.platform_leads WHERE id = sqlc.arg(id)::uuid)::boolean AS visible;
+SELECT EXISTS (
+    SELECT 1 FROM platform.platform_leads pl
+    WHERE pl.id = sqlc.arg(id)::uuid
+      AND (NOT EXISTS (SELECT 1 FROM platform.tenant_customer_phones c
+                       WHERE c.tenant_id = sqlc.arg(tenant)::uuid AND c.mobile_e164 = pl.mobile_e164)
+           OR EXISTS (SELECT 1 FROM platform.lead_purchases lp
+                      WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed'))
+)::boolean AS visible;

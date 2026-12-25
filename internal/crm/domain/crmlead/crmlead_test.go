@@ -405,8 +405,19 @@ func TestConvert_Terminal(t *testing.T) {
 		t.Fatalf("ConvertedByMembershipID: %q", l.ConvertedByMembershipID())
 	}
 	evs := l.PullEvents()
-	if len(evs) != 1 {
+	if len(evs) != 2 {
 		t.Fatalf("events: %d", len(evs))
+	}
+	if ph, ok := evs[1].(crmlead.CustomerPhoneSetEvent); !ok || ph.PhoneE164 != l.Profile().PhoneE164 || ph.PhoneE164 == "" {
+		t.Fatalf("customer phone event: %+v", evs[1])
+	}
+	// A customer whose number is corrected reports the new one.
+	next := "+919812300000"
+	if _, err := l.UpdateProfile(crmlead.ProfilePatch{PhoneE164: &next}, tidMemCloser, fixedNow); err != nil {
+		t.Fatalf("UpdateProfile: %v", err)
+	}
+	if edited := l.PullEvents(); len(edited) != 1 || edited[0].(crmlead.CustomerPhoneSetEvent).PhoneE164 != next {
+		t.Fatalf("events after the phone edit: %+v", edited)
 	}
 	got, ok := evs[0].(crmlead.ConvertedEvent)
 	if !ok || got.ConvertedByMembershipID != tidMemCloser {

@@ -130,7 +130,7 @@ func buildApp(t *testing.T) (app.Application, *platformtest.FakeUnverifiedContac
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
 			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, platformtest.NewFakeVerificationCallRepository(), platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
-			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
+			RequestPurchase:         command.NewRequestPurchaseHandler(leads, platformtest.FakeOwnCustomers{}, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		},
 		Queries: app.Queries{
 			BrowseMarketplace: query.NewBrowseMarketplaceHandler(platformtest.NewFakeMarketplace(), now),
@@ -273,7 +273,7 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
 			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, platformtest.NewFakeVerificationCallRepository(), platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
-			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
+			RequestPurchase:         command.NewRequestPurchaseHandler(leads, platformtest.FakeOwnCustomers{}, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		},
 		Queries: app.Queries{
 			BrowseMarketplace: query.NewBrowseMarketplaceHandler(platformtest.NewFakeMarketplace(), now),
@@ -719,7 +719,7 @@ func TestHandleRetryPurchase_SettledPurchaseIsConflict(t *testing.T) {
 	if err := leads.Add(t.Context(), l); err != nil {
 		t.Fatalf("seed persist: %v", err)
 	}
-	bought, err := command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }).
+	bought, err := command.NewRequestPurchaseHandler(leads, platformtest.FakeOwnCustomers{}, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }).
 		Handle(t.Context(), command.RequestPurchaseCommand{
 			PlatformLeadID: leadID,
 			TenantID:       platformlead.TenantID(claims.TenantID),
