@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 
+	analyticsports "github.com/leadkart/leadkart-go/internal/analytics/ports"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
@@ -41,6 +42,7 @@ type module struct {
 
 // modules are every module that declares lists, in the order All answers them.
 var modules = []module{
+	{"analytics", analyticsports.ListSpecs},
 	{"crm", crmports.ListSpecs},
 	{"orders", ordersports.ListSpecs},
 	{"inventory", inventoryports.ListSpecs},

@@ -144,10 +144,13 @@ type Repository interface {
 // Member is one person a target can be given to, as Identity describes them.
 type Member struct {
 	MembershipID string
+	PersonID     string
 	Name         string
 	Active       bool
 	ReportsTo    string
 	Rank         int
+	// JoinedAt and LeftAt date the membership; LeftAt is zero while the member has not left.
+	JoinedAt, LeftAt time.Time
 }
 
 // MemberLister answers the company's members: all of them, or the named ones. An id that is not a

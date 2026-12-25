@@ -98,6 +98,12 @@ func NewApprovalReads(p Platform, n Neighbours) ordersquery.ApprovalReads {
 		ordersadapters.NewPolicyReplicaRepository(p.Pool, p.Tx), n.MemberNames, ordersquery.WithCustomers(n.Customers))
 }
 
+// NewTargetsBoard is the targets board read: the Orders routes and the Analytics scorecards share it.
+func NewTargetsBoard(p Platform, n Neighbours) ordersquery.GetTargetsHandler {
+	return ordersquery.NewGetTargetsHandler(ordersadapters.NewTargetReader(p.Pool, p.Tx), n.TargetPeople, n.TargetProducts,
+		ordersadapters.NewPolicyReplicaRepository(p.Pool, p.Tx), p.clock())
+}
+
 // NewLists builds the Orders, Due, Customers and Invoices lists with their scope. The API serves them and
 // the worker writes their export files, so both take them from here; only those four queries are set.
 func NewLists(p Platform, n Neighbours) ordersapp.Application {
@@ -323,7 +329,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			GetCustomerStatement:     ordersquery.NewGetCustomerStatementHandler(creditReader, n.Leads, businessDay, customers),
 			ImportCreditPreview:      ordersquery.NewImportCreditPreviewHandler(importCredits, importBusinessDay, customers),
 			ListWriteOffsByOrder:     ordersquery.NewListWriteOffsByOrderHandler(orders, writeOffs, n.Leads),
-			GetTargets:               ordersquery.NewGetTargetsHandler(targetReader, n.TargetPeople, n.TargetProducts, policyReplica, now),
+			GetTargets:               NewTargetsBoard(p, n),
 			GetTargetHistory:         ordersquery.NewGetTargetHistoryHandler(targetReader, n.TargetPeople, n.TargetProducts),
 			ListReceivables:          lists.Queries.ListReceivables,
 			GetReceivable:            ordersquery.NewGetReceivableHandler(receivables, n.Leads, customers, businessDay),

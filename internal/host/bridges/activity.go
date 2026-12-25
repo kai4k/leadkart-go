@@ -4,6 +4,9 @@ package bridges
 
 import (
 	"context"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/analytics/domain/activitytarget"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -31,9 +34,28 @@ func (b ActivityMembers) Members(ctx context.Context, tenantID tenancy.ID, ids [
 	out := make([]activitytarget.Member, len(got))
 	for i, p := range got {
 		out[i] = activitytarget.Member{
-			MembershipID: p.MembershipID.String(), Name: p.Name, Active: p.Active,
-			ReportsTo: p.ReportsTo.String(), Rank: p.Rank,
+			MembershipID: p.MembershipID.String(), PersonID: p.PersonID.String(), Name: p.Name, Active: p.Active,
+			ReportsTo: p.ReportsTo.String(), Rank: p.Rank, JoinedAt: p.JoinedAt, LeftAt: p.LeftAt,
 		}
 	}
 	return out, nil
+}
+
+// ActivitySalesTargets answers each member's sales target over the months of from to to, from the Orders targets board.
+func ActivitySalesTargets(targets ordersquery.GetTargetsHandler) func(context.Context, tenancy.ID, leadscope.Scope, time.Time, time.Time) (map[string]int64, error) {
+	return func(ctx context.Context, tenantID tenancy.ID, scope leadscope.Scope, from, to time.Time) (map[string]int64, error) {
+		view, err := targets.Handle(ctx, ordersquery.GetTargetsQuery{
+			TenantID: tenantID, Scope: scope, From: from.Format("2006-01"), To: to.Format("2006-01"),
+		})
+		if err != nil {
+			return nil, err
+		}
+		out := make(map[string]int64, len(view.Nodes))
+		for _, n := range view.Nodes {
+			if n.TargetPaise != nil {
+				out[n.MembershipID] = *n.TargetPaise
+			}
+		}
+		return out, nil
+	}
 }

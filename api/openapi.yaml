@@ -20426,6 +20426,279 @@ paths:
         '422': { description: "`invalid_target_plan` (unknown metric, negative value, a member twice), `too_many_plans`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/analytics/scorecards:
+    get:
+      tags: ["analytics"]
+      summary: "Team scorecards"
+      x-required-permissions: ["reports.performance.view", "reports.performance.view_team"]
+      description: "`reports.performance.view` sees the caller only, `view_team` also everyone under them, `tenant.admin` the company. Members in reporting-forest preorder; `own` is the member, `team` the member and everyone under them that the caller may read. `spark` is the own net invoiced paise per bucket."
+      parameters:
+        - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "compare", "in": "query", "required": false, "schema": {"type": "string", "enum": ["previous_period", "previous_year"]}}
+        - {"name": "root", "in": "query", "required": false, "schema": {"type": "string", "format": "uuid"}, "description": "A membership id: only that member and their tree."}
+        - {"$ref": "#/components/parameters/XTenantId"}
+      responses:
+        '200': {"description": "The scorecards", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Scorecards"}}}}
+        '400': {"description": "`invalid_period`, `invalid_compare`, `invalid_member_id`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '401': {"$ref": "#/components/responses/Unauthorized"}
+        '403': {"$ref": "#/components/responses/Forbidden"}
+        '404': {"description": "`member_not_found`: `root` is not among the members the caller may read", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '422': {"description": "`period_too_long` (over 366 days)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '429': {"$ref": "#/components/responses/TooManyRequests"}
+        '500': {"$ref": "#/components/responses/InternalServerError"}
+  /api/v1/analytics/scorecards/{membershipId}:
+    get:
+      tags: ["analytics"]
+      summary: "One member's scorecard"
+      x-required-permissions: ["reports.performance.view", "reports.performance.view_team"]
+      description: "`reports.performance.view` sees the caller only, `view_team` also everyone under them, `tenant.admin` the company. The member's own figures, the same as their `own` in the team scorecards, with a series."
+      parameters:
+        - {"name": "membershipId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "compare", "in": "query", "required": false, "schema": {"type": "string", "enum": ["previous_period", "previous_year"]}}
+        - {"$ref": "#/components/parameters/XTenantId"}
+      responses:
+        '200': {"description": "The scorecard", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MemberScorecard"}}}}
+        '400': {"description": "`invalid_period`, `invalid_compare`, `invalid_member_id`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '401': {"$ref": "#/components/responses/Unauthorized"}
+        '403': {"$ref": "#/components/responses/Forbidden"}
+        '404': {"description": "`member_not_found`: not a member the caller may read", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '422': {"description": "`period_too_long` (over 366 days)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '429': {"$ref": "#/components/responses/TooManyRequests"}
+        '500': {"$ref": "#/components/responses/InternalServerError"}
+  /api/v1/analytics/leaderboards:
+    get:
+      tags: ["analytics"]
+      summary: "Leaderboard"
+      x-required-permissions: ["reports.leaderboard.view", "reports.performance.view"]
+      description: "The `company` board ranks every seller, the `team` board (needs `reports.performance.view_team`) the caller's tree. `entries` are named only for `reports.leaderboard.view`; otherwise empty, and `me` still gives the caller's own place."
+      parameters:
+        - {"name": "metric", "in": "query", "required": true, "schema": {"type": "string", "enum": ["sales", "collections", "conversions", "calls"]}}
+        - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "board", "in": "query", "required": false, "schema": {"type": "string", "enum": ["company", "team"], "default": "company"}}
+        - {"name": "limit", "in": "query", "required": false, "schema": {"type": "integer", "minimum": 1, "maximum": 20, "default": 5}, "x-result-cap": true}
+        - {"$ref": "#/components/parameters/XTenantId"}
+      responses:
+        '200': {"description": "The board", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Leaderboard"}}}}
+        '400': {"description": "`invalid_period`, `invalid_metric`, `invalid_board`, `invalid_filter`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '401': {"$ref": "#/components/responses/Unauthorized"}
+        '403': {"$ref": "#/components/responses/Forbidden"}
+        '422': {"description": "`period_too_long` (over 366 days)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '429': {"$ref": "#/components/responses/TooManyRequests"}
+        '500': {"$ref": "#/components/responses/InternalServerError"}
+  /api/v1/analytics/growth:
+    get:
+      tags: ["analytics"]
+      summary: "Company growth by month"
+      x-required-permissions: ["reports.growth.view"]
+      description: "The whole company. Send `fy` (with optional `compare_fy`), or `from_month` and `to_month` (with optional `compare=previous_year`). `mom_bps` and `yoy_bps` are null against a zero or missing base; the last month so far is the one compared."
+      parameters:
+        - {"name": "fy", "in": "query", "required": false, "schema": {"type": "string", "pattern": "^\\d{4}-\\d{2}$"}, "description": "Indian financial year, YYYY-YY."}
+        - {"name": "compare_fy", "in": "query", "required": false, "schema": {"type": "string", "pattern": "^\\d{4}-\\d{2}$"}}
+        - {"name": "from_month", "in": "query", "required": false, "schema": {"type": "string", "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"}}
+        - {"name": "to_month", "in": "query", "required": false, "schema": {"type": "string", "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"}}
+        - {"name": "compare", "in": "query", "required": false, "schema": {"type": "string", "enum": ["previous_year"]}}
+        - {"$ref": "#/components/parameters/XTenantId"}
+      responses:
+        '200': {"description": "The months", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Growth"}}}}
+        '400': {"description": "`invalid_period`, `invalid_compare`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '401': {"$ref": "#/components/responses/Unauthorized"}
+        '403': {"$ref": "#/components/responses/Forbidden"}
+        '422': {"description": "`period_too_long` (over 36 months)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '429': {"$ref": "#/components/responses/TooManyRequests"}
+        '500': {"$ref": "#/components/responses/InternalServerError"}
+  /api/v1/analytics/reports/follow-up-compliances:
+    get:
+      x-list-key: "reports.follow-up-compliances"
+      tags: ["analytics"]
+      summary: "Follow-up compliance"
+      x-required-permissions: ["reports.performance.view", "reports.performance.view_team"]
+      description: "One row per member the caller may read: follow-ups due, on time, late and missed in the period."
+      parameters:
+        - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "root", "in": "query", "required": false, "schema": {"type": "string", "format": "uuid"}, "description": "A membership id: only that member and their tree."}
+        - {"name": "group", "in": "query", "required": false, "schema": {"type": "string", "enum": ["team"]}}
+        - {"name": "compare", "in": "query", "required": false, "schema": {"type": "string", "enum": ["previous_period", "previous_year"]}, "description": "Needs `group` (`400 compare_not_supported`)."}
+        - {"name": "sort", "in": "query", "required": false, "schema": {"allOf": [{"$ref": "#/components/schemas/ListSort"}, {"enum": ["member:asc", "member:desc", "followups_due:asc", "followups_due:desc", "followups_on_time:asc", "followups_on_time:desc", "followups_late:asc", "followups_late:desc", "followups_missed:asc", "followups_missed:desc", "on_time_bps:asc", "on_time_bps:desc"]}], "default": "member:asc"}}
+        - {"$ref": "#/components/parameters/XTenantId"}
+      responses:
+        '200': {"description": "The report", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Report"}}}}
+        '400': {"$ref": "#/components/responses/ListQueryRefused"}
+        '401': {"$ref": "#/components/responses/Unauthorized"}
+        '403': {"$ref": "#/components/responses/Forbidden"}
+        '404': {"description": "`member_not_found`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '422': {"description": "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RowCapProblem"}}}}
+        '429': {"$ref": "#/components/responses/TooManyRequests"}
+        '500': {"$ref": "#/components/responses/InternalServerError"}
+  /api/v1/analytics/reports/follow-up-compliances/export:
+    post:
+      tags: ["analytics"]
+      summary: "Export Follow-up compliance"
+      x-required-permissions: ["reports.performance.view", "reports.performance.export"]
+      description: "The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`."
+      parameters:
+        - {"$ref": "#/components/parameters/XCommandId"}
+        - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx", "pdf"]}}
+        - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "root", "in": "query", "required": false, "schema": {"type": "string", "format": "uuid"}, "description": "A membership id: only that member and their tree."}
+        - {"name": "group", "in": "query", "required": false, "schema": {"type": "string", "enum": ["team"]}}
+        - {"name": "compare", "in": "query", "required": false, "schema": {"type": "string", "enum": ["previous_period", "previous_year"]}, "description": "Needs `group` (`400 compare_not_supported`)."}
+        - {"$ref": "#/components/parameters/XTenantId"}
+      responses:
+        '202': {"description": "The export is queued", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FileCreated"}}}}
+        '400': {"description": "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '401': {"$ref": "#/components/responses/Unauthorized"}
+        '403': {"$ref": "#/components/responses/Forbidden"}
+        '404': {"description": "`member_not_found`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '422': {"description": "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RowCapProblem"}}}}
+        '429': {"description": "`export_pending_limit` or the rate limit", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '500': {"$ref": "#/components/responses/InternalServerError"}
+  /api/v1/analytics/reports/rep-activities:
+    get:
+      x-list-key: "reports.rep-activities"
+      tags: ["analytics"]
+      summary: "Rep activity"
+      x-required-permissions: ["reports.performance.view", "reports.performance.view_team"]
+      description: "One row per member the caller may read with their own activity and money in the period."
+      parameters:
+        - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "root", "in": "query", "required": false, "schema": {"type": "string", "format": "uuid"}, "description": "A membership id: only that member and their tree."}
+        - {"name": "group", "in": "query", "required": false, "schema": {"type": "string", "enum": ["team"]}}
+        - {"name": "compare", "in": "query", "required": false, "schema": {"type": "string", "enum": ["previous_period", "previous_year"]}, "description": "Needs `group` (`400 compare_not_supported`)."}
+        - {"name": "sort", "in": "query", "required": false, "schema": {"allOf": [{"$ref": "#/components/schemas/ListSort"}, {"enum": ["member:asc", "member:desc", "calls:asc", "calls:desc", "connected:asc", "connected:desc", "leads_touched:asc", "leads_touched:desc", "leads_converted:asc", "leads_converted:desc", "followups_due:asc", "followups_due:desc", "followups_on_time:asc", "followups_on_time:desc", "followups_late:asc", "followups_late:desc", "followups_missed:asc", "followups_missed:desc", "quotations:asc", "quotations:desc", "orders:asc", "orders:desc", "orders_paise:asc", "orders_paise:desc", "invoiced_paise:asc", "invoiced_paise:desc", "credited_paise:asc", "credited_paise:desc", "net_invoiced_paise:asc", "net_invoiced_paise:desc", "collected_paise:asc", "collected_paise:desc", "new_customers:asc", "new_customers:desc", "tasks_completed:asc", "tasks_completed:desc"]}], "default": "member:asc"}}
+        - {"$ref": "#/components/parameters/XTenantId"}
+      responses:
+        '200': {"description": "The report", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Report"}}}}
+        '400': {"$ref": "#/components/responses/ListQueryRefused"}
+        '401': {"$ref": "#/components/responses/Unauthorized"}
+        '403': {"$ref": "#/components/responses/Forbidden"}
+        '404': {"description": "`member_not_found`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '422': {"description": "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RowCapProblem"}}}}
+        '429': {"$ref": "#/components/responses/TooManyRequests"}
+        '500': {"$ref": "#/components/responses/InternalServerError"}
+  /api/v1/analytics/reports/rep-activities/export:
+    post:
+      tags: ["analytics"]
+      summary: "Export Rep activity"
+      x-required-permissions: ["reports.performance.view", "reports.performance.export"]
+      description: "The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`."
+      parameters:
+        - {"$ref": "#/components/parameters/XCommandId"}
+        - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx", "pdf"]}}
+        - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "root", "in": "query", "required": false, "schema": {"type": "string", "format": "uuid"}, "description": "A membership id: only that member and their tree."}
+        - {"name": "group", "in": "query", "required": false, "schema": {"type": "string", "enum": ["team"]}}
+        - {"name": "compare", "in": "query", "required": false, "schema": {"type": "string", "enum": ["previous_period", "previous_year"]}, "description": "Needs `group` (`400 compare_not_supported`)."}
+        - {"$ref": "#/components/parameters/XTenantId"}
+      responses:
+        '202': {"description": "The export is queued", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FileCreated"}}}}
+        '400': {"description": "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '401': {"$ref": "#/components/responses/Unauthorized"}
+        '403': {"$ref": "#/components/responses/Forbidden"}
+        '404': {"description": "`member_not_found`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '422': {"description": "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RowCapProblem"}}}}
+        '429': {"description": "`export_pending_limit` or the rate limit", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '500': {"$ref": "#/components/responses/InternalServerError"}
+  /api/v1/analytics/reports/lead-source-rois:
+    get:
+      x-list-key: "reports.lead-source-rois"
+      tags: ["analytics"]
+      summary: "Lead source ROI"
+      x-required-permissions: ["reports.performance.view_team"]
+      description: "One row per lead source over the members the caller may read. Purchases not attached to a member show only to `tenant.admin`."
+      parameters:
+        - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "member", "in": "query", "required": false, "schema": {"type": "string", "format": "uuid"}, "description": "A membership id: only that member and their tree."}
+        - {"name": "sort", "in": "query", "required": false, "schema": {"allOf": [{"$ref": "#/components/schemas/ListSort"}, {"enum": ["source:asc", "source:desc", "leads:asc", "leads:desc", "converted:asc", "converted:desc", "conversion_bps:asc", "conversion_bps:desc", "revenue_paise:asc", "revenue_paise:desc", "spend_paise:asc", "spend_paise:desc", "revenue_per_lead_paise:asc", "revenue_per_lead_paise:desc"]}], "default": "source:asc"}}
+        - {"$ref": "#/components/parameters/XTenantId"}
+      responses:
+        '200': {"description": "The report", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Report"}}}}
+        '400': {"$ref": "#/components/responses/ListQueryRefused"}
+        '401': {"$ref": "#/components/responses/Unauthorized"}
+        '403': {"$ref": "#/components/responses/Forbidden"}
+        '404': {"description": "`member_not_found`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '422': {"description": "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RowCapProblem"}}}}
+        '429': {"$ref": "#/components/responses/TooManyRequests"}
+        '500': {"$ref": "#/components/responses/InternalServerError"}
+  /api/v1/analytics/reports/lead-source-rois/export:
+    post:
+      tags: ["analytics"]
+      summary: "Export Lead source ROI"
+      x-required-permissions: ["reports.performance.view_team", "reports.performance.export"]
+      description: "The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`."
+      parameters:
+        - {"$ref": "#/components/parameters/XCommandId"}
+        - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx", "pdf"]}}
+        - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "member", "in": "query", "required": false, "schema": {"type": "string", "format": "uuid"}, "description": "A membership id: only that member and their tree."}
+        - {"$ref": "#/components/parameters/XTenantId"}
+      responses:
+        '202': {"description": "The export is queued", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FileCreated"}}}}
+        '400': {"description": "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '401': {"$ref": "#/components/responses/Unauthorized"}
+        '403': {"$ref": "#/components/responses/Forbidden"}
+        '404': {"description": "`member_not_found`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '422': {"description": "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RowCapProblem"}}}}
+        '429': {"description": "`export_pending_limit` or the rate limit", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '500': {"$ref": "#/components/responses/InternalServerError"}
+  /api/v1/analytics/reports/marketplace-rois:
+    get:
+      x-list-key: "reports.marketplace-rois"
+      tags: ["analytics"]
+      summary: "Marketplace ROI"
+      x-required-permissions: ["reports.marketplace.view"]
+      description: "One row per month and tier of marketplace purchases, over the members the caller may read."
+      parameters:
+        - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "tier", "in": "query", "required": false, "schema": {"type": "string"}}
+        - {"name": "group", "in": "query", "required": false, "schema": {"type": "string", "enum": ["tier", "month"]}}
+        - {"name": "compare", "in": "query", "required": false, "schema": {"type": "string", "enum": ["previous_period", "previous_year"]}, "description": "Needs `group` (`400 compare_not_supported`)."}
+        - {"name": "sort", "in": "query", "required": false, "schema": {"allOf": [{"$ref": "#/components/schemas/ListSort"}, {"enum": ["month:asc", "month:desc", "tier:asc", "tier:desc", "leads:asc", "leads:desc", "converted:asc", "converted:desc", "conversion_bps:asc", "conversion_bps:desc", "revenue_paise:asc", "revenue_paise:desc", "spend_paise:asc", "spend_paise:desc", "revenue_per_lead_paise:asc", "revenue_per_lead_paise:desc"]}], "default": "month:asc"}}
+        - {"$ref": "#/components/parameters/XTenantId"}
+      responses:
+        '200': {"description": "The report", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Report"}}}}
+        '400': {"$ref": "#/components/responses/ListQueryRefused"}
+        '401': {"$ref": "#/components/responses/Unauthorized"}
+        '403': {"$ref": "#/components/responses/Forbidden"}
+        '404': {"description": "`member_not_found`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '422': {"description": "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RowCapProblem"}}}}
+        '429': {"$ref": "#/components/responses/TooManyRequests"}
+        '500': {"$ref": "#/components/responses/InternalServerError"}
+  /api/v1/analytics/reports/marketplace-rois/export:
+    post:
+      tags: ["analytics"]
+      summary: "Export Marketplace ROI"
+      x-required-permissions: ["reports.marketplace.view", "reports.marketplace.export"]
+      description: "The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`."
+      parameters:
+        - {"$ref": "#/components/parameters/XCommandId"}
+        - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx", "pdf"]}}
+        - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
+        - {"name": "tier", "in": "query", "required": false, "schema": {"type": "string"}}
+        - {"name": "group", "in": "query", "required": false, "schema": {"type": "string", "enum": ["tier", "month"]}}
+        - {"name": "compare", "in": "query", "required": false, "schema": {"type": "string", "enum": ["previous_period", "previous_year"]}, "description": "Needs `group` (`400 compare_not_supported`)."}
+        - {"$ref": "#/components/parameters/XTenantId"}
+      responses:
+        '202': {"description": "The export is queued", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FileCreated"}}}}
+        '400': {"description": "`invalid_period`, `invalid_filter`, `invalid_format`, `invalid_sort`, `invalid_group`, `invalid_compare` or `compare_not_supported`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '401': {"$ref": "#/components/responses/Unauthorized"}
+        '403': {"$ref": "#/components/responses/Forbidden"}
+        '404': {"description": "`member_not_found`", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '422': {"description": "`period_too_long`, `report_too_large` or `export_too_large` (with `max_rows`)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RowCapProblem"}}}}
+        '429': {"description": "`export_pending_limit` or the rate limit", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+        '500': {"$ref": "#/components/responses/InternalServerError"}
+
 components:
   securitySchemes:
     BearerAuth:
@@ -20951,6 +21224,14 @@ components:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   schemas:
+    ActivityMetrics: {"type": "object", "required": ["calls", "connected", "leads_touched", "leads_converted", "followups_due", "followups_on_time", "followups_late", "followups_missed", "quotations", "orders", "orders_paise", "invoiced_paise", "credited_paise", "net_invoiced_paise", "collected_paise", "new_customers", "tasks_completed"], "properties": {"calls": {"type": "integer", "format": "int64"}, "connected": {"type": "integer", "format": "int64"}, "leads_touched": {"type": "integer", "format": "int64"}, "leads_converted": {"type": "integer", "format": "int64"}, "followups_due": {"type": "integer", "format": "int64"}, "followups_on_time": {"type": "integer", "format": "int64"}, "followups_late": {"type": "integer", "format": "int64"}, "followups_missed": {"type": "integer", "format": "int64"}, "quotations": {"type": "integer", "format": "int64"}, "orders": {"type": "integer", "format": "int64"}, "orders_paise": {"type": "integer", "format": "int64"}, "invoiced_paise": {"type": "integer", "format": "int64"}, "credited_paise": {"type": "integer", "format": "int64"}, "net_invoiced_paise": {"type": "integer", "format": "int64"}, "collected_paise": {"type": "integer", "format": "int64"}, "new_customers": {"type": "integer", "format": "int64"}, "tasks_completed": {"type": "integer", "format": "int64"}}}
+    PeriodRange: {"type": "object", "required": ["from", "to"], "properties": {"from": {"type": "string", "format": "date"}, "to": {"type": "string", "format": "date"}}}
+    ScorecardNode: {"type": "object", "required": ["membership_id", "person_id", "name", "depth", "active", "left", "own", "team", "activity_targets", "achieved_bps", "spark"], "properties": {"membership_id": {"type": "string"}, "person_id": {"type": "string"}, "name": {"type": "string"}, "reports_to": {"type": "string"}, "depth": {"type": "integer"}, "active": {"type": "boolean"}, "left": {"type": "boolean"}, "own": {"$ref": "#/components/schemas/ActivityMetrics"}, "team": {"$ref": "#/components/schemas/ActivityMetrics"}, "compare_own": {"$ref": "#/components/schemas/ActivityMetrics"}, "compare_team": {"$ref": "#/components/schemas/ActivityMetrics"}, "sales_target_paise": {"type": "integer", "format": "int64"}, "activity_targets": {"type": "object", "additionalProperties": {"type": "integer", "format": "int64"}}, "achieved_bps": {"type": "object", "additionalProperties": {"type": "integer", "format": "int64"}}, "spark": {"type": "array", "items": {"type": "integer", "format": "int64"}}}}
+    Scorecards: {"type": "object", "required": ["from", "to", "basis", "spark_bucket", "nodes"], "properties": {"from": {"type": "string", "format": "date"}, "to": {"type": "string", "format": "date"}, "compare_period": {"$ref": "#/components/schemas/PeriodRange"}, "basis": {"type": "string"}, "spark_bucket": {"type": "string"}, "nodes": {"type": "array", "items": {"$ref": "#/components/schemas/ScorecardNode"}}}}
+    MemberScorecard: {"type": "object", "required": ["from", "to", "basis", "member", "metrics", "activity_targets", "achieved_bps", "open_overdue_follow_ups", "series"], "properties": {"from": {"type": "string", "format": "date"}, "to": {"type": "string", "format": "date"}, "compare_period": {"$ref": "#/components/schemas/PeriodRange"}, "basis": {"type": "string"}, "member": {"type": "object", "required": ["membership_id", "name", "active", "left"], "properties": {"membership_id": {"type": "string"}, "name": {"type": "string"}, "active": {"type": "boolean"}, "left": {"type": "boolean"}}}, "metrics": {"$ref": "#/components/schemas/ActivityMetrics"}, "compare": {"$ref": "#/components/schemas/ActivityMetrics"}, "sales_target_paise": {"type": "integer", "format": "int64"}, "activity_targets": {"type": "object", "additionalProperties": {"type": "integer", "format": "int64"}}, "achieved_bps": {"type": "object", "additionalProperties": {"type": "integer", "format": "int64"}}, "open_overdue_follow_ups": {"type": "integer", "format": "int64"}, "series": {"type": "object", "required": ["bucket", "points"], "properties": {"bucket": {"type": "string"}, "points": {"type": "array", "items": {"type": "object", "required": ["start", "calls", "connected", "net_invoiced_paise", "collected_paise", "orders", "leads_converted"], "properties": {"start": {"type": "string", "format": "date"}, "calls": {"type": "integer", "format": "int64"}, "connected": {"type": "integer", "format": "int64"}, "net_invoiced_paise": {"type": "integer", "format": "int64"}, "collected_paise": {"type": "integer", "format": "int64"}, "orders": {"type": "integer", "format": "int64"}, "leads_converted": {"type": "integer", "format": "int64"}}}}}}}}
+    Leaderboard: {"type": "object", "required": ["from", "to", "metric", "board", "basis", "entries", "me"], "properties": {"from": {"type": "string", "format": "date"}, "to": {"type": "string", "format": "date"}, "metric": {"type": "string"}, "board": {"type": "string"}, "basis": {"type": "string"}, "entries": {"type": "array", "items": {"type": "object", "required": ["rank", "membership_id", "name", "value"], "properties": {"rank": {"type": "integer"}, "membership_id": {"type": "string"}, "name": {"type": "string"}, "value": {"type": "integer", "format": "int64"}}}}, "me": {"oneOf": [{"type": "object", "required": ["rank", "of", "value"], "properties": {"rank": {"type": "integer"}, "of": {"type": "integer"}, "value": {"type": "integer", "format": "int64"}}}, {"type": "null"}]}}}
+    GrowthMonth: {"type": "object", "required": ["month", "metrics"], "properties": {"month": {"type": "string"}, "metrics": {"type": "object", "additionalProperties": {"type": "integer", "format": "int64"}}}}
+    Growth: {"type": "object", "required": ["basis", "rows", "totals", "mom_bps", "yoy_bps"], "properties": {"basis": {"type": "string"}, "rows": {"type": "array", "items": {"$ref": "#/components/schemas/GrowthMonth"}}, "compare_months": {"type": "array", "items": {"$ref": "#/components/schemas/GrowthMonth"}}, "totals": {"type": "object", "additionalProperties": {"type": "integer", "format": "int64"}}, "compare_totals": {"type": "object", "additionalProperties": {"type": "integer", "format": "int64"}}, "mom_bps": {"type": "object", "additionalProperties": {"type": ["integer", "null"], "format": "int64"}}, "yoy_bps": {"type": "object", "additionalProperties": {"type": ["integer", "null"], "format": "int64"}}}}
     EmployeeDocument:
       type: object
       required: [id, kind, title, content_type, size_bytes, uploaded_by, uploaded_at]

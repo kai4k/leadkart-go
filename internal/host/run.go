@@ -32,6 +32,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	analyticsports "github.com/leadkart/leadkart-go/internal/analytics/ports"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
@@ -258,6 +259,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 	files = append(files, inventoryports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Inventory, logger)...)
 	files = append(files, purchaseports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Purchase, logger)...)
 	files = append(files, dispatchports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), WireDispatch(deps), logger)...)
+	files = append(files, analyticsports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), WireAnalytics(deps), logger)...)
 	documents, employeeDocuments, exports, err := wireStoredFiles(ctx, cfg, deps, exportsbuilders.From(files...))
 	if err != nil {
 		return err

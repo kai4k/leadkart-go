@@ -25,6 +25,11 @@ func wireOrdersApprovalReads(deps Deps) ordersquery.ApprovalReads {
 	return ordersservice.NewApprovalReads(orders(deps))
 }
 
+// wireOrdersTargets is Orders' targets board, for the Analytics scorecards' sales targets.
+func wireOrdersTargets(deps Deps) ordersquery.GetTargetsHandler {
+	return ordersservice.NewTargetsBoard(orders(deps))
+}
+
 // WireOrders wires Orders, its workbook kinds included.
 func WireOrders(deps Deps) ordersapp.Application {
 	return ordersservice.NewApplication(orders(deps))

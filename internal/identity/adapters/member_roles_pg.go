@@ -82,7 +82,11 @@ func (r *MemberRolesPG) ListMembersWithRoles(ctx context.Context, tenantID tenan
 			m := query.MemberWithRoles{
 				ID: memberid.ID(pgconv.UUIDFromPg(row.ID).String()), PersonID: person.ID(pgconv.UUIDFromPg(row.PersonID).String()),
 				FirstName: row.FirstName, LastName: row.LastName, Status: row.Status,
+				JoinedAt: row.JoinedAt.Time, LeftAt: row.LeftAt.Time,
 				Roles: roles[pgconv.UUIDFromPg(row.ID)],
+			}
+			if row.JoinedOn.Valid {
+				m.JoinedAt = row.JoinedOn.Time
 			}
 			if row.ReportsTo.Valid {
 				m.ReportsTo = memberid.ID(pgconv.UUIDFromPg(row.ReportsTo).String())

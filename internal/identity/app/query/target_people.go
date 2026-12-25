@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -23,7 +24,10 @@ type MemberWithRoles struct {
 	LastName  string
 	Status    string
 	ReportsTo memberid.ID
-	Roles     []*role.Role
+	// JoinedAt is the joining date on record, else when the account was added; LeftAt is zero
+	// while the member has not left.
+	JoinedAt, LeftAt time.Time
+	Roles            []*role.Role
 }
 
 // MemberRolesReader is the read model of members with their roles; all asks for every member of
@@ -48,7 +52,8 @@ type TargetPerson struct {
 	Active       bool
 	ReportsTo    memberid.ID
 	// Rank is the member's authority rank: [authority.RankOf] over their roles (99 with none).
-	Rank int
+	Rank             int
+	JoinedAt, LeftAt time.Time
 }
 
 // TargetPeopleHandler serves Orders the members of the tree with their rank. The rank is the ADR
@@ -79,7 +84,7 @@ func (h TargetPeopleHandler) Handle(ctx context.Context, q TargetPeopleQuery) ([
 		out = append(out, TargetPerson{
 			MembershipID: m.ID, PersonID: m.PersonID, Name: strings.TrimSpace(m.FirstName + " " + m.LastName),
 			Active: m.Status == membership.StatusActive.String(), ReportsTo: m.ReportsTo,
-			Rank: authority.RankOf(m.Roles).Int(),
+			Rank: authority.RankOf(m.Roles).Int(), JoinedAt: m.JoinedAt, LeftAt: m.LeftAt,
 		})
 	}
 	return out, nil

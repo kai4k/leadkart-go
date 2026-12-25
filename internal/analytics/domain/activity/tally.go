@@ -105,13 +105,23 @@ type reminder struct {
 // Tally folds facts into counts for the business days in [from, to) (date-only values), at the
 // company's offset from UTC, judging open follow-ups against today. Rows are by member, then day.
 func Tally(facts []Fact, offsetMinutes int, from, to, today time.Time) []Day {
+	return tally(facts, offsetMinutes, from, to, today, false)
+}
+
+// TallyCompany folds like [Tally] into the company's days (MemberID empty), money nobody is
+// credited with included.
+func TallyCompany(facts []Fact, offsetMinutes int, from, to, today time.Time) []Day {
+	return tally(facts, offsetMinutes, from, to, today, true)
+}
+
+func tally(facts []Fact, offsetMinutes int, from, to, today time.Time, company bool) []Day {
 	// sorted so that "latest" and "first" never depend on the order the facts were read in
 	facts = slices.Clone(facts)
 	slices.SortFunc(facts, func(a, b Fact) int {
 		return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Key, b.Key))
 	})
 	t := &tallier{
-		offset: offsetMinutes, from: from, to: to,
+		offset: offsetMinutes, from: from, to: to, company: company,
 		rows:      map[memberDay]*Counts{},
 		touched:   map[memberDay]map[string]bool{},
 		reminders: map[string]*reminder{},
@@ -147,6 +157,7 @@ func Tally(facts []Fact, offsetMinutes int, from, to, today time.Time) []Day {
 type tallier struct {
 	offset    int
 	from, to  time.Time
+	company   bool
 	rows      map[memberDay]*Counts
 	touched   map[memberDay]map[string]bool
 	reminders map[string]*reminder
@@ -204,7 +215,12 @@ func (t *tallier) dayOf(at time.Time) time.Time { return expiry.BusinessDay(at, 
 
 func (t *tallier) add(member string, at time.Time, c Counts) {
 	day := t.dayOf(at)
-	if member == "" || day.Before(t.from) || !day.Before(t.to) {
+	if t.company {
+		member = ""
+	} else if member == "" {
+		return
+	}
+	if day.Before(t.from) || !day.Before(t.to) {
 		return
 	}
 	k := memberDay{member, day}
