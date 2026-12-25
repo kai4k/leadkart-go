@@ -20409,10 +20409,9 @@ paths:
       description: |
         Members in reporting-forest preorder with their monthly targets and what they achieved, both
         keyed by metric (`calls`, `connected_calls`, `new_customers`, `collections_paise`,
-        `quotations`, `orders`); a metric with no value is absent. `reports.performance.view` sees the
-        caller only, `view_team` also everyone under them, `tenant.admin` the company. A quarter
+        `quotations`, `orders`); a metric with no value is absent. Anyone signed in sees themselves,
+        `reports.performance.view_team` also everyone under them, `tenant.admin` the company. A quarter
         (`YYYY-Qn`, Indian financial year) sums its three months and cannot be saved.
-      x-required-permissions: [reports.performance.view, reports.performance.view_team]
       parameters:
         - { name: period, in: query, required: true, description: 'YYYY-MM or YYYY-Qn.', schema: { type: string } }
         - $ref: '#/components/parameters/XTenantId'
@@ -20468,8 +20467,7 @@ paths:
     get:
       tags: ["analytics"]
       summary: "Team scorecards"
-      x-required-permissions: ["reports.performance.view", "reports.performance.view_team"]
-      description: "`reports.performance.view` sees the caller only, `view_team` also everyone under them, `tenant.admin` the company. Members in reporting-forest preorder; `own` is the member, `team` the member and everyone under them that the caller may read. `spark` is the own net invoiced paise per bucket."
+      description: "Anyone signed in sees themselves, `reports.performance.view_team` also everyone under them, `tenant.admin` the company. Members in reporting-forest preorder; `own` is the member, `team` the member and everyone under them that the caller may read. `spark` is the own net invoiced paise per bucket."
       parameters:
         - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
         - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
@@ -20489,8 +20487,7 @@ paths:
     get:
       tags: ["analytics"]
       summary: "One member's scorecard"
-      x-required-permissions: ["reports.performance.view", "reports.performance.view_team"]
-      description: "`reports.performance.view` sees the caller only, `view_team` also everyone under them, `tenant.admin` the company. The member's own figures, the same as their `own` in the team scorecards, with a series."
+      description: "Anyone signed in sees themselves, `reports.performance.view_team` also everyone under them, `tenant.admin` the company. The member's own figures, the same as their `own` in the team scorecards, with a series."
       parameters:
         - {"name": "membershipId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
         - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
@@ -20510,7 +20507,6 @@ paths:
     get:
       tags: ["analytics"]
       summary: "Leaderboard"
-      x-required-permissions: ["reports.leaderboard.view", "reports.performance.view"]
       description: "The `company` board ranks every seller, the `team` board (needs `reports.performance.view_team`) the caller's tree. `entries` are named only for `reports.leaderboard.view`; otherwise empty, and `me` still gives the caller's own place."
       parameters:
         - {"name": "metric", "in": "query", "required": true, "schema": {"type": "string", "enum": ["sales", "collections", "conversions", "calls"]}}
@@ -20553,7 +20549,6 @@ paths:
       x-list-key: "reports.follow-up-compliances"
       tags: ["analytics"]
       summary: "Follow-up compliance"
-      x-required-permissions: ["reports.performance.view", "reports.performance.view_team"]
       description: "One row per member the caller may read: follow-ups due, on time, late and missed in the period."
       parameters:
         - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
@@ -20576,7 +20571,7 @@ paths:
     post:
       tags: ["analytics"]
       summary: "Export Follow-up compliance"
-      x-required-permissions: ["reports.performance.view", "reports.performance.export"]
+      x-required-permissions: ["reports.performance.export"]
       description: "The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`."
       parameters:
         - {"$ref": "#/components/parameters/XCommandId"}
@@ -20601,7 +20596,6 @@ paths:
       x-list-key: "reports.rep-activities"
       tags: ["analytics"]
       summary: "Rep activity"
-      x-required-permissions: ["reports.performance.view", "reports.performance.view_team"]
       description: "One row per member the caller may read with their own activity and money in the period."
       parameters:
         - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
@@ -20624,7 +20618,7 @@ paths:
     post:
       tags: ["analytics"]
       summary: "Export Rep activity"
-      x-required-permissions: ["reports.performance.view", "reports.performance.export"]
+      x-required-permissions: ["reports.performance.export"]
       description: "The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`."
       parameters:
         - {"$ref": "#/components/parameters/XCommandId"}

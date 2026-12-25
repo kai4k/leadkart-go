@@ -366,6 +366,12 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 // the approver queue is empty). Every OTHER route that acts on "the caller"
 // without a permission gate must be on the refusal list.
 var impersonationOpenSelfService = []string{
+	"GET /api/v1/analytics/activity-targets",
+	"GET /api/v1/analytics/leaderboards",
+	"GET /api/v1/analytics/reports/follow-up-compliances",
+	"GET /api/v1/analytics/reports/rep-activities",
+	"GET /api/v1/analytics/scorecards",
+	"GET /api/v1/analytics/scorecards/{membershipId}",
 	"GET /api/v1/auth/me/capabilities",
 	"GET /api/v1/email-change-requests",
 	"GET /api/v1/email-change-requests/{requestId}",

@@ -82,6 +82,13 @@ var selfServiceRoutes = map[string]string{
 	"GET /api/v1/people/month-summary":                 "self: your own records need no permission (owner rule); the handler's scope adds others only with a read permission",
 	"GET /api/v1/people/reviews":                       "self: your own records need no permission (owner rule); the handler's scope adds others only with a read permission",
 	"GET /api/v1/people/reviews/{reviewId}":            "self: your own records need no permission (owner rule); the handler's scope adds others only with a read permission",
+	// Own figures (REJECT scope).
+	"GET /api/v1/analytics/activity-targets":              "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",
+	"GET /api/v1/analytics/leaderboards":                  "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",
+	"GET /api/v1/analytics/reports/follow-up-compliances": "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",
+	"GET /api/v1/analytics/reports/rep-activities":        "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",
+	"GET /api/v1/analytics/scorecards":                    "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",
+	"GET /api/v1/analytics/scorecards/{membershipId}":     "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",
 	// Infrastructure served by cmd/api: no tenant data.
 	"GET /{$}":          "infra: root redirect to docs",
 	"GET /favicon.ico":  "infra",

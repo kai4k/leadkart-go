@@ -4,6 +4,8 @@ Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/
 
 ## Scorecards, leaderboard and growth (PBI-36)
 
+- Changed: your own figures need no permission. Activity targets (read), scorecards, leaderboards, follow-up compliance and rep activity answer any signed-in member with their own row; `view_team` and `tenant.admin` widen it as before. Exports need only `reports.performance.export`. Show these screens to everyone. This replaces the `reports.performance.view` requirement in the entries below.
+
 All under `/api/v1/analytics/`; tenant callers only. Shapes are in `api/openapi.yaml`.
 
 - New: `GET scorecards?from&to[&compare=previous_period|previous_year][&root]` and `GET scorecards/{membershipId}` (`reports.performance.view` sees the caller, `view_team` their tree, `tenant.admin` the company). A manager's `team` totals are the sum a drill into each member shows. 404 `member_not_found` outside that reach.

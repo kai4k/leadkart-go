@@ -38,10 +38,10 @@ const (
 
 // AddRoutes registers the activity-target, performance and report routes:
 //
-//	GET /api/v1/analytics/activity-targets?period=   the grid (reports.performance.view or view_team)
+//	GET /api/v1/analytics/activity-targets?period=   the grid (signed in; view_team adds the tree)
 //	PUT /api/v1/analytics/activity-targets/{periodId}  the grid save of one month (analytics.activity_targets.manage)
-//	GET /api/v1/analytics/scorecards[/{membershipId}]  the reporting tree and one member (view or view_team)
-//	GET /api/v1/analytics/leaderboards                 the ranking (leaderboard.view; view sees only its own place)
+//	GET /api/v1/analytics/scorecards[/{membershipId}]  the reporting tree and one member (signed in; view_team adds the tree)
+//	GET /api/v1/analytics/leaderboards                 the ranking (signed in: own place; leaderboard.view names the rest)
 //	GET /api/v1/analytics/growth                       the company's months (growth.view)
 //	GET, POST .../export /api/v1/analytics/reports/{follow-up-compliances,rep-activities,lead-source-rois,marketplace-rois}
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator,
@@ -51,16 +51,16 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		return
 	}
 	p := permission.IdentityPermissions
-	read := authn.RequireAnyPermission(verifier, stampValidator, p.Reports.Performance.View, p.Reports.Performance.ViewTeam)
+	// your own figures need no permission; performanceScope decides whose else you see
+	signedIn := authn.RequireFreshStamp(verifier, stampValidator)
 	manage := authn.RequirePermission(verifier, stampValidator, p.Analytics.ActivityTargets.Manage)
-	mux.Handle("GET /api/v1/analytics/activity-targets", read(handleGetActivityTargets(log, a)))
+	mux.Handle("GET /api/v1/analytics/activity-targets", authn.RejectTenantScope(signedIn(handleGetActivityTargets(log, a))))
 	mux.Handle("PUT /api/v1/analytics/activity-targets/{periodId}", manage(handleSetActivityTargets(log, a)))
 
-	board := authn.RequireAnyPermission(verifier, stampValidator, p.Reports.Leaderboard.View, p.Reports.Performance.View)
 	growth := authn.RequirePermission(verifier, stampValidator, p.Reports.Growth.View)
-	mux.Handle("GET /api/v1/analytics/scorecards", authn.RejectTenantScope(read(handleScorecards(log, a))))
-	mux.Handle("GET /api/v1/analytics/scorecards/{membershipId}", authn.RejectTenantScope(read(handleMemberScorecard(log, a))))
-	mux.Handle("GET /api/v1/analytics/leaderboards", authn.RejectTenantScope(board(handleLeaderboard(log, a))))
+	mux.Handle("GET /api/v1/analytics/scorecards", authn.RejectTenantScope(signedIn(handleScorecards(log, a))))
+	mux.Handle("GET /api/v1/analytics/scorecards/{membershipId}", authn.RejectTenantScope(signedIn(handleMemberScorecard(log, a))))
+	mux.Handle("GET /api/v1/analytics/leaderboards", authn.RejectTenantScope(signedIn(handleLeaderboard(log, a))))
 	mux.Handle("GET /api/v1/analytics/growth", authn.RejectTenantScope(growth(handleGrowth(log, a))))
 
 	export := authn.RequirePermission(verifier, stampValidator, p.Reports.Performance.Export)
@@ -68,17 +68,22 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	marketView := authn.RequirePermission(verifier, stampValidator, p.Reports.Marketplace.View)
 	marketExport := authn.RequirePermission(verifier, stampValidator, p.Reports.Marketplace.Export)
 	compliance := complianceReport(log, a)
-	mux.Handle("GET /api/v1/analytics/reports/follow-up-compliances", authn.RejectTenantScope(read(compliance.Screen(exporter))))
-	mux.Handle("POST /api/v1/analytics/reports/follow-up-compliances/export", authn.RejectTenantScope(read(export(compliance.ExportHandler(exporter, requests)))))
+	mux.Handle("GET /api/v1/analytics/reports/follow-up-compliances", authn.RejectTenantScope(signedIn(screenOf(compliance, exporter))))
+	mux.Handle("POST /api/v1/analytics/reports/follow-up-compliances/export", authn.RejectTenantScope(signedIn(export(compliance.ExportHandler(exporter, requests)))))
 	activity := repActivityReport(log, a)
-	mux.Handle("GET /api/v1/analytics/reports/rep-activities", authn.RejectTenantScope(read(activity.Screen(exporter))))
-	mux.Handle("POST /api/v1/analytics/reports/rep-activities/export", authn.RejectTenantScope(read(export(activity.ExportHandler(exporter, requests)))))
+	mux.Handle("GET /api/v1/analytics/reports/rep-activities", authn.RejectTenantScope(signedIn(screenOf(activity, exporter))))
+	mux.Handle("POST /api/v1/analytics/reports/rep-activities/export", authn.RejectTenantScope(signedIn(export(activity.ExportHandler(exporter, requests)))))
 	sources := leadSourceReport(log, a)
 	mux.Handle("GET /api/v1/analytics/reports/lead-source-rois", authn.RejectTenantScope(team(sources.Screen(exporter))))
 	mux.Handle("POST /api/v1/analytics/reports/lead-source-rois/export", authn.RejectTenantScope(team(export(sources.ExportHandler(exporter, requests)))))
 	market := marketplaceReport(log, a)
 	mux.Handle("GET /api/v1/analytics/reports/marketplace-rois", authn.RejectTenantScope(marketView(market.Screen(exporter))))
 	mux.Handle("POST /api/v1/analytics/reports/marketplace-rois/export", authn.RejectTenantScope(marketView(marketExport(market.ExportHandler(exporter, requests)))))
+}
+
+// screenOf lets the route scanner read a screen under signedIn as a handler built from data, not as a wrapper.
+func screenOf[T, Q any](r tablehttp.Report[T, Q], ex *tablehttp.Exporter) http.Handler {
+	return r.Screen(ex)
 }
 
 func tenantOf(w http.ResponseWriter, r *http.Request) (tenancy.ID, bool) {
@@ -198,10 +203,6 @@ func handleSetActivityTargets(log *slog.Logger, a app.Application) http.Handler 
 		httpanswer.Answer(w, r, httpanswer.Mutation[ActivityTargetsResponse]{
 			Log: log, What: "analytics: read activity targets after save", Status: http.StatusOK, Err: err,
 			MapErr: func(w http.ResponseWriter, err error) { writeSetError(w, log, r, err) },
-			MayRead: func(ctx context.Context) bool {
-				p := permission.IdentityPermissions.Reports.Performance
-				return authn.Satisfies(ctx, p.View) || authn.Satisfies(ctx, p.ViewTeam)
-			},
 			Read: func(ctx context.Context) (ActivityTargetsResponse, error) {
 				return readTargets(ctx, a, tid, period)
 			},
