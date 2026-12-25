@@ -99,6 +99,7 @@ internal/                             # all business code (Go internal/ rule)
     ├── ports/                        # PORT (inbound) — HTTP handlers, Watermill subscribers
     │   ├── subscribers/              # cache-evict, family-revoke, email-send, SIEM
     │   └── route_spec_test.go        # spec/code drift gate (ADR 0050)
+    ├── service/                      # component tests: the module wired, neighbours faked (ADR 0062)
     └── adapters/                     # ADAPTER (outbound) — sqlc/pgx repos, in-memory stores,
                                       # outbox writer, search index, audit + stats readers
 
