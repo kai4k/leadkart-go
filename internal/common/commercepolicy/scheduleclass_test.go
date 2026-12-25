@@ -93,7 +93,7 @@ func TestValidate_ClassListRules(t *testing.T) {
 	}
 }
 
-func TestPrescriptionSchedule_HAndH1BySeededIDOrLabelOnly(t *testing.T) {
+func TestPrescriptionSchedule_HH1AndXBySeededIDOrLabelOnly(t *testing.T) {
 	t.Parallel()
 	got := map[drugschedule.Schedule]int{}
 	for _, c := range commercepolicy.Default().DrugSchedule.Classes {
@@ -105,7 +105,7 @@ func TestPrescriptionSchedule_HAndH1BySeededIDOrLabelOnly(t *testing.T) {
 			t.Errorf("rename changed %q: %q -> %q", c.Label, s, r)
 		}
 	}
-	if got[drugschedule.ScheduleH] != 1 || got[drugschedule.ScheduleH1] != 1 {
+	if got[drugschedule.ScheduleH] != 1 || got[drugschedule.ScheduleH1] != 1 || got[drugschedule.ScheduleX] != 1 {
 		t.Fatalf("shipped classes = %v", got)
 	}
 	own := commercepolicy.ScheduleClass{ID: uuid.NewString(), Label: "Schedule H1"}

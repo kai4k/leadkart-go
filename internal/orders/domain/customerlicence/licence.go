@@ -41,7 +41,7 @@ var ErrExpired = errors.New("orders: the customer's drug licences have expired")
 
 // Required reports whether goods of the schedule may only be sold to a licensed buyer.
 func Required(s drugschedule.Schedule) bool {
-	return s == drugschedule.ScheduleH || s == drugschedule.ScheduleH1
+	return s == drugschedule.ScheduleH || s == drugschedule.ScheduleH1 || s == drugschedule.ScheduleX
 }
 
 // RequiredFor reports whether any line needs a licensed buyer, as quoted or as the product master (current, by

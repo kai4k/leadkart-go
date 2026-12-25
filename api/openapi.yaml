@@ -12458,7 +12458,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CreditHoldProblem' }
         '500': { $ref: '#/components/responses/InternalServerError' }
-        '422': { description: "`licence_missing` or `licence_expired` — the order has Schedule H/H1 goods and the customer has no drug licence on record, or only expired ones (PBI-26). Otherwise validation. Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`licence_missing` or `licence_expired` — the order has Schedule H, H1 or X goods and the customer has no drug licence on record, or only expired ones (PBI-26). Otherwise validation. Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/orders/orders/{orderId}/pack:
     post:
@@ -24558,7 +24558,7 @@ components:
       type: object
       required: [id, tenant_id, number_display, customer_lead_id, customer_name, state, revision_number, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, created_at]
       properties:
-        licence_warning:  { type: string, enum: [none, expired, expiring_soon, unknown_expiry, missing], description: 'PBI-26: the drug licence standing of the customer, on the single read and every write answer of a quotation with Schedule H/H1 goods; absent otherwise. `missing` and `expired` refuse the order confirm.' }
+        licence_warning:  { type: string, enum: [none, expired, expiring_soon, unknown_expiry, missing], description: 'PBI-26: the drug licence standing of the customer, on the single read and every write answer of a quotation with Schedule H, H1 or X goods; absent otherwise. `missing` and `expired` refuse the order confirm.' }
         subtotal_paise:    { type: integer, format: int64, description: 'RW2-1: the current revision''s totals, by the rule the order and the invoice use (PUR-I26: GST by head, see `place_of_supply`)' }
         tax_paise:         { type: integer, format: int64, description: 'cgst + sgst + igst' }
         grand_total_paise: { type: integer, format: int64, description: 'subtotal + tax + round-off' }

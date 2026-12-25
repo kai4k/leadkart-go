@@ -2627,5 +2627,5 @@ plus `format`.
 - New: `GET /api/v1/crm/leads/{leadId}/duplicates` and `GET /api/v1/crm/lead-duplicates?phone=&gstin=&name=&city=` (before saving): `{items:[{id, contact_name, phone_e164?, city?, gstin?, stage, assignee_membership_id?, reasons}], hidden_matches}`. `hidden_matches` counts matches outside the caller's scope.
 - New: `POST /api/v1/crm/leads/{leadId}/merge` `{loser_id}` (the path lead survives): 409 `lead_merged`, `merge_loser_converted`, `too_many_merged`. A merged lead has stage `merged` and `merged_into_id`, leaves the lists, search and counts, and its history reads on the survivor.
 - New: `POST /api/v1/crm/leads/{leadId}/undo-convert` (within 7 days): 409 `lead_not_converted`, `conversion_too_old`, `conversion_undo_pending`. Orders answers asynchronously: poll the lead's `conversion_undo` and `conversion_undo_failed_reason`.
-- Orders: a quotation with Schedule H/H1 goods carries `licence_warning` (`none|expired|expiring_soon|unknown_expiry|missing`). Order confirm: 422 `licence_missing`, `licence_expired`. Quotation create: 409 `customer_not_active` for a closed company.
+- Orders: a quotation with Schedule H, H1 or X goods carries `licence_warning` (`none|expired|expiring_soon|unknown_expiry|missing`). Order confirm: 422 `licence_missing`, `licence_expired`. Quotation create: 409 `customer_not_active` for a closed company.
 
