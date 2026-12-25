@@ -76,6 +76,13 @@ var selfServiceRoutes = map[string]string{
 	"PUT /api/v1/saved-view-defaults":             "self: the caller's own default for a list",
 	// The Home (REJECT scope): every member's landing page (web review RW1-I1, controller ruling).
 	"GET /api/v1/home/summary": "handler-inline authority: each widget is gated by its own app's permission (authn.Satisfies) and absent otherwise; a member who may see none gets 200 with no widget",
+	// Own figures (REJECT scope).
+	"GET /api/v1/analytics/activity-targets":              "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",
+	"GET /api/v1/analytics/leaderboards":                  "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",
+	"GET /api/v1/analytics/reports/follow-up-compliances": "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",
+	"GET /api/v1/analytics/reports/rep-activities":        "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",
+	"GET /api/v1/analytics/scorecards":                    "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",
+	"GET /api/v1/analytics/scorecards/{membershipId}":     "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",
 	// Infrastructure served by cmd/api: no tenant data.
 	"GET /{$}":          "infra: root redirect to docs",
 	"GET /favicon.ico":  "infra",
