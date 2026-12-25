@@ -79,6 +79,9 @@ type Queries struct {
 	GetBill               query.GetBillHandler
 	ListPayables          query.ListPayablesHandler
 	PayablesAgeing        query.PayablesAgeingHandler
+	PurchaseRegister      query.PurchaseRegisterHandler
+	PurchaseLines         query.PurchaseLinesHandler
+	ITCSummary            query.CreditSummaryHandler
 	ListPayments          query.ListPaymentsHandler
 	GetPayment            query.GetPaymentHandler
 	// ListCreditApplications lists a supplier's, a source's or a target's credit applications and reversals.

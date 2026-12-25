@@ -46,6 +46,7 @@ func wireExports(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	lists := bridges.NewOrdersLists(deps.Tx, deps.Now, deps.Tree)
 	files := append([]tablehttp.Builder{exportfiles.ITC04(returns)},
 		ordersports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now), lists, deps.Log)...)
+	files = append(files, ordersports.ReturnBuilders(tablehttp.NewExporter(deps.Log, deps.Now), lists)...)
 	files = append(files, crmports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
 		bridges.NewCrmLists(deps.Tx, deps.Now, deps.Tree), bridges.NewMemberNames(deps.Tx), deps.Log)...)
 	files = append(files, inventoryports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),

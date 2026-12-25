@@ -81,6 +81,7 @@ type OrderReader interface {
 
 // QuotationReader is the read side of the quotation list.
 type QuotationReader interface {
+	CountQuotations(ctx context.Context, tenantID tenancy.ID, filter QuotationListFilter, limit int) (int, error)
 	ListQuotations(ctx context.Context, tenantID tenancy.ID, filter QuotationListFilter, cursor pagination.Cursor, limit int) ([]QuotationView, error)
 }
 
@@ -349,25 +350,45 @@ func NewListQuotationsPageHandler(quotations QuotationReader, leads LeadSource, 
 	return ListQuotationsPageHandler{quotations: quotations, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, policy: st.policy, team: st.team}
 }
 
+// filterOf is the list's filter with the placed days and the caller's lead scope applied.
+func (h ListQuotationsPageHandler) filterOf(ctx context.Context, q ListQuotationsPageQuery) (QuotationListFilter, error) {
+	f := q.Filter
+	var err error
+	if f.PlacedFrom, f.PlacedTo, err = placedRange(ctx, h.policy, q.TenantID, q.Placed); err != nil {
+		return f, err
+	}
+	f.LeadIDs, f.RestrictToLeads, err = h.customers.ownedLeads(ctx, q.TenantID, f.Customer, q.Owners, q.Scope, h.team, h.leads)
+	return f, err
+}
+
+// Count counts the rows the list would show for q, at most limit (the export accept's cap).
+func (h ListQuotationsPageHandler) Count(ctx context.Context, q ListQuotationsPageQuery, limit int) (int, error) {
+	f, err := h.filterOf(ctx, q)
+	if err != nil {
+		return 0, fmt.Errorf("orders count_quotations: %w", err)
+	}
+	if f.RestrictToLeads && len(f.LeadIDs) == 0 {
+		return 0, nil
+	}
+	return h.quotations.CountQuotations(ctx, q.TenantID, f, limit)
+}
+
 // Handle mirrors [ListOrdersPageHandler.Handle].
 func (h ListQuotationsPageHandler) Handle(ctx context.Context, q ListQuotationsPageQuery) (pagination.Page[QuotationView], error) {
 	if q.TenantID.IsZero() {
 		return pagination.Page[QuotationView]{}, errors.New("orders list_quotations: tenant id required")
 	}
-	var err error
-	if q.Filter.PlacedFrom, q.Filter.PlacedTo, err = placedRange(ctx, h.policy, q.TenantID, q.Placed); err != nil {
-		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
-	}
 	started := h.measure.start()
-	leadIDs, restricted, err := h.customers.ownedLeads(ctx, q.TenantID, q.Filter.Customer, q.Owners, q.Scope, h.team, h.leads)
+	f, err := h.filterOf(ctx, q)
 	if err != nil {
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
 	}
+	restricted, leadIDs := f.RestrictToLeads, f.LeadIDs
 	if restricted && len(leadIDs) == 0 {
 		h.measure.record(ctx, "quotations", q.TenantID, q.Scope, restricted, 0, started)
 		return pagination.Page[QuotationView]{Items: []QuotationView{}}, nil
 	}
-	q.Filter.RestrictToLeads, q.Filter.LeadIDs = restricted, leadIDs
+	q.Filter = f
 	size := pagination.ClampPageSize(q.PageSize)
 	rows, err := h.quotations.ListQuotations(ctx, q.TenantID, q.Filter, q.Cursor, size+1)
 	if err != nil {

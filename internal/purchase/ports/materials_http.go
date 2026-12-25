@@ -163,20 +163,29 @@ func (s server) adjustMaterial(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s server) listMaterials(w http.ResponseWriter, r *http.Request) {
-	_, tid, ok := actorTenant(w, r)
+	q, ok := s.materialsListRequest(w, r)
 	if !ok {
 		return
 	}
-	p, ok := pageQuery(w, r, query.MaterialsFiltered(pagination.BindTenant(pagination.ListPurchaseMaterials, tid), r.URL.Query().Get("active")))
-	if !ok {
-		return
-	}
-	page, err := s.a.Queries.ListMaterials.Handle(r.Context(), query.ListMaterialsQuery{TenantID: tid, Active: r.URL.Query().Get("active"), Page: p})
+	page, err := s.a.Queries.ListMaterials.Handle(r.Context(), q)
 	if err != nil {
 		s.fail(w, r, err, "list materials")
 		return
 	}
 	writeOK(w, listOf(page, materialRowDto))
+}
+
+// materialsListRequest reads the list's filters and page; the list and its export share it.
+func (s server) materialsListRequest(w http.ResponseWriter, r *http.Request) (query.ListMaterialsQuery, bool) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return query.ListMaterialsQuery{}, false
+	}
+	p, ok := pageQuery(w, r, query.MaterialsFiltered(pagination.BindTenant(pagination.ListPurchaseMaterials, tid), r.URL.Query().Get("active")))
+	if !ok {
+		return query.ListMaterialsQuery{}, false
+	}
+	return query.ListMaterialsQuery{TenantID: tid, Active: r.URL.Query().Get("active"), Page: p}, true
 }
 
 func (s server) materialOptions(w http.ResponseWriter, r *http.Request) {

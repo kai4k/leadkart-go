@@ -17,6 +17,11 @@ import (
 
 type fakeChequeReader struct{ got query.ChequeFilter }
 
+// CountCheques satisfies the reader; no test here counts.
+func (*fakeChequeReader) CountCheques(context.Context, tenancy.ID, query.ChequeFilter, int) (int, error) {
+	return 0, nil
+}
+
 func (f *fakeChequeReader) ListCheques(_ context.Context, _ tenancy.ID, flt query.ChequeFilter, _ pagination.Cursor, _ int) ([]*cheque.Cheque, error) {
 	f.got = flt
 	return nil, nil

@@ -115,26 +115,35 @@ func (s server) recordCreditNote(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s server) listDebitNotes(w http.ResponseWriter, r *http.Request) {
-	_, tid, ok := actorTenant(w, r)
+	q, ok := s.debitNotesListRequest(w, r)
 	if !ok {
 		return
 	}
-	supplierID, ok := optionalID(w, r, "supplier_id")
-	if !ok {
-		return
-	}
-	p, ok := searchPageQuery(w, r, func(q string) pagination.Binding {
-		return query.DebitNotesFiltered(pagination.BindTenant(pagination.ListPurchaseDebitNotes, tid), supplierID, q)
-	})
-	if !ok {
-		return
-	}
-	page, err := s.a.Queries.ListDebitNotes.Handle(r.Context(), query.ListDebitNotesQuery{TenantID: tid, Supplier: supplierID, Page: p})
+	page, err := s.a.Queries.ListDebitNotes.Handle(r.Context(), q)
 	if err != nil {
 		s.fail(w, r, err, "list debit notes")
 		return
 	}
 	writeOK(w, listOf(page, debitNoteRowDto(s.a.Now())))
+}
+
+// debitNotesListRequest reads the list's filters and page; the list and its export share it.
+func (s server) debitNotesListRequest(w http.ResponseWriter, r *http.Request) (query.ListDebitNotesQuery, bool) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return query.ListDebitNotesQuery{}, false
+	}
+	supplierID, ok := optionalID(w, r, "supplier_id")
+	if !ok {
+		return query.ListDebitNotesQuery{}, false
+	}
+	p, ok := searchPageQuery(w, r, func(q string) pagination.Binding {
+		return query.DebitNotesFiltered(pagination.BindTenant(pagination.ListPurchaseDebitNotes, tid), supplierID, q)
+	})
+	if !ok {
+		return query.ListDebitNotesQuery{}, false
+	}
+	return query.ListDebitNotesQuery{TenantID: tid, Supplier: supplierID, Page: p}, true
 }
 
 // retryDebitNote is "Try again" of a pending goods-return note whose answer is late: the request goes to Inventory

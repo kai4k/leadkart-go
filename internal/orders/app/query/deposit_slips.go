@@ -61,6 +61,8 @@ func (f DepositSlipFilter) Empty() bool {
 type DepositSlipReader interface {
 	// ListPage returns the filtered slips newest first after cursor, at most limit, each with its cheque count and total.
 	ListPage(ctx context.Context, tenantID tenancy.ID, filter DepositSlipFilter, cursor pagination.Cursor, limit int) ([]DepositSlipView, error)
+	// CountDepositSlips counts the slips the filter keeps, at most limit.
+	CountDepositSlips(ctx context.Context, tenantID tenancy.ID, filter DepositSlipFilter, limit int) (int, error)
 	// Cheques returns the cheques of one slip, oldest cheque date first.
 	Cheques(ctx context.Context, tenantID tenancy.ID, slipID depositslip.ID) ([]DepositSlipChequeView, error)
 }
@@ -87,6 +89,15 @@ func NewListDepositSlipsPageHandler(rows DepositSlipReader, policy PolicyReader)
 		panic("query: NewListDepositSlipsPageHandler reader and policy required")
 	}
 	return ListDepositSlipsPageHandler{rows: rows, policy: policy}
+}
+
+// Count counts the rows the list would show for q, at most limit (the export accept's cap).
+func (h ListDepositSlipsPageHandler) Count(ctx context.Context, q ListDepositSlipsPageQuery, limit int) (int, error) {
+	var err error
+	if q.Filter.CreatedFrom, q.Filter.CreatedTo, err = placedRange(ctx, h.policy, q.TenantID, q.Made); err != nil {
+		return 0, fmt.Errorf("orders count_deposit_slips: %w", err)
+	}
+	return h.rows.CountDepositSlips(ctx, q.TenantID, q.Filter, limit)
 }
 
 // Handle reads one page (one row more than the page holds, for HasMore).

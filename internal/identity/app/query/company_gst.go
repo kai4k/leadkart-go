@@ -25,6 +25,7 @@ type CompanyGSTView struct {
 	TenantID        tenancy.ID
 	Name            string
 	StateCode       string
+	GSTIN           string // blank when it has none
 	HasAddressState bool
 }
 
@@ -52,6 +53,7 @@ func (h CompanyGSTHandler) Handle(ctx context.Context, q CompanyGSTQuery) (Compa
 	out := CompanyGSTView{TenantID: q.TenantID, Name: t.DisplayName(), HasAddressState: t.AdminContact().Address().StateCode() != ""}
 	if g := t.Statutory().GST(); !g.IsZero() {
 		out.StateCode = fmt.Sprintf("%02d", g.StateCode())
+		out.GSTIN = g.String()
 	}
 	return out, nil
 }

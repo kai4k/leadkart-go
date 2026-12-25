@@ -95,6 +95,11 @@ func TestMapOrderMutation_CancelWithMoneyRefusals(t *testing.T) {
 // emptyReader answers every receipts read with no receipts: the refusal under test is the name search's, before any read.
 type emptyReader struct{}
 
+// CountReceipts satisfies the reader; no test here counts.
+func (emptyReader) CountReceipts(context.Context, tenancy.ID, query.ReceiptFilter, int) (int, error) {
+	return 0, nil
+}
+
 func (emptyReader) ListReceiptsPage(context.Context, tenancy.ID, query.ReceiptFilter, listquery.Sort, pagination.Cursor, int) (query.ReceiptScan, error) {
 	return query.ReceiptScan{}, nil
 }
@@ -142,6 +147,11 @@ type ReceiptsReaderForTest = query.ReceiptListReader
 
 // twoReceipts answers two receipts whatever is asked (at most the read's limit): a page of one has a next page.
 type twoReceipts struct{}
+
+// CountReceipts satisfies the reader; no test here counts.
+func (twoReceipts) CountReceipts(context.Context, tenancy.ID, query.ReceiptFilter, int) (int, error) {
+	return 0, nil
+}
 
 func (twoReceipts) ListReceiptsPage(_ context.Context, _ tenancy.ID, _ query.ReceiptFilter, _ listquery.Sort, _ pagination.Cursor, limit int) (query.ReceiptScan, error) {
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)

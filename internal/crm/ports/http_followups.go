@@ -71,55 +71,65 @@ func parseFollowUps(q url.Values, tid tenancy.ID) (query.ListFollowUpsQuery, err
 	return out, err
 }
 
+// listRemindersRequest reads the worklist's query with the caller's scope, for the list and its export; it has
+// answered the request when it returns false.
+func listRemindersRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application) (query.ListFollowUpsQuery, bool) {
+	c, ok := authn.ClaimsFromContext(r.Context())
+	if !ok {
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		return query.ListFollowUpsQuery{}, false
+	}
+	effTenant, ok := authn.EffectiveTenantID(r.Context())
+	if !ok {
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+		return query.ListFollowUpsQuery{}, false
+	}
+	params := r.URL.Query()
+	pageSize, ok := httpanswer.PageSize(w, params.Get("page_size"))
+	if !ok {
+		return query.ListFollowUpsQuery{}, false
+	}
+	req, err := parseFollowUps(params, tenancy.ID(effTenant))
+	if err != nil {
+		if fr, ok := errors.AsType[*filterRefusal](err); ok {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, fr.code, fr.msg)
+			return query.ListFollowUpsQuery{}, false
+		}
+		if !httpanswer.ListQueryProblem(w, err) {
+			log.ErrorContext(r.Context(), "crm: list follow-ups query", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
+		}
+		return query.ListFollowUpsQuery{}, false
+	}
+	switch strings.TrimSpace(params.Get("responsible")) {
+	case "":
+	case "me":
+		// ADR 0076 L4: until a leaver's lead is reassigned, their reminders reach the nearest active
+		// manager: mine, plus those whose custody projection names me.
+		req.Mine = noAssignee
+		if canon, ok := authn.CanonicalID(c.MembershipID); ok {
+			req.Mine = canon
+		}
+	default:
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidResponsible, "responsible must be me")
+		return query.ListFollowUpsQuery{}, false
+	}
+	if req.LeadScope, ok = scopeOr500(w, r, log, a); !ok {
+		return query.ListFollowUpsQuery{}, false
+	}
+	req.TenantID, req.PageSize = tenancy.ID(effTenant), pageSize
+	return req, true
+}
+
 // handleListReminders is GET /api/v1/crm/reminders: the follow-ups worklist, the pending reminders of the
 // caller's lead scope (a reminder is visible exactly when its lead is, ADR 0076 V6) in due order, each naming
 // its lead. `owner` and `team` name the member a reminder reminds and only narrow further.
 func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, ok := authn.ClaimsFromContext(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
-			return
-		}
-		effTenant, ok := authn.EffectiveTenantID(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
-			return
-		}
-		params := r.URL.Query()
-		pageSize, ok := httpanswer.PageSize(w, params.Get("page_size"))
+		req, ok := listRemindersRequest(w, r, log, a)
 		if !ok {
 			return
 		}
-		req, err := parseFollowUps(params, tenancy.ID(effTenant))
-		if err != nil {
-			if fr, ok := errors.AsType[*filterRefusal](err); ok {
-				httpanswer.WriteProblem(w, http.StatusBadRequest, fr.code, fr.msg)
-				return
-			}
-			if !httpanswer.ListQueryProblem(w, err) {
-				log.ErrorContext(r.Context(), "crm: list follow-ups query", "err", err)
-				httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
-			}
-			return
-		}
-		switch strings.TrimSpace(params.Get("responsible")) {
-		case "":
-		case "me":
-			// ADR 0076 L4: until a leaver's lead is reassigned, their reminders reach the nearest active
-			// manager: mine, plus those whose custody projection names me.
-			req.Mine = noAssignee
-			if canon, ok := authn.CanonicalID(c.MembershipID); ok {
-				req.Mine = canon
-			}
-		default:
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidResponsible, "responsible must be me")
-			return
-		}
-		if req.LeadScope, ok = scopeOr500(w, r, log, a); !ok {
-			return
-		}
-		req.TenantID, req.PageSize = tenancy.ID(effTenant), pageSize
 		page, err := a.Queries.ListFollowUps.Handle(r.Context(), req)
 		switch {
 		case errors.Is(err, query.ErrSearchTooBroad):

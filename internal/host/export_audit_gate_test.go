@@ -87,6 +87,47 @@ func unauditedExports(t *testing.T, h http.Handler, rows func() []audit.Entry, r
 	return bad
 }
 
+// Every file the API can be asked for. A new export joins this list, and its audit and impersonation rows are
+// then checked by the tests below.
+func TestExportAudit_TheExportsArePinned(t *testing.T) {
+	t.Parallel()
+	want := []string{"GET /api/v1/exports/{id}/file"}
+	for _, list := range []string{
+		"orders/reports/gstr-1-returns",
+		"orders/reports/gstr-3b-returns",
+		"orders/reports/sales-registers",
+		"purchase/job-work-returns",
+		"orders/orders",
+		"orders/receivables",
+		"orders/customer-accounts",
+		"orders/invoices",
+		"orders/quotations",
+		"orders/cheques",
+		"orders/deposit-slips",
+		"orders/receipts",
+		"crm/leads",
+		"crm/reminders",
+		"inventory/products",
+		"inventory/batches",
+		"purchase/payables",
+		"purchase/suppliers",
+		"purchase/orders",
+		"purchase/goods-receipts",
+		"purchase/bills",
+		"purchase/debit-notes",
+		"purchase/payments",
+		"purchase/materials",
+		"purchase/job-work-challans",
+		"purchase/reports/purchase-registers",
+		"purchase/reports/purchase-lines",
+		"purchase/reports/itc-summaries",
+	} {
+		want = append(want, http.MethodPost+" /api/v1/"+list+"/export")
+	}
+
+	require.ElementsMatch(t, want, specExports(t))
+}
+
 // ADR 0092 fitness function: every export route the API serves leaves one api.export row.
 func TestExportAudit_EveryExportRouteIsAudited(t *testing.T) {
 	t.Parallel()

@@ -91,3 +91,14 @@ func (s server) listPayments(w http.ResponseWriter, r *http.Request) {
 	l := listOf(page, paymentRowDto)
 	writeOK(w, SortedListResponse[PaymentRowDto]{Items: l.Items, HasMore: l.HasMore, NextCursor: l.NextCursor, Sort: lq.Sort.String()})
 }
+
+// supplierPaymentsListRequest is [server.parsePaymentsQuery] for the signed-in company.
+func (s server) supplierPaymentsListRequest(w http.ResponseWriter, r *http.Request) (query.ListPaymentsQuery, bool) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return query.ListPaymentsQuery{}, false
+	}
+	q, ok := s.parsePaymentsQuery(w, r, tid)
+	q.TenantID = tid
+	return q, ok
+}

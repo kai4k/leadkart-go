@@ -167,6 +167,10 @@ type Queries struct {
 	// GetCustomerCredits is what stands to a customer's credit, oldest first (apply credit plan 2 T14).
 	ListCreditApplications query.ListCreditApplicationsHandler
 	GetCustomerCredits     query.GetCustomerCreditsHandler
+	// SalesRegister is the issued invoices and credit notes of a period (W1 reports).
+	SalesRegister query.SalesRegisterHandler
+	// Gstr1 is the company's outward return of a month or a quarter.
+	Gstr1 query.Gstr1Handler
 	// GetCustomerStatement is what a customer owes and why over a range (PBI-15).
 	GetCustomerStatement query.GetCustomerStatementHandler
 	// ImportCreditPreview is an import's credits proposed oldest first per customer (apply credit 3).

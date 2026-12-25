@@ -79,6 +79,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	s.openingPayableRoutes(mux, verifier, stampValidator)
 	s.debitNoteRoutes(mux, verifier, stampValidator)
 	s.jobWorkRoutes(mux, verifier, stampValidator)
+	s.reportRoutes(mux, verifier, stampValidator)
 	summary := authn.RequireAnyPermission(verifier, stampValidator,
 		pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Payments.Read, pu.Materials.Read, pu.JobWork.Read)
 	mux.Handle("GET /api/v1/purchase/summary", summary(http.HandlerFunc(s.getSummary)))

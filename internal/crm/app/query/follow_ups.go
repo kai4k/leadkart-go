@@ -88,29 +88,65 @@ func NewListFollowUpsHandler(reminders FollowUpLister, contacts LeadContactReade
 
 // Handle returns the page, each row naming its lead.
 func (h ListFollowUpsHandler) Handle(ctx context.Context, q ListFollowUpsQuery) (pagination.Page[ReminderView], error) {
-	if q.TenantID.IsZero() {
-		return pagination.Page[ReminderView]{}, errors.New("crm list_follow_ups: tenant id required")
-	}
-	f := reminder.FollowUpFilter{Mine: q.Mine, LeadScope: q.LeadScope, Types: q.Types}
-	if err := h.owners(ctx, q, &f); err != nil {
-		return pagination.Page[ReminderView]{}, err
-	}
-	if err := h.due(ctx, q, &f); err != nil {
-		return pagination.Page[ReminderView]{}, err
-	}
-	leadIDs, err := h.leads(ctx, q)
+	f, none, err := h.filter(ctx, q)
 	if err != nil {
 		return pagination.Page[ReminderView]{}, err
 	}
-	f.LeadIDs = leadIDs
-	if f.Owners != nil && len(f.Owners) == 0 || f.LeadIDs != nil && len(f.LeadIDs) == 0 {
-		return pagination.Page[ReminderView]{Items: []ReminderView{}}, nil // nobody, or no such lead: an empty page
+	if none {
+		return pagination.Page[ReminderView]{Items: []ReminderView{}}, nil
 	}
 	page, err := h.reminders.ListFollowUps(ctx, q.TenantID, f, q.Sort, q.Cursor, pagination.ClampPageSize(q.PageSize))
 	if err != nil {
 		return pagination.Page[ReminderView]{}, fmt.Errorf("crm list_follow_ups: %w", err)
 	}
 	return h.view(ctx, q.TenantID, page)
+}
+
+// Count reads the list's own pages until limit rows.
+// shortcut: walks pages of 200 instead of one capped count statement, so the walk's predicate is written once; give
+// it its own statement if asking for a file of many thousands of reminders gets slow.
+func (h ListFollowUpsHandler) Count(ctx context.Context, q ListFollowUpsQuery, limit int) (int, error) {
+	f, none, err := h.filter(ctx, q)
+	if err != nil || none {
+		return 0, err
+	}
+	n, c := 0, pagination.Cursor{}
+	for {
+		page, err := h.reminders.ListFollowUps(ctx, q.TenantID, f, q.Sort, c, pagination.MaxPageSize)
+		if err != nil {
+			return 0, fmt.Errorf("crm list_follow_ups: count: %w", err)
+		}
+		if n += len(page.Items); n >= limit {
+			return limit, nil
+		}
+		if !page.HasMore {
+			return n, nil
+		}
+		c, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmFollowUps, q.TenantID), q.Sort.String(), pagination.ValueTime)
+		if err != nil {
+			return 0, fmt.Errorf("crm list_follow_ups: count: %w", err)
+		}
+	}
+}
+
+// filter resolves the query into the repository's; none means nobody, or no such lead: an empty list.
+func (h ListFollowUpsHandler) filter(ctx context.Context, q ListFollowUpsQuery) (reminder.FollowUpFilter, bool, error) {
+	f := reminder.FollowUpFilter{Mine: q.Mine, LeadScope: q.LeadScope, Types: q.Types}
+	if q.TenantID.IsZero() {
+		return f, false, errors.New("crm list_follow_ups: tenant id required")
+	}
+	if err := h.owners(ctx, q, &f); err != nil {
+		return f, false, err
+	}
+	if err := h.due(ctx, q, &f); err != nil {
+		return f, false, err
+	}
+	leadIDs, err := h.leads(ctx, q)
+	if err != nil {
+		return f, false, err
+	}
+	f.LeadIDs = leadIDs
+	return f, f.Owners != nil && len(f.Owners) == 0 || f.LeadIDs != nil && len(f.LeadIDs) == 0, nil
 }
 
 // owners resolves `owner` and the `team` subtree under one into the members a reminder reminds (nil = off).

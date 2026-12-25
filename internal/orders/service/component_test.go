@@ -119,6 +119,36 @@ func TestComponent_QuotationBecomesADeliveredAndPaidOrder(t *testing.T) {
 	if due.OutstandingPaise != 0 {
 		t.Fatalf("outstanding after the receipt = %d, want 0", due.OutstandingPaise)
 	}
+
+	// The invoice is on the sales register and in the month's returns: intra-state, to an unregistered buyer.
+	report := func(path, query string) []map[string]any {
+		var out struct {
+			Rows []map[string]any `json:"rows"`
+		}
+		s.call(t, owner, http.MethodGet, "/api/v1/orders/reports/"+path+query, nil, http.StatusOK, &out)
+		return out.Rows
+	}
+	if rows := report("sales-registers", "?from="+today()+"&to="+today()); len(rows) != 1 || rows[0]["document"] != "Invoice" {
+		t.Fatalf("sales register %v, want the invoice", rows)
+	}
+	day, err := time.Parse(time.DateOnly, today())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := day.AddDate(0, 0, 1-day.Day())
+	month := "?from=" + first.Format(time.DateOnly) + "&to=" + first.AddDate(0, 1, -1).Format(time.DateOnly)
+	for section, want := range map[string]int{"b2cs": 1, "hsn-b2c": 1, "docs": 1, "b2b": 0} {
+		if rows := report("gstr-1-returns", month+"&section="+section); len(rows) != want {
+			t.Errorf("GSTR-1 %s: %v, want %d rows", section, rows, want)
+		}
+	}
+	if len(report("gstr-1-returns", month)) == 0 {
+		t.Error("GSTR-1 summary, the default section, is empty")
+	}
+	if got, answer := s.send(t, owner, http.MethodGet, "/api/v1/orders/reports/gstr-3b-returns"+month, nil); got != http.StatusOK ||
+		!bytes.Contains(answer, []byte("(a) Outward taxable supplies")) {
+		t.Errorf("GSTR-3B: %d %s", got, answer)
+	}
 }
 
 func TestComponent_DiscountBeyondTheSellersLimitIsApprovedByTheOwner(t *testing.T) {
@@ -166,6 +196,7 @@ func newStack(t *testing.T) *stack {
 		Leads: fakeLeads{}, Customers: fakeLeads{}, Prices: fakeCatalog{},
 		Stock: fakeStock{}, HeldGaps: fakeStock{}, SupplyStates: fakeParties{}, InvoiceParties: fakeParties{},
 		CustomerKeys: unasked{}, BatchProducts: unasked{}, TargetProducts: unasked{}, BankAccounts: unasked{}, HeldRows: unasked{},
+		CompanyGSTIN: fakeParties{},
 	}
 
 	application := ordersservice.NewApplication(platform, neighbours)
@@ -276,6 +307,7 @@ func (s *stack) token(membershipID string, rank int) string {
 		p.Quotations.Read, p.Quotations.Manage, p.Quotations.ReadAll,
 		p.Orders.Read, p.Orders.Manage, p.Orders.ReadAll,
 		p.Payments.Read, p.Payments.Record, p.Invoices.Read,
+		permission.IdentityPermissions.Reports.Sales.View, permission.IdentityPermissions.Reports.GST.View,
 	}
 	if rank == 0 {
 		perms = append(perms, p.Discounts.Approve)
@@ -486,6 +518,10 @@ func (fakeParties) BuyerBlock(_ context.Context, _ tenancy.ID, leadID string) (i
 
 func (fakeParties) PrintTerms(context.Context, tenancy.ID) (invoice.Payment, invoice.Terms, error) {
 	return invoice.Payment{}, invoice.Terms{}, nil
+}
+
+func (fakeParties) CompanyGSTIN(context.Context, tenancy.ID) (string, error) {
+	return "08ABCDE1234F1Z5", nil
 }
 
 // tokens verifies the bearer tokens the test signed in.

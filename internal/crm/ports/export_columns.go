@@ -26,6 +26,36 @@ var (
 )
 
 // leadExportRow is a lead with its owner's name.
+type reminderExportRow struct {
+	query.ReminderView
+	Assignee string
+}
+
+func reminderExportColumns(offsetMinutes int) []tablehttp.Column[reminderExportRow] {
+	type row = reminderExportRow
+	text := func(key, label string, priority int, value func(row) string) tablehttp.Column[row] {
+		return tablehttp.Column[row]{
+			ColumnMeta: tablehttp.ColumnMeta{Key: key, Label: label, Kind: tablehttp.KindText, Priority: priority},
+			Value:      func(v row) tablehttp.Cell { return tablehttp.Text(value(v)) },
+		}
+	}
+	return []tablehttp.Column[row]{
+		text("lead", "Lead", 1, func(v row) string { return v.LeadName }),
+		text("mobile", "Mobile", 1, func(v row) string { return strings.TrimPrefix(v.LeadPhoneE164, "+91") }),
+		text("city", "City", 3, func(v row) string { return v.LeadCity }),
+		text("type", "Type", 2, func(v row) string { return v.Type }),
+		{
+			ColumnMeta: tablehttp.ColumnMeta{Key: "due", Label: "Due", Kind: tablehttp.KindDate, Priority: 1},
+			Value:      func(v row) tablehttp.Cell { return tablehttp.Date(expiry.BusinessDay(v.DueAt, offsetMinutes)) },
+		},
+		text("due_time", "Due time", 2, func(v row) string {
+			return v.DueAt.UTC().Add(time.Duration(offsetMinutes) * time.Minute).Format(time.TimeOnly)
+		}),
+		text("assignee", "Assigned to", 2, func(v row) string { return v.Assignee }),
+		text("notes", "Notes", 3, func(v row) string { return v.Notes }),
+	}
+}
+
 type leadExportRow struct {
 	query.LeadView
 	Owner string

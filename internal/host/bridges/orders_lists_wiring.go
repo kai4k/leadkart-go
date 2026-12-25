@@ -8,6 +8,8 @@ import (
 	companysettingsadapters "github.com/leadkart/leadkart-go/internal/companysettings/adapters"
 	companysettingsquery "github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
+	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
+	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
@@ -37,6 +39,7 @@ func NewOrdersNeighbours(tx *pg.Transactor, now func() time.Time, team ordersser
 		InvoiceParties: NewInvoiceParties(tx),
 		BankAccounts:   BankAccount{Get: companysettingsquery.NewGetBankAccountHandler(companysettingsadapters.NewBankAccountRepository(pool, tx))},
 		HeldRows:       heldRows,
+		CompanyGSTIN:   CompanyGSTIN{Query: identityquery.NewCompanyGSTHandler(identityadapters.NewTenantRepository(pool, tx))},
 	}
 }
 

@@ -165,15 +165,10 @@ func answerSlip(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.
 
 func handleListDepositSlips(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, tid, ok := actorTenant(w, r)
+		q, ok := depositSlipsListRequest(w, r, log)
 		if !ok {
 			return
 		}
-		q, ok := parseDepositSlipList(w, r, log, pagination.BindTenant(pagination.ListOrdersDepositSlips, tid))
-		if !ok {
-			return
-		}
-		q.TenantID = tid
 		page, err := a.Queries.ListDepositSlips.Handle(r.Context(), q)
 		if err != nil {
 			internal(w, log, r, "list deposit slips", err)
@@ -289,3 +284,14 @@ func handleClearDepositSlip(log *slog.Logger, a app.Application) http.Handler {
 
 // errAnswered tells slipWrite the body check already wrote its 400.
 var errAnswered = errors.New("deposit slip: request already answered")
+
+// depositSlipsListRequest reads the slips list's parameters; false when it has answered.
+func depositSlipsListRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger) (query.ListDepositSlipsPageQuery, bool) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return query.ListDepositSlipsPageQuery{}, false
+	}
+	q, ok := parseDepositSlipList(w, r, log, pagination.BindTenant(pagination.ListOrdersDepositSlips, tid))
+	q.TenantID = tid
+	return q, ok
+}

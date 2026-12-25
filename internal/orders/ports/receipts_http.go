@@ -163,20 +163,10 @@ func parseReceiptsQuery(w http.ResponseWriter, log *slog.Logger, r *http.Request
 // scope.
 func handleListReceipts(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, tid, ok := actorTenant(w, r)
+		lq, ok := receiptsListRequest(w, r, log, a)
 		if !ok {
 			return
 		}
-		lq, ok := parseReceiptsQuery(w, log, r, tid)
-		if !ok {
-			return
-		}
-		scope, err := orderScope(r.Context(), a)
-		if err != nil {
-			internal(w, log, r, "list receipts: scope", err)
-			return
-		}
-		lq.TenantID, lq.Scope = tid, scope
 		page, err := a.Queries.ListReceipts.Handle(r.Context(), lq)
 		if err != nil {
 			if errors.Is(err, query.ErrCustomerSearchTooBroad) {
@@ -401,4 +391,24 @@ func refusalCode(err error) string {
 		return f.code
 	}
 	return errCodeValidation
+}
+
+// receiptsListRequest reads the receipts list's parameters and the caller's lead scope; false when it has answered.
+func receiptsListRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application) (query.ListReceiptsPageQuery, bool) {
+	var none query.ListReceiptsPageQuery
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return none, false
+	}
+	lq, ok := parseReceiptsQuery(w, log, r, tid)
+	if !ok {
+		return none, false
+	}
+	scope, err := orderScope(r.Context(), a)
+	if err != nil {
+		internal(w, log, r, "list receipts: scope", err)
+		return none, false
+	}
+	lq.TenantID, lq.Scope = tid, scope
+	return lq, true
 }

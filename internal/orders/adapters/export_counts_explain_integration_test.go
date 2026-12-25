@@ -48,6 +48,10 @@ func TestOrdersCounts_ReadTheListIndexesUnderCustomAndGenericPlans(t *testing.T)
 			"missing_bill_number": false, "cheque_in_hand": false, "number_prefix": "",
 		}},
 		{"CountCustomerAccountsCapped", pgtest.Company("ca", 1), map[string]any{"overdue_before": "2027-01-01"}},
+		{"CountReceiptsCapped", pgtest.Company("ca", 1), map[string]any{
+			"statuses": []string{}, "methods": []string{}, "searching": false, "number_prefix": "", "reference_prefix": "",
+			"search_lead_ids": []string{},
+		}},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/export_counts.sql", c.name)
 		for _, restricted := range []bool{false, true} {
@@ -77,5 +81,28 @@ func TestOrdersCounts_ReadTheListIndexesUnderCustomAndGenericPlans(t *testing.T)
 				}
 			}
 		}
+	}
+}
+
+// requireCountReadsIndex is for the lists whose own gate already seeds their corpus: the export's count reads an
+// index under both plans.
+func requireCountReadsIndex(t *testing.T, name, tenant string, params map[string]any) {
+	t.Helper()
+	ctx := t.Context()
+	st := pgtest.ShippedStatement(t, "sql/export_counts.sql", name)
+	params["tenant_id"], params["row_cap"] = tenant, tablehttp.MaxExportRows+1
+	args := st.Args(t, nil, params)
+	dbtx, err := ordersPool(t).Begin(ctx)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, dbtx.Rollback(context.WithoutCancel(ctx))) }()
+	rlstest.SetSessionTenant(t, ctx, dbtx, tenancy.ID(tenant))
+	custom, err := st.Plan(ctx, dbtx, args...)
+	require.NoError(t, err)
+	generic, err := st.GenericPlan(ctx, dbtx, args...)
+	require.NoError(t, err)
+	for _, plan := range []string{custom, generic} {
+		require.Contains(t, plan, `"Node Type": "Limit"`, "%s:\n%s", name, plan)
+		require.NotContains(t, plan, `"Node Type": "Seq Scan"`, "%s:\n%s", name, plan)
+		require.NotEmpty(t, pgtest.IndexNames(plan), "%s:\n%s", name, plan)
 	}
 }

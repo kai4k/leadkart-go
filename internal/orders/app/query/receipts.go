@@ -118,6 +118,8 @@ type ReceiptSearch struct {
 type ReceiptListReader interface {
 	// ListReceiptsPage returns receipts in the sort's order, after the cursor (a cursor issued for that sort), at most limit.
 	ListReceiptsPage(ctx context.Context, tenantID tenancy.ID, f ReceiptFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (ReceiptScan, error)
+	// CountReceipts counts the receipts the filter keeps, at most limit.
+	CountReceipts(ctx context.Context, tenantID tenancy.ID, f ReceiptFilter, limit int) (int, error)
 }
 
 // ReceiptScan is what a receipts read answers: the rows (up to limit, by a walk under the list scan budget), and where the read stopped when it spent
@@ -165,29 +167,52 @@ func NewListReceiptsPageHandler(rows ReceiptListReader, leads LeadSource, opts .
 	return ListReceiptsPageHandler{rows: rows, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, now: st.now}
 }
 
+// filterOf is the list's filter with the typed search resolved and the caller's lead scope applied.
+func (h ListReceiptsPageHandler) filterOf(ctx context.Context, q ListReceiptsPageQuery) (ReceiptFilter, error) {
+	leadIDs, restricted, err := leadIDsInScope(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID))
+	if err != nil {
+		return ReceiptFilter{}, err
+	}
+	filter := ReceiptFilter{CustomerLeadID: q.CustomerLeadID, OrderID: q.OrderID, Statuses: q.Statuses, Methods: q.Methods,
+		ReceivedFrom: q.ReceivedFrom, ReceivedTo: q.ReceivedTo, RestrictToLeads: restricted, LeadIDs: leadIDs}
+	if q.Search == "" || (restricted && len(leadIDs) == 0) {
+		return filter, nil
+	}
+	// the customers whose name starts with the text, inside the caller's scope, beside the number and reference prefixes
+	matches, _, err := h.customers.leadFilter(ctx, q.TenantID, q.Search, q.Scope, h.leads, MaxReceiptSearchCustomers)
+	if err != nil {
+		return ReceiptFilter{}, err
+	}
+	filter.Search = &ReceiptSearch{NumberPrefix: strings.ToUpper(q.Search), ReferencePrefix: strings.ToLower(q.Search), LeadIDs: matches}
+	return filter, nil
+}
+
+// Count counts the rows the list would show for q, at most limit (the export accept's cap).
+func (h ListReceiptsPageHandler) Count(ctx context.Context, q ListReceiptsPageQuery, limit int) (int, error) {
+	filter, err := h.filterOf(ctx, q)
+	if err != nil {
+		return 0, fmt.Errorf("orders count_receipts: %w", err)
+	}
+	if filter.RestrictToLeads && len(filter.LeadIDs) == 0 {
+		return 0, nil
+	}
+	return h.rows.CountReceipts(ctx, q.TenantID, filter, limit)
+}
+
 // Handle reads one page (one row more than the page holds, for HasMore).
 func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQuery) (pagination.Page[ReceiptRowView], error) {
 	if q.TenantID.IsZero() {
 		return pagination.Page[ReceiptRowView]{}, errors.New("orders list_receipts: tenant id required")
 	}
 	started := h.measure.start()
-	leadIDs, restricted, err := leadIDsInScope(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID))
+	filter, err := h.filterOf(ctx, q)
 	if err != nil {
 		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 	}
+	restricted, leadIDs := filter.RestrictToLeads, filter.LeadIDs
 	if restricted && len(leadIDs) == 0 {
 		h.measure.record(ctx, "receipts", q.TenantID, q.Scope, restricted, 0, started)
 		return pagination.Page[ReceiptRowView]{Items: []ReceiptRowView{}}, nil
-	}
-	filter := ReceiptFilter{CustomerLeadID: q.CustomerLeadID, OrderID: q.OrderID, Statuses: q.Statuses, Methods: q.Methods,
-		ReceivedFrom: q.ReceivedFrom, ReceivedTo: q.ReceivedTo, RestrictToLeads: restricted, LeadIDs: leadIDs}
-	if q.Search != "" {
-		// the customers whose name starts with the text, inside the caller's scope, beside the number and reference prefixes
-		matches, _, err := h.customers.leadFilter(ctx, q.TenantID, q.Search, q.Scope, h.leads, MaxReceiptSearchCustomers)
-		if err != nil {
-			return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
-		}
-		filter.Search = &ReceiptSearch{NumberPrefix: strings.ToUpper(q.Search), ReferencePrefix: strings.ToLower(q.Search), LeadIDs: matches}
 	}
 	size := pagination.ClampPageSize(q.PageSize)
 	scan, err := h.rows.ListReceiptsPage(ctx, q.TenantID, filter, q.Sort, q.Cursor, size+1)

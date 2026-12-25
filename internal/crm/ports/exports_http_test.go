@@ -66,3 +66,13 @@ func TestLeadsExport_OwnerNamesAndMobilesAsTheFileShowsThem(t *testing.T) {
 	require.Equal(t, []tablehttp.Cell{tablehttp.Text("Asha"), tablehttp.Text("")}, got["owner"])
 	require.Equal(t, []tablehttp.Cell{tablehttp.Text("9800000001"), tablehttp.Text("")}, got["mobile"])
 }
+
+func TestRemindersExport_RechecksScopeAndKeepsNoTypedText(t *testing.T) {
+	t.Parallel()
+	perms := permission.IdentityPermissions.Crm.Leads
+	x := remindersExport(slog.New(slog.DiscardHandler), app.Application{}, nil)
+	q := url.Values{"name": {"Asha"}, "phone": {"9876543210"}}
+
+	require.Equal(t, map[string]string{"name": "set", "phone": "set"}, tablehttp.AuditParams(q, x.Spec, x.TextParams))
+	require.ElementsMatch(t, []string{perms.ReadAll, perms.ReadTeam, perms.ReadUnassigned}, x.Builder(nil).IfHeld)
+}

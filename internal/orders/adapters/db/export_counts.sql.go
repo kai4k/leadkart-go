@@ -51,6 +51,60 @@ func (q *Queries) CountCancelledInvoicesCapped(ctx context.Context, arg CountCan
 	return count, err
 }
 
+const countChequesCapped = `-- name: CountChequesCapped :one
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   orders.cheques
+    WHERE  tenant_id = $1
+    AND    ($2::text = '' OR state = $2)
+    AND    ($3::uuid IS NULL OR customer_lead_id = $3)
+    AND    ($4::date IS NULL OR cheque_date <= $4::date)
+    AND    ($5::date IS NULL OR cheque_date > $5::date)
+    AND    ($6::bigint IS NULL OR amount_paise >= $6::bigint)
+    AND    ($7::bigint IS NULL OR amount_paise <= $7::bigint)
+    AND    ($8::text = ''
+            OR (drawee_key COLLATE "C" >= $8::text AND drawee_key COLLATE "C" < $8::text || chr(1114111)))
+    AND    ($9::text = ''
+            OR (cheque_number COLLATE "C" >= $9::text AND cheque_number COLLATE "C" < $9::text || chr(1114111)))
+    AND    (NOT $10::boolean OR customer_lead_id = ANY($11::uuid[]))
+    LIMIT  $12) capped
+`
+
+type CountChequesCappedParams struct {
+	TenantID       pgtype.UUID
+	State          string
+	CustomerLeadID pgtype.UUID
+	DueBy          pgtype.Date
+	DatedAfter     pgtype.Date
+	AmountMin      *int64
+	AmountMax      *int64
+	BankPrefix     string
+	NumberPrefix   string
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	RowCap         int32
+}
+
+func (q *Queries) CountChequesCapped(ctx context.Context, arg CountChequesCappedParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countChequesCapped,
+		arg.TenantID,
+		arg.State,
+		arg.CustomerLeadID,
+		arg.DueBy,
+		arg.DatedAfter,
+		arg.AmountMin,
+		arg.AmountMax,
+		arg.BankPrefix,
+		arg.NumberPrefix,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.RowCap,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countCustomerAccountsCapped = `-- name: CountCustomerAccountsCapped :one
 WITH open AS (
     SELECT r.customer_lead_id,
@@ -120,6 +174,44 @@ func (q *Queries) CountCustomerAccountsCapped(ctx context.Context, arg CountCust
 		arg.OverdueBefore,
 		arg.RestrictLeads,
 		arg.LeadIds,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countDepositSlipsCapped = `-- name: CountDepositSlipsCapped :one
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   orders.deposit_slips s
+    WHERE  s.tenant_id = $1
+    AND    ($2::uuid[] IS NULL OR s.bank_account_id = ANY($2::uuid[]))
+    AND    ($3::text[] IS NULL OR s.state = ANY($3::text[]))
+    AND    ($4::timestamptz IS NULL OR s.created_at >= $4::timestamptz)
+    AND    ($5::timestamptz IS NULL OR s.created_at < $5::timestamptz)
+    AND    ($6::bigint IS NULL OR s.number_seq = $6::bigint)
+    LIMIT  $7) capped
+`
+
+type CountDepositSlipsCappedParams struct {
+	TenantID       pgtype.UUID
+	BankAccountIds []pgtype.UUID
+	States         []string
+	CreatedFrom    pgtype.Timestamptz
+	CreatedTo      pgtype.Timestamptz
+	NumberSeq      *int64
+	RowCap         int32
+}
+
+func (q *Queries) CountDepositSlipsCapped(ctx context.Context, arg CountDepositSlipsCappedParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countDepositSlipsCapped,
+		arg.TenantID,
+		arg.BankAccountIds,
+		arg.States,
+		arg.CreatedFrom,
+		arg.CreatedTo,
+		arg.NumberSeq,
+		arg.RowCap,
 	)
 	var count int64
 	err := row.Scan(&count)
@@ -295,6 +387,120 @@ func (q *Queries) CountOrdersCapped(ctx context.Context, arg CountOrdersCappedPa
 		arg.Invoiced,
 		arg.Dispatched,
 		arg.NumberSeq,
+		arg.RowCap,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countQuotationsCapped = `-- name: CountQuotationsCapped :one
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   orders.quotations q
+    WHERE  q.tenant_id = $1
+    AND    ($2::text = '' OR q.state = $2)
+    AND    (cardinality($3::text[]) = 0 OR q.state = ANY($3::text[]))
+    AND    ($4::uuid IS NULL OR q.customer_lead_id = $4)
+    AND    (NOT $5::boolean OR q.customer_lead_id = ANY($6::uuid[]))
+    AND    ($7::timestamptz IS NULL OR q.created_at >= $7)
+    AND    ($8::timestamptz IS NULL OR q.created_at < $8)
+    AND    ($9::bigint IS NULL OR q.grand_total_paise >= $9::bigint)
+    AND    ($10::bigint IS NULL OR q.grand_total_paise <= $10::bigint)
+    AND    ($11::bigint IS NULL OR q.number_seq = $11::bigint)
+    AND    (NOT $12::boolean OR EXISTS (SELECT 1 FROM orders.approval_requests a
+                WHERE a.tenant_id = q.tenant_id AND a.quotation_id = q.id AND a.state = 'pending'))
+    LIMIT  $13) capped
+`
+
+type CountQuotationsCappedParams struct {
+	TenantID       pgtype.UUID
+	State          string
+	States         []string
+	CustomerLeadID pgtype.UUID
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	PlacedFrom     pgtype.Timestamptz
+	PlacedTo       pgtype.Timestamptz
+	AmountMin      *int64
+	AmountMax      *int64
+	NumberSeq      *int64
+	NeedsApproval  bool
+	RowCap         int32
+}
+
+func (q *Queries) CountQuotationsCapped(ctx context.Context, arg CountQuotationsCappedParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countQuotationsCapped,
+		arg.TenantID,
+		arg.State,
+		arg.States,
+		arg.CustomerLeadID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.PlacedFrom,
+		arg.PlacedTo,
+		arg.AmountMin,
+		arg.AmountMax,
+		arg.NumberSeq,
+		arg.NeedsApproval,
+		arg.RowCap,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countReceiptsCapped = `-- name: CountReceiptsCapped :one
+SELECT count(*) FROM (
+    SELECT 1
+    FROM   orders.receipts
+    WHERE  tenant_id = $1
+    AND    (cardinality($2::text[]) = 0 OR status = ANY($2::text[]))
+    AND    (cardinality($3::text[]) = 0 OR method = ANY($3::text[]))
+    AND    (NOT $4::boolean OR COALESCE(customer_lead_id = ANY($5::uuid[]), false))
+    AND    ($6::uuid IS NULL OR customer_lead_id = $6::uuid)
+    AND    ($7::uuid IS NULL OR order_id = $7::uuid)
+    AND    ($8::date IS NULL OR received_on >= $8::date)
+    AND    ($9::date IS NULL OR received_on <= $9::date)
+    AND    (NOT $10::boolean
+            OR (number_key >= $11::text AND number_key < $11::text || chr(1114111))
+            OR (reference <> '' AND reference_key >= $12::text AND reference_key < $12::text || chr(1114111))
+            OR COALESCE(customer_lead_id = ANY($13::uuid[]), false))
+    LIMIT  $14) capped
+`
+
+type CountReceiptsCappedParams struct {
+	TenantID        pgtype.UUID
+	Statuses        []string
+	Methods         []string
+	RestrictLeads   bool
+	LeadIds         []pgtype.UUID
+	CustomerLeadID  pgtype.UUID
+	OrderID         pgtype.UUID
+	ReceivedFrom    pgtype.Date
+	ReceivedTo      pgtype.Date
+	Searching       bool
+	NumberPrefix    string
+	ReferencePrefix string
+	SearchLeadIds   []pgtype.UUID
+	RowCap          int32
+}
+
+func (q *Queries) CountReceiptsCapped(ctx context.Context, arg CountReceiptsCappedParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countReceiptsCapped,
+		arg.TenantID,
+		arg.Statuses,
+		arg.Methods,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CustomerLeadID,
+		arg.OrderID,
+		arg.ReceivedFrom,
+		arg.ReceivedTo,
+		arg.Searching,
+		arg.NumberPrefix,
+		arg.ReferencePrefix,
+		arg.SearchLeadIds,
 		arg.RowCap,
 	)
 	var count int64
