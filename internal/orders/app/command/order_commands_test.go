@@ -11,16 +11,21 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/drugschedule"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount/customeraccounttest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/customerlicence"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
@@ -411,4 +416,54 @@ func TestInvoiceOrder_JudgesExpiryAfterTheOrderLock(t *testing.T) {
 	h := command.NewInvoiceOrderHandler(fakeUoW{}, expiresOnLock{orders, guard}, invoicetest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(), invoiceDeps(guard, orders), now, invID)
 	_, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor}})
 	require.ErrorIs(t, err, order.ErrStockExpired)
+}
+
+type unlicensed struct{ command.CustomerStandingReader }
+
+func (unlicensed) Licences(context.Context, tenancy.ID, string) ([]customerlicence.Licence, error) {
+	return nil, nil
+}
+
+type brokenCatalog struct{}
+
+func (brokenCatalog) CatalogPrices(context.Context, tenancy.ID, []string) (map[string]quotation.CatalogPrice, error) {
+	return nil, errors.New("inventory down")
+}
+
+// The rig's line was quoted with no schedule: the product as it is now decides, and one that cannot be read refuses.
+func TestConfirmOrder_JudgesTheLicenceOnTheProductAsItIsNow(t *testing.T) {
+	t.Parallel()
+	h1 := quotationtest.NewFakeCatalog()
+	unknown := quotationtest.NewFakeCatalog()
+	unknown.Strict = true
+	for name, c := range map[string]struct {
+		products command.CatalogReader
+		want     error
+	}{
+		"reclassified to H1": {h1, customerlicence.ErrMissing},
+		"not in the master":  {unknown, customerlicence.ErrMissing},
+		"unreadable":         {brokenCatalog{}, nil},
+		"unscheduled":        {quotationtest.NewFakeCatalog(), nil},
+	} {
+		r := newTokenRig(t)
+		id := r.order(t).ConfirmedItems()[0].ProductID
+		p := quotationtest.DefaultPrice(id)
+		p.Schedule = drugschedule.ScheduleH1
+		h1.Prices[id] = p
+		h := command.NewConfirmOrderHandler(fakeUoW{}, r.orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), r.receipts,
+			liveTokens{}, &fakeEnqueuer{}, customeraccounttest.NewFakeRepository(), customeraccounttest.NewFakeExposure(), creditOff(), now, uuid.NewString).
+			WithLicenceGate(unlicensed{}, quotationtest.Policy{}, c.products)
+
+		_, err := h.Handle(t.Context(), command.ConfirmOrderCommand{TenantID: r.tid, OrderID: r.orderID, ConfirmedByMembership: r.by})
+		switch {
+		case name == "unscheduled":
+			require.NoError(t, err, name)
+			continue
+		case c.want == nil:
+			require.ErrorContains(t, err, "inventory down", name)
+		default:
+			require.ErrorIs(t, err, c.want, name)
+		}
+		require.Equal(t, order.StateQuotationApproved, r.order(t).State(), name)
+	}
 }
