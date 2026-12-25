@@ -53,6 +53,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/config"
+	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/jobs"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/obs"
@@ -234,7 +235,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	}
 	var cqrsHandlers []cqrs.EventHandler
 	stalls := map[string]messaging.StallCounter{}
-	periodics := []*river.PeriodicJob{jobs.DeadLetterReplayPeriodicJob()}
+	periodics := []*river.PeriodicJob{jobs.DeadLetterReplayPeriodicJob(), jobs.IdempotencyPurgePeriodicJob()}
 	for _, m := range modules {
 		cqrsHandlers = append(cqrsHandlers, m.handlers...)
 		periodics = append(periodics, m.periodics...)
@@ -280,6 +281,9 @@ func run(ctx context.Context, stdout *os.File) error {
 	// again, off the lane (bounded, with backoff; review G2b H1).
 	if err := river.AddWorkerSafely(workers, jobs.NewDeadLetterReplayWorker(messaging.NewDeadLetterReplayer(pool, logger, replaySafe), logger, time.Now)); err != nil {
 		return fmt.Errorf("register dead letter replay worker: %w", err)
+	}
+	if err := river.AddWorkerSafely(workers, jobs.NewIdempotencyPurgeWorker(idempotency.NewPostgresStore(pool), logger, time.Now)); err != nil {
+		return fmt.Errorf("register idempotency purge worker: %w", err)
 	}
 	riverClient, err := jobs.NewClient(jobs.Config{
 		Pool:         pool,
