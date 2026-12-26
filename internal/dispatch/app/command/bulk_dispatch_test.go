@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -115,4 +116,39 @@ func TestBulkDispatch_RefusesMoreThanAHundred(t *testing.T) {
 	_, err := newBulkHandler(repo, &fakeAddress{}).Handle(t.Context(),
 		command.BulkDispatchCommand{Notes: make([]command.BulkDispatchNote, command.MaxBulkDispatch+1)})
 	require.ErrorIs(t, err, consignmentnote.ErrInvalid)
+}
+
+// failsNote fails the write of one note.
+type failsNote struct {
+	consignmentnote.Repository
+	id consignmentnote.ID
+}
+
+func (f failsNote) UpdateByID(ctx context.Context, t tenancy.ID, id consignmentnote.ID, fn func(*consignmentnote.ConsignmentNote) (bool, error)) error {
+	if id == f.id {
+		return errors.New("database away")
+	}
+	return f.Repository.UpdateByID(ctx, t, id, fn)
+}
+
+// A bulk dispatch is one transaction a note and takes no command claim: a call that did only part of its notes is sent again,
+// the note already asked is not asked twice and the rest are.
+func TestBulkDispatch_ResendFinishesTheRestAndAsksNothingTwice(t *testing.T) {
+	t.Parallel()
+	repo := consignmentnotetest.NewFakeRepository()
+	tID, first, actor := seedPending(t, repo)
+	second := addPending(t, repo, tID, actor)
+	repo.DrainedEvents = nil
+	cmd := command.BulkDispatchCommand{TenantID: tID, RequestedBy: actor,
+		Notes: []command.BulkDispatchNote{{ConsignmentNoteID: first, DocketNumber: "BDX-1"}, {ConsignmentNoteID: second, DocketNumber: "BDX-2"}}}
+
+	got, err := newBulkHandler(failsNote{repo, second}, &fakeAddress{facts: addressed}).Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Equal(t, 1, got.Dispatched)
+
+	got, err = newBulkHandler(repo, &fakeAddress{facts: addressed}).Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Equal(t, 2, got.Dispatched)
+	require.Empty(t, got.Skipped)
+	require.Len(t, requestedEvents(repo), 2, "each note asks the carrier once")
 }

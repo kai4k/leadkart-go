@@ -21,6 +21,8 @@ type settings struct {
 	inFlightWait time.Duration
 	bodyLimits   map[string]int64
 	replay       replayFields
+	required     RouteMatcher
+	commandScope CommandScoper
 }
 
 // WithRouteBodyLimits raises the body cap of the named "METHOD /path" routes above [MaxBodyBytes]

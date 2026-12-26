@@ -52,8 +52,8 @@ func NewBulkDispatchHandler(request RequestDispatchHandler) BulkDispatchHandler 
 }
 
 // Handle requests each note's dispatch. A note whose request fails, refused or not, is skipped with its error:
-// the notes already asked stay asked and are always answered, and the call can be sent again (the same docket
-// starts nothing twice).
+// the notes already asked stay asked and are always answered. It takes no command claim (ADR 0031): a resend
+// asks the rest, and a note already dispatching on the same docket is counted and starts nothing.
 func (h BulkDispatchHandler) Handle(ctx context.Context, cmd BulkDispatchCommand) (BulkDispatchResult, error) {
 	var out BulkDispatchResult
 	if len(cmd.Notes) > MaxBulkDispatch {

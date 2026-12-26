@@ -230,3 +230,44 @@ func TestApplyImportCredits_TheDigestUnderTheLockSkipsAMovedCustomer(t *testing.
 		require.Equal(t, ib.b, a.PartyID(), "customer A wrote nothing")
 	}
 }
+
+// cancelAfterFirst cuts the request once the first batch is written.
+type cancelAfterFirst struct {
+	creditapplication.Repository
+	cancel context.CancelFunc
+}
+
+func (c cancelAfterFirst) Add(ctx context.Context, b *creditapplication.Batch) error {
+	defer c.cancel()
+	return c.Repository.Add(ctx, b)
+}
+
+// A confirm is one transaction a customer and takes no command claim: a run cut half way is sent again with the same
+// fingerprint, the customer already applied is skipped as changed and the rest are applied.
+func TestApplyImportCredits_ResendFinishesTheRestAndAppliesNothingTwice(t *testing.T) {
+	t.Parallel()
+	ib := newImportBooks()
+	fp := ib.fingerprint(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	_, err := ib.handler(cancelAfterFirst{ib.apps, cancel}).Handle(ctx, ib.cmd(fp))
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, ib.apps.Batches)
+	// the import's documents answer what the written applications left of them
+	for _, a := range ib.apps.Rows {
+		for i := range ib.imp.docs[a.PartyID()] {
+			switch d := &ib.imp.docs[a.PartyID()][i]; d.ID {
+			case a.SourceID():
+				d.OutstandingPaise += a.AmountPaise()
+			case a.TargetID():
+				d.OutstandingPaise -= a.AmountPaise()
+			}
+		}
+	}
+
+	got, err := ib.handler(ib.apps).Handle(t.Context(), ib.cmd(fp))
+	require.NoError(t, err)
+	require.Equal(t, 1, got.AppliedParties)
+	require.Equal(t, int64(300), got.AmountPaise)
+	require.Equal(t, []command.SkippedParty{{PartyID: ib.a, PartyName: "Gupta Medical", Reason: "changed"}}, got.Skipped)
+	require.Len(t, ib.apps.Rows, 3, "A's two lines once, B's one")
+}

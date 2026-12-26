@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
+	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
@@ -417,6 +419,8 @@ func (f HTTPFixture) readOverridesVersion(ctx context.Context, overridesPath, to
 // hand-written JSON); every other body value is JSON-encoded.
 type RawBody string
 
+var commandRoutes = idempotency.NewRouteMatcher(host.CommandIDRoutes())
+
 // tryDo is the request primitive behind [httpFixture.doWithHeaders]. It returns the
 // error instead of failing the test, so goroutines (race tests) can use it:
 // t.Fatalf is only legal on the test's own goroutine.
@@ -464,6 +468,11 @@ func (f HTTPFixture) TryDo(ctx context.Context, method, path, token string, body
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	// A money or stock route refuses a request without a command id: a test that names none sends
+	// a fresh one, as a client does; one testing the refusal names it empty.
+	if _, named := headers[idempotency.CommandIDHeader]; !named && commandRoutes.Pattern(req) != "" {
+		req.Header.Set(idempotency.CommandIDHeader, uuid.NewString())
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)

@@ -323,3 +323,50 @@ func TestIdempotencyMiddleware_DoesNotReplayAcrossTenantsOrRoutes(t *testing.T) 
 		t.Fatalf("handler ran %d times, want 3 (A, B, A on another route)", got)
 	}
 }
+
+func TestCommandScope_IsTheTenantAndTheTenantActedOn(t *testing.T) {
+	t.Parallel()
+	imp := scopeClaims(scopeTenantA, scopePerson1)
+	imp.Act = &tokenclaims.ActClaim{Sub: scopePerson1, SessionID: "0190a000-0000-7000-8000-0000000000a1"}
+	op := scopeClaims(scopeTenantA, scopePerson1)
+	op.IsPlatform, op.TenantSlug = true, authn.PlatformTenantSlug
+	scope := authn.CommandScope(tokenVerifier{
+		"a1": scopeClaims(scopeTenantA, scopePerson1), "a2": scopeClaims(scopeTenantA, scopePerson2),
+		"imp": imp, "op": op, "none": scopeClaims("", scopePerson1),
+	})
+	of := func(path, bearer, actedOn string) (string, bool) {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
+		if bearer != "" {
+			r.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if actedOn != "" {
+			r.Header.Set(authn.TenantScopeHeader, actedOn)
+		}
+		return scope(r)
+	}
+	base, ok := of("/a", "a1", "")
+	if !ok || base != "tenant:"+scopeTenantA+":" {
+		t.Fatalf("scope %q, %v", base, ok)
+	}
+	// Another person, an impersonation session and another path keep the command id taken.
+	for _, got := range []func() (string, bool){
+		func() (string, bool) { return of("/a", "a2", "") },
+		func() (string, bool) { return of("/a", "imp", "") },
+		func() (string, bool) { return of("/a/", "a1", "") },
+	} {
+		if s, _ := got(); s != base {
+			t.Errorf("scope %q, want %q", s, base)
+		}
+	}
+	if s, _ := of("/a", "op", scopeTenantB); s != "tenant:"+scopeTenantA+":"+scopeTenantB {
+		t.Errorf("acting on another tenant: %q", s)
+	}
+	if s, ok := of("/a", "none", ""); s != "" || !ok {
+		t.Errorf("no tenant: %q, %v", s, ok)
+	}
+	for _, bearer := range []string{"", "forged"} {
+		if _, ok := of("/a", bearer, ""); ok {
+			t.Errorf("%q counts as signed in", bearer)
+		}
+	}
+}

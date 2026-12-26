@@ -5269,7 +5269,7 @@ paths:
         A colleague who has left by the time the purchase settles gets nothing: the lead stays in the company's pool. The answer never depends on
         what the company's CRM holds: a number the company already has attaches to the lead holding it, and that lead keeps its owner.
       parameters:
-        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XCommandIdRequired'
       requestBody:
         required: true
         content:
@@ -5314,6 +5314,7 @@ paths:
         `purchase_id`, pending, as `POST /marketplace/purchases` answers) or why not: `lead_sold_out`, `already_owned`, `purchase_pending`,
         `lead_not_found` (an unknown or unlisted lead), and, once the allowance or the day's cap the account holds is taken by the lines
         before it, `allowance_exhausted` or `daily_cap_reached`. A replay of the same `X-Command-Id` answers the first answer.
+        After a run that did only part, sending the cart again requests the rest and buys no lead twice.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
       requestBody:
@@ -5389,7 +5390,7 @@ paths:
           in: path
           required: true
           schema: { type: string, format: uuid }
-        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XCommandIdRequired'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -6905,7 +6906,7 @@ paths:
         rule of every `inbound` movement): `409 batch_expired`, and the batch
         is NOT created.
       parameters:
-        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XCommandIdRequired'
         - { $ref: '#/components/parameters/ProductId' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -7046,7 +7047,7 @@ paths:
         batch has not been committed: its first reservation, sale or return to the maker commits it
         (`committed` true) and it is then not corrected. Only the members sent change.
       parameters:
-        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XCommandIdRequired'
         - { $ref: '#/components/parameters/BatchId' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -7100,7 +7101,7 @@ paths:
         them (or any other type) is `422 invalid_movement_type`, nothing
         written.
       parameters:
-        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XCommandIdRequired'
         - { $ref: '#/components/parameters/BatchId' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -7163,7 +7164,7 @@ paths:
         with no stock). Units set apart or reserved must be released first. Units arriving in a batch past its
         printed expiry are quarantined. A debit note then names the new batch.
       parameters:
-        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XCommandIdRequired'
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -7181,6 +7182,8 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { description: "`validation_failed`, `direction_required`, `invalid_direction`, `direction_not_allowed` or `not_same_product`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409':
+          $ref: '#/components/responses/CommandAlreadyApplied'
     get:
       tags: [inventory]
       summary: List write-off and adjustment requests (cursor-paginated)
@@ -7228,7 +7231,7 @@ paths:
       description: |
         Requires `inventory.stock.approve`. Applies the movement in the same transaction; the ledger names the requester.
       parameters:
-        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XCommandIdRequired'
         - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -7432,7 +7435,7 @@ paths:
       description: |
         Requires `inventory.stock.approve`; not the submitter. Applies `counted - system_qty` as adjustments for every differing line in one transaction; nothing is posted if any batch refuses.
       parameters:
-        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XCommandIdRequired'
         - { name: countId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -9705,8 +9708,8 @@ paths:
         `docket_number_too_long`, `docket_number_invalid_characters`, `invalid_consignment_note` for another
         docket on a note already dispatched), and a note that failed for no reason of its own is skipped as
         `internal_error` while the others go on.
-        Retried with the same `X-Command-Id` it replays the stored answer. Gate
-        `dispatch.consignment_notes.manage`.
+        Retried with the same `X-Command-Id` it replays the stored answer; after a run that did only part,
+        sending it again asks the rest and asks no note twice. Gate `dispatch.consignment_notes.manage`.
 
         Answers: 400 `invalid_body`, `invalid_selection` (no notes, or one note with two dockets),
         `invalid_consignment_note_id`, `docket_number_required`, `too_many_consignment_notes`.
@@ -9736,7 +9739,7 @@ paths:
       summary: Dispatch the note (pending or dispatch_failed → dispatching; the saga then settles it dispatched or dispatch_failed)
       parameters:
         - { $ref: '#/components/parameters/ConsignmentNoteId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -9769,7 +9772,7 @@ paths:
       summary: Mark in-transit (dispatched → in_transit)
       parameters:
         - { $ref: '#/components/parameters/ConsignmentNoteId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -9797,7 +9800,7 @@ paths:
       summary: Mark delivered (terminal-success; triggers the Orders saga)
       parameters:
         - { $ref: '#/components/parameters/ConsignmentNoteId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -9830,7 +9833,7 @@ paths:
         credit note with returns (goods received back).
       parameters:
         - { $ref: '#/components/parameters/ConsignmentNoteId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -9863,7 +9866,7 @@ paths:
       summary: Mark the delivery failed (dispatched or in_transit only, with required reason)
       parameters:
         - { $ref: '#/components/parameters/ConsignmentNoteId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -10505,7 +10508,7 @@ paths:
         `write_off_outlived`. Answers the request as `GET` returns it (ADR 0074), else 204.
       parameters:
         - { name: approvalId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
       responses:
         '200':
           description: The decided request
@@ -10939,7 +10942,7 @@ paths:
       x-required-permissions: [orders.orders.manage]
       parameters:
         - { $ref: '#/components/parameters/OpeningReceivableId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -12087,7 +12090,7 @@ paths:
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
         - { $ref: '#/components/parameters/DepositSlipId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: false
@@ -12121,7 +12124,7 @@ paths:
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
         - { $ref: '#/components/parameters/DepositSlipId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: false
@@ -12581,7 +12584,7 @@ paths:
         `{id, number}`. Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -12765,7 +12768,7 @@ paths:
       x-required-permissions: [orders.payments.record]
       parameters:
         - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -12809,7 +12812,7 @@ paths:
       x-required-permissions: [orders.payments.record]
       parameters:
         - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -12841,7 +12844,7 @@ paths:
       x-required-permissions: [orders.payments.record]
       parameters:
         - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -12874,7 +12877,7 @@ paths:
       x-required-permissions: [orders.payments.record]
       parameters:
         - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -12914,7 +12917,7 @@ paths:
       x-required-permissions: [orders.payments.record]
       parameters:
         - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -12950,7 +12953,7 @@ paths:
       x-required-permissions: [orders.payments.record]
       parameters:
         - { name: advanceRefundId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -13000,7 +13003,7 @@ paths:
         holder of `orders.payments.read` who sees it, else 204. Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -13237,7 +13240,7 @@ paths:
       x-required-permissions: [orders.payments.record]
       parameters:
         - { name: applicationId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -13339,7 +13342,7 @@ paths:
         Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -13526,7 +13529,7 @@ paths:
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
         - { $ref: '#/components/parameters/ChequeId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: false
@@ -13560,7 +13563,7 @@ paths:
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
         - { $ref: '#/components/parameters/ChequeId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: false
@@ -13600,7 +13603,7 @@ paths:
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
         - { $ref: '#/components/parameters/ChequeId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -13635,7 +13638,7 @@ paths:
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
         - { $ref: '#/components/parameters/ChequeId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: false
@@ -13673,7 +13676,7 @@ paths:
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
         - { $ref: '#/components/parameters/ChequeId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -13780,7 +13783,7 @@ paths:
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
         - { $ref: '#/components/parameters/ChequeId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: false
@@ -13980,7 +13983,7 @@ paths:
         order (`credit_override`).
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: false
@@ -14013,7 +14016,7 @@ paths:
       summary: Pack an order (confirmed → packed)
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -14047,7 +14050,7 @@ paths:
       description: For a `confirmed` order whose stock is not held. A `short` order asks under a new request (after a goods receipt); an `awaiting` order sends the same request again (the Try again of `stock.stalled`; nothing is held twice). Inventory answers later, `held` or `short`.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -14096,7 +14099,7 @@ paths:
       summary: Invoice an order (packed → invoiced, gapless number)
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -14137,7 +14140,7 @@ paths:
         `refund.refunded_on`, 400 `invalid_date`) and any 409 or 422.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -14183,7 +14186,7 @@ paths:
       x-required-permissions: [orders.orders.manage]
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -14215,7 +14218,7 @@ paths:
       x-required-permissions: [orders.orders.manage]
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -14302,7 +14305,7 @@ paths:
         check) are not enforced yet: they wait for an owner decision.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -14387,7 +14390,7 @@ paths:
         ones, and any past the printed expiry, go to quarantine, a moment after the note (by event).
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -14623,7 +14626,7 @@ paths:
       x-required-permissions: [orders.write_offs.manage]
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -18066,7 +18069,7 @@ paths:
       summary: Count a packing material up or down by hand
       description: An opening balance or a physical count; the ledger keeps the row. The quantity never goes below zero (409 `insufficient_material_stock`). Gate `purchase.materials.manage`.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - { name: materialId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -18339,7 +18342,7 @@ paths:
         existing batch keeps its maker. A `packing` or `other` supplier delivers no medicine. A refused
         maker names the first line found (in stock lock order), one per answer: fix it and post again.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -18463,7 +18466,7 @@ paths:
         once). For a receipt that is `pending` and `stalled`; a receipt that is no longer pending answers 409
         `not_pending`. Gate `purchase.receipts.manage`.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -18487,7 +18490,7 @@ paths:
         refused the receipt is `received` again and `cancellation.failure_code` says why. A receipt that brought
         nothing in is `cancelled` at once. Poll the receipt while it is `cancelling`.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -18512,7 +18515,7 @@ paths:
         Sends the step in hand again under the same attempt, so the stock moves once. For a receipt that is
         `cancelling` and `cancellation.stalled`. Gate `purchase.receipts.manage`.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -18537,7 +18540,7 @@ paths:
         twice in a fiscal year (409 `duplicate_bill`). The due date is the bill date plus the supplier's
         terms, capped at 45 days for a micro or small supplier (MSMED Act s.15). Gate `purchase.bills.manage`.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -18687,7 +18690,7 @@ paths:
         `purchase.bills.accept_variance` (seeded to managers only), and the member who entered the bill is
         refused 403 `own_bill`.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - { name: billId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -18710,7 +18713,7 @@ paths:
         supplier's invoice number may be entered again. Its receipts take the billed quantities back by event;
         `cancellation.receipts_released` turns true once all have.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - { name: billId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -18756,7 +18759,7 @@ paths:
         so a payment keyed wrong is corrected by cancelling it (`/cancellations`) and recording it again
         with the same UTR. An empty `reference` repeats freely. Gate `purchase.payments.record`.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -18894,7 +18897,7 @@ paths:
         `reason_too_long` (a NUL in it `reason_invalid_characters`). Gate `purchase.payments.record`; answers
         the payment as its GET to a holder of `purchase.payments.read`, else 204 (ADR 0074).
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - { name: paymentId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -19031,7 +19034,7 @@ paths:
         (`OpeningPayableDto`) to a holder of `purchase.payments.read`, a debit note (`PurchaseDebitNote`) to
         a holder of `purchase.bills.read`, else 204.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -19098,7 +19101,7 @@ paths:
         (a NUL in it `reason_invalid_characters`). Gate `purchase.payments.record`; answers the
         source as its GET, as `POST /purchase/credit-applications` does (ADR 0074).
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - { name: applicationId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -19540,7 +19543,7 @@ paths:
         is never deleted). `short` and `rate_difference` have no stock lines and are `issued` at once. Gate
         `purchase.bills.manage`.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -19638,7 +19641,7 @@ paths:
       summary: Record the supplier's credit-note number on a debit note
       description: The ITC reversal follows the supplier's own GST credit note. Gate `purchase.bills.manage`.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - { name: noteId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -19666,7 +19669,7 @@ paths:
         five-minute clock (the units go back once). For a note that is `pending` and `stalled`; a note that is
         no longer pending answers 409 `not_pending`. Gate `purchase.bills.manage`.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - { name: noteId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -19688,7 +19691,7 @@ paths:
         job worker. Inputs are due back within one year (CGST Act s.143; `return_due_on`). Gate
         `purchase.jobwork.manage`.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -19885,7 +19888,7 @@ paths:
         `grn_id` of the receipt that took them in). The challan closes when every balance is zero. Gate
         `purchase.jobwork.manage`.
       parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
         - { name: challanId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -20857,6 +20860,19 @@ components:
         safe methods (GET, HEAD, OPTIONS, TRACE); it is therefore not declared on those
         operations. Per ADR 0031 and ADR 0068 D11.
       schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+    XCommandIdRequired:
+      name: X-Command-Id
+      in: header
+      required: true
+      description: |
+        Command id (UUID) of a route that moves money or stock. A signed-in caller without it is
+        refused: 400 `idempotency.command_id_required`. The id is booked in the same database
+        transaction as the command and does not expire. A repeat within the 24 h replay window is
+        answered with the first 2xx; any other repeat of a committed command is
+        409 `idempotency.already_applied` (saved already: read the records before entering it again).
+        A request that failed books nothing. These routes save in one transaction; a second one is
+        refused with 500 `idempotency.second_write` (a server defect: read the records).
+      schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
     Cursor:
       name: cursor
       in: query
@@ -21088,6 +21104,11 @@ components:
       required: true
       schema: { type: string, format: uuid }
   responses:
+    CommandAlreadyApplied:
+      description: '`idempotency.already_applied`: a command with this X-Command-Id is already saved.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
     ReportRefused:
       description: '`report_too_large` (with `max_rows`), `period_too_long` or `invalid_return_period`.'
       content:
