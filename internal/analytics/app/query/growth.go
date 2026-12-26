@@ -104,37 +104,34 @@ func (h GetGrowthHandler) Handle(ctx context.Context, q GetGrowthQuery) (Growth,
 		return Growth{}, err
 	}
 	folds := map[time.Time]growthFold{}
-	// rows counts each month as things stood on asOf; a later month is counted as of today
+	// rows counts each month as things stood on asOf
 	rows := func(months []time.Time, asOf time.Time) []GrowthRow {
 		out := make([]GrowthRow, len(months))
 		for i, m := range months {
-			cut := asOf
-			if m.After(monthOf(asOf)) {
-				cut = today
-			}
-			g, ok := folds[cut]
+			g, ok := folds[asOf]
 			if !ok {
-				g = newGrowthFold(facts, basis, offset, from, cut)
-				folds[cut] = g
+				g = newGrowthFold(facts, basis, offset, from, asOf)
+				folds[asOf] = g
 			}
 			out[i] = GrowthRow{Month: m, Metrics: g.month(m), active: g.active[m]}
-			if m.Equal(monthOf(cut)) && cut.Before(endOfMonth(m)) {
-				out[i].Through = cut
+			if m.Equal(monthOf(asOf)) && asOf.Before(endOfMonth(m)) {
+				out[i].Through = asOf
 			}
 			for _, p := range people {
-				if memberAt(expiry.BusinessDay(p.JoinedAt, offset), p.LeftAt, offset, m, cut) {
+				if memberAt(expiry.BusinessDay(p.JoinedAt, offset), p.LeftAt, offset, m, asOf) {
 					out[i].Metrics[GrowthTeamSize]++
 				}
 			}
 		}
 		return out
 	}
-	out := Growth{Basis: basis, FinancialYears: years, Rows: rows(q.Months, today)}
-	out.Totals = totals(out.Rows)
+	// a month not begun has no figures, so neither it nor the month set against it is reported
 	began := 0
 	for began < len(q.Months) && !q.Months[began].After(now) {
 		began++
 	}
+	out := Growth{Basis: basis, FinancialYears: years, Rows: rows(q.Months[:began], today)}
+	out.Totals = totals(out.Rows)
 	if began > 0 {
 		out.Period = span(q.Months[0], q.Months[began-1], today)
 	}
@@ -144,8 +141,8 @@ func (h GetGrowthHandler) Handle(ctx context.Context, q GetGrowthQuery) (Growth,
 		if current := monthsPeriod(q.Months); current.To.After(today) {
 			asOf = likeForLike(current, monthsPeriod(q.Compare), today).To
 		}
-		out.Compare = rows(q.Compare, asOf)
-		out.CompareTotals = totals(out.Compare[:began])
+		out.Compare = rows(q.Compare[:began], asOf)
+		out.CompareTotals = totals(out.Compare)
 		if began > 0 {
 			out.ComparePeriod = span(q.Compare[0], q.Compare[began-1], asOf)
 		}

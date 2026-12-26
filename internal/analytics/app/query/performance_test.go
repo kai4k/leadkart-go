@@ -75,7 +75,9 @@ func TestGrowth_ComparesARunningMonthWithTheSameDaysOfTheOther(t *testing.T) {
 	require.EqualValues(t, 150, got.Compare[0].Metrics[GrowthSales])
 	require.Equal(t, date(2026, 1, 20), got.Compare[0].Through)
 	require.Equal(t, date(2027, 1, 20), got.Rows[0].Through)
-	require.Zero(t, got.Rows[1].Through)
+	// February has not begun, so neither it nor February last year is reported
+	require.Len(t, got.Rows, 1)
+	require.Len(t, got.Compare, 1)
 	require.EqualValues(t, 20_000, *got.MoMBps[GrowthSales])
 	require.EqualValues(t, 10_000, *got.YoYBps[GrowthSales])
 	require.Equal(t, Compared{
