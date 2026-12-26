@@ -37,6 +37,9 @@ WHERE  f.tenant_id = sqlc.arg('tenant_id')
                   'reminder_cancelled', 'order_booked', 'order_reopened', 'order_cancelled',
                   'receipt_cancelled', 'lead_assigned', 'cheque_paid', 'invoice');
 
+-- name: EarliestFactAt :one
+SELECT min(at)::timestamptz AS at FROM analytics.facts WHERE tenant_id = sqlc.arg('tenant_id');
+
 -- name: ListActivityTargets :many
 SELECT membership_id, period, targets, version, updated_by_membership_id, updated_at
 FROM   analytics.activity_targets

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -108,6 +109,27 @@ func total(days []activity.Day) activity.Counts {
 	return c
 }
 
+// SalesPaise is the sales the company's targets basis counts: orders booked, or billed less credited.
+func SalesPaise(basis string, c activity.Counts) int64 {
+	if basis == commercepolicy.TargetsBooked {
+		return c.OrdersPaise
+	}
+	return NetInvoicedPaise(c)
+}
+
+// basis is the company's targets basis, billed when it has set none.
+func (r Reads) basis(ctx context.Context, tenantID tenancy.ID) (string, error) {
+	// policy-reads: targets.basis
+	basis, err := r.Basis(ctx, tenantID)
+	if err != nil {
+		return "", fmt.Errorf("analytics performance: basis: %w", err)
+	}
+	if basis == "" {
+		return commercepolicy.TargetsBilled, nil
+	}
+	return basis, nil
+}
+
 // NetInvoicedPaise is what was billed less what was credited back.
 func NetInvoicedPaise(c activity.Counts) int64 { return c.InvoicedPaise - c.CreditedPaise }
 
@@ -177,6 +199,17 @@ type GetScorecardsQuery struct {
 	Compare *reportperiod.Period
 }
 
+// Performance is what was sold and done against the targets set, over the months the period touches.
+type Performance struct {
+	SalesPaise       int64
+	SalesTargetPaise *int64
+	SalesAchievedBps *int64
+	// Targets are the set ones; Achieved and AchievedBps answer the same metrics.
+	Targets, Achieved, AchievedBps map[string]int64
+	// Trend is the sales of each bucket.
+	Trend []int64
+}
+
 // Scorecard is one member: their own activity and their team's (their own and everyone under them).
 type Scorecard struct {
 	MembershipID string
@@ -190,17 +223,15 @@ type Scorecard struct {
 	Own, Team    activity.Counts
 	CompareOwn   activity.Counts
 	CompareTeam  activity.Counts
-	// SalesTargetPaise and Targets are the member's own, over the months the period touches.
-	SalesTargetPaise *int64
-	Targets          map[string]int64
-	AchievedBps      map[string]int64
-	Days             []activity.Day
+	// Team targets are the sum of those set in the subtree; its achieved figures are the whole subtree's.
+	OwnPerformance, TeamPerformance Performance
+	Days                            []activity.Day
 }
 
 func (s Scorecard) quiet() bool {
 	var none activity.Counts
 	return s.Own == none && s.Team == none && s.CompareOwn == none && s.CompareTeam == none &&
-		len(s.Targets) == 0 && s.SalesTargetPaise == nil
+		len(s.OwnPerformance.Targets) == 0 && s.OwnPerformance.SalesTargetPaise == nil
 }
 
 // Scorecards are the members as a reporting forest in preorder.
@@ -217,13 +248,9 @@ func NewGetScorecardsHandler(r Reads) GetScorecardsHandler { return GetScorecard
 
 // Handle reads.
 func (h GetScorecardsHandler) Handle(ctx context.Context, q GetScorecardsQuery) (Scorecards, error) {
-	// policy-reads: targets.basis
-	basis, err := h.r.Basis(ctx, q.TenantID)
+	basis, err := h.r.basis(ctx, q.TenantID)
 	if err != nil {
-		return Scorecards{}, fmt.Errorf("analytics scorecards: basis: %w", err)
-	}
-	if basis == "" {
-		basis = commercepolicy.TargetsBilled
+		return Scorecards{}, err
 	}
 	out := Scorecards{Basis: basis, Nodes: []Scorecard{}}
 	people, err := h.r.members(ctx, q.TenantID, q.Scope)
@@ -231,7 +258,7 @@ func (h GetScorecardsHandler) Handle(ctx context.Context, q GetScorecardsQuery) 
 		return Scorecards{}, err
 	}
 	if len(people) > 0 {
-		if out.Nodes, err = h.cards(ctx, q, people); err != nil {
+		if out.Nodes, err = h.cards(ctx, q, basis, people); err != nil {
 			return Scorecards{}, err
 		}
 	}
@@ -253,7 +280,7 @@ func (h GetScorecardsHandler) Handle(ctx context.Context, q GetScorecardsQuery) 
 	return out, nil
 }
 
-func (h GetScorecardsHandler) cards(ctx context.Context, q GetScorecardsQuery, people []activitytarget.Member) ([]Scorecard, error) {
+func (h GetScorecardsHandler) cards(ctx context.Context, q GetScorecardsQuery, basis string, people []activitytarget.Member) ([]Scorecard, error) {
 	days, err := h.r.days(ctx, q.TenantID, q.Period)
 	if err != nil {
 		return nil, err
@@ -288,13 +315,20 @@ func (h GetScorecardsHandler) cards(ctx context.Context, q GetScorecardsQuery, p
 			MembershipID: id, PersonID: p.PersonID, Name: p.Name, ReportsTo: p.ReportsTo,
 			Active: p.Active, Left: !p.LeftAt.IsZero(),
 			Own: total(days[id]), CompareOwn: total(before[id]), Days: days[id],
-			Targets: targets[id], AchievedBps: map[string]int64{},
+		}
+		own := &c.OwnPerformance
+		own.Targets = maps.Clone(targets[id])
+		if own.Targets == nil {
+			own.Targets = map[string]int64{}
 		}
 		if v, ok := sales[id]; ok {
-			c.SalesTargetPaise = &v
+			own.SalesTargetPaise = &v
 		}
-		c.measure()
+		for _, b := range Series(q.Period, days[id]) {
+			own.Trend = append(own.Trend, SalesPaise(basis, b))
+		}
 		c.Team, c.CompareTeam = c.Own, c.CompareOwn
+		c.TeamPerformance = Performance{Targets: maps.Clone(own.Targets), SalesTargetPaise: own.SalesTargetPaise, Trend: slices.Clone(own.Trend)}
 		byID[id] = c
 	}
 	order := preorder(stubs, q.CallerID)
@@ -303,11 +337,15 @@ func (h GetScorecardsHandler) cards(ctx context.Context, q GetScorecardsQuery, p
 	for i := len(order) - 1; i >= 0; i-- {
 		c := byID[order[i].MembershipID]
 		c.Depth = order[i].Depth
+		// every report has been added by now
+		c.OwnPerformance.measure(basis, c.Own)
+		c.TeamPerformance.measure(basis, c.Team)
 		var parent *Scorecard
 		if c.Depth > 0 {
 			parent = byID[c.ReportsTo]
 			parent.Team.Merge(c.Team)
 			parent.CompareTeam.Merge(c.CompareTeam)
+			parent.TeamPerformance.add(c.TeamPerformance)
 			c.ManagerName = parent.Name
 		}
 		// A leaver stays while the period holds something of theirs or of someone under them.
@@ -330,7 +368,8 @@ func (h GetScorecardsHandler) cards(ctx context.Context, q GetScorecardsQuery, p
 // salesTargets sums each member's money targets over the months.
 func (h GetScorecardsHandler) salesTargets(ctx context.Context, q GetScorecardsQuery, months []time.Time) (map[string]int64, error) {
 	sales := map[string]int64{}
-	// shortcut: a period that starts or ends inside a month takes that month's whole target, prorate if asked.
+	// Targets are monthly figures: a month the period only partly covers counts whole, and the response
+	// names the months (target_months) so it is never read as the period's own.
 	for chunk := range slices.Chunk(months, salesTargetChunk) {
 		got, err := h.r.SalesTargets(ctx, q.TenantID, q.Scope, chunk[0], chunk[len(chunk)-1])
 		if err != nil {
@@ -343,17 +382,44 @@ func (h GetScorecardsHandler) salesTargets(ctx context.Context, q GetScorecardsQ
 	return sales, nil
 }
 
-// measure fills each set target's achieved share, in basis points.
-func (s *Scorecard) measure() {
-	if s.Targets == nil {
-		s.Targets = map[string]int64{}
+// add rolls a report's team up into its manager's.
+func (p *Performance) add(q Performance) {
+	for metric, v := range q.Targets {
+		p.Targets[metric] += v
 	}
-	achieved := achievedOf(s.Own)
-	for metric, target := range s.Targets {
+	if q.SalesTargetPaise != nil {
+		sum := *q.SalesTargetPaise
+		if p.SalesTargetPaise != nil {
+			sum += *p.SalesTargetPaise
+		}
+		p.SalesTargetPaise = &sum
+	}
+	for i, v := range q.Trend {
+		p.Trend[i] += v
+	}
+}
+
+// measure fills the sales and what each set target has achieved of c.
+func (p *Performance) measure(basis string, c activity.Counts) {
+	p.SalesPaise = SalesPaise(basis, c)
+	if t := p.SalesTargetPaise; t != nil && *t > 0 {
+		bps := p.SalesPaise * 10_000 / *t
+		p.SalesAchievedBps = &bps
+	}
+	p.Achieved, p.AchievedBps = map[string]int64{}, map[string]int64{}
+	done := achievedOf(c)
+	for metric, target := range p.Targets {
+		p.Achieved[metric] = done[metric]
 		if target > 0 {
-			s.AchievedBps[metric] = achieved[metric] * 10_000 / target
+			p.AchievedBps[metric] = done[metric] * 10_000 / target
 		}
 	}
+}
+
+// TargetMonths are the first and last months whose targets a period's figures are set against.
+func TargetMonths(p reportperiod.Period) (first, last time.Time) {
+	months := monthsOf(p)
+	return months[0], months[len(months)-1]
 }
 
 // GetMemberScorecardQuery drills into one member; a member outside the scope is not found.

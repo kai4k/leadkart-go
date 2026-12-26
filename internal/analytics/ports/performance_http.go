@@ -7,7 +7,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/analytics/app"
@@ -16,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/reportperiod"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
@@ -32,10 +32,8 @@ const (
 	boardCompany = "company"
 	boardTeam    = "team"
 
-	defaultBoardLimit = 5
-	maxBoardLimit     = 20
-	maxGrowthMonths   = 36
-	monthLayout       = "2006-01"
+	maxGrowthMonths = 36
+	monthLayout     = "2006-01"
 )
 
 // performanceScope is the members whose figures the caller may read: all for an admin, their tree
@@ -73,9 +71,11 @@ func periodAndCompare(w http.ResponseWriter, r *http.Request) (period reportperi
 	return period, compare, mode, true
 }
 
-func metricsOf(c activity.Counts) map[string]int64 {
+// metricsOf is the counts on the wire; sales_paise is the company's targets basis.
+func metricsOf(basis string, c activity.Counts) map[string]int64 {
 	return map[string]int64{
-		"calls": c.Calls, "connected": c.CallsConnected, "leads_touched": c.LeadsTouched, "leads_converted": c.Conversions,
+		"sales_paise": query.SalesPaise(basis, c),
+		"calls":       c.Calls, "connected": c.CallsConnected, "leads_touched": c.LeadsTouched, "leads_converted": c.Conversions,
 		"followups_due": c.FollowupsDue, "followups_on_time": c.FollowupsOnTime, "followups_late": c.FollowupsLate,
 		"followups_missed": c.FollowupsMissed, "quotations": c.Quotations, "orders": c.Orders, "orders_paise": c.OrdersPaise,
 		"invoiced_paise": c.InvoicedPaise, "credited_paise": c.CreditedPaise, "net_invoiced_paise": query.NetInvoicedPaise(c),
@@ -83,23 +83,48 @@ func metricsOf(c activity.Counts) map[string]int64 {
 	}
 }
 
-type scorecardNodeDto struct {
-	MembershipID     string           `json:"membership_id"`
-	PersonID         string           `json:"person_id"`
-	Name             string           `json:"name"`
-	ReportsTo        string           `json:"reports_to,omitempty"`
-	Depth            int              `json:"depth"`
-	Active           bool             `json:"active"`
-	Left             bool             `json:"left"`
-	Own              map[string]int64 `json:"own"`
-	Team             map[string]int64 `json:"team"`
-	CompareOwn       map[string]int64 `json:"compare_own,omitzero"`
-	CompareTeam      map[string]int64 `json:"compare_team,omitzero"`
+type performanceDto struct {
+	SalesPaise       int64            `json:"sales_paise"`
 	SalesTargetPaise *int64           `json:"sales_target_paise,omitzero"`
+	SalesAchievedBps *int64           `json:"sales_achieved_bps,omitzero"`
 	ActivityTargets  map[string]int64 `json:"activity_targets"`
+	Achieved         map[string]int64 `json:"achieved"`
 	AchievedBps      map[string]int64 `json:"achieved_bps"`
-	// Spark is the net invoiced paise of each bucket, the member's own.
-	Spark []int64 `json:"spark"`
+	// Trend is the sales of each spark_bucket of the period.
+	Trend []int64 `json:"trend"`
+}
+
+func performanceOf(p query.Performance) performanceDto {
+	return performanceDto{
+		SalesPaise: p.SalesPaise, SalesTargetPaise: p.SalesTargetPaise, SalesAchievedBps: p.SalesAchievedBps,
+		ActivityTargets: p.Targets, Achieved: p.Achieved, AchievedBps: p.AchievedBps, Trend: p.Trend,
+	}
+}
+
+type monthRangeDto struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+func targetMonthsOf(p reportperiod.Period) monthRangeDto {
+	first, last := query.TargetMonths(p)
+	return monthRangeDto{From: first.Format(monthLayout), To: last.Format(monthLayout)}
+}
+
+type scorecardNodeDto struct {
+	MembershipID    string           `json:"membership_id"`
+	PersonID        string           `json:"person_id"`
+	Name            string           `json:"name"`
+	ReportsTo       string           `json:"reports_to,omitempty"`
+	Depth           int              `json:"depth"`
+	Active          bool             `json:"active"`
+	Left            bool             `json:"left"`
+	Own             map[string]int64 `json:"own"`
+	Team            map[string]int64 `json:"team"`
+	CompareOwn      map[string]int64 `json:"compare_own,omitzero"`
+	CompareTeam     map[string]int64 `json:"compare_team,omitzero"`
+	OwnPerformance  performanceDto   `json:"own_performance"`
+	TeamPerformance performanceDto   `json:"team_performance"`
 }
 
 type periodDto struct {
@@ -116,6 +141,7 @@ type scorecardsDto struct {
 	ComparePeriod *periodDto         `json:"compare_period,omitzero"`
 	Basis         string             `json:"basis"`
 	SparkBucket   string             `json:"spark_bucket"`
+	TargetMonths  monthRangeDto      `json:"target_months"`
 	Nodes         []scorecardNodeDto `json:"nodes"`
 }
 
@@ -128,6 +154,7 @@ type memberDto struct {
 
 type seriesPointDto struct {
 	Start            string `json:"start"`
+	SalesPaise       int64  `json:"sales_paise"`
 	Calls            int64  `json:"calls"`
 	Connected        int64  `json:"connected"`
 	NetInvoicedPaise int64  `json:"net_invoiced_paise"`
@@ -143,16 +170,18 @@ type seriesDto struct {
 
 type memberScorecardDto struct {
 	periodDto
-	ComparePeriod        *periodDto       `json:"compare_period,omitzero"`
-	Basis                string           `json:"basis"`
-	Member               memberDto        `json:"member"`
-	Metrics              map[string]int64 `json:"metrics"`
-	Compare              map[string]int64 `json:"compare,omitzero"`
-	SalesTargetPaise     *int64           `json:"sales_target_paise,omitzero"`
-	ActivityTargets      map[string]int64 `json:"activity_targets"`
-	AchievedBps          map[string]int64 `json:"achieved_bps"`
-	OpenOverdueFollowUps int64            `json:"open_overdue_follow_ups"`
-	Series               seriesDto        `json:"series"`
+	ComparePeriod *periodDto       `json:"compare_period,omitzero"`
+	Basis         string           `json:"basis"`
+	Member        memberDto        `json:"member"`
+	Metrics       map[string]int64 `json:"metrics"`
+	Compare       map[string]int64 `json:"compare,omitzero"`
+	// ChangeBps is metrics against compare; a change against nothing is null.
+	ChangeBps            map[string]*int64 `json:"change_bps,omitzero"`
+	OwnPerformance       performanceDto    `json:"own_performance"`
+	TeamPerformance      performanceDto    `json:"team_performance"`
+	TargetMonths         monthRangeDto     `json:"target_months"`
+	OpenOverdueFollowUps int64             `json:"open_overdue_follow_ups"`
+	Series               seriesDto         `json:"series"`
 }
 
 func handleScorecards(log *slog.Logger, a app.Application) http.Handler {
@@ -184,7 +213,7 @@ func handleScorecards(log *slog.Logger, a app.Application) http.Handler {
 			writeMemberError(w, log, r, "scorecards", err)
 			return
 		}
-		out := scorecardsDto{periodDto: periodOf(period), Basis: got.Basis, SparkBucket: query.BucketSize(period), Nodes: []scorecardNodeDto{}}
+		out := scorecardsDto{periodDto: periodOf(period), Basis: got.Basis, SparkBucket: query.BucketSize(period), TargetMonths: targetMonthsOf(period), Nodes: []scorecardNodeDto{}}
 		if compare != nil {
 			before := periodOf(*compare)
 			out.ComparePeriod = &before
@@ -192,14 +221,11 @@ func handleScorecards(log *slog.Logger, a app.Application) http.Handler {
 		for _, n := range got.Nodes {
 			node := scorecardNodeDto{
 				MembershipID: n.MembershipID, PersonID: n.PersonID, Name: n.Name, ReportsTo: n.ReportsTo, Depth: n.Depth,
-				Active: n.Active, Left: n.Left, Own: metricsOf(n.Own), Team: metricsOf(n.Team),
-				SalesTargetPaise: n.SalesTargetPaise, ActivityTargets: n.Targets, AchievedBps: n.AchievedBps, Spark: []int64{},
+				Active: n.Active, Left: n.Left, Own: metricsOf(got.Basis, n.Own), Team: metricsOf(got.Basis, n.Team),
+				OwnPerformance: performanceOf(n.OwnPerformance), TeamPerformance: performanceOf(n.TeamPerformance),
 			}
 			if compare != nil {
-				node.CompareOwn, node.CompareTeam = metricsOf(n.CompareOwn), metricsOf(n.CompareTeam)
-			}
-			for _, c := range query.Series(period, n.Days) {
-				node.Spark = append(node.Spark, query.NetInvoicedPaise(c))
+				node.CompareOwn, node.CompareTeam = metricsOf(got.Basis, n.CompareOwn), metricsOf(got.Basis, n.CompareTeam)
 			}
 			out.Nodes = append(out.Nodes, node)
 		}
@@ -245,18 +271,20 @@ func handleMemberScorecard(log *slog.Logger, a app.Application) http.Handler {
 		out := memberScorecardDto{
 			periodDto: periodOf(period), Basis: got.Basis,
 			Member:  memberDto{MembershipID: got.MembershipID, Name: got.Name, Active: got.Active, Left: got.Left},
-			Metrics: metricsOf(got.Own), SalesTargetPaise: got.SalesTargetPaise, ActivityTargets: got.Targets,
-			AchievedBps: got.AchievedBps, OpenOverdueFollowUps: got.OpenOverdueFollowUps,
-			Series: seriesDto{Bucket: query.BucketSize(period), Points: []seriesPointDto{}},
+			Metrics: metricsOf(got.Basis, got.Own), OpenOverdueFollowUps: got.OpenOverdueFollowUps,
+			OwnPerformance: performanceOf(got.OwnPerformance), TeamPerformance: performanceOf(got.TeamPerformance),
+			TargetMonths: targetMonthsOf(period),
+			Series:       seriesDto{Bucket: query.BucketSize(period), Points: []seriesPointDto{}},
 		}
 		if compare != nil {
 			before := periodOf(*compare)
-			out.ComparePeriod, out.Compare = &before, metricsOf(got.CompareOwn)
+			out.ComparePeriod, out.Compare = &before, metricsOf(got.Basis, got.CompareOwn)
+			out.ChangeBps = query.Change(out.Metrics, out.Compare)
 		}
 		starts := query.BucketStarts(period)
 		for i, c := range query.Series(period, got.Days) {
 			out.Series.Points = append(out.Series.Points, seriesPointDto{
-				Start: starts[i].Format(time.DateOnly), Calls: c.Calls, Connected: c.CallsConnected,
+				Start: starts[i].Format(time.DateOnly), SalesPaise: query.SalesPaise(got.Basis, c), Calls: c.Calls, Connected: c.CallsConnected,
 				NetInvoicedPaise: query.NetInvoicedPaise(c), CollectedPaise: c.CollectionsPaise,
 				Orders: c.Orders, LeadsConverted: c.Conversions,
 			})
@@ -280,11 +308,17 @@ type ownPlaceDto struct {
 
 type leaderboardDto struct {
 	periodDto
-	Metric  string                `json:"metric"`
-	Board   string                `json:"board"`
-	Basis   string                `json:"basis"`
-	Entries []leaderboardEntryDto `json:"entries"`
-	Me      *ownPlaceDto          `json:"me"`
+	Metric string `json:"metric"`
+	Board  string `json:"board"`
+	Basis  string `json:"basis"`
+	// CanViewEntries says whether the caller may see names; without it entries is empty by rule.
+	CanViewEntries bool                  `json:"can_view_entries"`
+	Entries        []leaderboardEntryDto `json:"entries"`
+	// Total is how many are ranked.
+	Total      int          `json:"total"`
+	HasMore    bool         `json:"has_more"`
+	NextCursor string       `json:"next_cursor,omitempty"`
+	Me         *ownPlaceDto `json:"me"`
 }
 
 func handleLeaderboard(log *slog.Logger, a app.Application) http.Handler {
@@ -299,14 +333,9 @@ func handleLeaderboard(log *slog.Logger, a app.Application) http.Handler {
 			refusal.Write(w)
 			return
 		}
-		limit := defaultBoardLimit
-		if raw := q.Get("limit"); raw != "" {
-			n, err := strconv.Atoi(raw)
-			if err != nil || n < 1 || n > maxBoardLimit {
-				httpanswer.WriteFieldErrors(w, http.StatusBadRequest, errCodeInvalidFilter, map[string][]string{"limit": {"not_allowed"}})
-				return
-			}
-			limit = n
+		pageSize, ok := httpanswer.PageSize(w, q.Get("page_size"))
+		if !ok {
+			return
 		}
 		p := permission.IdentityPermissions.Reports
 		board := q.Get("board")
@@ -326,10 +355,15 @@ func handleLeaderboard(log *slog.Logger, a app.Application) http.Handler {
 		if board == boardCompany {
 			scope = leadscope.All()
 		}
-		got, err := a.Queries.GetLeaderboard.Handle(r.Context(), query.GetLeaderboardQuery{
-			TenantID: tid, CallerID: caller, Scope: scope, Metric: q.Get("metric"), Period: period, Limit: limit,
-			Names: authn.Satisfies(r.Context(), p.Leaderboard.View),
-		})
+		ask := query.GetLeaderboardQuery{
+			TenantID: tid, CallerID: caller, Scope: scope, Metric: q.Get("metric"), Period: period, Board: board,
+			PageSize: pageSize, Names: authn.Satisfies(r.Context(), p.Leaderboard.View),
+		}
+		ask.After, err = pagination.DecodeFor(q.Get("cursor"), query.LeaderboardBinding(pagination.ListAnalyticsLeaderboard, ask), "", pagination.ValueNum)
+		if httpanswer.ListQueryProblem(w, err) {
+			return
+		}
+		got, err := a.Queries.GetLeaderboard.Handle(r.Context(), ask)
 		if errors.Is(err, query.ErrInvalidMetric) {
 			httpanswer.WriteFieldErrors(w, http.StatusBadRequest, errCodeInvalidMetric, map[string][]string{"metric": {"not_allowed"}})
 			return
@@ -338,7 +372,10 @@ func handleLeaderboard(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "leaderboard", err)
 			return
 		}
-		out := leaderboardDto{periodDto: periodOf(period), Metric: q.Get("metric"), Board: board, Basis: got.Basis, Entries: []leaderboardEntryDto{}}
+		out := leaderboardDto{
+			periodDto: periodOf(period), Metric: ask.Metric, Board: board, Basis: got.Basis, CanViewEntries: ask.Names,
+			Entries: []leaderboardEntryDto{}, Total: got.Of, HasMore: got.HasMore, NextCursor: got.NextCursor,
+		}
 		for _, e := range got.Entries {
 			out.Entries = append(out.Entries, leaderboardEntryDto(e))
 		}
@@ -349,25 +386,56 @@ func handleLeaderboard(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
+type comparedDto struct {
+	Current     periodDto `json:"current"`
+	Against     periodDto `json:"against"`
+	MonthToDate bool      `json:"month_to_date"`
+}
+
+func comparedOf(c query.Compared) comparedDto {
+	return comparedDto{Current: periodOf(c.Current), Against: periodOf(c.Against), MonthToDate: c.MonthToDate}
+}
+
+// countedOf is nil for a span nothing was counted over.
+func countedOf(p reportperiod.Period) *periodDto {
+	if p.From.IsZero() {
+		return nil
+	}
+	out := periodOf(p)
+	return &out
+}
+
 type growthRowDto struct {
-	Month   string           `json:"month"`
+	Month string `json:"month"`
+	// Through is the last day counted, present when that is less than the whole month.
+	Through string           `json:"through,omitempty"`
 	Metrics map[string]int64 `json:"metrics"`
 }
 
 type growthDto struct {
-	Basis         string            `json:"basis"`
-	Rows          []growthRowDto    `json:"rows"`
-	CompareMonths []growthRowDto    `json:"compare_months,omitzero"`
-	Totals        map[string]int64  `json:"totals"`
-	CompareTotals map[string]int64  `json:"compare_totals,omitzero"`
-	MoMBps        map[string]*int64 `json:"mom_bps"`
-	YoYBps        map[string]*int64 `json:"yoy_bps"`
+	Basis         string           `json:"basis"`
+	Rows          []growthRowDto   `json:"rows"`
+	CompareMonths []growthRowDto   `json:"compare_months,omitzero"`
+	Totals        map[string]int64 `json:"totals"`
+	CompareTotals map[string]int64 `json:"compare_totals,omitzero"`
+	// Period and ComparePeriod are the days totals and compare_totals count.
+	Period         *periodDto        `json:"period,omitzero"`
+	ComparePeriod  *periodDto        `json:"compare_period,omitzero"`
+	MoMBps         map[string]*int64 `json:"mom_bps"`
+	MoMCompared    comparedDto       `json:"mom_compared"`
+	YoYBps         map[string]*int64 `json:"yoy_bps"`
+	YoYCompared    comparedDto       `json:"yoy_compared"`
+	FinancialYears []string          `json:"financial_years"`
 }
 
 func growthRows(rows []query.GrowthRow) []growthRowDto {
 	var out []growthRowDto
 	for _, r := range rows {
-		out = append(out, growthRowDto{Month: r.Month.Format(monthLayout), Metrics: r.Metrics})
+		row := growthRowDto{Month: r.Month.Format(monthLayout), Metrics: r.Metrics}
+		if !r.Through.IsZero() {
+			row.Through = r.Through.Format(time.DateOnly)
+		}
+		out = append(out, row)
 	}
 	return out
 }
@@ -450,7 +518,9 @@ func handleGrowth(log *slog.Logger, a app.Application) http.Handler {
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, growthDto{
 			Basis: got.Basis, Rows: growthRows(got.Rows), CompareMonths: growthRows(got.Compare),
-			Totals: got.Totals, CompareTotals: got.CompareTotals, MoMBps: got.MoMBps, YoYBps: got.YoYBps,
+			Totals: got.Totals, CompareTotals: got.CompareTotals, Period: countedOf(got.Period), ComparePeriod: countedOf(got.ComparePeriod),
+			MoMBps: got.MoMBps, MoMCompared: comparedOf(got.MoMCompared), YoYBps: got.YoYBps, YoYCompared: comparedOf(got.YoYCompared),
+			FinancialYears: got.FinancialYears,
 		})
 	})
 }
