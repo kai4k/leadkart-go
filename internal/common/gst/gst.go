@@ -5,7 +5,7 @@
 //
 //	Position | Length | Content
 //	---------+--------+---------------------------------------------
-//	1-2      | 2      | State code (01-37, 97 for Other Territory)
+//	1-2      | 2      | State code, one of common/gststate
 //	3-12     | 10     | PAN of the registered person/entity
 //	13       | 1      | Entity number (1-9, A-Z) — registrations
 //	                    under the same PAN within a state
@@ -14,8 +14,8 @@
 //
 // Total: 15 chars, [0-9A-Z] uppercase.
 //
-// Domain validation is structural only (length + character set + state
-// code range + position-14 'Z'). Checksum validation is intentionally
+// Domain validation is structural only (length + character set + catalogued
+// state code + position-14 'Z'). Checksum validation is intentionally
 // deferred — runtime calls to the GSTN portal verify the live status
 // of a registered GSTIN; checksum is necessary but insufficient (a
 // checksum-valid GSTIN may be cancelled). Per LeadKart .NET parent's
@@ -26,6 +26,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+
+	"github.com/leadkart/leadkart-go/internal/common/gststate"
 )
 
 // ErrInvalid is returned by [New] for any validation failure.
@@ -34,15 +36,6 @@ var ErrInvalid = errors.New("gst: invalid")
 // gstPattern enforces the structural shape: 2 state digits, 10 PAN
 // chars, 1 entity, 'Z', 1 checksum. {GSTN portal docs.}
 var gstPattern = regexp.MustCompile(`^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$`)
-
-// minStateCode + maxStateCode bracket the valid GST state codes.
-// {Indian state codes per Census of India + GSTN canon: 01-37 active,
-// 97 = Other Territory. Compact enforcement: 1-37 OR 97.}
-const (
-	minStateCode            = 1
-	maxStateCode            = 37
-	otherTerritoryStateCode = 97
-)
 
 // Number is a validated GSTIN.
 type Number struct {
@@ -60,9 +53,9 @@ func New(raw string) (Number, error) {
 	if !gstPattern.MatchString(raw) {
 		return Number{}, fmt.Errorf("%w: %q does not match GSTIN format", ErrInvalid, raw)
 	}
-	state := int(raw[0]-'0')*10 + int(raw[1]-'0')
-	if (state < minStateCode || state > maxStateCode) && state != otherTerritoryStateCode {
-		return Number{}, fmt.Errorf("%w: state code %02d out of range", ErrInvalid, state)
+	// A retired code passes: GSTINs issued under it still carry it.
+	if !gststate.IsKnownCode(raw[:2]) {
+		return Number{}, fmt.Errorf("%w: unknown state code %s", ErrInvalid, raw[:2])
 	}
 	return Number{value: raw}, nil
 }
