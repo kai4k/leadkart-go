@@ -179,7 +179,6 @@ func TestGrowth_BilledSalesAreNetOfCreditNotes(t *testing.T) {
 
 	require.NoError(t, err)
 	require.EqualValues(t, 700, got.Totals[GrowthSales])
-	require.EqualValues(t, 700, got.Totals[GrowthNet])
 	require.EqualValues(t, 300, got.Totals[GrowthCredited])
 }
 

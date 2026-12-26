@@ -19,7 +19,6 @@ const lapseDays = 90
 const (
 	GrowthSales              = "sales_paise"
 	GrowthCredited           = "credited_paise"
-	GrowthNet                = "net_paise"
 	GrowthCollected          = "collected_paise"
 	GrowthRefunded           = "refunded_paise"
 	GrowthCustomersNew       = "customers_new"
@@ -263,11 +262,8 @@ func newGrowthFold(facts []activity.Fact, basis string, offset int, from, asOf t
 	g := growthFold{months: map[time.Time]map[string]int64{}, active: map[time.Time]map[string]bool{}}
 	day := func(f activity.Fact) time.Time { return expiry.BusinessDay(f.At, offset) }
 	for _, d := range activity.TallyCompany(facts, offset, from, asOf.AddDate(0, 0, 1), asOf) {
-		sales := SalesPaise(basis, d.Counts)
-		g.add(d.Day, GrowthSales, sales)
+		g.add(d.Day, GrowthSales, SalesPaise(basis, d.Counts))
 		g.add(d.Day, GrowthCredited, d.Counts.CreditedPaise)
-		// net_paise answers what sales_paise does; a consumed field stays
-		g.add(d.Day, GrowthNet, sales)
 		g.add(d.Day, GrowthCollected, d.Counts.CollectionsPaise)
 		g.add(d.Day, GrowthCustomersNew, d.Counts.NewCustomers)
 	}
@@ -331,7 +327,7 @@ func (g growthFold) addInvoiced(invoiced map[string][]time.Time, today time.Time
 func (g growthFold) month(m time.Time) map[string]int64 {
 	out := map[string]int64{}
 	for _, k := range []string{
-		GrowthSales, GrowthCredited, GrowthNet, GrowthCollected, GrowthRefunded, GrowthCustomersNew, GrowthCustomersLapsed,
+		GrowthSales, GrowthCredited, GrowthCollected, GrowthRefunded, GrowthCustomersNew, GrowthCustomersLapsed,
 		GrowthLeadsNew, GrowthLeadsConverted, GrowthPurchasedLeads, GrowthPurchasedConverted, GrowthTeamSize,
 	} {
 		out[k] = g.months[m][k]

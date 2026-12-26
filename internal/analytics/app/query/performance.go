@@ -296,7 +296,8 @@ func (h GetScorecardsHandler) Handle(ctx context.Context, q GetScorecardsQuery) 
 		return Scorecards{}, err
 	}
 	out := Scorecards{Frame: Frame{Basis: basis, HasTargets: monthlyTargetsApply(q.Period, today)}, Nodes: []Scorecard{}}
-	// what has not happened yet is not counted: a follow-up due later is not one of this period's yet
+	// a running period is counted through today, so a follow-up due later is not yet one of its own;
+	// a period that has not begun is counted whole
 	counted := q.Period
 	begun := !q.Period.From.After(today)
 	if begun && q.Period.To.After(today) {
