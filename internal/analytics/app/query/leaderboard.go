@@ -24,6 +24,9 @@ const (
 	BoardCalls       = "calls"
 )
 
+// BoardMetrics are the values of `metric`.
+var BoardMetrics = []string{BoardSales, BoardCollections, BoardConversions, BoardCalls}
+
 // The boards a leaderboard is cut for.
 const (
 	BoardCompany = "company"
@@ -105,7 +108,7 @@ func (h GetLeaderboardHandler) Basis(ctx context.Context, tenantID tenancy.ID) (
 
 // Handle ranks the active sellers of the scope, and anyone else with something to count.
 func (h GetLeaderboardHandler) Handle(ctx context.Context, q GetLeaderboardQuery) (Leaderboard, error) {
-	if !slices.Contains([]string{BoardSales, BoardCollections, BoardConversions, BoardCalls}, q.Metric) {
+	if !slices.Contains(BoardMetrics, q.Metric) {
 		return Leaderboard{}, ErrInvalidMetric
 	}
 	if q.Basis == "" {
