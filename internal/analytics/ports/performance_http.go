@@ -446,7 +446,10 @@ type growthDto struct {
 }
 
 func growthRows(rows []query.GrowthRow) []growthRowDto {
-	var out []growthRowDto
+	if rows == nil {
+		return nil // not compared: compare_months is left out
+	}
+	out := make([]growthRowDto, 0, len(rows))
 	for _, r := range rows {
 		row := growthRowDto{Month: r.Month.Format(monthLayout), Through: dayOf(r.Through), Metrics: r.Metrics}
 		out = append(out, row)
