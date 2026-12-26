@@ -16,9 +16,9 @@ on every run.
 
 ## Current state — measured 2026-12-22
 
-**382 top-level tests in this package: 336 `TestArch_*`, 10 `TestMeta_*`, 36 supporting.**
+**384 top-level tests in this package: 338 `TestArch_*`, 10 `TestMeta_*`, 36 supporting.**
 
-**Negative-fixture catalog — 298 directories under `testdata/negative/`: 298 live, 0 stubs.**
+**Negative-fixture catalog — 300 directories under `testdata/negative/`: 300 live, 0 stubs.**
 
 Both lines are read by `TestArch_KnownViolationsCountsMatchTheCode`, so each
 stays on one line and neither can rot the way this file's old "230 tests total"

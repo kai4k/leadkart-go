@@ -1,13 +1,19 @@
 package seed_test
 
 import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/common/tokenclaims"
 	"github.com/leadkart/leadkart-go/internal/identity/app/seed"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -579,4 +585,92 @@ func TestDefaultRoleCatalog_PurchaseSeparationOfDuties(t *testing.T) {
 			}
 		}
 	}
+}
+
+var updateRoleCatalog = flag.Bool("update-role-catalog", false, "rewrite api/role-catalog.json")
+
+// api/role-catalog.json is the seeded roles and the permission sets the front-end
+// reads instead of copying them. Every value comes from the Go rules themselves.
+func TestRoleCatalogJSON_IsFresh(t *testing.T) {
+	t.Parallel()
+	const path = "../../../../api/role-catalog.json"
+	got := roleCatalogJSON(t)
+	if *updateRoleCatalog {
+		if err := os.WriteFile(path, got, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Error("api/role-catalog.json is stale: go test ./internal/identity/app/seed -run RoleCatalogJSON -update-role-catalog")
+	}
+}
+
+func roleCatalogJSON(t *testing.T) []byte {
+	t.Helper()
+	type seededRole struct {
+		Name            string `json:"name"`
+		HierarchyLevel  int    `json:"hierarchy_level"`
+		IsSystemDefault bool   `json:"is_system_default"`
+		// Permissions is the grant set; EffectivePermissions is what a member holding
+		// only this role satisfies in their own company.
+		Permissions          []string `json:"permissions"`
+		EffectivePermissions []string `json:"effective_permissions"`
+	}
+	doc := struct {
+		Roles                []seededRole        `json:"roles"`
+		Permissions          []string            `json:"permissions"`
+		PlatformReserved     []string            `json:"platform_reserved"`
+		PlatformEquivalents  map[string][]string `json:"platform_equivalents"`
+		PlatformManagedRole  []string            `json:"platform_managed_role"`
+		ImpliedByTenantAdmin []string            `json:"implied_by_tenant_admin"`
+		AdminTierOnly        []string            `json:"admin_tier_only"`
+		AdminTierRank        int                 `json:"admin_tier_rank"`
+	}{PlatformEquivalents: map[string][]string{}, AdminTierRank: permission.AdminTierRank}
+	sorted := func(names []string) []string {
+		out := slices.Clone(names)
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
+	for _, p := range permission.All() {
+		name := p.Name()
+		doc.Permissions = append(doc.Permissions, name)
+		if permission.IsPlatformReserved(name) {
+			doc.PlatformReserved = append(doc.PlatformReserved, name)
+		}
+		if eq := permission.PlatformEquivalents(name); eq != nil {
+			doc.PlatformEquivalents[name] = sorted(eq)
+		}
+		if permission.IsPlatformManagedRole(name) {
+			doc.PlatformManagedRole = append(doc.PlatformManagedRole, name)
+		}
+		if permission.ImpliedByTenantAdmin(name) {
+			doc.ImpliedByTenantAdmin = append(doc.ImpliedByTenantAdmin, name)
+		}
+	}
+	doc.Permissions = sorted(doc.Permissions)
+	doc.PlatformReserved = sorted(doc.PlatformReserved)
+	doc.PlatformManagedRole = sorted(doc.PlatformManagedRole)
+	doc.ImpliedByTenantAdmin = sorted(doc.ImpliedByTenantAdmin)
+	doc.AdminTierOnly = sorted(permission.AdminTierOnlyPermissions())
+	for _, spec := range seed.DefaultRoleCatalog() {
+		grants := sorted(spec.Permissions)
+		rank := spec.HierarchyLevel
+		doc.Roles = append(doc.Roles, seededRole{
+			Name: spec.Name, HierarchyLevel: spec.HierarchyLevel, IsSystemDefault: spec.IsSystemDefault,
+			Permissions: grants,
+			EffectivePermissions: authn.EffectivePermissions(&tokenclaims.Claims{
+				TenantID: "0190a000-0000-7000-8000-000000000001", TenantSlug: "acme",
+				IsSuperUser: spec.IsSuperAdmin, Permissions: grants, Rank: &rank,
+			}),
+		})
+	}
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(out, '\n')
 }

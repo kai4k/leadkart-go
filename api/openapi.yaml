@@ -716,6 +716,7 @@ paths:
 
   /api/v1/auth/step-up:
     post:
+      x-impersonation-refused: true
       tags: [auth]
       summary: Step up with a second-factor code (staff two-step sign-in)
       parameters:
@@ -763,6 +764,7 @@ paths:
 
   /api/v1/auth/me/mfa:
     get:
+      x-impersonation-refused: true
       tags: [auth]
       summary: The caller's second factor
       description: |
@@ -784,6 +786,7 @@ paths:
 
   /api/v1/auth/me/mfa/enrolment:
     post:
+      x-impersonation-refused: true
       tags: [auth]
       summary: Start replacing the held second factor (staff only)
       parameters:
@@ -816,6 +819,7 @@ paths:
 
   /api/v1/auth/me/mfa/enrolment/confirmation:
     post:
+      x-impersonation-refused: true
       tags: [auth]
       summary: Confirm the replacement factor (staff only)
       parameters:
@@ -857,6 +861,7 @@ paths:
 
   /api/v1/auth/me/mfa/recovery-codes:
     post:
+      x-impersonation-refused: true
       tags: [auth]
       summary: Replace the recovery codes
       parameters:
@@ -882,6 +887,7 @@ paths:
 
   /api/v1/auth/company-switches:
     post:
+      x-impersonation-refused: true
       tags: [auth]
       summary: Switch the signed-in session to another company of the caller
       description: |
@@ -1048,6 +1054,7 @@ paths:
 
   /api/v1/auth/change-password:
     post:
+      x-impersonation-refused: true
       tags: [auth]
       summary: Change own password (authenticated)
       description: |
@@ -1138,6 +1145,7 @@ paths:
 
   /api/v1/auth/me/preferences:
     get:
+      x-impersonation-refused: true
       tags: [preferences]
       summary: The signed-in person's look (palette, mode, dock, density, transparency)
       description: |
@@ -1160,6 +1168,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     put:
+      x-impersonation-refused: true
       tags: [preferences]
       summary: Save the signed-in person's look (full replace)
       description: |
@@ -1190,6 +1199,7 @@ paths:
 
   /api/v1/auth/me/activity:
     get:
+      x-impersonation-refused: true
       tags: [audit]
       summary: Caller's own audit-event feed (keyset-paginated)
       parameters:
@@ -1229,6 +1239,7 @@ paths:
         '422': { description: "`unknown_list`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
     post:
+      x-impersonation-refused: true
       tags: [saved-views]
       summary: Save a view of a list
       description: |
@@ -1263,6 +1274,7 @@ paths:
 
   /api/v1/saved-views/{viewId}:
     patch:
+      x-impersonation-refused: true
       tags: [saved-views]
       summary: Rename, share or re-save a view (its creator only)
       parameters:
@@ -1286,6 +1298,7 @@ paths:
 
   /api/v1/saved-views/{viewId}/archivals:
     post:
+      x-impersonation-refused: true
       tags: [saved-views]
       summary: Archive a view (its creator or a company admin; repeating succeeds)
       parameters:
@@ -1302,6 +1315,7 @@ paths:
 
   /api/v1/saved-view-defaults:
     put:
+      x-impersonation-refused: true
       tags: [saved-views]
       summary: Choose or clear the view a list opens with
       parameters:
@@ -1328,6 +1342,7 @@ paths:
   # ===== SESSIONS =======================================================
   /api/v1/auth/sessions:
     get:
+      x-impersonation-refused: true
       tags: [sessions]
       summary: List active sessions for the caller
       parameters:
@@ -1341,6 +1356,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ListSessionsResponse' }
     delete:
+      x-impersonation-refused: true
       tags: [sessions]
       summary: Revoke all sessions (optionally excluding current)
       description: |
@@ -1366,6 +1382,7 @@ paths:
 
   /api/v1/auth/sessions/{familyId}:
     delete:
+      x-impersonation-refused: true
       tags: [sessions]
       summary: Revoke a specific session (refresh-token family)
       parameters:
@@ -1425,6 +1442,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
 
     post:
+      x-impersonation-refused: true
       parameters:
         - $ref: '#/components/parameters/XCommandId'
       tags: [tenants]
@@ -1502,6 +1520,7 @@ paths:
 
   /api/v1/tenants/{tenantId}:
     get:
+      x-tenant-scope-reason-param: tenantId
       tags: [tenants]
       summary: Get tenant by UUID
       description: |
@@ -1523,6 +1542,7 @@ paths:
 
   /api/v1/tenants/{tenantId}/profile:
     patch:
+      x-tenant-scope-reason-param: tenantId
       tags: [tenants]
       summary: Update tenant legal + display name
       description: |
@@ -1554,6 +1574,7 @@ paths:
 
   /api/v1/tenants/{tenantId}/statutory:
     patch:
+      x-tenant-scope-reason-param: tenantId
       tags: [tenants]
       summary: Update tenant statutory IDs (GST / PAN)
       description: |
@@ -1593,6 +1614,7 @@ paths:
 
   /api/v1/tenants/{tenantId}/drug-licences:
     get:
+      x-tenant-scope-reason-param: tenantId
       tags: [tenants]
       summary: List the company's drug licences
       description: |
@@ -1614,6 +1636,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
     post:
+      x-tenant-scope-reason-param: tenantId
       tags: [tenants]
       summary: Record a drug licence
       description: |
@@ -1648,6 +1671,7 @@ paths:
 
   /api/v1/tenants/{tenantId}/drug-licences/{licenceId}:
     put:
+      x-tenant-scope-reason-param: tenantId
       tags: [tenants]
       summary: Replace a drug licence
       description: |
@@ -1681,6 +1705,7 @@ paths:
 
   /api/v1/tenants/{tenantId}/drug-licences/{licenceId}/deactivations:
     post:
+      x-tenant-scope-reason-param: tenantId
       tags: [tenants]
       summary: Make a drug licence inactive
       description: |
@@ -1706,6 +1731,7 @@ paths:
 
   /api/v1/tenants/{tenantId}/drug-licences/{licenceId}/activations:
     post:
+      x-tenant-scope-reason-param: tenantId
       tags: [tenants]
       summary: Make a drug licence active again
       description: |
@@ -1731,6 +1757,7 @@ paths:
 
   /api/v1/tenants/{tenantId}/admin-contact:
     patch:
+      x-tenant-scope-reason-param: tenantId
       tags: [tenants]
       summary: Update tenant admin phone + postal address
       description: |
@@ -1766,6 +1793,7 @@ paths:
 
   /api/v1/tenants/{tenantId}/settings:
     patch:
+      x-tenant-scope-reason-param: tenantId
       tags: [tenants]
       summary: Update tenant password policy
       description: |
@@ -1797,6 +1825,7 @@ paths:
 
   /api/v1/tenants/{tenantId}/display-preferences:
     patch:
+      x-tenant-scope-reason-param: tenantId
       tags: [tenants]
       summary: Update tenant locale / time zone / date format / currency
       description: |
@@ -1826,6 +1855,8 @@ paths:
 
   /api/v1/tenants/{tenantId}/suspend:
     post:
+      x-impersonation-refused: true
+      x-tenant-scope-reason-param: tenantId
       tags: [tenants]
       summary: Suspend a tenant (Platform-only)
       description: |
@@ -1858,6 +1889,8 @@ paths:
 
   /api/v1/tenants/{tenantId}/activate:
     post:
+      x-impersonation-refused: true
+      x-tenant-scope-reason-param: tenantId
       tags: [tenants]
       summary: Activate a pending or suspended tenant (Platform-only)
       description: |
@@ -1883,6 +1916,7 @@ paths:
 
   /api/v1/tenants/{tenantId}/audit/events:
     get:
+      x-tenant-scope-reason-param: tenantId
       tags: [audit]
       summary: Tenant-scoped audit-event feed (keyset-paginated)
       description: |
@@ -2422,6 +2456,7 @@ paths:
 
   /api/v1/users/{userId}/reactivate:
     post:
+      x-impersonation-refused: true
       tags: [users]
       summary: Reactivate a member who has left (fresh temporary password, shown once)
       description: |
@@ -2878,6 +2913,7 @@ paths:
 
   /api/v1/users/{userId}/documents/{documentId}/export:
     post:
+      x-impersonation-refused: true
       tags: [users]
       summary: Download a member's document
       description: |
@@ -2905,6 +2941,7 @@ paths:
 
   /api/v1/users/{userId}/password-resets:
     post:
+      x-impersonation-refused: true
       tags: [users]
       summary: Reset a member's forgotten password (temporary password, shown once)
       description: |
@@ -2971,6 +3008,7 @@ paths:
 
   /api/v1/users/{userId}/email:
     put:
+      x-impersonation-refused: true
       tags: [users]
       summary: Change a member's sign-in email
       description: |
@@ -3460,6 +3498,7 @@ paths:
   # ===== PLATFORM =======================================================
   /api/v1/platform/tenants:
     get:
+      x-impersonation-refused: true
       tags: [platform]
       summary: List the companies (operator dashboard), paged (C3-3)
       description: |
@@ -3488,6 +3527,7 @@ paths:
 
   /api/v1/platform/persons/{personId}:
     get:
+      x-impersonation-refused: true
       tags: [platform]
       summary: Get person by UUID (cross-tenant operator probe)
       description: |
@@ -3506,6 +3546,7 @@ paths:
 
   /api/v1/platform/persons/{personId}/memberships:
     get:
+      x-impersonation-refused: true
       tags: [platform]
       summary: List every Membership a Person holds across tenants
       description: |
@@ -3526,6 +3567,7 @@ paths:
 
   /api/v1/platform/persons/{personId}/profile:
     patch:
+      x-impersonation-refused: true
       tags: [platform]
       summary: Update the GLOBAL Person profile (first + last name)
       description: |
@@ -3560,6 +3602,7 @@ paths:
 
   /api/v1/platform/persons/{personId}/global-suspend:
     post:
+      x-impersonation-refused: true
       tags: [platform]
       summary: Globally suspend a Person across all tenants
       description: |
@@ -3592,6 +3635,7 @@ paths:
 
   /api/v1/platform/persons/{personId}/lift-global-suspension:
     post:
+      x-impersonation-refused: true
       tags: [platform]
       summary: Lift a previously applied global suspension
       description: |
@@ -3615,6 +3659,7 @@ paths:
 
   /api/v1/platform/persons/{personId}/password-resets:
     post:
+      x-impersonation-refused: true
       tags: [platform]
       summary: Reset a person's forgotten password (LeadKart staff)
       description: |
@@ -3671,6 +3716,7 @@ paths:
 
   /api/v1/platform/persons/{personId}/email:
     put:
+      x-impersonation-refused: true
       tags: [platform]
       summary: Change a person's sign-in email (LeadKart staff)
       description: |
@@ -3725,6 +3771,7 @@ paths:
 
   /api/v1/platform/persons/{personId}/mfa-resets:
     post:
+      x-impersonation-refused: true
       tags: [platform]
       summary: Reset a person's second factor (LeadKart staff)
       description: |
@@ -3773,6 +3820,7 @@ paths:
 
   /api/v1/platform/email-change-requests:
     get:
+      x-impersonation-refused: true
       tags: [platform]
       summary: The email-change requests LeadKart staff decide (every company)
       description: |
@@ -3804,6 +3852,7 @@ paths:
 
   /api/v1/platform/email-change-requests/{requestId}:
     get:
+      x-impersonation-refused: true
       tags: [platform]
       summary: One email-change request of any company (LeadKart staff)
       description: |
@@ -3828,6 +3877,7 @@ paths:
 
   /api/v1/platform/email-change-requests/{requestId}/approve:
     post:
+      x-impersonation-refused: true
       tags: [platform]
       summary: Approve any company's pending email-change request (LeadKart staff)
       description: |
@@ -3863,6 +3913,7 @@ paths:
 
   /api/v1/platform/email-change-requests/{requestId}/deny:
     post:
+      x-impersonation-refused: true
       tags: [platform]
       summary: Deny any company's pending email-change request (LeadKart staff)
       description: |
@@ -3905,6 +3956,7 @@ paths:
 
   /api/v1/platform/persons:
     get:
+      x-impersonation-refused: true
       tags: [platform]
       summary: Get person by email (cross-tenant operator probe)
       description: |
@@ -3927,6 +3979,7 @@ paths:
 
   /api/v1/platform/audit/access:
     get:
+      x-impersonation-refused: true
       tags: [platform]
       summary: The platform-access trail (what LeadKart staff did inside companies)
       description: |
@@ -3958,6 +4011,7 @@ paths:
 
   /api/v1/platform/stats:
     get:
+      x-impersonation-refused: true
       tags: [platform]
       summary: Operator dashboard counts (with optional time-window deltas)
       description: |
@@ -3986,6 +4040,7 @@ paths:
 
   /api/v1/platform/impersonation/sessions:
     post:
+      x-impersonation-refused: true
       parameters:
         - $ref: '#/components/parameters/XCommandId'
       tags: [platform]
@@ -4039,6 +4094,7 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         '400': { $ref: '#/components/responses/BadRequest' }
     get:
+      x-impersonation-refused: true
       tags: [platform]
       summary: List impersonation sessions
       description: |
@@ -4056,6 +4112,7 @@ paths:
 
   /api/v1/platform/impersonation/sessions/{sessionId}:
     delete:
+      x-impersonation-refused: true
       tags: [platform]
       summary: End an impersonation session (revoke scoped token)
       description: |
@@ -4082,6 +4139,7 @@ paths:
   # ===== SEARCH =========================================================
   /api/v1/search:
     get:
+      x-impersonation-refused: true
       tags: [search]
       summary: Operator omni-search (parallel pg_trgm fanout)
       description: |
@@ -4159,6 +4217,7 @@ paths:
   # ===== PERMISSION REQUESTS (ADR 0055) =================================
   /api/v1/permission-requests:
     post:
+      x-impersonation-refused: true
       parameters:
         - $ref: '#/components/parameters/XCommandId'
         - $ref: '#/components/parameters/XTenantId'
@@ -4285,6 +4344,7 @@ paths:
 
   /api/v1/permission-requests/{requestId}/approve:
     post:
+      x-impersonation-refused: true
       tags: [permission-requests]
       summary: Approve a pending request (decided by the authority policy)
       description: |
@@ -4354,6 +4414,7 @@ paths:
 
   /api/v1/permission-requests/{requestId}/deny:
     post:
+      x-impersonation-refused: true
       tags: [permission-requests]
       summary: Deny a pending request (decided by the authority policy)
       description: |
@@ -4397,6 +4458,7 @@ paths:
 
   /api/v1/permission-requests/{requestId}/cancel:
     post:
+      x-impersonation-refused: true
       tags: [permission-requests]
       summary: Cancel a pending request (requester only)
       description: |
@@ -4426,6 +4488,7 @@ paths:
   # ===== Email-change requests (ADR 0078) ===================================
   /api/v1/email-change-requests:
     post:
+      x-impersonation-refused: true
       tags: [email-change-requests]
       summary: Ask for the caller's own sign-in email to change
       description: |
@@ -4536,6 +4599,7 @@ paths:
 
   /api/v1/email-change-requests/{requestId}/approve:
     post:
+      x-impersonation-refused: true
       tags: [email-change-requests]
       summary: Approve a pending request (the company's decision)
       description: |
@@ -4588,6 +4652,7 @@ paths:
 
   /api/v1/email-change-requests/{requestId}/deny:
     post:
+      x-impersonation-refused: true
       tags: [email-change-requests]
       summary: Deny a pending request (the company's decision)
       description: |
@@ -4633,6 +4698,7 @@ paths:
 
   /api/v1/email-change-requests/{requestId}/cancel:
     post:
+      x-impersonation-refused: true
       tags: [email-change-requests]
       summary: Withdraw the caller's own pending request
       description: |
@@ -4670,6 +4736,7 @@ paths:
 
   /api/v1/platform/unverified-contacts/bulk:
     post:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Upload contacts in chunks (dry run, then an all-or-nothing commit)
       description: |
@@ -4707,6 +4774,7 @@ paths:
 
   /api/v1/platform/contact-uploads:
     get:
+      x-impersonation-refused: true
       tags: [Platform]
       x-list-key: platform.contact_uploads
       summary: List the bulk contact uploads, newest first
@@ -4738,6 +4806,7 @@ paths:
 
   /api/v1/platform/contact-uploads/{id}:
     get:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Read one bulk contact upload
       description: |
@@ -4759,6 +4828,7 @@ paths:
 
   /api/v1/platform/contact-uploads/{id}/approvals:
     post:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Approve an upload; the worker verifies its open contacts
       description: |
@@ -4791,6 +4861,7 @@ paths:
 
   /api/v1/platform/unverified-contacts:
     post:
+      x-impersonation-refused: true
       parameters:
         - $ref: '#/components/parameters/XCommandId'
       tags: [Platform]
@@ -4824,6 +4895,7 @@ paths:
         '422': { $ref: '#/components/responses/ValidationError' }
         '400': { $ref: '#/components/responses/BadRequest' }
     get:
+      x-impersonation-refused: true
       tags: [Platform]
       x-list-key: platform.unverified_contacts
       summary: List unverified contacts (Platform-only)
@@ -4886,6 +4958,7 @@ paths:
 
   /api/v1/platform/unverified-contacts/{id}:
     get:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: One contact, with everything staff see (Platform-only)
       description: |
@@ -4904,6 +4977,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
     patch:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Edit a contact still in the queue
       description: |
@@ -4939,6 +5013,7 @@ paths:
 
   /api/v1/platform/unverified-contacts/{id}/do-not-contact:
     post:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Mark a contact do-not-contact
       description: |
@@ -4968,6 +5043,7 @@ paths:
 
   /api/v1/platform/unverified-contacts/{id}/do-not-contact/lift:
     post:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Lift a contact's do-not-contact mark
       description: |
@@ -4996,6 +5072,7 @@ paths:
 
   /api/v1/platform/unverified-contacts/{id}/calls:
     post:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Log a verification call outcome
       description: |
@@ -5027,6 +5104,7 @@ paths:
         '422': { $ref: '#/components/responses/ValidationError' }
         '400': { $ref: '#/components/responses/BadRequest' }
     get:
+      x-impersonation-refused: true
       tags: [Platform]
       x-list-key: platform.contact_calls
       summary: A contact's logged calls (Platform-only)
@@ -5057,6 +5135,7 @@ paths:
 
   /api/v1/platform/unverified-contacts/{id}/verify:
     post:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Verify a contact; the worker then lists its lead
       description: |
@@ -5096,6 +5175,7 @@ paths:
 
   /api/v1/platform/unverified-contacts/{id}/reject:
     post:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Terminally reject an unverified contact
       description: |
@@ -5251,6 +5331,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
+      x-impersonation-refused: true
       tags: [Marketplace]
       summary: Request to buy a marketplace lead
       description: |
@@ -5303,6 +5384,7 @@ paths:
 
   /api/v1/marketplace/checkouts:
     post:
+      x-impersonation-refused: true
       tags: [Marketplace]
       summary: Buy a cart of marketplace leads in one checkout
       description: |
@@ -5376,6 +5458,7 @@ paths:
 
   /api/v1/marketplace/purchases/{purchaseId}/retry:
     post:
+      x-impersonation-refused: true
       tags: [Marketplace]
       summary: Try a pending lead purchase again
       description: |
@@ -5465,6 +5548,7 @@ paths:
 
   /api/v1/platform/lead-entitlements:
     get:
+      x-impersonation-refused: true
       tags: [Platform]
       x-list-key: platform.lead_entitlements
       summary: List the companies' free-allowance entitlements (staff)
@@ -5510,6 +5594,8 @@ paths:
 
   /api/v1/platform/lead-entitlements/{tenantId}:
     get:
+      x-impersonation-refused: true
+      x-tenant-scope-reason-param: tenantId
       tags: [Platform]
       summary: Get one company's entitlement (staff)
       description: Requires `platform.lead_entitlements.manage`. 404 `tenant_not_found` when the company has no account.
@@ -5528,6 +5614,8 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
     put:
+      x-impersonation-refused: true
+      x-tenant-scope-reason-param: tenantId
       tags: [Platform]
       summary: Set one company's entitlement (staff, inside the company's scope)
       description: |
@@ -5562,6 +5650,7 @@ paths:
 
   /api/v1/platform/catalogue/leads:
     get:
+      x-impersonation-refused: true
       tags: [Platform]
       x-list-key: platform.catalogue_leads
       summary: List every lead of the marketplace catalogue (staff)
@@ -5603,6 +5692,7 @@ paths:
 
   /api/v1/platform/catalogue/leads/{id}:
     get:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Get one catalogue lead with the companies that bought it (staff)
       description: Requires `platform.marketplace_catalogue.manage`. A failed purchase released its slot and is not a buyer. 404 `lead_not_found`.
@@ -5620,6 +5710,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
     patch:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Change what a lead is listed with (staff)
       description: |
@@ -5652,6 +5743,7 @@ paths:
 
   /api/v1/platform/catalogue/leads/{id}/unlist:
     post:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Take a lead off the marketplace (staff)
       description: |
@@ -5681,6 +5773,7 @@ paths:
 
   /api/v1/platform/catalogue/leads/{id}/relist:
     post:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Put an unlisted lead back on the marketplace (staff)
       description: |
@@ -5710,6 +5803,7 @@ paths:
 
   /api/v1/platform/catalogue/leads/{id}/reverifications:
     post:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Verify a published lead's contact again (staff)
       description: |
@@ -5741,6 +5835,7 @@ paths:
 
   /api/v1/platform/catalogue/tiers:
     get:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: List the tiers' defaults (staff)
       description: |
@@ -5758,6 +5853,7 @@ paths:
 
   /api/v1/platform/catalogue/tiers/{tierId}:
     put:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Set a tier's defaults (staff)
       description: |
@@ -5787,6 +5883,7 @@ paths:
 
   /api/v1/platform/catalogue/discount-rules:
     get:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Read the volume discount rule (staff)
       description: |
@@ -5802,6 +5899,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
     put:
+      x-impersonation-refused: true
       tags: [Platform]
       summary: Set the volume discount rule (staff)
       description: |
@@ -5868,6 +5966,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/inventory/reports/stock-summaries/export:
     post:
+      x-impersonation-refused: true
       tags: [inventory]
       summary: Export Stock summary
       x-required-permissions: [reports.stock.view, reports.stock.export, inventory.stock.read]
@@ -5939,6 +6038,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/inventory/reports/stock-positions/export:
     post:
+      x-impersonation-refused: true
       tags: [inventory]
       summary: Export Stock on a day
       x-required-permissions: [reports.stock.view, reports.stock.export, inventory.stock.read]
@@ -6009,6 +6109,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/inventory/reports/near-expiries/export:
     post:
+      x-impersonation-refused: true
       tags: [inventory]
       summary: Export Near expiry stock
       x-required-permissions: [reports.stock.view, reports.stock.export, inventory.stock.read]
@@ -6205,6 +6306,7 @@ paths:
 
   /api/v1/inventory/products/export:
     post:
+      x-impersonation-refused: true
       tags: [inventory]
       summary: Export the medicine list
       x-required-permissions: [inventory.catalog.read, inventory.catalog.export]
@@ -6466,6 +6568,7 @@ paths:
 
   /api/v1/inventory/batches/export:
     post:
+      x-impersonation-refused: true
       tags: [inventory]
       summary: Export the batch register
       x-required-permissions: [inventory.stock.read, inventory.stock.export]
@@ -7566,6 +7669,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/crm/reports/funnels/export:
     post:
+      x-impersonation-refused: true
       tags: [crm]
       summary: Export Lead funnel
       x-required-permissions: [reports.crm.view, reports.crm.export, crm.leads.read]
@@ -7629,6 +7733,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/crm/reports/lost-reasons/export:
     post:
+      x-impersonation-refused: true
       tags: [crm]
       summary: Export Lost reasons
       x-required-permissions: [reports.crm.view, reports.crm.export, crm.leads.read]
@@ -7695,6 +7800,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/crm/reports/lead-ageings/export:
     post:
+      x-impersonation-refused: true
       tags: [crm]
       summary: Export Lead ageing
       x-required-permissions: [reports.crm.view, reports.crm.export, crm.leads.read]
@@ -7759,6 +7865,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/crm/reports/hourly-calls/export:
     post:
+      x-impersonation-refused: true
       tags: [crm]
       summary: Export Calls by hour
       x-required-permissions: [reports.crm.view, reports.crm.export, crm.leads.read]
@@ -7975,6 +8082,7 @@ paths:
 
   /api/v1/crm/leads/export:
     post:
+      x-impersonation-refused: true
       tags: [crm]
       summary: Export the lead list
       x-required-permissions: [crm.leads.read, crm.leads.export]
@@ -9496,6 +9604,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/dispatch/reports/dispatch-registers/export:
     post:
+      x-impersonation-refused: true
       tags: [Dispatch]
       summary: Export Dispatch register
       x-required-permissions: [reports.dispatch.view, reports.dispatch.export, dispatch.consignment_notes.read]
@@ -10178,6 +10287,7 @@ paths:
 
   /api/v1/orders/quotations/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export the quotations
       x-required-permissions: [orders.quotations.read, orders.quotations.export]
@@ -10351,6 +10461,7 @@ paths:
 
   /api/v1/orders/quotations/{quotationId}/discount-approvals:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Ask for the current revision's discount to be approved
       description: |
@@ -10495,6 +10606,7 @@ paths:
 
   /api/v1/orders/approvals/{approvalId}/approve:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Approve a discount or write-off request
       description: |
@@ -10527,6 +10639,7 @@ paths:
 
   /api/v1/orders/approvals/{approvalId}/reject:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Reject a discount or write-off request (reason required)
       description: The same decide rule as approve. A reason is required (422 `approval_invalid`).
@@ -10556,6 +10669,7 @@ paths:
 
   /api/v1/orders/approvals/{approvalId}/cancel:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Withdraw your own pending request (it reads `withdrawn`)
       description: Only the requester (403 `not_requester`); only while pending (409 `invalid_state_transition`). Gated like the two approvals reads (any of `orders.quotations.manage`, `orders.write_offs.manage`, `orders.discounts.approve`, `orders.write_offs.approve`, or an Orders read permission), so a requester who has lost the asking permission can still withdraw. An impersonation session is refused.
@@ -10615,6 +10729,7 @@ paths:
 
   /api/v1/home/layouts:
     get:
+      x-impersonation-refused: true
       tags: [home]
       summary: The caller's own widget layout of one Home
       parameters:
@@ -10626,6 +10741,7 @@ paths:
         '400': { description: "`invalid_kind`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { description: "An operator's tenant scope or a support session is refused", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     put:
+      x-impersonation-refused: true
       tags: [home]
       summary: Save the caller's widget layout (show, hide, reorder)
       description: The whole layout and the `version` it was read at. Needs no permission.
@@ -10653,6 +10769,7 @@ paths:
         '422': { description: "`invalid_layout`, with `fields`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
   /api/v1/home/layout-resets:
     post:
+      x-impersonation-refused: true
       tags: [home]
       summary: Return one Home to its default layout
       parameters:
@@ -10851,6 +10968,7 @@ paths:
 
   /api/v1/orders/receivables/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export the receivables (due) list
       x-required-permissions: [orders.payments.read, orders.payments.export]
@@ -11090,6 +11208,7 @@ paths:
 
   /api/v1/orders/invoices/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export the issued tax invoices
       x-required-permissions: [orders.invoices.read, orders.invoices.export]
@@ -11185,6 +11304,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/reports/gstr-1-returns/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export GSTR-1
       x-required-permissions: [reports.gst.view, reports.gst.export]
@@ -11241,6 +11361,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/reports/gstr-3b-returns/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export GSTR-3B outward
       x-required-permissions: [reports.gst.view, reports.gst.export]
@@ -11310,6 +11431,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/reports/sales-registers/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export the sales register
       x-required-permissions: [reports.sales.view, reports.sales.export]
@@ -11382,6 +11504,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/reports/sales-lines/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export Sales lines
       x-required-permissions: [reports.sales.view, reports.sales.export, orders.invoices.read]
@@ -11449,6 +11572,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/reports/sales-batches/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export Sales by batch
       x-required-permissions: [reports.sales.view, reports.sales.export, orders.invoices.read]
@@ -11516,6 +11640,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/reports/scheduled-drug-sales/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export Scheduled drug sales (Rule 65)
       x-required-permissions: [reports.sales.view, reports.sales.export, orders.invoices.read]
@@ -11583,6 +11708,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/reports/collections/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export Collections
       x-required-permissions: [reports.sales.view, reports.sales.export, orders.payments.read]
@@ -11650,6 +11776,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/reports/receivable-ageings/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export Outstanding ageing
       x-required-permissions: [reports.sales.view, reports.sales.export, orders.payments.read]
@@ -11717,6 +11844,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/reports/discounts-write-offs/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export Discounts and write-offs
       x-required-permissions: [reports.sales.view, reports.sales.export, orders.payments.read]
@@ -11784,6 +11912,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/reports/cheque-bounces/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export Cheque bounces
       x-required-permissions: [reports.sales.view, reports.sales.export, orders.payments.read]
@@ -11985,6 +12114,7 @@ paths:
 
   /api/v1/orders/deposit-slips/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export the deposit slips
       x-required-permissions: [orders.payments.export, orders.cheques.reconcile]
@@ -12204,6 +12334,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/customer-accounts/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export the customers list
       x-required-permissions: [orders.payments.read, orders.payments.export]
@@ -12668,6 +12799,7 @@ paths:
 
   /api/v1/orders/receipts/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export the receipts
       x-required-permissions: [orders.payments.read, orders.payments.export]
@@ -13366,6 +13498,7 @@ paths:
 
   /api/v1/orders/cheques/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export the cheques
       x-required-permissions: [orders.payments.read, orders.payments.export]
@@ -13877,6 +14010,7 @@ paths:
 
   /api/v1/orders/orders/export:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Export the orders list
       x-required-permissions: [orders.orders.read, orders.orders.export]
@@ -14610,6 +14744,7 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Write off part or all of an order's unpaid balance
       description: |
@@ -15373,6 +15508,7 @@ paths:
 
   /api/v1/crm/reminders/export:
     post:
+      x-impersonation-refused: true
       tags: [crm]
       summary: Export the follow-ups worklist
       x-required-permissions: [crm.leads.read, crm.leads.export]
@@ -17051,6 +17187,7 @@ paths:
         '422': { description: 'report_date_out_of_range, validation_failed' }
   /api/v1/people/daily-reports/export:
     post:
+      x-impersonation-refused: true
       tags: [people]
       summary: Export the daily reports
       x-required-permissions: [people.reports.export]
@@ -17429,6 +17566,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/suppliers/export:
     post:
+      x-impersonation-refused: true
       tags: [purchase]
       summary: Export the suppliers
       x-required-permissions: [purchase.suppliers.read, purchase.suppliers.export]
@@ -17936,6 +18074,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/materials/export:
     post:
+      x-impersonation-refused: true
       tags: [purchase]
       summary: Export the materials
       x-required-permissions: [purchase.materials.read, purchase.materials.export]
@@ -18167,6 +18306,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/orders/export:
     post:
+      x-impersonation-refused: true
       tags: [purchase]
       summary: Export the purchase orders
       x-required-permissions: [purchase.orders.read, purchase.orders.export]
@@ -18399,6 +18539,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/goods-receipts/export:
     post:
+      x-impersonation-refused: true
       tags: [purchase]
       summary: Export the goods receipts
       x-required-permissions: [purchase.orders.read, purchase.orders.export]
@@ -18593,6 +18734,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/bills/export:
     post:
+      x-impersonation-refused: true
       tags: [purchase]
       summary: Export the purchase bills
       x-required-permissions: [purchase.bills.read, purchase.bills.export]
@@ -18825,6 +18967,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/payments/export:
     post:
+      x-impersonation-refused: true
       tags: [purchase]
       summary: Export the supplier payments
       x-required-permissions: [purchase.payments.read, purchase.payments.export]
@@ -19255,6 +19398,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/reports/purchase-registers/export:
     post:
+      x-impersonation-refused: true
       tags: [purchase]
       summary: Export the purchase register
       x-required-permissions: [reports.purchase.view, reports.purchase.export]
@@ -19326,6 +19470,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/reports/purchase-lines/export:
     post:
+      x-impersonation-refused: true
       tags: [purchase]
       summary: Export the purchase lines
       x-required-permissions: [reports.purchase.view, reports.purchase.export]
@@ -19393,6 +19538,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/reports/msme-outstandings/export:
     post:
+      x-impersonation-refused: true
       tags: [purchase]
       summary: Export MSME outstanding (43B(h))
       x-required-permissions: [reports.purchase.view, reports.purchase.export]
@@ -19446,6 +19592,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/reports/itc-summaries/export:
     post:
+      x-impersonation-refused: true
       tags: [purchase]
       summary: Export the ITC summary
       x-required-permissions: [reports.gst.view, reports.gst.export]
@@ -19471,6 +19618,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/payables/export:
     post:
+      x-impersonation-refused: true
       tags: [purchase]
       summary: Export what the company owes
       x-required-permissions: [purchase.payments.read, purchase.payments.export]
@@ -19582,6 +19730,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/debit-notes/export:
     post:
+      x-impersonation-refused: true
       tags: [purchase]
       summary: Export the debit notes
       x-required-permissions: [purchase.bills.read, purchase.bills.export]
@@ -19738,6 +19887,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/job-work-challans/export:
     post:
+      x-impersonation-refused: true
       tags: [purchase]
       summary: Export the job-work challans
       x-required-permissions: [purchase.jobwork.read, purchase.jobwork.export]
@@ -19824,6 +19974,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/job-work-returns/export:
     post:
+      x-impersonation-refused: true
       tags: [purchase]
       summary: Ask for one ITC-04 table as CSV
       x-required-permissions: [purchase.jobwork.read, purchase.jobwork.export]
@@ -20274,6 +20425,7 @@ paths:
 
   /api/v1/exports/{id}:
     get:
+      x-impersonation-refused: true
       tags: [exports]
       summary: Read the state of an export you asked for
       description: |
@@ -20302,6 +20454,7 @@ paths:
 
   /api/v1/exports/{id}/file:
     get:
+      x-impersonation-refused: true
       tags: [exports]
       summary: Download a ready export
       description: |
@@ -20646,6 +20799,7 @@ paths:
         '500': {"$ref": "#/components/responses/InternalServerError"}
   /api/v1/analytics/reports/follow-up-compliances/export:
     post:
+      x-impersonation-refused: true
       tags: ["analytics"]
       summary: "Export Follow-up compliance"
       x-required-permissions: ["reports.performance.export"]
@@ -20693,6 +20847,7 @@ paths:
         '500': {"$ref": "#/components/responses/InternalServerError"}
   /api/v1/analytics/reports/rep-activities/export:
     post:
+      x-impersonation-refused: true
       tags: ["analytics"]
       summary: "Export Rep activity"
       x-required-permissions: ["reports.performance.export"]
@@ -20739,6 +20894,7 @@ paths:
         '500': {"$ref": "#/components/responses/InternalServerError"}
   /api/v1/analytics/reports/lead-source-rois/export:
     post:
+      x-impersonation-refused: true
       tags: ["analytics"]
       summary: "Export Lead source ROI"
       x-required-permissions: ["reports.performance.view_team", "reports.performance.export"]
@@ -20785,6 +20941,7 @@ paths:
         '500': {"$ref": "#/components/responses/InternalServerError"}
   /api/v1/analytics/reports/marketplace-rois/export:
     post:
+      x-impersonation-refused: true
       tags: ["analytics"]
       summary: "Export Marketplace ROI"
       x-required-permissions: ["reports.marketplace.view", "reports.marketplace.export"]

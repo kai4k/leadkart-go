@@ -1,0 +1,10 @@
+openapi: 3.1.0
+paths:
+  /api/v1/search:
+    get:
+      x-impersonation-refused: true
+  /api/v1/tenants:
+    post: {}
+  /api/v1/users:
+    get:
+      x-impersonation-refused: true

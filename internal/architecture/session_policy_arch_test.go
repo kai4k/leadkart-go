@@ -15,6 +15,7 @@ package architecture_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -583,3 +584,82 @@ func isTestHelperDir(p string) bool {
 }
 
 func (liveValidator) EndSession(context.Context, string, string) {}
+
+// operationFlagDrift compares one vendor extension across every operation of the
+// spec with want ("METHOD /path" -> the value it must carry).
+func operationFlagDrift(doc map[string]any, extension string, want map[string]any) []finding {
+	var out []finding
+	paths, _ := doc["paths"].(map[string]any)
+	seen := map[string]bool{}
+	for _, op := range specPathsIn(doc) {
+		method, p, _ := strings.Cut(op, " ")
+		item, _ := paths[p].(map[string]any)
+		operation, _ := item[strings.ToLower(method)].(map[string]any)
+		seen[op] = true
+		if got := operation[extension]; got != want[op] {
+			out = append(out, finding{key: op, msg: fmt.Sprintf("%s is %v; the Go policy says %v", extension, got, want[op])})
+		}
+	}
+	for op := range want {
+		if !seen[op] {
+			out = append(out, finding{key: op, msg: "the operation is missing from api/openapi.yaml, so " + extension + " is not published"})
+		}
+	}
+	return out
+}
+
+// TestArch_ImpersonationRefusedRoutesArePublished: x-impersonation-refused: true is on
+// exactly the operations an impersonation token is refused on: the authenticated routes
+// authn.ImpersonationRefused names (the anonymous ones never read a token). The front-end
+// reads the flag instead of copying the list.
+//
+// Scope: production — every route registered by every module's ports and cmd/api.
+func TestArch_ImpersonationRefusedRoutesArePublished(t *testing.T) {
+	t.Parallel()
+	want := map[string]any{}
+	for _, reg := range apiRoutes(t) {
+		if reg.firstGate() >= 0 && authn.ImpersonationRefused(reg.Pattern) {
+			want[reg.Pattern] = true
+		}
+	}
+	runGate(t, "TestArch_ImpersonationRefusedRoutesArePublished", func(t *testing.T, root, ext string) []finding {
+		return operationFlagDrift(fxaSpec(t, root, ext), "x-impersonation-refused", want)
+	})
+}
+
+// TestArch_TenantScopeReasonRoutesArePublished: x-tenant-scope-reason-param names the path
+// parameter of exactly the operations that refuse a platform operator entering another
+// company through the URL without X-Tenant-Scope-Reason. Each route is served, once per
+// path parameter with a foreign company's id in it, so the flag states what the server does.
+//
+// Scope: production — every route registered by every module's ports and cmd/api.
+func TestArch_TenantScopeReasonRoutesArePublished(t *testing.T) {
+	t.Parallel()
+	const own, foreign = "0190a000-0000-7000-8000-000000000001", "0190a000-0000-7000-8000-000000000002"
+	operator := tenantClaims()
+	operator.TenantSlug, operator.IsPlatform, operator.IsSuperUser = authn.PlatformTenantSlug, true, true
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	active := func(context.Context, string) (authn.TenantScopeState, error) { return authn.TenantScopeActive, nil }
+	h := httpmw.Recover(quiet)(authn.TenantScope(active, quiet)(allRoutesServeMux(tokenFake{operator}, liveValidator{})))
+
+	want := map[string]any{}
+	for _, reg := range apiRoutes(t) {
+		for _, wildcard := range scopeWildcardRE.FindAllString(reg.Path, -1) {
+			target := scopeWildcardRE.ReplaceAllString(strings.Replace(reg.Path, wildcard, foreign, 1), own)
+			req := httptest.NewRequestWithContext(t.Context(), reg.Method, target, strings.NewReader("{}"))
+			req.Header.Set("Authorization", "Bearer tok")
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if isCode(rec, http.StatusBadRequest, "tenant_scope_reason_required") {
+				want[reg.Pattern] = strings.Trim(wildcard, "{}")
+			}
+		}
+	}
+	if len(want) == 0 {
+		t.Fatal("no route asked for a scope reason: the probe is broken")
+	}
+	runGate(t, "TestArch_TenantScopeReasonRoutesArePublished", func(t *testing.T, root, ext string) []finding {
+		return operationFlagDrift(fxaSpec(t, root, ext), "x-tenant-scope-reason-param", want)
+	})
+}

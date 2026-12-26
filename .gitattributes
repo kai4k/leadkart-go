@@ -18,3 +18,6 @@ go.sum      text eol=lf
 
 # Byte-compared golden files.
 internal/orders/ports/testdata/gstr1/* text eol=lf
+
+# Compared byte for byte with the generator's output.
+api/role-catalog.json text eol=lf

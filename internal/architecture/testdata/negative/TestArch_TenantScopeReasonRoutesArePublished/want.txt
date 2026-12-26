@@ -1,0 +1,2 @@
+GET /api/v1/users/{userId}
+POST /api/v1/tenants/{tenantId}/suspend
