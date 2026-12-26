@@ -1,5 +1,9 @@
 package widget
 
-type Repository interface{ Add(g *Gizmo) error }
+import "context"
+
+type Repository interface {
+	Add(ctx context.Context, g *Gizmo) error
+}
 
 type Gizmo struct{ id string }

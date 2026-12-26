@@ -1,6 +1,10 @@
 package gadget
 
-type Repository interface{ Add(x *Gadget) error }
+import "context"
+
+type Repository interface {
+	Add(ctx context.Context, x *Gadget) error
+}
 
 type Gadget struct{}
 

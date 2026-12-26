@@ -569,6 +569,8 @@ func checkMoneyColumnsAreBigint(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
 	moneyColRE := regexp.MustCompile(`(?im)(?:^\s+|\bADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?)(\w*(?:amount|price|cost|balance|fee|paise|paisa|fare|charge|refund|gst_amount|tax_amount)\w*)\s+(\w+)`)
+	// ALTER [COLUMN] col [SET DATA] TYPE t changes the type of an existing column.
+	retypeRE := regexp.MustCompile(`(?im)\bALTER\s+(?:COLUMN\s+)?(\w*(?:amount|price|cost|balance|fee|paise|paisa|fare|charge|refund|gst_amount|tax_amount)\w*)\s+(?:SET\s+DATA\s+)?TYPE\s+(\w+)`)
 
 	type violation struct {
 		file string
@@ -579,7 +581,7 @@ func checkMoneyColumnsAreBigint(t *testing.T, root, _ string) []finding {
 
 	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
 		stripped := stripSQLComments(m.text)
-		for _, mm := range moneyColRE.FindAllStringSubmatch(stripped, -1) {
+		for _, mm := range append(moneyColRE.FindAllStringSubmatch(stripped, -1), retypeRE.FindAllStringSubmatch(stripped, -1)...) {
 			col := strings.ToLower(mm[1])
 			typ := strings.ToLower(mm[2])
 			// Judged by type: only a narrower or inexact number can hold money wrongly. numeric is

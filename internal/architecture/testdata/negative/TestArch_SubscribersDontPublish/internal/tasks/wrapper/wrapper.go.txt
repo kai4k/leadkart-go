@@ -1,0 +1,14 @@
+package wrapper
+
+import "github.com/ThreeDotsLabs/watermill/message"
+
+type Sender struct{ out message.Publisher }
+
+// Send publishes under another name.
+func (s Sender) Send() error { return s.out.Publish("topic") }
+
+// Forward reaches Send one call further down.
+func Forward(s Sender) error { return s.Send() }
+
+// Store is how a repository writes the outbox: calls through it are not followed.
+type Store interface{ Save() error }

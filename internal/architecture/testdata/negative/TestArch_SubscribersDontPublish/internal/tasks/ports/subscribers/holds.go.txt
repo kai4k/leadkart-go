@@ -1,0 +1,5 @@
+package subscribers
+
+import "github.com/ThreeDotsLabs/watermill/message"
+
+func holds(out message.Publisher) message.Publisher { return out }

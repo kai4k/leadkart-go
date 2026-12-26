@@ -57,7 +57,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -338,19 +337,11 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, rawAddress, password, first
 // bootstrap), the platform company, and the new person, membership and role ids; never the email or
 // the password.
 func auditSuperAdminCreated(ctx context.Context, tx *sql.Tx, tenantID, personID, membershipID, roleID string, now time.Time) error {
-	payload, err := json.Marshal(struct {
-		PersonID     string `json:"person_id"`
-		MembershipID string `json:"membership_id"`
-		RoleID       string `json:"role_id"`
-		Source       string `json:"source"`
-	}{PersonID: personID, MembershipID: membershipID, RoleID: roleID, Source: "cmd/bootstrap"})
-	if err != nil {
-		return fmt.Errorf("audit the Super Admin: %w", err)
-	}
+	payload := audit.NewPayload(audit.SuperAdminCreated{PersonID: personID, MembershipID: membershipID, RoleID: roleID, Source: "cmd/bootstrap"})
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO common.audit_log_entry (id, action, tenant_id, occurred_at_utc, duration_ms, succeeded, payload)
 		VALUES ($1, $2, $3, $4, 0, true, $5)
-	`, ids.NewV7().String(), audit.ActionBootstrapSuperAdminCreated, tenantID, now, payload); err != nil {
+	`, ids.NewV7().String(), audit.ActionBootstrapSuperAdminCreated, tenantID, now, payload.JSON()); err != nil {
 		return fmt.Errorf("audit the Super Admin: %w", err)
 	}
 	return nil

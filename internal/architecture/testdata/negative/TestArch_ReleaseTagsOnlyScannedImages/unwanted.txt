@@ -1,0 +1,12 @@
+release.yml/good-scan:push
+release.yml/good-scan:weak-scan
+release.yml/good-scan:unscanned-publish
+release.yml/good-scan:unguarded-run
+release.yml/good-publish:push
+release.yml/good-publish:weak-scan
+release.yml/good-publish:unscanned-publish
+release.yml/good-publish:unguarded-run
+release.yml/reader:push
+release.yml/reader:weak-scan
+release.yml/reader:unscanned-publish
+release.yml/reader:unguarded-run

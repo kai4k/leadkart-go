@@ -1,1 +1,2 @@
 internal/demo/domain/widget/widget.go:widget.Gizmo{...}
+internal/demo/app/command/zero.go:widget.Gizmo{...}

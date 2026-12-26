@@ -31,6 +31,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 )
 
+// ID names one session (a UUIDv7).
+type ID string
+
 // ----- Session value type ---------------------------------------------------
 
 // Session captures one operator's impersonation grant against one
@@ -39,7 +42,7 @@ import (
 // Lifetime: bounded by ExpiresAt. A lookup treats an expired session
 // as gone; the janitor takes it out and writes its end event (review AUD N2-4).
 type Session struct {
-	id             string
+	id             ID
 	operatorID     string
 	targetTenantID string
 	reason         string
@@ -102,7 +105,7 @@ const DefaultDuration = 30 * time.Minute
 //
 // duration <= 0 is treated as DefaultDuration. duration > MaxDuration
 // is rejected.
-func NewSession(id, operatorID, targetTenantID, reason string, duration time.Duration, now time.Time) (Session, error) {
+func NewSession(id ID, operatorID, targetTenantID, reason string, duration time.Duration, now time.Time) (Session, error) {
 	if id == "" {
 		return Session{}, errors.New("impersonation: session id required")
 	}
@@ -136,10 +139,10 @@ func NewSession(id, operatorID, targetTenantID, reason string, duration time.Dur
 	}, nil
 }
 
-// UnmarshalSession rehydrates a [Session] from persisted fields —
+// UnmarshalSessionFromDB rehydrates a [Session] from persisted fields —
 // used by the Postgres store. Direct construction skips invariant
 // validation; callers MUST source from trusted storage.
-func UnmarshalSession(id, operatorID, targetTenantID, reason string, createdAt, expiresAt time.Time, operatorSuperUser bool) Session {
+func UnmarshalSessionFromDB(id ID, operatorID, targetTenantID, reason string, createdAt, expiresAt time.Time, operatorSuperUser bool) Session {
 	return Session{
 		id:                id,
 		operatorID:        operatorID,
@@ -161,7 +164,7 @@ func (s Session) WithOperatorSuperUser(superUser bool) Session {
 func (s Session) OperatorIsSuperUser() bool { return s.operatorSuperUser }
 
 // ID returns the session UUIDv7.
-func (s Session) ID() string { return s.id }
+func (s Session) ID() ID { return s.id }
 
 // OperatorID returns the operator's PersonID.
 func (s Session) OperatorID() string { return s.operatorID }
@@ -197,14 +200,14 @@ type Store interface {
 	// GetByID retrieves a session by ID, or [ErrSessionNotFound] if
 	// missing or expired. Implementations MUST treat expired sessions
 	// as absent (no separate "expired" branch).
-	GetByID(ctx context.Context, id string) (Session, error)
+	GetByID(ctx context.Context, id ID) (Session, error)
 
 	// Remove ends a session at once, for reason: it takes the session out (live or expired) and
 	// returns it, atomically; the Postgres store keeps the row, marked ended with the reason. Of
 	// two concurrent Removes of one session one gets it and the other [ErrSessionNotFound] (also
 	// for a missing session), so a session is ended, and its end event written, once (review AUD
 	// N-2, N2-4).
-	Remove(ctx context.Context, id string, reason EndReason) (Session, error)
+	Remove(ctx context.Context, id ID, reason EndReason) (Session, error)
 
 	// ListByOperator returns every active (non-expired) session for
 	// the supplied operator. Used by GET .../impersonation/sessions —

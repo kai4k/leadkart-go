@@ -48,7 +48,8 @@ type Entry struct {
 	Duration      time.Duration
 	Succeeded     bool
 	FailureReason string
-	Payload       []byte // optional jsonb; nil = SQL NULL. The writer redacts secret members.
+	Payload       Payload // what is written; the zero value is SQL NULL
+	Stored        []byte  // the row's jsonb as read back; the writer ignores it
 
 	// Impersonation actor chain (RFC 8693 act claim) — populated by
 	// AuditLoggingMiddleware when the request's JWT carries Claims.Act.
@@ -134,8 +135,8 @@ func (w *Writer) WriteStrict(ctx context.Context, e Entry) error {
 	if e.FailureReason != "" {
 		failureReasonArg = e.FailureReason
 	}
-	if len(e.Payload) > 0 {
-		payloadArg = redactPayload(e.Payload)
+	if p := e.Payload.JSON(); p != nil {
+		payloadArg = p
 	}
 	if e.ActOperatorID != uuid.Nil {
 		actOperatorIDArg = e.ActOperatorID
@@ -213,10 +214,7 @@ func (w *Writer) WriteStrictMany(ctx context.Context, entries []Entry) error {
 		users[i], tenants[i], corrs[i] = uuidText(e.UserID), uuidText(e.TenantID), uuidText(e.CorrelationID)
 		operators[i], sessions[i] = uuidText(e.ActOperatorID), uuidText(e.ActSessionID)
 		failures[i], actReasons[i] = nonEmpty(e.FailureReason), nonEmpty(e.ActReason)
-		if len(e.Payload) > 0 {
-			p := string(redactPayload(e.Payload))
-			payloads[i] = &p
-		}
+		payloads[i] = nonEmpty(e.Payload.String())
 	}
 	_, err := w.pool.Exec(ctx, `
 		INSERT INTO common.audit_log_entry

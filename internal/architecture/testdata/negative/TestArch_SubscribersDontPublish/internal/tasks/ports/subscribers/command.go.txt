@@ -1,0 +1,11 @@
+package subscribers
+
+import (
+	"context"
+
+	"github.com/ThreeDotsLabs/watermill/components/cqrs"
+)
+
+var buses struct{ commands *cqrs.CommandBus }
+
+func command(ctx context.Context) error { return buses.commands.Send(ctx, 1) }

@@ -66,7 +66,7 @@ func TestAuditReaderPG_TenantFeedFilters(t *testing.T) {
 		id := ids.NewV7()
 		err := audit.NewWriter(pool, slog.Default(), time.Now).WriteStrictMany(t.Context(), []audit.Entry{{
 			ID: id, Action: action, UserID: person, TenantID: uuid.MustParse(tenantID), OccurredAtUTC: at,
-			Duration: time.Millisecond, Succeeded: true, Payload: []byte("{}"),
+			Duration: time.Millisecond, Succeeded: true,
 		}})
 		require.NoError(t, err)
 		return id

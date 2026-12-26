@@ -14,8 +14,8 @@ import (
 // transaction: a caller's unit of work does not roll it back.
 type ImpersonationMemoryStore struct {
 	mu       sync.Mutex
-	sessions map[string]impersonation.Session
-	ended    map[string]bool // the ids ended: kept, as Postgres keeps the row, so an ended session never reopens
+	sessions map[impersonation.ID]impersonation.Session
+	ended    map[impersonation.ID]bool // the ids ended: kept, as Postgres keeps the row, so an ended session never reopens
 	now      func() time.Time
 }
 
@@ -24,7 +24,7 @@ func NewImpersonationMemoryStore(now func() time.Time) *ImpersonationMemoryStore
 	if now == nil {
 		panic("identitytest: NewImpersonationMemoryStore now required")
 	}
-	return &ImpersonationMemoryStore{sessions: make(map[string]impersonation.Session), ended: map[string]bool{}, now: now}
+	return &ImpersonationMemoryStore{sessions: make(map[impersonation.ID]impersonation.Session), ended: map[impersonation.ID]bool{}, now: now}
 }
 
 var _ impersonation.Store = (*ImpersonationMemoryStore)(nil)
@@ -42,7 +42,7 @@ func (s *ImpersonationMemoryStore) Add(_ context.Context, sess impersonation.Ses
 
 // GetByID satisfies [impersonation.Store]: [impersonation.ErrSessionNotFound] for a missing or
 // expired session.
-func (s *ImpersonationMemoryStore) GetByID(_ context.Context, id string) (impersonation.Session, error) {
+func (s *ImpersonationMemoryStore) GetByID(_ context.Context, id impersonation.ID) (impersonation.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.sessions[id]
@@ -54,7 +54,7 @@ func (s *ImpersonationMemoryStore) GetByID(_ context.Context, id string) (impers
 
 // Remove satisfies [impersonation.Store]: takes the session out (live or expired) and returns it,
 // once.
-func (s *ImpersonationMemoryStore) Remove(_ context.Context, id string, _ impersonation.EndReason) (impersonation.Session, error) {
+func (s *ImpersonationMemoryStore) Remove(_ context.Context, id impersonation.ID, _ impersonation.EndReason) (impersonation.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.sessions[id]

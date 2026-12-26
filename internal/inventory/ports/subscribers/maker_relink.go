@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -132,17 +133,9 @@ func (s *MakerRelinkSubscriber) HandleBatchesRegistered(ctx context.Context, evt
 
 // finish annotates the audit row, tells the refused records, and answers the handler's error.
 func (s *MakerRelinkSubscriber) finish(ctx context.Context, handler string, tenantID, importID uuid.UUID, out command.LinkMakersResult, err error) error {
-	type linked struct {
-		SupplierKey string   `json:"supplier_key"`
-		ProductIDs  []string `json:"product_ids,omitzero"`
-		BatchIDs    []string `json:"batch_ids,omitzero"`
-	}
-	details := struct {
-		Linked  []linked `json:"linked,omitzero"`
-		Refused []string `json:"refused,omitzero"`
-	}{Refused: out.Refused}
+	details := audit.Changes{Refused: out.Refused}
 	for _, l := range out.Linked {
-		d := linked{SupplierKey: l.SupplierKey}
+		d := audit.Linked{SupplierKey: l.SupplierKey}
 		for _, id := range l.ProductIDs {
 			d.ProductIDs = append(d.ProductIDs, id.String())
 		}

@@ -290,7 +290,7 @@ func rowsToEntries(rows []db.ListAuditEventsByIDsRow) []audit.Entry {
 			OccurredAtUTC: pgconv.TimeFromPg(r.OccurredAtUtc),
 			Duration:      time.Duration(r.DurationMs) * time.Millisecond,
 			Succeeded:     r.Succeeded,
-			Payload:       r.Payload,
+			Stored:        r.Payload,
 			ActOperatorID: pgconv.UUIDFromPg(r.ActOperatorID),
 		}
 		if r.FailureReason != nil {

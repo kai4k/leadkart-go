@@ -1,6 +1,10 @@
 package rootless
 
-type Repository interface{ Get(id string) error }
+import "context"
+
+type Repository interface {
+	Get(ctx context.Context, id string) error
+}
 
 type Rootless struct{}
 

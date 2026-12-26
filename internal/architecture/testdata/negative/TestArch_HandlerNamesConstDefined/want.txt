@@ -1,2 +1,3 @@
 internal/demo/ports/subscribers/a.go:"inline-name"
 internal/demo/ports/subscribers/b.go:name
+internal/demo/ports/subscribers/d.go:"aliased-name"

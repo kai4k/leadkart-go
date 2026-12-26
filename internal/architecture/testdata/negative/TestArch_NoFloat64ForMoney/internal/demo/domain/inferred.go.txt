@@ -1,0 +1,12 @@
+package domain
+
+type Price float64
+
+type Ratio float64
+
+var discountFee Ratio
+
+func local() float64 {
+	balance := 1.5
+	return balance
+}

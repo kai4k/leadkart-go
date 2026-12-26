@@ -70,7 +70,7 @@ func (h ListImpersonationSessionsHandler) Handle(ctx context.Context, q ListImpe
 			names[s.TargetTenantID()] = name
 		}
 		out = append(out, ImpersonationSessionView{
-			SessionID:         s.ID(),
+			SessionID:         string(s.ID()),
 			OperatorID:        s.OperatorID(),
 			TargetTenantID:    s.TargetTenantID(),
 			TenantDisplayName: name,

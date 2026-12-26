@@ -65,7 +65,7 @@ func (j *ImpersonationJanitor) tick(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if _, err := j.ender.End(ctx, s.ID(), impersonation.EndExpired); err != nil {
+		if _, err := j.ender.End(ctx, string(s.ID()), impersonation.EndExpired); err != nil {
 			j.log.ErrorContext(ctx, "impersonation janitor: session not ended", "session_id", s.ID(), "err", err)
 		}
 	}

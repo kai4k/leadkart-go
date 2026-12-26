@@ -1,0 +1,4 @@
+jobs:
+  undeclared:
+    steps:
+      - run: crane tag ghcr.io/x/api@sha256:abc latest

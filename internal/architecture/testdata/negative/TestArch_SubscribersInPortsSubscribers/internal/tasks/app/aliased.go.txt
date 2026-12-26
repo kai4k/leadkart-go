@@ -1,0 +1,7 @@
+package app
+
+import wm "github.com/ThreeDotsLabs/watermill/components/cqrs"
+
+func wireAliased(s *S) {
+	_ = wm.NewEventHandler(HandlerX, s.X)
+}

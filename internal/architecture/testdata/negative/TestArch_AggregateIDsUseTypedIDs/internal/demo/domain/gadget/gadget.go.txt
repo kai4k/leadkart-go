@@ -1,6 +1,10 @@
 package gadget
 
-type Repository interface{ Add(g *Gadget) error }
+import "context"
+
+type Repository interface {
+	Add(ctx context.Context, g *Gadget) error
+}
 
 type ID string
 

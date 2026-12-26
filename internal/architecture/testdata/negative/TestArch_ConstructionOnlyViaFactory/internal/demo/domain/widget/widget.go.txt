@@ -1,6 +1,10 @@
 package widget
 
-type Repository interface{ Update(id string, fn func(*Gizmo) error) error }
+import "context"
+
+type Repository interface {
+	Update(ctx context.Context, id string, fn func(*Gizmo) error) error
+}
 
 type Gizmo struct{}
 

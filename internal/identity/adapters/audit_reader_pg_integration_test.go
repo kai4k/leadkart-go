@@ -31,7 +31,7 @@ func TestAuditReaderPG_ListPlatformAccessFilters(t *testing.T) {
 		id := ids.NewV7()
 		require.NoError(t, audit.NewWriter(pool, slog.Default(), time.Now).WriteStrictMany(t.Context(), []audit.Entry{{
 			ID: id, Action: action, UserID: person, TenantID: tenant, OccurredAtUTC: at,
-			Duration: time.Millisecond, Succeeded: true, Payload: []byte("{}"),
+			Duration: time.Millisecond, Succeeded: true,
 		}}))
 		return id
 	}

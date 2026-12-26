@@ -1,5 +1,9 @@
 package widget
 
-type Repository interface{ Add(x *Widget) error }
+import "context"
+
+type Repository interface {
+	Add(ctx context.Context, x *Widget) error
+}
 
 type Widget struct{}

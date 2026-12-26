@@ -22,7 +22,7 @@ func TestListImpersonationSessions_NamesEachSessionsCompany(t *testing.T) {
 	}
 	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	for id, target := range map[string]tenancy.ID{"s1": named, "s2": named, "s3": gone} {
-		sess, err := impersonation.NewSession(id, operator, target.String(), "support ticket 4711", 30*time.Minute, testNow)
+		sess, err := impersonation.NewSession(impersonation.ID(id), operator, target.String(), "support ticket 4711", 30*time.Minute, testNow)
 		if err != nil {
 			t.Fatal(err)
 		}

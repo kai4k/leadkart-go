@@ -172,21 +172,43 @@ func walkProductionGo(t *testing.T, root, ext string, fn func(rel string, f *ast
 	return examined
 }
 
-// cqrsConstructor returns the name of a cqrs.New…Handler call, or "".
-func cqrsConstructor(call *ast.CallExpr) string {
+const (
+	cqrsPath    = "github.com/ThreeDotsLabs/watermill/components/cqrs"
+	messagePath = "github.com/ThreeDotsLabs/watermill/message"
+)
+
+// cqrsConstructor returns the name of a New…Handler call into watermill's cqrs
+// package, whatever f imports it as, or "".
+func cqrsConstructor(f *ast.File, call *ast.CallExpr) string {
+	local := ""
+	for _, imp := range f.Imports {
+		if strings.Trim(imp.Path.Value, `"`) != cqrsPath {
+			continue
+		}
+		local = "cqrs"
+		if imp.Name != nil {
+			local = imp.Name.Name
+		}
+	}
 	fun := call.Fun
 	if ix, ok := fun.(*ast.IndexExpr); ok {
 		fun = ix.X
 	}
-	sel, ok := fun.(*ast.SelectorExpr)
-	if !ok {
+	var name *ast.Ident
+	switch x := fun.(type) {
+	case *ast.Ident: // dot import
+		if local == "." {
+			name = x
+		}
+	case *ast.SelectorExpr:
+		if pkg, ok := x.X.(*ast.Ident); ok && pkg.Name == local {
+			name = x.Sel
+		}
+	}
+	if name == nil || !strings.HasPrefix(name.Name, "New") || !strings.HasSuffix(name.Name, "Handler") {
 		return ""
 	}
-	pkg, ok := sel.X.(*ast.Ident)
-	if !ok || pkg.Name != "cqrs" || !strings.HasPrefix(sel.Sel.Name, "New") || !strings.HasSuffix(sel.Sel.Name, "Handler") {
-		return ""
-	}
-	return sel.Sel.Name
+	return name.Name
 }
 
 func checkSubscribersInPortsSubscribers(t *testing.T, root, ext string) []finding {
@@ -205,7 +227,7 @@ func checkSubscribersInPortsSubscribers(t *testing.T, root, ext string) []findin
 			if !ok {
 				return true
 			}
-			if name := cqrsConstructor(call); name != "" && !strings.Contains("/"+rel, "/ports/subscribers/") {
+			if name := cqrsConstructor(f, call); name != "" && !strings.Contains("/"+rel, "/ports/subscribers/") {
 				out = append(out, finding{key: rel, msg: "cqrs." + name + " outside ports/subscribers/ (ADR 0008)"})
 			}
 			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && registrations[sel.Sel.Name] {
@@ -572,7 +594,7 @@ func checkHandlerNamesConstDefined(t *testing.T, root, ext string) []finding {
 				}
 			case *ast.CallExpr:
 				// The group constructor takes no name.
-				if name := cqrsConstructor(n); name == "" || strings.HasPrefix(name, "NewGroup") || len(n.Args) == 0 {
+				if name := cqrsConstructor(f, n); name == "" || strings.HasPrefix(name, "NewGroup") || len(n.Args) == 0 {
 					return true
 				}
 				arg := types.ExprString(n.Args[0])
@@ -596,6 +618,12 @@ func checkHandlerNamesConstDefined(t *testing.T, root, ext string) []finding {
 //
 // Subscriber handlers MUST NOT publish. Saga fanout is the outbox plus a second subscriber on
 // the parent event: an inline publish skips the outbox and breaks at-least-once delivery.
+//
+// A subscriber publishes when it calls anything named Publish, declares a value of a publishing
+// type, or statically reaches (through any number of module functions) a method of one. A
+// publishing type implements watermill's message.Publisher or is a library struct holding one
+// (cqrs.EventBus, cqrs.CommandBus). Calls through a module interface are not followed: that is
+// how a repository writes the outbox.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_SubscribersDontPublish(t *testing.T) {
 	t.Parallel()
@@ -604,21 +632,111 @@ func TestArch_SubscribersDontPublish(t *testing.T) {
 
 func checkSubscribersDontPublish(t *testing.T, root, ext string) []finding {
 	t.Helper()
-	var out []finding
-	examined := walkProductionGo(t, root, ext, func(rel string, f *ast.File) {
-		if !strings.Contains("/"+rel, "/ports/subscribers/") {
-			return
-		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			if call, ok := n.(*ast.CallExpr); ok {
-				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Publish" {
-					out = append(out, finding{key: rel, msg: "subscriber publishes; saga fanout goes via the outbox and a sibling subscriber"})
+	pkgs := typedPackages(t, root, ext, nil)
+	type body struct {
+		node ast.Node
+		info *types.Info
+	}
+	bodies := map[string]body{} // types.Func.FullName -> its module declaration
+	for _, p := range pkgs {
+		for _, f := range p.Syntax {
+			for _, decl := range f.Decls {
+				if fd, ok := decl.(*ast.FuncDecl); ok && fd.Body != nil {
+					if fn, ok := p.TypesInfo.Defs[fd.Name].(*types.Func); ok {
+						bodies[fn.FullName()] = body{node: fd.Body, info: p.TypesInfo}
+					}
 				}
 			}
+		}
+	}
+	var out []finding
+	examined := 0
+	for _, p := range pkgs {
+		for _, f := range p.Syntax {
+			rel := fxaKey(root, p.Fset.Position(f.Pos()).Filename)
+			if !strings.Contains("/"+rel, "/ports/subscribers/") {
+				continue
+			}
+			examined++
+			publishes := ""
+			ast.Inspect(f, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.CallExpr:
+					if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Publish" {
+						publishes = "calls Publish"
+					}
+				case *ast.Ident:
+					if v, ok := p.TypesInfo.Defs[x].(*types.Var); ok && isPublishingType(v.Type()) {
+						publishes = "holds a publisher (" + x.Name + ")"
+					}
+				}
+				return true
+			})
+			queue, seen := []body{{node: f, info: p.TypesInfo}}, map[string]bool{}
+			for len(queue) > 0 && publishes == "" {
+				next := queue[0]
+				queue = queue[1:]
+				ast.Inspect(next.node, func(n ast.Node) bool {
+					id, ok := n.(*ast.Ident)
+					if !ok {
+						return true
+					}
+					fn, ok := next.info.Uses[id].(*types.Func)
+					if !ok {
+						return true
+					}
+					fn = fn.Origin()
+					if recv := fn.Signature().Recv(); recv != nil && fn.Name() != "Close" && isPublishingType(recv.Type()) {
+						publishes = "reaches " + fn.FullName()
+					}
+					if b, ok := bodies[fn.FullName()]; ok && !seen[fn.FullName()] {
+						seen[fn.FullName()] = true
+						queue = append(queue, b)
+					}
+					return true
+				})
+			}
+			if publishes != "" {
+				out = append(out, finding{key: rel, msg: rel + ": subscriber " + publishes + "; saga fanout goes via the outbox and a sibling subscriber"})
+			}
+		}
+	}
+	return append(out, vacuous(examined, "subscriber file")...)
+}
+
+// isPublishingType reports whether t, or what it points to, is a watermill
+// message.Publisher or a struct outside this module that holds one.
+func isPublishingType(t types.Type) bool {
+	if ptr, ok := t.(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	if isMessagePublisher(t) {
+		return true
+	}
+	named, ok := t.(*types.Named)
+	if !ok || named.Obj().Pkg() == nil || strings.HasPrefix(named.Obj().Pkg().Path(), goModule) {
+		return false
+	}
+	st, ok := named.Underlying().(*types.Struct)
+	if !ok {
+		return false
+	}
+	for i := range st.NumFields() {
+		if isMessagePublisher(st.Field(i).Type()) {
 			return true
-		})
-	})
-	return append(out, vacuous(examined, "production Go file")...)
+		}
+	}
+	return false
+}
+
+// isMessagePublisher reports whether t has message.Publisher's Publish method.
+func isMessagePublisher(t types.Type) bool {
+	obj, _, _ := types.LookupFieldOrMethod(t, true, nil, "Publish")
+	fn, ok := obj.(*types.Func)
+	if !ok || !fn.Signature().Variadic() || fn.Signature().Params().Len() != 2 {
+		return false
+	}
+	return fn.Signature().Params().At(1).Type().String() == "[]*"+messagePath+".Message"
 }
 
 // helper: small int formatter (avoids strconv import where one symbol is needed).

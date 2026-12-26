@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"go/types"
 	"maps"
 	"path"
 	"path/filepath"
@@ -57,47 +58,91 @@ func domainAggregates(t *testing.T, root, ext string) []domainAggregate {
 		}
 		a.files[rel], a.fset[rel] = f, fset
 	})
+	roots := aggregateRoots(t, root, ext)
 	var out []domainAggregate
 	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
 		a := byDir[dir]
-		var repo *ast.InterfaceType
-		structs := map[string]bool{}
-		for _, f := range a.files {
-			ast.Inspect(f, func(n ast.Node) bool {
-				ts, ok := n.(*ast.TypeSpec)
-				if !ok {
-					return true
-				}
-				switch tt := ts.Type.(type) {
-				case *ast.StructType:
-					structs[ts.Name.Name] = true
-				case *ast.InterfaceType:
-					if ts.Name.Name == "Repository" {
-						repo = tt
-					}
-				}
-				return true
-			})
+		if found, ok := roots[dir]; ok {
+			a.roots = found
+			out = append(out, *a)
 		}
-		if repo == nil {
+	}
+	return out
+}
+
+// aggregateRoots types every domain package and returns, per package directory,
+// its aggregate roots. A port is an interface with a method taking a context,
+// whatever it is called, embedded methods included. A struct of the package is a
+// root when a port takes it by pointer (also inside a slice or an update func),
+// or when it guards state (has an unexported field) and a port both takes and
+// returns it by value. A package is listed when it has a root or declares a
+// Repository, so a Repository that names none still fails the factory gate.
+func aggregateRoots(t *testing.T, root, ext string) map[string]map[string]bool {
+	t.Helper()
+	out := map[string]map[string]bool{}
+	inDomain := func(dir string) bool { return strings.Contains(dir+"/", "/domain/") }
+	for _, p := range typedPackages(t, root, ext, inDomain) {
+		if len(p.GoFiles) == 0 {
 			continue
 		}
-		a.roots = map[string]bool{}
-		for _, m := range repo.Methods.List {
-			ft, ok := m.Type.(*ast.FuncType)
+		dir := fxaKey(root, filepath.Dir(p.GoFiles[0]))
+		byPointer, taken, returned := map[string]bool{}, map[string]bool{}, map[string]bool{}
+		// guarded collects structs with unexported state; byPointer is nil for results.
+		var walk func(x types.Type, guarded, byPointer map[string]bool, pointed bool)
+		walk = func(x types.Type, guarded, byPointer map[string]bool, pointed bool) {
+			switch x := x.(type) {
+			case *types.Pointer:
+				walk(x.Elem(), guarded, byPointer, true)
+			case *types.Slice:
+				walk(x.Elem(), guarded, byPointer, pointed)
+			case *types.Map:
+				walk(x.Key(), guarded, byPointer, pointed)
+				walk(x.Elem(), guarded, byPointer, pointed)
+			case *types.Signature:
+				for i := range x.Params().Len() {
+					walk(x.Params().At(i).Type(), guarded, byPointer, pointed)
+				}
+			case *types.Named:
+				st, ok := x.Underlying().(*types.Struct)
+				if !ok || x.Obj().Pkg() != p.Types {
+					return
+				}
+				if pointed && byPointer != nil {
+					byPointer[x.Obj().Name()] = true
+				}
+				for i := range st.NumFields() {
+					if !st.Field(i).Exported() {
+						guarded[x.Obj().Name()] = true
+					}
+				}
+			}
+		}
+		repository := false
+		for _, name := range p.Types.Scope().Names() {
+			iface, ok := p.Types.Scope().Lookup(name).Type().Underlying().(*types.Interface)
 			if !ok {
 				continue
 			}
-			ast.Inspect(ft.Params, func(n ast.Node) bool {
-				if star, ok := n.(*ast.StarExpr); ok {
-					if id, ok := star.X.(*ast.Ident); ok && structs[id.Name] {
-						a.roots[id.Name] = true
-					}
+			repository = repository || name == "Repository"
+			for i := range iface.NumMethods() {
+				sig := iface.Method(i).Signature()
+				if sig.Params().Len() == 0 || sig.Params().At(0).Type().String() != "context.Context" {
+					continue
 				}
-				return true
-			})
+				walk(sig, taken, byPointer, false)
+				for j := range sig.Results().Len() {
+					walk(sig.Results().At(j).Type(), returned, nil, false)
+				}
+			}
 		}
-		out = append(out, *a)
+		for name := range taken {
+			if returned[name] {
+				byPointer[name] = true
+			}
+		}
+		if repository || len(byPointer) > 0 {
+			out[dir] = byPointer
+		}
 	}
 	return out
 }
@@ -131,7 +176,7 @@ func checkAggregatesHaveFactoryAndUnmarshal(t *testing.T, root, ext string) []fi
 					continue
 				}
 				name := fd.Name.Name
-				if strings.HasPrefix(name, "New") && returnsPointerAndError(fd) {
+				if strings.HasPrefix(name, "New") && returnsRootAndError(fd, a.roots) {
 					hasFactory = true
 				}
 				if strings.HasPrefix(name, "Unmarshal") && strings.HasSuffix(name, "FromDB") {
@@ -141,10 +186,10 @@ func checkAggregatesHaveFactoryAndUnmarshal(t *testing.T, root, ext string) []fi
 		}
 		var missing []string
 		if len(a.roots) == 0 {
-			missing = append(missing, "a Repository method that takes the aggregate root by pointer")
+			missing = append(missing, "a port method that takes the aggregate root")
 		}
 		if !hasFactory {
-			missing = append(missing, "New<Agg>(...) (*<Agg>, error) factory")
+			missing = append(missing, "New<Agg>(...) factory returning a root and an error")
 		}
 		if !hasUnmarshal {
 			missing = append(missing, "Unmarshal[<Type>]FromDB re-hydration")
@@ -311,6 +356,7 @@ func forEachRootStruct(t *testing.T, root, ext string, fn func(rel string, fset 
 //
 // The literal's package is resolved through the file's imports, so two modules
 // with a package of the same name (orders and purchase `payment`) stay apart.
+// The empty literal returned beside an error is the zero value, not an aggregate.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_ConstructionOnlyViaFactory(t *testing.T) {
 	t.Parallel()
@@ -335,9 +381,19 @@ func checkConstructionOnlyViaFactory(t *testing.T, root, ext string) []finding {
 			}
 			imports[name] = p
 		}
+		zero := map[ast.Expr]bool{} // T{} in `return T{}, err`
 		ast.Inspect(f, func(n ast.Node) bool {
+			if ret, ok := n.(*ast.ReturnStmt); ok && len(ret.Results) > 1 {
+				if last, ok := ret.Results[len(ret.Results)-1].(*ast.Ident); !ok || last.Name != "nil" {
+					for _, r := range ret.Results {
+						if cl, ok := r.(*ast.CompositeLit); ok && len(cl.Elts) == 0 {
+							zero[cl] = true
+						}
+					}
+				}
+			}
 			cl, ok := n.(*ast.CompositeLit)
-			if !ok {
+			if !ok || zero[cl] {
 				return true
 			}
 			sel, ok := cl.Type.(*ast.SelectorExpr)

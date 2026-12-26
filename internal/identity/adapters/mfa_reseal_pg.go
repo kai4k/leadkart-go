@@ -46,12 +46,7 @@ func ResealMfaFactors(ctx context.Context, r *MfaRepositoryPG, box mfa.SecretBox
 }
 
 func auditReseal(ctx context.Context, q *db.Queries, f *mfa.Factor, from, reason string, at time.Time) error {
-	return addMfaOperatorAudit(ctx, q, audit.ActionMfaFactorResealed, at, struct {
-		FactorID string `json:"factor_id"`
-		PersonID string `json:"person_id"`
-		FromKey  string `json:"from_key_id"`
-		ToKey    string `json:"to_key_id"`
-		Reason   string `json:"reason"`
-		Source   string `json:"source"`
-	}{FactorID: string(f.ID()), PersonID: f.PersonID(), FromKey: from, ToKey: f.KeyID(), Reason: reason, Source: "cmd/mfa-keys"})
+	return addMfaOperatorAudit(ctx, q, audit.ActionMfaFactorResealed, at, audit.NewPayload(audit.MfaFactorResealed{
+		FactorID: string(f.ID()), PersonID: f.PersonID(), FromKey: from, ToKey: f.KeyID(), Reason: reason, Source: "cmd/mfa-keys",
+	}))
 }

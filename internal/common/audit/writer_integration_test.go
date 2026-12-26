@@ -20,7 +20,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/audit/audittest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/common/testsupport/db"
 )
 
 // nolint:gochecknoglobals // canonical TestMain shared-fixture pattern
@@ -81,7 +80,7 @@ func TestWriteStrictMany_WritesEveryRowInOneStatementOrNone(t *testing.T) {
 	action := "test.batch." + uuid.NewString()
 	user := uuid.New()
 	entries := []audit.Entry{
-		{Action: action, UserID: user, TenantID: uuid.New(), Succeeded: true, Payload: []byte(`{"suppressed":3}`)},
+		{Action: action, UserID: user, TenantID: uuid.New(), Succeeded: true, Payload: audit.NewPayload(audit.Write{Suppressed: 3})},
 		{Action: action, UserID: uuid.Nil, TenantID: uuid.Nil, Succeeded: true, FailureReason: "", ActReason: "tenant-via-path"},
 		{Action: action, UserID: uuid.New(), Succeeded: true, Duration: 7 * time.Millisecond},
 	}
@@ -98,7 +97,7 @@ func TestWriteStrictMany_WritesEveryRowInOneStatementOrNone(t *testing.T) {
 	broken := "test.batch." + uuid.NewString()
 	if err := w.WriteStrictMany(ctx, []audit.Entry{
 		{Action: broken, UserID: uuid.New(), Succeeded: true},
-		{Action: broken, UserID: uuid.New(), Succeeded: true, Payload: []byte(`{not json`)},
+		{Action: broken, UserID: uuid.New(), Succeeded: true, ActReason: "a\x00b"},
 	}); err == nil {
 		t.Fatal("a batch with an unwritable row answered success")
 	}
@@ -121,8 +120,8 @@ func TestWriteStrictMany_ASecondSendOfNamedRowsWritesNothingTwice(t *testing.T) 
 	w := audit.NewWriter(sharedPG.Pool(t), slog.New(slog.DiscardHandler), time.Now)
 	action := "test.batch.resend." + uuid.NewString()
 	first := []audit.Entry{
-		{ID: uuid.New(), Action: action, UserID: uuid.New(), Succeeded: true, Payload: []byte(`{"suppressed":3}`)},
-		{ID: uuid.New(), Action: action, UserID: uuid.New(), Succeeded: true, Payload: []byte(`{"suppressed":4}`)},
+		{ID: uuid.New(), Action: action, UserID: uuid.New(), Succeeded: true, Payload: audit.NewPayload(audit.Write{Suppressed: 3})},
+		{ID: uuid.New(), Action: action, UserID: uuid.New(), Succeeded: true, Payload: audit.NewPayload(audit.Write{Suppressed: 4})},
 	}
 	if err := w.WriteStrictMany(ctx, first); err != nil { // committed; the caller saw an error and re-sends
 		t.Fatalf("first send: %v", err)
@@ -142,28 +141,23 @@ func TestWriteStrictMany_ASecondSendOfNamedRowsWritesNothingTwice(t *testing.T) 
 	}
 }
 
-// A credential planted in a payload is not stored, by either write.
-func TestWriter_NeverStoresASecret(t *testing.T) {
+// The writer stores an entry's Payload and nothing else: the bytes a reader hands back (Stored) are never
+// written, so a free-form document, whole or in part, cannot reach the trail through an Entry.
+func TestWriter_StoresOnlyADeclaredPayload(t *testing.T) {
 	t.Parallel()
 	w := audit.NewWriter(sharedPG.Pool(t), slog.New(slog.DiscardHandler), time.Now)
-	action := "test.redact." + uuid.NewString()
-	planted := audit.Entry{Action: action, Payload: []byte(`{"body":{"password":"planted"}}`)}
+	action := "test.stored." + uuid.NewString()
+	planted := audit.Entry{Action: action, Succeeded: true, Stored: []byte(`{"body":{"password":"planted"}}`)}
 	if err := w.WriteStrict(t.Context(), planted); err != nil {
-		t.Fatal(err)
+		t.Fatalf("WriteStrict: %v", err)
 	}
 	if err := w.WriteStrictMany(t.Context(), []audit.Entry{planted}); err != nil {
-		t.Fatal(err)
+		t.Fatalf("WriteStrictMany: %v", err)
 	}
-	q := db.New(sharedPG.Pool(t))
-	leaked, err := q.CountAuditByActionPayload(t.Context(), db.CountAuditByActionPayloadParams{Action: action, Payload: planted.Payload})
-	if err != nil {
-		t.Fatal(err)
+	if got := audittest.CountByAction(t, sharedPG.Pool(t), action); got != 2 {
+		t.Fatalf("%d rows written, want 2", got)
 	}
-	rows, err := q.CountAuditByAction(t.Context(), action)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rows != 2 || leaked != 0 {
-		t.Fatalf("%d of %d rows hold the secret, want none of 2", leaked, rows)
+	if row, _ := audittest.RowByAction(t, sharedPG.Pool(t), action); row.Payload != nil {
+		t.Fatalf("payload = %s, want none", row.Payload)
 	}
 }

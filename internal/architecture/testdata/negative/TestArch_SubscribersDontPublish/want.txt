@@ -1,1 +1,4 @@
 internal/tasks/ports/subscribers/bad.go
+internal/tasks/ports/subscribers/reached.go
+internal/tasks/ports/subscribers/command.go
+internal/tasks/ports/subscribers/holds.go

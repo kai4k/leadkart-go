@@ -195,7 +195,7 @@ func (h CreateImpersonationSessionHandler) Handle(ctx context.Context, cmd Creat
 	}
 
 	now := h.now()
-	sess, err := impersonation.NewSession(h.newSessionID(), cmd.OperatorID, cmd.TargetTenantID.String(), cmd.Reason, cmd.Duration, now)
+	sess, err := impersonation.NewSession(impersonation.ID(h.newSessionID()), cmd.OperatorID, cmd.TargetTenantID.String(), cmd.Reason, cmd.Duration, now)
 	if err != nil {
 		return CreateImpersonationSessionResult{}, fmt.Errorf("%w: %w", ErrImpersonationInvalid, err)
 	}
@@ -211,7 +211,7 @@ func (h CreateImpersonationSessionHandler) Handle(ctx context.Context, cmd Creat
 	// handlers that look up Membership rows by this ID will get
 	// ErrNotFound (synthetic, not in DB); they fall back to JWT
 	// claims for non-membership-bound operations per ADR 0045.
-	syntheticMembershipID := syntheticMembershipFromSession(sess.ID())
+	syntheticMembershipID := syntheticMembershipFromSession(string(sess.ID()))
 
 	// Token TTL = session lifetime (AWS STS AssumeRole pattern).
 	tokenTTL := sess.ExpiresAt().Sub(now)
@@ -236,7 +236,7 @@ func (h CreateImpersonationSessionHandler) Handle(ctx context.Context, cmd Creat
 		TTL:         tokenTTL,
 		Act: &jwt.ActClaim{
 			Sub:       cmd.OperatorID,
-			SessionID: sess.ID(),
+			SessionID: string(sess.ID()),
 			Reason:    cmd.Reason,
 			// the operator's own flag: the token is downgraded, the audit still flags the Super Admin
 			SuperUser: cmd.OperatorIsSuperUser,
@@ -251,7 +251,7 @@ func (h CreateImpersonationSessionHandler) Handle(ctx context.Context, cmd Creat
 	}
 
 	return CreateImpersonationSessionResult{
-		SessionID:               sess.ID(),
+		SessionID:               string(sess.ID()),
 		TenantDisplayName:       target.DisplayName(),
 		ExpiresAtUTC:            sess.ExpiresAt(),
 		AccessToken:             accessToken,
@@ -343,7 +343,7 @@ func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImper
 	if cmd.SessionID == "" {
 		return EndImpersonationSessionResult{}, errors.New("end_impersonation_session: session id required")
 	}
-	sess, err := h.store.GetByID(ctx, cmd.SessionID)
+	sess, err := h.store.GetByID(ctx, impersonation.ID(cmd.SessionID))
 	if errors.Is(err, impersonation.ErrSessionNotFound) {
 		return EndImpersonationSessionResult{}, nil // idempotent
 	}
@@ -361,7 +361,7 @@ func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImper
 	event.OccurredAtUTC = h.now().UTC()
 	var taken bool
 	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		if _, err := h.store.Remove(ctx, cmd.SessionID, impersonation.EndedByOperator); errors.Is(err, impersonation.ErrSessionNotFound) {
+		if _, err := h.store.Remove(ctx, impersonation.ID(cmd.SessionID), impersonation.EndedByOperator); errors.Is(err, impersonation.ErrSessionNotFound) {
 			return nil // another end took it first (the janitor, expired; the gate; another END): that end writes its own event
 		} else if err != nil {
 			return fmt.Errorf("delete: %w", err)
@@ -411,7 +411,7 @@ func (e ImpersonationEnder) End(ctx context.Context, id string, why impersonatio
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), implicitEndTimeout)
 	defer cancel()
 	err = e.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		sess, err := e.store.Remove(ctx, id, why)
+		sess, err := e.store.Remove(ctx, impersonation.ID(id), why)
 		if errors.Is(err, impersonation.ErrSessionNotFound) {
 			return nil
 		}
@@ -467,7 +467,7 @@ func (h CreateImpersonationSessionHandler) persist(ctx context.Context, sess imp
 
 // sessionEvent is the ids and reason of a session's events, parsed once.
 func sessionEvent(sess impersonation.Session, superUser bool) (integrationevents.ImpersonationEndedV1, error) {
-	id, err := uuid.Parse(sess.ID())
+	id, err := uuid.Parse(string(sess.ID()))
 	if err != nil {
 		return integrationevents.ImpersonationEndedV1{}, fmt.Errorf("session id: %w", err)
 	}

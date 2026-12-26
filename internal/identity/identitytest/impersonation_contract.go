@@ -64,7 +64,7 @@ func ImpersonationStoreContract(t *testing.T, start time.Time, newStore func(now
 // openSession adds a session of operator lasting d, flagged Super Admin.
 func openSession(t *testing.T, store impersonation.Store, at *Clock, operator string, d time.Duration) impersonation.Session {
 	t.Helper()
-	sess, err := impersonation.NewSession(uuid.NewString(), operator, uuid.NewString(), "contract ticket 4242 for a test", d, at.Now())
+	sess, err := impersonation.NewSession(impersonation.ID(uuid.NewString()), operator, uuid.NewString(), "contract ticket 4242 for a test", d, at.Now())
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
@@ -91,10 +91,10 @@ func addThenGet(t *testing.T, store impersonation.Store, at *Clock) {
 
 func missingIsNotFound(t *testing.T, store impersonation.Store, _ *Clock) {
 	t.Helper()
-	if _, err := store.GetByID(t.Context(), uuid.NewString()); !errors.Is(err, impersonation.ErrSessionNotFound) {
+	if _, err := store.GetByID(t.Context(), impersonation.ID(uuid.NewString())); !errors.Is(err, impersonation.ErrSessionNotFound) {
 		t.Fatalf("GetByID of a missing session: %v, want ErrSessionNotFound", err)
 	}
-	if _, err := store.Remove(t.Context(), uuid.NewString(), impersonation.EndedByOperator); !errors.Is(err, impersonation.ErrSessionNotFound) {
+	if _, err := store.Remove(t.Context(), impersonation.ID(uuid.NewString()), impersonation.EndedByOperator); !errors.Is(err, impersonation.ErrSessionNotFound) {
 		t.Fatalf("Remove of a missing session: %v, want ErrSessionNotFound", err)
 	}
 }
@@ -191,7 +191,7 @@ func addAgainIsANoOp(t *testing.T, store impersonation.Store, at *Clock) {
 }
 
 // listsExpired reports whether ListExpired holds the session id.
-func listsExpired(t *testing.T, store impersonation.Store, id string) bool {
+func listsExpired(t *testing.T, store impersonation.Store, id impersonation.ID) bool {
 	t.Helper()
 	expired, err := store.ListExpired(t.Context())
 	if err != nil {

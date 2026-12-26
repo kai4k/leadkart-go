@@ -18,7 +18,7 @@ import (
 func WritePayloadOf(t *testing.T, e audit.Entry) map[string]any { // arch-test:bare-any-generic — a free-form payload in a test
 	t.Helper()
 	var p map[string]any // arch-test:bare-any-generic — a free-form payload in a test
-	if err := json.Unmarshal(e.Payload, &p); err != nil {
+	if err := json.Unmarshal(e.Payload.JSON(), &p); err != nil {
 		t.Fatalf("payload %s: %v", e.Payload, err)
 	}
 	return p

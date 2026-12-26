@@ -475,7 +475,7 @@ func TestEndImpersonationSession_OwnSessionNeedsNoPermission(t *testing.T) {
 	setup := func(t *testing.T) (app.Application, *identitytest.ImpersonationMemoryStore, string) {
 		t.Helper()
 		store := identitytest.NewImpersonationMemoryStore(func() time.Time { return now })
-		sess, err := impersonation.NewSession(ids.NewV7().String(), owner, "22222222-2222-4222-8222-222222222222", "investigate-customer-issue-ticket-1234", 30*time.Minute, now)
+		sess, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), owner, "22222222-2222-4222-8222-222222222222", "investigate-customer-issue-ticket-1234", 30*time.Minute, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -484,11 +484,11 @@ func TestEndImpersonationSession_OwnSessionNeedsNoPermission(t *testing.T) {
 		}
 		var a app.Application
 		a.Commands.EndImpersonationSession = command.NewEndImpersonationSessionHandler(store, inlineUoW{}, droppedEvents{}, func() time.Time { return now })
-		return a, store, sess.ID()
+		return a, store, string(sess.ID())
 	}
 	exists := func(t *testing.T, store *identitytest.ImpersonationMemoryStore, id string) bool {
 		t.Helper()
-		_, err := store.GetByID(t.Context(), id)
+		_, err := store.GetByID(t.Context(), impersonation.ID(id))
 		return err == nil
 	}
 

@@ -9,9 +9,11 @@
 package architecture_test
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -170,58 +172,160 @@ jobs:
 	}
 }
 
+type workflowStep struct {
+	ID    string         `yaml:"id"`
+	Uses  string         `yaml:"uses"`
+	Run   string         `yaml:"run"`
+	If    string         `yaml:"if"`
+	With  map[string]any `yaml:"with"`
+	Loose any            `yaml:"continue-on-error"` //nolint:tagliatelle // GitHub Actions' key
+}
+
+type workflowJob struct {
+	Needs       any            `yaml:"needs"`
+	If          string         `yaml:"if"`
+	Uses        string         `yaml:"uses"`
+	Permissions any            `yaml:"permissions"`
+	Secrets     any            `yaml:"secrets"`
+	Env         any            `yaml:"env"`
+	With        any            `yaml:"with"`
+	Loose       any            `yaml:"continue-on-error"` //nolint:tagliatelle // GitHub Actions' key
+	Steps       []workflowStep `yaml:"steps"`
+	Strategy    struct {
+		Matrix any `yaml:"matrix"`
+	} `yaml:"strategy"`
+}
+
+var secretRead = regexp.MustCompile(`\bsecrets\s*(?:\.\s*(\w+)|\[)`)
+
+// holdsRegistryCredential: the job's token may write packages (no declared
+// permissions leaves that to a repository setting), or it reads a secret other
+// than that token, whose reach nothing here bounds.
+func holdsRegistryCredential(t *testing.T, workflowPerms, workflowEnv any, job workflowJob) bool {
+	t.Helper()
+	perms := job.Permissions
+	if perms == nil {
+		perms = workflowPerms
+	}
+	switch p := perms.(type) {
+	case nil:
+		return true
+	case string:
+		if p == "write-all" {
+			return true
+		}
+	case map[string]any:
+		if p["packages"] == "write" {
+			return true
+		}
+	}
+	text, err := yaml.Marshal([]any{workflowEnv, job})
+	if err != nil {
+		t.Fatalf("marshal job: %v", err)
+	}
+	for _, m := range secretRead.FindAllStringSubmatch(string(text), -1) {
+		if m[1] != "GITHUB_TOKEN" {
+			return true
+		}
+	}
+	return job.Secrets == "inherit"
+}
+
+// blockingScans reads one job: which of its builds a failing Trivy step covers,
+// the position of the last such step, and what is wrong with its builds and scans.
+func blockingScans(job workflowJob) (complete bool, last int, faults []string) {
+	built := map[string]bool{} // image-ref of each build's digest, true once scanned
+	last = -1
+	for i, step := range job.Steps {
+		switch {
+		case strings.HasPrefix(step.Uses, "docker/build-push-action@"):
+			outputs, _ := step.With["outputs"].(string)
+			if step.With["tags"] != nil || step.With["push"] != nil || !strings.Contains(outputs, "push-by-digest=true") {
+				faults = append(faults, "push")
+				continue
+			}
+			for _, field := range strings.Split(outputs, ",") {
+				if name, ok := strings.CutPrefix(field, "name="); ok {
+					built[name+"@${{ steps."+step.ID+".outputs.digest }}"] = false
+				}
+			}
+		case strings.HasPrefix(step.Uses, "aquasecurity/trivy-action@"):
+			ref, _ := step.With["image-ref"].(string)
+			_, own := built[ref]
+			if !own || step.With["exit-code"] != "1" || step.If != "" || step.Loose != nil || job.Loose != nil {
+				faults = append(faults, "weak-scan")
+				continue
+			}
+			built[ref], last = true, i
+		}
+	}
+	complete = len(built) > 0 && !slices.Contains(slices.Collect(maps.Values(built)), false) &&
+		!slices.Contains(faults, "weak-scan")
+	return complete, last, faults
+}
+
 // checkReleaseTagsOnlyScannedImages: nothing may carry a release tag or
-// signature before its scan passed. Builds push by digest only, and a job that
-// tags or signs needs a job whose Trivy step fails on findings.
+// signature before its scan passed. Every job of every workflow that holds a
+// registry credential either builds by digest and scans that digest, or needs
+// such a job over the same matrix.
 func checkReleaseTagsOnlyScannedImages(t *testing.T, root, _ string) []finding {
 	t.Helper()
-	var doc struct {
-		Jobs map[string]struct {
-			Needs yaml.Node `yaml:"needs"`
-			Steps []struct {
-				Uses string         `yaml:"uses"`
-				Run  string         `yaml:"run"`
-				With map[string]any `yaml:"with"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
-	}
-	raw := mustReadFile(t, filepath.Join(root, ".github", "workflows", "release.yml"))
-	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
-		t.Fatalf("parse release workflow: %v", err)
-	}
-	gating := map[string]bool{}
-	for name, job := range doc.Jobs {
-		for _, step := range job.Steps {
-			if strings.HasPrefix(step.Uses, "aquasecurity/trivy-action@") && step.With["exit-code"] == "1" {
-				gating[name] = true
-			}
-		}
+	files, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.y*ml"))
+	if err != nil {
+		t.Fatalf("list workflows: %v", err)
 	}
 	var out []finding
-	publishers := 0
-	for name, job := range doc.Jobs {
-		var needs []string
-		if job.Needs.Kind == yaml.ScalarNode {
-			needs = []string{job.Needs.Value}
-		} else if err := job.Needs.Decode(&needs); err != nil && job.Needs.Kind != 0 {
-			t.Fatalf("job %s needs: %v", name, err)
+	holders := 0
+	for _, file := range files {
+		var doc struct {
+			Permissions any                    `yaml:"permissions"`
+			Env         any                    `yaml:"env"`
+			Jobs        map[string]workflowJob `yaml:"jobs"`
 		}
-		for _, step := range job.Steps {
-			if strings.HasPrefix(step.Uses, "docker/build-push-action@") {
-				outputs, _ := step.With["outputs"].(string)
-				if step.With["tags"] != nil || step.With["push"] != nil || !strings.Contains(outputs, "push-by-digest=true") {
-					out = append(out, finding{key: name + ":push", msg: name + ": the build must push by digest only, with no tags, so an unscanned image has no name"})
-				}
+		if err := yaml.Unmarshal([]byte(mustReadFile(t, file)), &doc); err != nil {
+			t.Fatalf("parse %s: %v", file, err)
+		}
+		for name, job := range doc.Jobs {
+			if !holdsRegistryCredential(t, doc.Permissions, doc.Env, job) {
+				continue
 			}
-			if strings.Contains(step.Run, "cosign sign") || strings.Contains(step.Run, "imagetools create") {
-				publishers++
-				if !slices.ContainsFunc(needs, func(n string) bool { return gating[n] }) {
-					out = append(out, finding{key: name + ":unscanned-publish", msg: name + ": tags or signs an image without needing a job whose Trivy scan fails on findings"})
+			holders++
+			id := filepath.Base(file) + "/" + name
+			add := func(kind, msg string) { out = append(out, finding{key: id + ":" + kind, msg: id + ": " + msg}) }
+
+			scansAll, lastScan, faults := blockingScans(job)
+			for _, f := range faults {
+				add(f, map[string]string{
+					"push":      "the build must push by digest only, with no tags, so an unscanned image has no name",
+					"weak-scan": "a Trivy step must fail the job (exit-code 1, no if, no continue-on-error) and scan the digest this job built",
+				}[f])
+			}
+
+			needs, _ := job.Needs.([]any)
+			if one, ok := job.Needs.(string); ok {
+				needs = []any{one}
+			}
+			// An if: can replace the implicit "needs succeeded", so a gated job has none.
+			gated := job.If == "" && slices.ContainsFunc(needs, func(n any) bool {
+				dep := doc.Jobs[fmt.Sprint(n)]
+				ok, _, _ := blockingScans(dep)
+				return ok && reflect.DeepEqual(dep.Strategy.Matrix, job.Strategy.Matrix)
+			})
+			if gated {
+				continue
+			}
+			if !scansAll {
+				add("unscanned-publish", "can write to the registry without building and scanning its images or needing the job that does, over the same matrix")
+				continue
+			}
+			for i, step := range job.Steps {
+				if (step.Run != "" || strings.HasPrefix(step.Uses, "./")) && (i < lastScan || step.If != "") {
+					add("unguarded-run", "a script runs with the registry credential before the scans passed; move it after them, without if:")
 				}
 			}
 		}
 	}
-	return append(out, vacuous(publishers, "tag or sign steps")...)
+	return append(out, vacuous(holders, "jobs holding a registry credential")...)
 }
 
 func TestArch_ReleaseTagsOnlyScannedImages(t *testing.T) {
