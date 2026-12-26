@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -154,4 +155,20 @@ func TestCancelGoodsReceipt_RefusesAReceiptWithADebitNote(t *testing.T) {
 
 	require.Error(t, err)
 	require.Equal(t, goodsreceipt.StatusReceived, w.receipts.Receipts[grn].Status())
+}
+
+// A note that names no bill is valued from the bill all the same, so that bill cannot be cancelled.
+func TestCancelBill_RefusesABillABillLessReturnTookMoneyFrom(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, grn, batch := w.receivedOf(10, 0)
+	b, err := w.billHandler("29").Handle(t.Context(), w.billCmd(sup, grn, 10, 0))
+	require.NoError(t, err)
+	_, err = w.returnOf(sup, "", batch, 2)
+	require.NoError(t, err)
+	h := command.NewCancelBillHandler(w.uow, w.money, w.bills, w.notes, clock)
+
+	_, err = h.Handle(t.Context(), command.CancelBillCommand{TenantID: w.tenantID, Bill: b.BillID, Reason: "entered twice", Actor: w.actor})
+
+	require.ErrorIs(t, err, bill.ErrHasSettlements)
 }
