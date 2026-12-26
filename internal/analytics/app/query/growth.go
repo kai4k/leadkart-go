@@ -32,6 +32,13 @@ const (
 	GrowthTeamSize           = "team_size"
 )
 
+// GrowthMetrics is every growth metric; each month, total and change carries all of them.
+var GrowthMetrics = []string{
+	GrowthSales, GrowthCredited, GrowthCollected, GrowthRefunded, GrowthCustomersNew, GrowthCustomersActive,
+	GrowthCustomersLapsed, GrowthLeadsNew, GrowthLeadsConverted, GrowthConversionBps, GrowthPurchasedLeads,
+	GrowthPurchasedConverted, GrowthTeamSize,
+}
+
 // GetGrowthQuery asks for the company's months. Months and Compare are first days of months.
 type GetGrowthQuery struct {
 	TenantID tenancy.ID
@@ -323,10 +330,7 @@ func (g growthFold) addInvoiced(invoiced map[string][]time.Time, today time.Time
 // month is the month's metrics, every one present.
 func (g growthFold) month(m time.Time) map[string]int64 {
 	out := map[string]int64{}
-	for _, k := range []string{
-		GrowthSales, GrowthCredited, GrowthCollected, GrowthRefunded, GrowthCustomersNew, GrowthCustomersLapsed,
-		GrowthLeadsNew, GrowthLeadsConverted, GrowthPurchasedLeads, GrowthPurchasedConverted, GrowthTeamSize,
-	} {
+	for _, k := range GrowthMetrics {
 		out[k] = g.months[m][k]
 	}
 	out[GrowthCustomersActive] = int64(len(g.active[m]))
@@ -337,6 +341,9 @@ func (g growthFold) month(m time.Time) map[string]int64 {
 // totals adds the months up; a customer active in two counts once, and the team is the last month's.
 func totals(rows []GrowthRow) map[string]int64 {
 	out, active := map[string]int64{}, map[string]bool{}
+	for _, k := range GrowthMetrics {
+		out[k] = 0
+	}
 	for _, r := range rows {
 		for k, v := range r.Metrics {
 			out[k] += v
