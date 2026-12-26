@@ -267,6 +267,7 @@ func TestNew_RefusalsAreTypedFieldErrors(t *testing.T) {
 		{"buy timeline", func(i *leadform.Input) { i.BuyTimeline = secret }, "buy_timeline", "not_allowed"},
 		{"gst claimed, none given", func(i *leadform.Input) { i.GstNumber = "" }, "gst_number", "required"},
 		{"gst claimed, malformed", func(i *leadform.Input) { i.GstNumber = secret }, "gst_number", "invalid_format"},
+		{"gst of no state", func(i *leadform.Input) { i.GstNumber = "40AABCU9603R1ZV" }, "gst_number", "invalid_format"},
 		{"gst given, none claimed", func(i *leadform.Input) { i.HasGst = false }, "gst_number", "mismatch"},
 		{"pan claimed, none given", func(i *leadform.Input) { i.PanNumber = "" }, "pan_number", "required"},
 		{"pan claimed, malformed", func(i *leadform.Input) { i.PanNumber = secret }, "pan_number", "invalid_format"},
