@@ -15,9 +15,9 @@ type Repository interface {
 	// Add persists a new note and drains its events.
 	Add(ctx context.Context, d *DebitNote) error
 
-	// ListLiveOfBill returns the notes of a bill that have not failed: what already stands against its lines.
-	// The caller holds the supplier's money lock, under which every note is issued.
-	ListLiveOfBill(ctx context.Context, tenantID tenancy.ID, supplierID, billID string) ([]*DebitNote, error)
+	// ListLiveOfSupplier returns the supplier's notes that are not failed, oldest first: what they took of
+	// its bills and receipts. The caller holds the supplier's money lock, under which every note is issued.
+	ListLiveOfSupplier(ctx context.Context, tenantID tenancy.ID, supplierID string) ([]*DebitNote, error)
 
 	// GetByID returns the note or [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*DebitNote, error)

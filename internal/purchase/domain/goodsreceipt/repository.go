@@ -30,8 +30,8 @@ type Repository interface {
 	// duplicate guard. Add's unique key stays the final guard ([*DuplicateError]).
 	GetBooking(ctx context.Context, tenantID tenancy.ID, supplierID, refKey string, lineKeys []string) (numberSeq int64, found bool, err error)
 
-	// GetLatestWithBatch returns the supplier's latest receipt that took stock into the Inventory batch,
-	// else into one of sources (batches re-batched into it), or [ErrNotFound]: the receipt line a return to
-	// the supplier is valued and taxed from.
-	GetLatestWithBatch(ctx context.Context, tenantID tenancy.ID, supplierID, batchID string, sources ...string) (*GoodsReceipt, error)
+	// ListReceivedWithBatch returns the supplier's received receipts that took stock into the Inventory
+	// batch or into one of sources (batches re-batched into it), those with the batch itself first, then the
+	// newest first: the receipt lines a return to the supplier draws on.
+	ListReceivedWithBatch(ctx context.Context, tenantID tenancy.ID, supplierID, batchID string, sources ...string) ([]*GoodsReceipt, error)
 }

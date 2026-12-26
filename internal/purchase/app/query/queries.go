@@ -422,11 +422,12 @@ type GetReceiptHandler struct {
 	r       ReceiptReader
 	names   SupplierNamer
 	members MemberNamer
+	notes   LiveNoteLister
 }
 
 // NewGetReceiptHandler wires the handler.
-func NewGetReceiptHandler(repo ReceiptGetter, r ReceiptReader, names SupplierNamer, members MemberNamer) GetReceiptHandler {
-	return GetReceiptHandler{repo: repo, r: r, names: names, members: members}
+func NewGetReceiptHandler(repo ReceiptGetter, r ReceiptReader, names SupplierNamer, members MemberNamer, notes LiveNoteLister) GetReceiptHandler {
+	return GetReceiptHandler{repo: repo, r: r, names: names, members: members, notes: notes}
 }
 
 // Handle returns the receipt or goodsreceipt.ErrNotFound.
@@ -443,7 +444,11 @@ func (h GetReceiptHandler) Handle(ctx context.Context, q GetReceiptQuery) (Recei
 	if err != nil {
 		return ReceiptView{}, fmt.Errorf("purchase query: bills of receipt: %w", err)
 	}
-	v := ReceiptView{Receipt: g, SupplierName: name, Bills: bills}
+	notes, err := h.notes.ListLiveOfSupplier(ctx, q.TenantID, g.SupplierID())
+	if err != nil {
+		return ReceiptView{}, fmt.Errorf("purchase query: debit notes of receipt: %w", err)
+	}
+	v := ReceiptView{Receipt: g, SupplierName: name, Bills: bills, HasDebitNote: debitnote.NamesReceipt(notes, q.ReceiptID.String())}
 	if by := g.Cancellation().RequestedBy.String(); by != "" {
 		members, err := h.members.MemberNames(ctx, q.TenantID, []string{by})
 		if err != nil {
@@ -514,11 +519,12 @@ type GetBillHandler struct {
 	names    SupplierNamer
 	members  MemberNamer
 	releases ReleaseCounter
+	notes    LiveNoteLister
 }
 
 // NewGetBillHandler wires the handler.
-func NewGetBillHandler(repo BillGetter, names SupplierNamer, members MemberNamer, releases ReleaseCounter) GetBillHandler {
-	return GetBillHandler{repo: repo, names: names, members: members, releases: releases}
+func NewGetBillHandler(repo BillGetter, names SupplierNamer, members MemberNamer, releases ReleaseCounter, notes LiveNoteLister) GetBillHandler {
+	return GetBillHandler{repo: repo, names: names, members: members, releases: releases, notes: notes}
 }
 
 // Handle returns the bill or bill.ErrNotFound.
@@ -533,6 +539,9 @@ func (h GetBillHandler) Handle(ctx context.Context, q GetBillQuery) (BillView, e
 	}
 	v := BillView{Bill: b, SupplierName: name}
 	if b.Status() != bill.StatusCancelled {
+		if v.DebitableQty, err = h.debitableQty(ctx, q.TenantID, b); err != nil {
+			return BillView{}, fmt.Errorf("purchase query: debit notes of bill: %w", err)
+		}
 		return v, nil
 	}
 	by := b.Cancellation().By.String()
@@ -551,6 +560,28 @@ func (h GetBillHandler) Handle(ctx context.Context, q GetBillQuery) (BillView, e
 	}
 	v.CancelledByName, v.ReceiptsReleased = names[by], released == len(ids)
 	return v, nil
+}
+
+// debitableQty is, line by line, the billed units no live debit note has taken money for.
+func (h GetBillHandler) debitableQty(ctx context.Context, tenantID tenancy.ID, b *bill.Bill) ([]int64, error) {
+	grnIDs := make([]string, len(b.Lines()))
+	for i, l := range b.Lines() {
+		grnIDs[i] = l.GRNID
+	}
+	bills, err := h.repo.ListLiveByReceipts(ctx, tenantID, b.SupplierID(), grnIDs)
+	if err != nil {
+		return nil, err
+	}
+	notes, err := h.notes.ListLiveOfSupplier(ctx, tenantID, b.SupplierID())
+	if err != nil {
+		return nil, err
+	}
+	ledger := debitnote.NewLedger(debitnote.SlotsOf(bills), notes)
+	left := make([]int64, len(b.Lines()))
+	for i, l := range b.Lines() {
+		left[i] = max(l.Qty-ledger.Taken(b.ID().String(), i+1).Qty, 0)
+	}
+	return left, nil
 }
 
 // Buckets are the days-past-due ageing buckets of the payables list.

@@ -18500,7 +18500,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`receipt_not_received`, `receipt_billed`, `already_cancelled`, `cancel_in_progress`, `material_used` (`errors[\"lines[i]\"]`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`receipt_not_received`, `receipt_billed`, `receipt_has_debit_note`, `already_cancelled`, `cancel_in_progress`, `material_used` (`errors[\"lines[i]\"]`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`invalid_goods_receipt`: the reason is missing or over 500 characters", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -29806,7 +29806,7 @@ components:
 
     PurchaseGoodsReceipt:
       type: object
-      required: [id, number, supplier_id, supplier_name, supplier_ref, received_on, billing, lines, bills, version, created_at, status, stalled]
+      required: [id, number, supplier_id, supplier_name, supplier_ref, received_on, billing, lines, bills, version, created_at, status, stalled, has_debit_note]
       properties:
         id: { type: string, format: uuid }
         number: { type: string, example: GRN-0007 }
@@ -29816,6 +29816,7 @@ components:
         supplier_ref: { type: string }
         received_on: { type: string, format: date }
         billing: { type: string, enum: [unbilled, part_billed, billed, nothing_to_bill], description: nothing_to_bill = every unit was rejected }
+        has_debit_note: { type: boolean, description: "A live debit note names this receipt, so it cannot be cancelled." }
         notes: { type: string }
         lines: { type: array, items: { $ref: '#/components/schemas/PurchaseReceiptLine' } }
         bills: { type: array, items: { $ref: '#/components/schemas/PurchaseLinkedDoc' } }
@@ -29943,6 +29944,7 @@ components:
         cgst_paise: { type: integer, format: int64 }
         sgst_paise: { type: integer, format: int64 }
         igst_paise: { type: integer, format: int64 }
+        debitable_qty: { type: integer, format: int64, description: "Billed units no live debit note has taken money for. Only on a bill read back that is not cancelled." }
 
     PurchaseBillPreviewRequest:
       type: object

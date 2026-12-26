@@ -39,11 +39,11 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id debi
 	return d, nil
 }
 
-// ListLiveOfBill returns the bill's notes that have not failed.
-func (r *FakeRepository) ListLiveOfBill(_ context.Context, tenantID tenancy.ID, supplierID, billID string) ([]*debitnote.DebitNote, error) {
+// ListLiveOfSupplier returns the supplier's notes that have not failed.
+func (r *FakeRepository) ListLiveOfSupplier(_ context.Context, tenantID tenancy.ID, supplierID string) ([]*debitnote.DebitNote, error) {
 	var out []*debitnote.DebitNote
 	for _, d := range r.Notes {
-		if d.TenantID() == tenantID && d.SupplierID() == supplierID && d.BillID() == billID && d.Status() != debitnote.StatusFailed {
+		if d.TenantID() == tenantID && d.SupplierID() == supplierID && d.Status() != debitnote.StatusFailed {
 			out = append(out, d)
 		}
 	}

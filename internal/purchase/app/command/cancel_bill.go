@@ -3,12 +3,14 @@ package command
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
 
@@ -30,15 +32,16 @@ type CancelBillHandler struct {
 	uow   pg.TenantUnitOfWork
 	money MoneyLocker
 	bills bill.Repository
+	notes debitnote.Repository
 	now   func() time.Time
 }
 
 // NewCancelBillHandler wires the handler; every dependency is required.
-func NewCancelBillHandler(uow pg.TenantUnitOfWork, money MoneyLocker, bills bill.Repository, now func() time.Time) CancelBillHandler {
-	if uow == nil || money == nil || bills == nil || now == nil {
-		panic("purchase: cancel bill needs a unit of work, the money lock, the bills and a clock")
+func NewCancelBillHandler(uow pg.TenantUnitOfWork, money MoneyLocker, bills bill.Repository, notes debitnote.Repository, now func() time.Time) CancelBillHandler {
+	if uow == nil || money == nil || bills == nil || notes == nil || now == nil {
+		panic("purchase: cancel bill needs a unit of work, the money lock, the bills, the debit notes and a clock")
 	}
-	return CancelBillHandler{uow: uow, money: money, bills: bills, now: now}
+	return CancelBillHandler{uow: uow, money: money, bills: bills, notes: notes, now: now}
 }
 
 // Handle cancels the bill: bill.ErrHasSettlements or bill.ErrAlreadyCancelled when it cannot be.
@@ -55,6 +58,14 @@ func (h CancelBillHandler) Handle(ctx context.Context, cmd CancelBillCommand) (C
 	err = h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		if err := h.money.LockMoney(ctx, cmd.TenantID, supplierID); err != nil {
 			return err
+		}
+		// a note whose money became credit left nothing debited on the bill, yet was valued from it
+		notes, err := h.notes.ListLiveOfSupplier(ctx, cmd.TenantID, supplierID)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(notes, func(n *debitnote.DebitNote) bool { return n.BillID() == cmd.Bill.String() && n.Amount() > 0 }) {
+			return bill.ErrHasSettlements
 		}
 		return h.bills.UpdateByID(ctx, cmd.TenantID, cmd.Bill, func(b *bill.Bill) (bool, error) {
 			if err := b.Cancel(cmd.Reason, cmd.Actor, h.now()); err != nil {

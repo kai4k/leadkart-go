@@ -38,9 +38,15 @@ type ReceiptGetter interface {
 	GetByID(ctx context.Context, tenantID tenancy.ID, id goodsreceipt.ID) (*goodsreceipt.GoodsReceipt, error)
 }
 
-// BillGetter reads one purchase bill.
+// BillGetter reads one purchase bill, and the live bills that share its receipts.
 type BillGetter interface {
 	GetByID(ctx context.Context, tenantID tenancy.ID, id bill.ID) (*bill.Bill, error)
+	ListLiveByReceipts(ctx context.Context, tenantID tenancy.ID, supplierID string, grnIDs []string) ([]*bill.Bill, error)
+}
+
+// LiveNoteLister reads the supplier's debit notes that are not failed.
+type LiveNoteLister interface {
+	ListLiveOfSupplier(ctx context.Context, tenantID tenancy.ID, supplierID string) ([]*debitnote.DebitNote, error)
 }
 
 // MemberNamer answers the display names of the company's memberships; an id it does not have is absent.

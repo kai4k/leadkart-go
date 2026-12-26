@@ -246,11 +246,12 @@ func (h FailDebitNoteHandler) Handle(ctx context.Context, cmd FailDebitNoteComma
 			if err := d.Fail(cmd.Failure, now); err != nil {
 				return false, err
 			}
-			if d.BillID() == "" {
+			lowered := d.Amount() - d.OverBillPaise() // the rest was never taken off the bill
+			if d.BillID() == "" || lowered == 0 {
 				return true, nil
 			}
 			return true, h.bills.UpdateByID(ctx, cmd.TenantID, bill.ID(d.BillID()), func(b *bill.Bill) (bool, error) {
-				return true, b.ReverseDebit(d.ID().String(), d.Amount(), now)
+				return true, b.ReverseDebit(d.ID().String(), lowered, now)
 			})
 		})
 		if err != nil {

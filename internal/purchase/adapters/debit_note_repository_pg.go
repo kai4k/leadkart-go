@@ -75,7 +75,7 @@ func (r *DebitNoteRepository) Add(ctx context.Context, d *debitnote.DebitNote) e
 			CreatedAt: pgconv.PgRequiredTimestamp(d.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
 			Status: string(d.Status()), FailureCode: string(d.Failure().Code), FailureBatchID: d.Failure().BatchID,
 			FailedAt: pgconv.PgTimestamp(d.FailedAt()), RequestedAt: pgconv.PgRequiredTimestamp(d.RequestedAt()), UnappliedPaise: d.UnappliedPaise(),
-			RoundOffPaise: d.RoundOff(),
+			RoundOffPaise: d.RoundOff(), OverBillPaise: d.OverBillPaise(),
 		}); err != nil {
 			return fmt.Errorf("debit note repo: insert: %w", err)
 		}
@@ -101,8 +101,8 @@ func (r *DebitNoteRepository) GetByID(ctx context.Context, tenantID tenancy.ID, 
 	return out, err
 }
 
-// ListLiveOfBill returns the bill's notes that have not failed, oldest first.
-func (r *DebitNoteRepository) ListLiveOfBill(ctx context.Context, tenantID tenancy.ID, supplierID, billID string) ([]*debitnote.DebitNote, error) {
+// ListLiveOfSupplier returns the supplier's notes that have not failed, oldest first.
+func (r *DebitNoteRepository) ListLiveOfSupplier(ctx context.Context, tenantID tenancy.ID, supplierID string) ([]*debitnote.DebitNote, error) {
 	var out []*debitnote.DebitNote
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		tid, err := parseID("tenant id", tenantID.String())
@@ -113,14 +113,10 @@ func (r *DebitNoteRepository) ListLiveOfBill(ctx context.Context, tenantID tenan
 		if err != nil {
 			return err
 		}
-		bid, err := parseID("bill id", billID)
+		rows, err := r.q.WithTx(tx).ListLiveDebitNotesOfSupplier(ctx, db.ListLiveDebitNotesOfSupplierParams{
+			TenantID: pgconv.PgUUID(tid), SupplierID: pgconv.PgUUID(sup)})
 		if err != nil {
-			return err
-		}
-		rows, err := r.q.WithTx(tx).ListLiveDebitNotesOfBill(ctx, db.ListLiveDebitNotesOfBillParams{
-			TenantID: pgconv.PgUUID(tid), SupplierID: pgconv.PgUUID(sup), BillID: pgconv.PgUUID(bid)})
-		if err != nil {
-			return fmt.Errorf("debit note repo: list of bill: %w", err)
+			return fmt.Errorf("debit note repo: list of supplier: %w", err)
 		}
 		for _, row := range rows {
 			d, err := rowToDebitNote(row)
@@ -192,7 +188,7 @@ func rowToDebitNote(row db.PurchaseDebitNote) (*debitnote.DebitNote, error) {
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), BillID: billID,
 		Reason: debitnote.Reason(row.Reason), SupplierCreditRef: row.SupplierCreditRef, Status: debitnote.Status(row.Status),
 		Failure: debitnote.Failure{Code: debitnote.FailureCode(row.FailureCode), BatchID: row.FailureBatchID}, FailedAt: pgconv.TimeFromPg(row.FailedAt),
-		RequestedAt: pgconv.TimeFromPg(row.RequestedAt), Lines: lines, RoundOffPaise: row.RoundOffPaise, UnappliedPaise: row.UnappliedPaise, Version: row.Version,
+		RequestedAt: pgconv.TimeFromPg(row.RequestedAt), Lines: lines, RoundOffPaise: row.RoundOffPaise, OverBillPaise: row.OverBillPaise, UnappliedPaise: row.UnappliedPaise, Version: row.Version,
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
 }

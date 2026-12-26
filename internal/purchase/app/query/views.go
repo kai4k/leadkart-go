@@ -140,6 +140,8 @@ type ReceiptView struct {
 	Bills        []LinkedDoc
 	// CancelRequestedByName is who asked for the latest cancellation; empty when none was asked for.
 	CancelRequestedByName string
+	// HasDebitNote: a live debit note names this receipt.
+	HasDebitNote bool
 }
 
 // BillRow is one line of the bill list.
@@ -166,6 +168,8 @@ type BillView struct {
 	// every receipt it billed has taken its quantities back.
 	CancelledByName  string
 	ReceiptsReleased bool
+	// DebitableQty is, line by line, the units a debit note may still take; nil for a cancelled bill.
+	DebitableQty []int64
 }
 
 // The kinds of payable: a purchase bill, or an opening payable (what was owed at the cut-over to LeadKart).

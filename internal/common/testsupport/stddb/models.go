@@ -2430,6 +2430,7 @@ type PurchaseDebitNote struct {
 	RequestedAt    pgtype.Timestamptz
 	UnappliedPaise int64
 	RoundOffPaise  int64
+	OverBillPaise  int64
 }
 
 type PurchaseDocumentCounter struct {

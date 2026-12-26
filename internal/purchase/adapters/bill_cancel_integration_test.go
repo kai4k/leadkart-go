@@ -29,7 +29,7 @@ func TestCancelBill_QueuesBehindApplyCreditOnTheMoneyLock(t *testing.T) {
 	ctx := t.Context()
 	p, x := b.paidAdvance(5_000), b.billOwing(1, 8_000)
 	cancel := command.NewCancelBillHandler(b.tx, adapters.NewSupplierMoneyLock(purchasePool(t)),
-		adapters.NewBillRepository(purchasePool(t), b.tx), time.Now)
+		adapters.NewBillRepository(purchasePool(t), b.tx), adapters.NewDebitNoteRepository(purchasePool(t), b.tx), time.Now)
 
 	pid, release, applied := b.holdApply(p, x, 4_000)
 	proceeded, done := make(chan struct{}), make(chan error, 1)
@@ -68,7 +68,7 @@ func TestCancelBill_ReleasesTheReceiptAndLeavesPayables(t *testing.T) {
 	apply()
 	x := b.supplierBill(b.supplier, 1, "INV-1", listDay(2), g.ID().String())
 
-	_, err := command.NewCancelBillHandler(b.tx, adapters.NewSupplierMoneyLock(pool), bills, creditNow).
+	_, err := command.NewCancelBillHandler(b.tx, adapters.NewSupplierMoneyLock(pool), bills, adapters.NewDebitNoteRepository(pool, b.tx), creditNow).
 		Handle(ctx, command.CancelBillCommand{TenantID: b.tid, Bill: x.ID(), Reason: "wrong invoice", Actor: b.actor})
 	require.NoError(t, err)
 	got, err := bills.GetByID(ctx, b.tid, x.ID())

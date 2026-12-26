@@ -313,7 +313,7 @@ func TestDebitNoteRoundOff_LastNoteOnAnyLine(t *testing.T) {
 	}
 }
 
-// Money already paid: a partial return carries no round-off; a note that no longer fits is still refused;
+// Money already paid: a partial return carries no round-off; what no longer fits the bill becomes credit;
 // a rounded-up total is taken only as far as is still owed.
 func TestDebitNoteRoundOff_PartlyPaid(t *testing.T) {
 	t.Parallel()
@@ -331,16 +331,20 @@ func TestDebitNoteRoundOff_PartlyPaid(t *testing.T) {
 		id, err := w.shortOf(sup, b, 1, 10)
 		require.NoError(t, err)
 		require.Zero(t, w.notes.Notes[id].RoundOff())
-		_, err = w.shortOf(sup, b, 1, 30)
-		require.ErrorIs(t, err, bill.ErrExceedsOutstanding)
-		require.Equal(t, computed40-37-100000-w.notes.Notes[id].Amount(), w.bills.Bills[b].Outstanding())
+		owed := w.bills.Bills[b].Outstanding()
+		require.Equal(t, computed40-37-100000-w.notes.Notes[id].Amount(), owed)
+		rest, err := w.shortOf(sup, b, 1, 30)
+		require.NoError(t, err)
+		require.Equal(t, w.notes.Notes[rest].Amount()-owed, w.notes.Notes[rest].OverBillPaise())
+		require.Zero(t, w.bills.Bills[b].Outstanding())
 	})
 	t.Run("part of the round up is paid", func(t *testing.T) {
 		t.Parallel()
 		w, sup, b := paid(t, 37, 20)
 		id, err := w.shortOf(sup, b, 1, 40)
 		require.NoError(t, err)
-		require.EqualValues(t, 17, w.notes.Notes[id].RoundOff())
+		require.EqualValues(t, 37, w.notes.Notes[id].RoundOff())
+		require.EqualValues(t, 20, w.notes.Notes[id].OverBillPaise())
 		require.Zero(t, w.bills.Bills[b].Outstanding())
 	})
 	t.Run("the round up is paid", func(t *testing.T) {
@@ -348,7 +352,8 @@ func TestDebitNoteRoundOff_PartlyPaid(t *testing.T) {
 		w, sup, b := paid(t, 37, 37)
 		id, err := w.shortOf(sup, b, 1, 40)
 		require.NoError(t, err)
-		require.Zero(t, w.notes.Notes[id].RoundOff())
+		require.EqualValues(t, 37, w.notes.Notes[id].RoundOff())
+		require.EqualValues(t, 37, w.notes.Notes[id].OverBillPaise())
 		require.Zero(t, w.bills.Bills[b].Outstanding())
 	})
 }

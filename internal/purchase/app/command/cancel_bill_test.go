@@ -29,7 +29,7 @@ func TestCancelBill_HoldsNoReceiptRow(t *testing.T) {
 	sup := newID()
 	id := w.openBillOf(sup, 9000, bill.ReviewOK, "")
 	log := &lockLog{}
-	h := command.NewCancelBillHandler(w.uow, recordingMoneyLock{log}, recordingBills{w.bills, log}, clock)
+	h := command.NewCancelBillHandler(w.uow, recordingMoneyLock{log}, recordingBills{w.bills, log}, w.notes, clock)
 
 	_, err := h.Handle(t.Context(), command.CancelBillCommand{TenantID: w.tenantID, Bill: id, Reason: "entered twice", Actor: w.actor})
 	require.NoError(t, err)

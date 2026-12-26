@@ -77,7 +77,7 @@ func documentLoaders(tx *pg.Transactor, letterheads sources.Letterheads, now fun
 			purchaseadapters.NewSupplierRepository(pool, tx), purchaseadapters.SupplierReader{Reader: base}),
 		Orders: purchasequery.NewGetOrderHandler(
 			purchaseadapters.NewPurchaseOrderRepository(pool, tx), purchaseadapters.OrderReader{Reader: base}, base),
-		Bills:      purchasequery.NewGetBillHandler(purchaseadapters.NewBillRepository(pool, tx), base, NewMemberNames(tx), base),
+		Bills:      purchasequery.NewGetBillHandler(purchaseadapters.NewBillRepository(pool, tx), base, NewMemberNames(tx), base, purchaseadapters.NewDebitNoteRepository(pool, tx)),
 		DebitNotes: purchasequery.NewGetDebitNoteHandler(purchaseadapters.NewDebitNoteRepository(pool, tx), base),
 		Challans:   purchasequery.NewGetChallanHandler(purchaseadapters.NewJobWorkRepository(pool, tx), base),
 		Batches: inventoryquery.NewGetBatchHandler(inventoryadapters.NewBatchRepository(pool, tx),

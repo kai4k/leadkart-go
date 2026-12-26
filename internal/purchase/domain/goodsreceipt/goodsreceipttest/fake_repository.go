@@ -77,26 +77,27 @@ func (r *FakeRepository) GetBooking(_ context.Context, tenantID tenancy.ID, supp
 	return 0, false, nil
 }
 
-// GetLatestWithBatch returns the supplier's latest stored receipt carrying the batch.
-func (r *FakeRepository) GetLatestWithBatch(_ context.Context, tenantID tenancy.ID, supplierID, batchID string, sources ...string) (*goodsreceipt.GoodsReceipt, error) {
-	var out, other *goodsreceipt.GoodsReceipt
+// ListReceivedWithBatch returns the supplier's received receipts carrying the batch or a source.
+func (r *FakeRepository) ListReceivedWithBatch(_ context.Context, tenantID tenancy.ID, supplierID, batchID string, sources ...string) ([]*goodsreceipt.GoodsReceipt, error) {
+	has := func(g *goodsreceipt.GoodsReceipt, ids ...string) bool {
+		return slices.ContainsFunc(g.Lines(), func(l goodsreceipt.Line) bool { return slices.Contains(ids, l.BatchID) })
+	}
+	var out []*goodsreceipt.GoodsReceipt
 	for _, g := range r.Receipts {
-		if g.TenantID() != tenantID || g.SupplierID() != supplierID {
-			continue
-		}
-		for _, l := range g.Lines() {
-			if l.BatchID == batchID && (out == nil || g.NumberSeq() > out.NumberSeq()) {
-				out = g
-			}
-			if slices.Contains(sources, l.BatchID) && (other == nil || g.NumberSeq() > other.NumberSeq()) {
-				other = g
-			}
+		if g.TenantID() == tenantID && g.SupplierID() == supplierID && g.Status() == goodsreceipt.StatusReceived &&
+			has(g, append([]string{batchID}, sources...)...) {
+			out = append(out, g)
 		}
 	}
-	out = cmp.Or(out, other)
-	if out == nil {
-		return nil, goodsreceipt.ErrNotFound
-	}
+	slices.SortFunc(out, func(a, b *goodsreceipt.GoodsReceipt) int {
+		if x, y := has(a, batchID), has(b, batchID); x != y {
+			if x {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(b.NumberSeq(), a.NumberSeq())
+	})
 	return out, nil
 }
 
