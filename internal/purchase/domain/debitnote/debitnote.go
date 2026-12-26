@@ -114,6 +114,8 @@ type NewInput struct {
 	Lines  []LineInput
 	// RoundOffPaise is the bill's invoice round-off the note carries, when it debits the bill's last units.
 	RoundOffPaise int64
+	// OverBillPaise is what the named bill no longer owes of the note's amount: it becomes credit.
+	OverBillPaise int64
 	Now           time.Time
 }
 
@@ -132,8 +134,10 @@ type DebitNote struct {
 	// requestedAt is when the request to Inventory was last sent: the issue, or a resend.
 	requestedAt time.Time
 	lines       []Line
-	// unapplied is the credit of an issued note that names no bill, not yet applied to the supplier's bills.
+	// unapplied is the credit of an issued note not yet applied to the supplier's bills: that of a note which
+	// names no bill, or of the part its bill no longer owed.
 	unapplied int64
+	overBill  int64
 	roundOff  int64 // the bill's invoice round-off, on the note that debits its last units
 	version   int64
 	createdAt time.Time
@@ -207,7 +211,7 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 		if err := validate.Rate(ErrInvalid, pre+".rate_paise", l.RatePaise); err != nil {
 			return nil, err
 		}
-		if l.RatePaise == 0 {
+		if l.RatePaise == 0 && !reason.ReturnsGoods() { // goods nobody billed go back at no money
 			return nil, fmt.Errorf("%w: %s: a line debits a positive rate", ErrInvalid, pre)
 		}
 		if l.TaxablePaise == 0 { // an unstated value is quantity times rate
@@ -277,9 +281,12 @@ func New(in NewInput) (*DebitNote, error) {
 	}
 	now := in.Now.UTC()
 	d := &DebitNote{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, billID: in.BillID,
-		reason: in.Reason, status: StatusIssued, lines: lines, roundOff: in.RoundOffPaise, createdAt: now, createdBy: in.Actor, requestedAt: now}
+		reason: in.Reason, status: StatusIssued, lines: lines, roundOff: in.RoundOffPaise, overBill: in.OverBillPaise, createdAt: now, createdBy: in.Actor, requestedAt: now}
 	if err := d.checkRoundOff(); err != nil {
 		return nil, err
+	}
+	if d.overBill < 0 || d.overBill > d.Amount() || (d.overBill > 0 && d.billID == "") {
+		return nil, fmt.Errorf("%w: over_bill_paise %d", ErrInvalid, d.overBill)
 	}
 	if in.Reason.ReturnsGoods() {
 		d.status = StatusPending
@@ -321,17 +328,17 @@ func (d *DebitNote) Issue(now time.Time) error {
 	return nil
 }
 
-// creditOnIssue is the credit a note holds once issued: its amount when it names no bill (a bill it names was
-// lowered by it already), else 0.
+// creditOnIssue is the credit a note holds once issued: its amount when it names no bill, else what the bill
+// it names did not owe (the bill was lowered by the rest already).
 func (d *DebitNote) creditOnIssue() int64 {
 	if d.billID != "" {
-		return 0
+		return d.overBill
 	}
 	return d.Amount()
 }
 
-// UseCredit applies amount of the credit of an issued note that names no bill to the supplier's bills. A note
-// that is not issued or names a bill holds none ([creditapplication.ErrSourceNotCredit]); more than it holds is
+// UseCredit applies amount of the credit of an issued note to the supplier's bills. A note
+// that is not issued or whose bill took all of it holds none ([creditapplication.ErrSourceNotCredit]); more than it holds is
 // [creditapplication.ErrExceedsCredit]; a non-positive amount is [ErrInvalid]. It records no event: the
 // credit application is the fact (ADR 0083; the reasoning is payment.Payment.UseCredit's).
 func (d *DebitNote) UseCredit(amount int64, _ time.Time) error {
@@ -346,7 +353,7 @@ func (d *DebitNote) UseCredit(amount int64, _ time.Time) error {
 // checkUse is the refusal of [DebitNote.UseCredit], or nil: a pure guard, the same shape as the payment's.
 func checkUse(d *DebitNote, amount int64) error {
 	switch {
-	case d.status != StatusIssued || d.billID != "":
+	case d.status != StatusIssued || d.creditOnIssue() == 0:
 		return fmt.Errorf("%w: debit note %s is %s with bill %q", creditapplication.ErrSourceNotCredit, d.id, d.status, d.billID)
 	case amount <= 0:
 		return fmt.Errorf("%w: amount must be > 0", ErrInvalid)
@@ -357,11 +364,11 @@ func checkUse(d *DebitNote, amount int64) error {
 }
 
 // RestoreCredit gives the note back amount of its credit when an application of it is reversed. Only an issued
-// note that names no bill holds credit, and never more than its amount ([ErrInvalid]). It records no event: the
+// note holds credit, and never more than it held when issued ([ErrInvalid]). It records no event: the
 // reversal is the fact (ADR 0083).
 func (d *DebitNote) RestoreCredit(amount int64, _ time.Time) error {
-	if d.status != StatusIssued || d.billID != "" || amount <= 0 || d.unapplied+amount > d.Amount() {
-		return fmt.Errorf("%w: %d given back to %d unapplied of %d", ErrInvalid, amount, d.unapplied, d.Amount())
+	if d.status != StatusIssued || amount <= 0 || d.unapplied+amount > d.creditOnIssue() {
+		return fmt.Errorf("%w: %d given back to %d unapplied of %d", ErrInvalid, amount, d.unapplied, d.creditOnIssue())
 	}
 	d.unapplied += amount
 	d.version++
@@ -434,6 +441,7 @@ type Snapshot struct {
 	Lines             []Line
 	UnappliedPaise    int64
 	RoundOffPaise     int64
+	OverBillPaise     int64
 	Version           int64
 	CreatedAt         time.Time
 	CreatedBy         memberid.ID
@@ -442,7 +450,7 @@ type Snapshot struct {
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *DebitNote {
 	return &DebitNote{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, billID: s.BillID,
-		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, roundOff: s.RoundOffPaise, unapplied: s.UnappliedPaise, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, roundOff: s.RoundOffPaise, unapplied: s.UnappliedPaise, overBill: s.OverBillPaise, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
 }
 
 // Version is the optimistic-concurrency token.
@@ -501,15 +509,17 @@ func (d *DebitNote) SupplierCreditRef() string { return d.supplierCreditRef }
 // Lines returns a copy of the lines.
 func (d *DebitNote) Lines() []Line { return append([]Line(nil), d.lines...) }
 
-// UnappliedPaise is the credit an issued note that names no bill still holds to apply to the supplier's bills; 0
-// for any other note.
+// UnappliedPaise is the credit an issued note still holds to apply to the supplier's bills.
 func (d *DebitNote) UnappliedPaise() int64 { return d.unapplied }
+
+// OverBillPaise is what the named bill no longer owed of the amount; 0 for a note that names none.
+func (d *DebitNote) OverBillPaise() int64 { return d.overBill }
 
 // RoundOff is the share of the bill's invoice round-off the note carries (signed; 0 for all but the note that
 // debits the last units of its bill).
 func (d *DebitNote) RoundOff() int64 { return d.roundOff }
 
-// Amount is what comes off the bill: the value of the note with GST, and its round-off.
+// Amount is what the note debits: the value of the note with GST, and its round-off.
 func (d *DebitNote) Amount() int64 {
 	t := d.roundOff
 	for _, l := range d.lines {

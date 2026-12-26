@@ -125,6 +125,35 @@ func (r *BillRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id bi
 	return out, err
 }
 
+// ListLiveByReceipts returns the supplier's live bills that bill a line of one of the receipts.
+func (r *BillRepository) ListLiveByReceipts(ctx context.Context, tenantID tenancy.ID, supplierID string, grnIDs []string) ([]*bill.Bill, error) {
+	var out []*bill.Bill
+	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		tid, err := parseID("tenant id", tenantID.String())
+		if err != nil {
+			return err
+		}
+		sup, err := parseID("supplier id", supplierID)
+		if err != nil {
+			return err
+		}
+		rows, err := r.q.WithTx(tx).ListLiveBillsByReceipts(ctx, db.ListLiveBillsByReceiptsParams{
+			TenantID: pgconv.PgUUID(tid), SupplierID: pgconv.PgUUID(sup), GrnIds: grnIDs})
+		if err != nil {
+			return fmt.Errorf("bill repo: list by receipts: %w", err)
+		}
+		for _, row := range rows {
+			b, err := rowToBill(row)
+			if err != nil {
+				return err
+			}
+			out = append(out, b)
+		}
+		return nil
+	})
+	return out, err
+}
+
 // ExistsInvoice reports whether the supplier's invoice was already entered in the fiscal year.
 func (r *BillRepository) ExistsInvoice(ctx context.Context, tenantID tenancy.ID, supplierID, invoiceKey, fiscalYear string) (bool, error) {
 	var entered bool

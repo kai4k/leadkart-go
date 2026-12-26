@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
 // Refusals of a debit note's lines.
@@ -28,8 +29,9 @@ var (
 // DebitNoteLine is what a person states of one line of a debit note; the handler stamps the rest.
 //
 //   - An expired or damaged line names the batch going back (and may name its product, which must be the
-//     batch's). Its rate, HSN and GST come from the receipt line the batch came in on from this supplier
-//     (the bill's rate when the note names a bill that billed that receipt line).
+//     batch's). What was billed of its receipt lines,
+//     net of every live note, is debited at the billing line's value; units not billed (free, or not billed
+//     yet) go back as stock, with no money and no GST. A note that names a bill returns only that bill's goods.
 //   - A short or rate-difference line names a line of the note's bill (BillLineNo). A short line debits
 //     the bill line's rate; a rate-difference line states the difference per unit (RatePaise), at most
 //     the billed rate.
@@ -63,8 +65,9 @@ type IssueDebitNoteResult struct {
 
 // IssueDebitNoteHandler issues a debit note: ONE tenant transaction under the supplier's money lock
 // ([creditSettlement]: the note lowers a bill's outstanding or holds its amount as credit, both the supplier's
-// money). Every line is stamped by the server (rate, HSN, GST and the tax heads through common/gsttax); the note's
-// value with GST comes off the bill's outstanding amount under the bill's lock (the semantic lock of a pending note).
+// money). Every line is stamped by the server (rate, HSN, GST and the tax heads through common/gsttax); the named
+// bill's outstanding takes the note's value with GST under the bill's lock (the semantic lock of a pending note),
+// and what it cannot take is held as the supplier's unapplied credit.
 // A goods return is saved Pending, its units checked against the quarantine first (a read before the transaction),
 // and its recorded event asks Inventory to send them back; the other reasons are issued at once.
 type IssueDebitNoteHandler struct {
@@ -133,17 +136,7 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 				return bill.ErrCancelled
 			}
 		}
-		lines, err := h.stampLines(ctx, cmd, b, sources)
-		if err != nil {
-			return err
-		}
-		var prior []*debitnote.DebitNote
-		if b != nil {
-			if prior, err = h.notes.ListLiveOfBill(ctx, cmd.TenantID, cmd.SupplierID, cmd.BillID); err != nil {
-				return fmt.Errorf("issue debit note: %w", err)
-			}
-		}
-		roundOff, err := valueLines(lines, cmd.Reason, b, prior, sup.Details(), companyState)
+		lines, roundOff, err := h.lines(ctx, cmd, b, sources, sup.Details(), companyState)
 		if err != nil {
 			return err
 		}
@@ -152,13 +145,22 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 			return fmt.Errorf("issue debit note: %w", err)
 		}
 		number := docnumber.Format(docnumber.KindDebitNote, seq)
+		// what the bill no longer owes becomes credit
+		var over int64
+		if b != nil {
+			amount := roundOff
+			for _, l := range lines {
+				amount += l.Total()
+			}
+			over = max(amount-b.Outstanding(), 0)
+		}
 		d, err := debitnote.New(debitnote.NewInput{ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor,
-			SupplierID: cmd.SupplierID, BillID: cmd.BillID, Reason: cmd.Reason, Lines: lines, RoundOffPaise: roundOff, Now: h.now()})
+			SupplierID: cmd.SupplierID, BillID: cmd.BillID, Reason: cmd.Reason, Lines: lines, RoundOffPaise: roundOff, OverBillPaise: over, Now: h.now()})
 		if err != nil {
 			return err
 		}
-		if cmd.BillID != "" {
-			if err := h.lowerBill(ctx, cmd, d.Amount()); err != nil {
+		if take := d.Amount() - over; b != nil && take > 0 {
+			if err := h.lowerBill(ctx, cmd, take); err != nil {
 				return err
 			}
 		}
@@ -171,67 +173,188 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 	return out, err
 }
 
-// stampLines builds each line from the document it debits: the receipt line of a returned batch, or the
-// bill line of a short or rate-difference line.
-func (h IssueDebitNoteHandler) stampLines(ctx context.Context, cmd IssueDebitNoteCommand, b *bill.Bill, sources map[string][]string) ([]debitnote.LineInput, error) {
-	out := make([]debitnote.LineInput, 0, len(cmd.Lines))
-	for i, l := range cmd.Lines {
-		var (
-			line debitnote.LineInput
-			err  error
-		)
-		if cmd.Reason.ReturnsGoods() {
-			line, err = h.goodsLine(ctx, cmd, l, b, sources[l.BatchID])
-		} else {
-			line, err = billLine(cmd.Reason, l, b)
+// lines stamps the note's lines, values and taxes them, and returns them with the round-off the note carries.
+// Both what the live notes took of the supplier's bills and of its receipts bound them.
+func (h IssueDebitNoteHandler) lines(ctx context.Context, cmd IssueDebitNoteCommand, b *bill.Bill, sources map[string][]string, sup supplier.Details, companyState string) ([]debitnote.LineInput, int64, error) {
+	var grnIDs []string
+	if b != nil {
+		for _, l := range b.Lines() {
+			grnIDs = append(grnIDs, l.GRNID)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", i+1, err)
+	}
+	cands := make([][]receiptLine, len(cmd.Lines))
+	if cmd.Reason.ReturnsGoods() {
+		for i, l := range cmd.Lines {
+			var err error
+			if cands[i], err = h.receiptLines(ctx, cmd, l, sources[l.BatchID]); err != nil {
+				return nil, 0, fmt.Errorf("line %d: %w", i+1, err)
+			}
+			for _, c := range cands[i] {
+				grnIDs = append(grnIDs, c.grnID)
+			}
 		}
-		out = append(out, line)
+	}
+	bills, err := h.bills.ListLiveByReceipts(ctx, cmd.TenantID, cmd.SupplierID, grnIDs)
+	if err != nil {
+		return nil, 0, fmt.Errorf("issue debit note: %w", err)
+	}
+	if b != nil && !slices.ContainsFunc(bills, func(x *bill.Bill) bool { return x.ID() == b.ID() }) {
+		bills = append(bills, b)
+	}
+	prior, err := h.notes.ListLiveOfSupplier(ctx, cmd.TenantID, cmd.SupplierID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("issue debit note: %w", err)
+	}
+	ledger := debitnote.NewLedger(debitnote.SlotsOf(bills), prior)
+	var lines []debitnote.LineInput
+	if cmd.Reason.ReturnsGoods() {
+		for i, l := range cmd.Lines {
+			returned, err := returnLines(cmd, l, cands[i], b, bills, ledger, sup, companyState)
+			if err != nil {
+				return nil, 0, fmt.Errorf("line %d: %w", i+1, err)
+			}
+			lines = append(lines, returned...)
+		}
+	} else {
+		for i, l := range cmd.Lines {
+			line, err := billLine(cmd.Reason, l, b)
+			if err != nil {
+				return nil, 0, fmt.Errorf("line %d: %w", i+1, err)
+			}
+			lines = append(lines, line)
+		}
+		if err := valueClaims(lines, cmd.Reason, b, ledger, sup, companyState); err != nil {
+			return nil, 0, err
+		}
+	}
+	return lines, roundOffOf(lines, cmd.Reason, b, prior, ledger), nil
+}
+
+// receiptLine is a receipt line that brought units of a returned batch in.
+type receiptLine struct {
+	grnID string
+	line  goodsreceipt.Line
+}
+
+// receiptLines finds the supplier's receipt lines that brought the units in: those of the named batch first,
+// then those of batches re-batched into it (sources).
+func (h IssueDebitNoteHandler) receiptLines(ctx context.Context, cmd IssueDebitNoteCommand, l DebitNoteLine, sources []string) ([]receiptLine, error) {
+	if l.BatchID == "" {
+		return nil, fmt.Errorf("%w: a goods return names its batch", debitnote.ErrInvalid)
+	}
+	if l.Qty < 1 || l.Qty > validate.MaxQty {
+		return nil, fmt.Errorf("%w: qty %d is out of range", debitnote.ErrInvalid, l.Qty)
+	}
+	receipts, err := h.receipts.ListReceivedWithBatch(ctx, cmd.TenantID, cmd.SupplierID, l.BatchID, sources...)
+	if err != nil {
+		return nil, fmt.Errorf("issue debit note: %w", err)
+	}
+	var out []receiptLine
+	for _, id := range append([]string{l.BatchID}, sources...) {
+		for _, g := range receipts {
+			for _, gl := range g.Lines() {
+				if gl.BatchID == id {
+					out = append(out, receiptLine{g.ID().String(), gl})
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, ErrBatchNotOfSupplier
+	}
+	if l.ProductID != "" && l.ProductID != out[0].line.ItemID {
+		return nil, ErrItemMismatch
 	}
 	return out, nil
 }
 
-// goodsLine stamps a returned batch from the supplier's receipt line it came in on.
-func (h IssueDebitNoteHandler) goodsLine(ctx context.Context, cmd IssueDebitNoteCommand, l DebitNoteLine, b *bill.Bill, sources []string) (debitnote.LineInput, error) {
-	if l.BatchID == "" {
-		return debitnote.LineInput{}, fmt.Errorf("%w: a goods return names its batch", debitnote.ErrInvalid)
-	}
-	g, idx, err := h.receiptLine(ctx, cmd, l.BatchID, sources)
-	if err != nil {
-		return debitnote.LineInput{}, err
-	}
-	gl := g.Lines()[idx]
-	if l.ProductID != "" && l.ProductID != gl.ItemID {
-		return debitnote.LineInput{}, ErrItemMismatch
-	}
-	rate := gl.RatePaise
-	if b != nil {
-		if bl := slices.IndexFunc(b.Lines(), func(x bill.Line) bool { return x.GRNID == g.ID().String() && x.GRNLineNo == gl.LineNo }); bl >= 0 {
-			rate = b.Lines()[bl].NetRatePaise()
-		}
-	}
-	return debitnote.LineInput{ProductID: gl.ItemID, BatchID: l.BatchID, GRNID: g.ID().String(), GRNLineNo: gl.LineNo,
-		Description: gl.Description, HSN: gl.HSN, GSTRateBps: gl.GSTRateBps, Qty: l.Qty, RatePaise: rate}, nil
+func billLineOf(bills []*bill.Bill, s debitnote.Slot) bill.Line {
+	return bills[slices.IndexFunc(bills, func(x *bill.Bill) bool { return x.ID().String() == s.BillID })].Lines()[s.BillLine-1]
 }
 
-// receiptLine finds the supplier's receipt line that brought the units in: the named batch's own, else
-// that of a batch re-batched into it (sources, latest first).
-func (h IssueDebitNoteHandler) receiptLine(ctx context.Context, cmd IssueDebitNoteCommand, batchID string, sources []string) (*goodsreceipt.GoodsReceipt, int, error) {
-	g, err := h.receipts.GetLatestWithBatch(ctx, cmd.TenantID, cmd.SupplierID, batchID, sources...)
-	if errors.Is(err, goodsreceipt.ErrNotFound) {
-		return nil, 0, ErrBatchNotOfSupplier
-	}
-	if err != nil {
-		return nil, 0, fmt.Errorf("issue debit note: %w", err)
-	}
-	for _, id := range append([]string{batchID}, sources...) {
-		if idx := slices.IndexFunc(g.Lines(), func(x goodsreceipt.Line) bool { return x.BatchID == id }); idx >= 0 {
-			return g, idx, nil
+// spentSlot: a bill line whose whole value is debited owes nothing more, so its units go back as stock only.
+func spentSlot(ledger *debitnote.Ledger, bills []*bill.Bill, s debitnote.Slot) bool {
+	return ledger.Taken(s.BillID, s.BillLine).AllPaise >= billLineOf(bills, s).TaxablePaise
+}
+
+// unpaidUnits are the receipt line's paid units still to be returned for money.
+func unpaidUnits(ledger *debitnote.Ledger, bills []*bill.Bill, c receiptLine) int64 {
+	var owed int64
+	for _, s := range ledger.Slots(c.grnID, c.line.LineNo) {
+		if !spentSlot(ledger, bills, s) {
+			owed += max(s.Qty-ledger.Taken(s.BillID, s.BillLine).Qty, 0)
 		}
 	}
-	return nil, 0, ErrBatchNotOfSupplier
+	return min(owed, max(c.line.BilledQty-ledger.Units(c.grnID, c.line.LineNo).Paid, 0))
+}
+
+// returnLines draws one returned quantity from its receipt lines. No more goes back than a line brought in,
+// free units included, less what live notes already returned. Units still billed go first, each worth its bill
+// line's value; the rest go back as stock only, with no money and no GST. A note that names a bill returns only
+// goods of receipt lines that bill billed, and takes money for its units only.
+func returnLines(cmd IssueDebitNoteCommand, l DebitNoteLine, cands []receiptLine, b *bill.Bill, bills []*bill.Bill, ledger *debitnote.Ledger, d supplier.Details, companyState string) ([]debitnote.LineInput, error) {
+	var out []debitnote.LineInput
+	left, onBill := l.Qty, false
+	add := func(line debitnote.LineInput) {
+		ledger.Add(cmd.BillID, cmd.Reason, line)
+		out = append(out, line)
+		left -= line.Qty
+	}
+	stamp := func(c receiptLine, qty int64) debitnote.LineInput {
+		return debitnote.LineInput{ProductID: c.line.ItemID, BatchID: l.BatchID, GRNID: c.grnID, GRNLineNo: c.line.LineNo,
+			Description: c.line.Description, HSN: c.line.HSN, GSTRateBps: c.line.GSTRateBps, Qty: qty}
+	}
+	slotsFor := func(c receiptLine) []debitnote.Slot {
+		return slices.DeleteFunc(ledger.Slots(c.grnID, c.line.LineNo), func(s debitnote.Slot) bool { return b != nil && s.BillID != cmd.BillID })
+	}
+	returnable := func(c receiptLine) int64 {
+		return c.line.ReceivedQty + c.line.FreeQty - ledger.Units(c.grnID, c.line.LineNo).All
+	}
+
+	for _, c := range cands { // billed units
+		slots := slotsFor(c)
+		onBill = onBill || len(slots) > 0
+		for _, s := range slots {
+			before := ledger.Taken(s.BillID, s.BillLine)
+			qty := min(left, returnable(c), unpaidUnits(ledger, bills, c), s.Qty-before.Qty)
+			if qty <= 0 || spentSlot(ledger, bills, s) {
+				continue
+			}
+			whole := billLineOf(bills, s)
+			line := stamp(c, qty)
+			line.HSN, line.GSTRateBps, line.RatePaise = whole.HSN, whole.GSTRateBps, whole.NetRatePaise()
+			line.TaxablePaise = qty * line.RatePaise
+			if b != nil {
+				line.BillLineNo = s.BillLine
+			}
+			if err := valueBilled(&line, cmd.Reason, whole, before); err != nil {
+				return nil, fmt.Errorf("%w: %w", debitnote.ErrInvalid, err)
+			}
+			if line.TaxablePaise == 0 {
+				line.RatePaise = 0 // the line's value is all debited already
+			} else if d.GSTIN != "" {
+				if err := taxLine(&line, before, d.StateCode, companyState); err != nil {
+					return nil, fmt.Errorf("%w: %w", debitnote.ErrInvalid, err)
+				}
+			}
+			add(line)
+		}
+	}
+	for _, c := range cands { // free and unbilled units
+		if b != nil && len(slotsFor(c)) == 0 {
+			continue
+		}
+		if qty := min(left, returnable(c)-unpaidUnits(ledger, bills, c)); qty > 0 {
+			add(stamp(c, qty))
+		}
+	}
+	if b != nil && !onBill {
+		return nil, fmt.Errorf("%w: the goods are not on the named bill", debitnote.ErrInvalid)
+	}
+	if left > 0 {
+		return nil, fmt.Errorf("%w: only %d of %d are left to return against what was received and billed", debitnote.ErrInvalid, l.Qty-left, l.Qty)
+	}
+	return out, nil
 }
 
 // checkReturn reads where each returned batch's re-batched units came from, then prechecks the return.
@@ -308,12 +431,11 @@ func (h IssueDebitNoteHandler) precheckReturn(ctx context.Context, cmd IssueDebi
 	if err := sup.RequireStateToPurchase(); err != nil {
 		return err // before Inventory is asked: the note cannot be issued anyway
 	}
-	lines, err := h.stampLines(ctx, cmd, nil, sources)
-	if err != nil {
-		return err
-	}
 	perBatch := map[string]int64{}
-	for _, l := range lines {
+	for i, l := range cmd.Lines {
+		if _, err := h.receiptLines(ctx, cmd, l, sources[l.BatchID]); err != nil {
+			return fmt.Errorf("line %d: %w", i+1, err)
+		}
 		perBatch[l.BatchID] += l.Qty
 	}
 	batchIDs := make([]string, 0, len(perBatch))

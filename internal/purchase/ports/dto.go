@@ -309,8 +309,10 @@ type GoodsReceiptDto struct {
 	Notes           string           `json:"notes"`
 	Lines           []ReceiptLineDto `json:"lines"`
 	Bills           []LinkedDocDto   `json:"bills"`
-	Version         int64            `json:"version"`
-	CreatedAt       time.Time        `json:"created_at"`
+	// HasDebitNote: a live debit note names a unit of this receipt, so it cannot be cancelled.
+	HasDebitNote bool      `json:"has_debit_note"`
+	Version      int64     `json:"version"`
+	CreatedAt    time.Time `json:"created_at"`
 	// the saga: pending (Inventory has not answered) | received | failed, and cancelling | cancelled; stalled is a
 	// pending receipt that has waited five minutes or more (derived, never stored); failure is why a failed receipt
 	// failed
@@ -417,6 +419,8 @@ type BillLineDto struct {
 	CGSTPaise           int64 `json:"cgst_paise"`
 	SGSTPaise           int64 `json:"sgst_paise"`
 	IGSTPaise           int64 `json:"igst_paise"`
+	// DebitableQty is the billed units no live debit note has taken money for; only on a live bill that was read.
+	DebitableQty *int64 `json:"debitable_qty,omitzero"`
 }
 
 // BillCancellationDto says why and by whom a bill was cancelled. ReceiptsReleased turns true once every

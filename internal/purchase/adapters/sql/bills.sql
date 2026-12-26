@@ -38,6 +38,19 @@ SELECT EXISTS (
     AND    status = 'live'
 ) AS entered;
 
+-- name: ListLiveBillsByReceipts :many
+-- The supplier's live bills that bill a line of one of the receipts: what a debit note may debit.
+SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
+       itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
+       round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
+       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
+       status, cancel_reason, cancelled_at, cancelled_by_membership_id,
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise
+FROM   purchase.bills
+WHERE  tenant_id = sqlc.arg('tenant_id') AND supplier_id = sqlc.arg('supplier_id') AND status <> 'cancelled'
+AND    lines @> ANY (ARRAY(SELECT jsonb_build_array(jsonb_build_object('grn_id', g)) FROM unnest(sqlc.arg('grn_ids')::text[]) AS g))
+ORDER  BY created_at, id;
+
 -- name: GetBillByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,

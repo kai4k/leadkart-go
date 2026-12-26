@@ -148,7 +148,7 @@ func receiptDto(v query.ReceiptView, now time.Time) GoodsReceiptDto {
 	}
 	return GoodsReceiptDto{ID: g.ID().String(), Number: number(docnumber.KindGoodsReceipt, g.NumberSeq()), SupplierID: g.SupplierID(), SupplierName: v.SupplierName,
 		PurchaseOrderID: g.PurchaseOrderID(), SupplierRef: g.SupplierRef(), ReceivedOn: day(g.ReceivedOn()), Billing: string(g.Billing()), Notes: g.Notes(),
-		Lines: lines, Bills: linked(v.Bills), Version: g.Version(), CreatedAt: g.CreatedAt(),
+		Lines: lines, Bills: linked(v.Bills), HasDebitNote: v.HasDebitNote, Version: g.Version(), CreatedAt: g.CreatedAt(),
 		Status: string(g.Status()), Stalled: messaging.SagaStalled(g.Status() == goodsreceipt.StatusPending, g.RequestedAt(), now), Failure: receiptFailure(g.Status(), g.Failure(), g.FailedAt()), Cancellation: receiptCancellation(g, v.CancelRequestedByName, now)}
 }
 
@@ -186,6 +186,9 @@ func receiptFailure(s goodsreceipt.Status, f goodsreceipt.Failure, at time.Time)
 func billDto(v query.BillView) BillDto {
 	b := v.Bill
 	lines, charges := billLineDtos(b.Lines()), billChargeDtos(b.Charges())
+	for i, qty := range v.DebitableQty {
+		lines[i].DebitableQty = new(qty)
+	}
 	t := b.Tax()
 	out := BillDto{ID: b.ID().String(), Number: number(docnumber.KindBill, b.NumberSeq()), SupplierID: b.SupplierID(), SupplierName: v.SupplierName,
 		InvoiceNo: b.InvoiceNo(), FiscalYear: b.FiscalYear(), BillDate: day(b.BillDate()), DueOn: day(b.DueOn()), Review: string(b.Review()),

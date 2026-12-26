@@ -258,78 +258,6 @@ func (q *Queries) InsertGoodsReceiptKey(ctx context.Context, arg InsertGoodsRece
 	return err
 }
 
-const latestGoodsReceiptWithBatch = `-- name: LatestGoodsReceiptWithBatch :one
-SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
-       version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
-       failure_field_code, failed_at, requested_at,
-       cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
-       cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at, released_bill_ids, supplier_ref_key
-FROM   purchase.goods_receipts
-WHERE  tenant_id = $1
-AND    status = 'received'
-AND    supplier_id = $2
-AND    lines @> ANY (ARRAY(SELECT jsonb_build_array(jsonb_build_object('batch_id', b)) FROM unnest($3::text[]) AS b))
-ORDER  BY lines @> jsonb_build_array(jsonb_build_object('batch_id', $4::text)) DESC, created_at DESC, id DESC
-LIMIT  1
-`
-
-type LatestGoodsReceiptWithBatchParams struct {
-	TenantID   pgtype.UUID
-	SupplierID pgtype.UUID
-	BatchIds   []string
-	BatchID    string
-}
-
-// The supplier's latest receipt that took stock into an Inventory batch (idx_purchase_grn_lines_gin serves
-// the containment): a return is valued and taxed from that receipt line. batch_ids holds batch_id and the
-// batches re-batched into it; a receipt of batch_id itself wins.
-func (q *Queries) LatestGoodsReceiptWithBatch(ctx context.Context, arg LatestGoodsReceiptWithBatchParams) (PurchaseGoodsReceipt, error) {
-	row := q.db.QueryRow(ctx, latestGoodsReceiptWithBatch,
-		arg.TenantID,
-		arg.SupplierID,
-		arg.BatchIds,
-		arg.BatchID,
-	)
-	var i PurchaseGoodsReceipt
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.NumberSeq,
-		&i.SupplierID,
-		&i.PurchaseOrderID,
-		&i.SupplierRef,
-		&i.ReceivedOn,
-		&i.Billing,
-		&i.Notes,
-		&i.Lines,
-		&i.Version,
-		&i.CreatedAt,
-		&i.CreatedByMembershipID,
-		&i.Status,
-		&i.FailureCode,
-		&i.FailureLineNo,
-		&i.FailureField,
-		&i.FailureFieldCode,
-		&i.FailedAt,
-		&i.RequestedAt,
-		&i.CancelReason,
-		&i.CancelRequestedAt,
-		&i.CancelRequestedByMembershipID,
-		&i.CancelAttemptID,
-		&i.CancelStep,
-		&i.CancelMaterialsOut,
-		&i.CancelFailureCode,
-		&i.CancelFailureBatchID,
-		&i.CancelFailureBatchNumber,
-		&i.CancelFailureShortQty,
-		&i.CancelledAt,
-		&i.ReleasedBillIds,
-		&i.SupplierRefKey,
-	)
-	return i, err
-}
-
 const listGoodsReceiptsByIDs = `-- name: ListGoodsReceiptsByIDs :many
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
        version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
@@ -996,6 +924,91 @@ func (q *Queries) ListGoodsReceiptsToBillPageOfSuppliers(ctx context.Context, ar
 			&i.FailureFieldCode,
 			&i.FailedAt,
 			&i.RequestedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReceivedGoodsReceiptsWithBatch = `-- name: ListReceivedGoodsReceiptsWithBatch :many
+SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
+       version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
+       failure_field_code, failed_at, requested_at,
+       cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
+       cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
+       cancel_failure_short_qty, cancelled_at, released_bill_ids, supplier_ref_key
+FROM   purchase.goods_receipts
+WHERE  tenant_id = $1
+AND    status = 'received'
+AND    supplier_id = $2
+AND    lines @> ANY (ARRAY(SELECT jsonb_build_array(jsonb_build_object('batch_id', b)) FROM unnest($3::text[]) AS b))
+ORDER  BY lines @> jsonb_build_array(jsonb_build_object('batch_id', $4::text)) DESC, created_at DESC, id DESC
+LIMIT  1
+`
+
+type ListReceivedGoodsReceiptsWithBatchParams struct {
+	TenantID   pgtype.UUID
+	SupplierID pgtype.UUID
+	BatchIds   []string
+	BatchID    string
+}
+
+// The supplier's receipts that took stock into an Inventory batch (idx_purchase_grn_lines_gin serves the
+// containment): a return draws on their lines. batch_ids holds batch_id and the batches re-batched into it;
+// receipts of batch_id itself come first, then the newest.
+func (q *Queries) ListReceivedGoodsReceiptsWithBatch(ctx context.Context, arg ListReceivedGoodsReceiptsWithBatchParams) ([]PurchaseGoodsReceipt, error) {
+	rows, err := q.db.Query(ctx, listReceivedGoodsReceiptsWithBatch,
+		arg.TenantID,
+		arg.SupplierID,
+		arg.BatchIds,
+		arg.BatchID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PurchaseGoodsReceipt
+	for rows.Next() {
+		var i PurchaseGoodsReceipt
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.PurchaseOrderID,
+			&i.SupplierRef,
+			&i.ReceivedOn,
+			&i.Billing,
+			&i.Notes,
+			&i.Lines,
+			&i.Version,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.Status,
+			&i.FailureCode,
+			&i.FailureLineNo,
+			&i.FailureField,
+			&i.FailureFieldCode,
+			&i.FailedAt,
+			&i.RequestedAt,
+			&i.CancelReason,
+			&i.CancelRequestedAt,
+			&i.CancelRequestedByMembershipID,
+			&i.CancelAttemptID,
+			&i.CancelStep,
+			&i.CancelMaterialsOut,
+			&i.CancelFailureCode,
+			&i.CancelFailureBatchID,
+			&i.CancelFailureBatchNumber,
+			&i.CancelFailureShortQty,
+			&i.CancelledAt,
+			&i.ReleasedBillIds,
+			&i.SupplierRefKey,
 		); err != nil {
 			return nil, err
 		}

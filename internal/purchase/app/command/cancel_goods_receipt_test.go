@@ -23,7 +23,7 @@ func (w *world) receivedCartons(onHand, billed int64) (goodsreceipt.ID, material
 
 func (w *world) cancelReceipt(id goodsreceipt.ID) error {
 	h := command.NewCancelGoodsReceiptHandler(command.ReceiptCancelDeps{UoW: w.uow, Lock: fakeMaterialLock{},
-		Receipts: w.receipts, Orders: w.orders, Materials: w.materials, Now: clock, NewID: newID})
+		Receipts: w.receipts, Orders: w.orders, Materials: w.materials, Now: clock, NewID: newID}, w.money, w.notes)
 	return h.Handle(w.t.Context(), command.CancelGoodsReceiptCommand{TenantID: w.tenantID, Receipt: id, Reason: "wrong supplier", Actor: w.actor})
 }
 

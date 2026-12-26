@@ -5,7 +5,9 @@
 package billtest
 
 import (
+	"cmp"
 	"context"
+	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -43,6 +45,21 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenancy.ID, id bill
 		return nil, bill.ErrNotFound
 	}
 	return b, nil
+}
+
+// ListLiveByReceipts returns the supplier's live bills that bill one of the receipts.
+func (r *FakeRepository) ListLiveByReceipts(_ context.Context, tenantID tenancy.ID, supplierID string, grnIDs []string) ([]*bill.Bill, error) {
+	var out []*bill.Bill
+	for _, b := range r.Bills {
+		if b.TenantID() == tenantID && b.SupplierID() == supplierID && b.Status() != bill.StatusCancelled &&
+			slices.ContainsFunc(b.Lines(), func(l bill.Line) bool { return slices.Contains(grnIDs, l.GRNID) }) {
+			out = append(out, b)
+		}
+	}
+	slices.SortFunc(out, func(x, y *bill.Bill) int {
+		return cmp.Or(x.CreatedAt().Compare(y.CreatedAt()), cmp.Compare(x.NumberSeq(), y.NumberSeq()))
+	})
+	return out, nil
 }
 
 // ExistsInvoice reports whether the supplier's invoice was already entered in the fiscal year.

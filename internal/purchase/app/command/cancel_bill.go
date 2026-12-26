@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
 
@@ -30,15 +31,16 @@ type CancelBillHandler struct {
 	uow   pg.TenantUnitOfWork
 	money MoneyLocker
 	bills bill.Repository
+	notes debitnote.Repository
 	now   func() time.Time
 }
 
 // NewCancelBillHandler wires the handler; every dependency is required.
-func NewCancelBillHandler(uow pg.TenantUnitOfWork, money MoneyLocker, bills bill.Repository, now func() time.Time) CancelBillHandler {
-	if uow == nil || money == nil || bills == nil || now == nil {
-		panic("purchase: cancel bill needs a unit of work, the money lock, the bills and a clock")
+func NewCancelBillHandler(uow pg.TenantUnitOfWork, money MoneyLocker, bills bill.Repository, notes debitnote.Repository, now func() time.Time) CancelBillHandler {
+	if uow == nil || money == nil || bills == nil || notes == nil || now == nil {
+		panic("purchase: cancel bill needs a unit of work, the money lock, the bills, the debit notes and a clock")
 	}
-	return CancelBillHandler{uow: uow, money: money, bills: bills, now: now}
+	return CancelBillHandler{uow: uow, money: money, bills: bills, notes: notes, now: now}
 }
 
 // Handle cancels the bill: bill.ErrHasSettlements or bill.ErrAlreadyCancelled when it cannot be.
@@ -56,6 +58,9 @@ func (h CancelBillHandler) Handle(ctx context.Context, cmd CancelBillCommand) (C
 		if err := h.money.LockMoney(ctx, cmd.TenantID, supplierID); err != nil {
 			return err
 		}
+		if err := h.refuseDebited(ctx, cmd.TenantID, b); err != nil {
+			return err
+		}
 		return h.bills.UpdateByID(ctx, cmd.TenantID, cmd.Bill, func(b *bill.Bill) (bool, error) {
 			if err := b.Cancel(cmd.Reason, cmd.Actor, h.now()); err != nil {
 				return false, err
@@ -67,6 +72,30 @@ func (h CancelBillHandler) Handle(ctx context.Context, cmd CancelBillCommand) (C
 		return CancelBillResult{}, fmt.Errorf("cancel bill: %w", err)
 	}
 	return CancelBillResult{}, nil
+}
+
+// refuseDebited answers bill.ErrHasSettlements when a live debit note took money for a line of the bill,
+// whether or not it names the bill: money that became credit left nothing debited on it.
+func (h CancelBillHandler) refuseDebited(ctx context.Context, tenantID tenancy.ID, b *bill.Bill) error {
+	grnIDs := make([]string, len(b.Lines()))
+	for i, l := range b.Lines() {
+		grnIDs[i] = l.GRNID
+	}
+	bills, err := h.bills.ListLiveByReceipts(ctx, tenantID, b.SupplierID(), grnIDs)
+	if err != nil {
+		return err
+	}
+	notes, err := h.notes.ListLiveOfSupplier(ctx, tenantID, b.SupplierID())
+	if err != nil {
+		return err
+	}
+	ledger := debitnote.NewLedger(debitnote.SlotsOf(bills), notes)
+	for i := range b.Lines() {
+		if ledger.Taken(b.ID().String(), i+1).AllPaise > 0 {
+			return bill.ErrHasSettlements
+		}
+	}
+	return nil
 }
 
 // ReleaseReceiptBillingCommand gives one receipt back what a cancelled bill had billed of it.

@@ -71,7 +71,7 @@ func TestBillRepository_SameInvoiceAfterCancelIsAccepted(t *testing.T) {
 		return repo.Add(t.Context(), bl)
 	}
 	require.ErrorIs(t, again(2), bill.ErrDuplicate)
-	_, err = command.NewCancelBillHandler(b.tx, adapters.NewSupplierMoneyLock(purchasePool(t)), repo, time.Now).
+	_, err = command.NewCancelBillHandler(b.tx, adapters.NewSupplierMoneyLock(purchasePool(t)), repo, adapters.NewDebitNoteRepository(purchasePool(t), b.tx), time.Now).
 		Handle(t.Context(), command.CancelBillCommand{TenantID: b.tid, Bill: first, Reason: "entered twice", Actor: b.actor})
 	require.NoError(t, err)
 	require.NoError(t, again(3))

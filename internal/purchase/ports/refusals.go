@@ -74,6 +74,7 @@ var refusals = []refusal{
 	{goodsreceipt.ErrNotCancelling, http.StatusConflict, "not_cancelling"},
 	{debitnote.ErrNotPending, http.StatusConflict, "not_pending"},
 	{debitnote.ErrFailed, http.StatusConflict, "debit_note_failed"},
+	{command.ErrReceiptDebited, http.StatusConflict, "receipt_has_debit_note"},
 	{command.ErrReceiptNotReceived, http.StatusConflict, "receipt_not_received"},
 	{bill.ErrNotFound, http.StatusNotFound, "bill_not_found"},
 	{bill.ErrDuplicate, http.StatusConflict, "duplicate_bill"},

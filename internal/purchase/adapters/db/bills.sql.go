@@ -637,6 +637,85 @@ func (q *Queries) ListBillsPageOfSuppliers(ctx context.Context, arg ListBillsPag
 	return items, nil
 }
 
+const listLiveBillsByReceipts = `-- name: ListLiveBillsByReceipts :many
+SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
+       itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
+       round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
+       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
+       status, cancel_reason, cancelled_at, cancelled_by_membership_id,
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise
+FROM   purchase.bills
+WHERE  tenant_id = $1 AND supplier_id = $2 AND status <> 'cancelled'
+AND    lines @> ANY (ARRAY(SELECT jsonb_build_array(jsonb_build_object('grn_id', g)) FROM unnest($3::text[]) AS g))
+ORDER  BY created_at, id
+`
+
+type ListLiveBillsByReceiptsParams struct {
+	TenantID   pgtype.UUID
+	SupplierID pgtype.UUID
+	GrnIds     []string
+}
+
+// The supplier's live bills that bill a line of one of the receipts: what a debit note may debit.
+func (q *Queries) ListLiveBillsByReceipts(ctx context.Context, arg ListLiveBillsByReceiptsParams) ([]PurchaseBill, error) {
+	rows, err := q.db.Query(ctx, listLiveBillsByReceipts, arg.TenantID, arg.SupplierID, arg.GrnIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PurchaseBill
+	for rows.Next() {
+		var i PurchaseBill
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.InvoiceNo,
+			&i.InvoiceKey,
+			&i.FiscalYear,
+			&i.BillDate,
+			&i.DueOn,
+			&i.Review,
+			&i.ItcEligible,
+			&i.SupplierState,
+			&i.CompanyState,
+			&i.Lines,
+			&i.TaxablePaise,
+			&i.CgstPaise,
+			&i.SgstPaise,
+			&i.IgstPaise,
+			&i.RoundOffPaise,
+			&i.TotalPaise,
+			&i.PaidPaise,
+			&i.DebitedPaise,
+			&i.OutstandingPaise,
+			&i.VarianceAcceptedByMembershipID,
+			&i.VarianceAcceptedAt,
+			&i.Version,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CreatedByMembershipID,
+			&i.Status,
+			&i.CancelReason,
+			&i.CancelledAt,
+			&i.CancelledByMembershipID,
+			&i.Charges,
+			&i.DiscountPaise,
+			&i.ChargesTaxablePaise,
+			&i.ChargesExemptPaise,
+			&i.TcsPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPayablesPage = `-- name: ListPayablesPage :many
 SELECT p.kind, p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.invoice_no, p.bill_date, p.due_on, p.review,
        p.total_paise, p.outstanding_paise,

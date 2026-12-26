@@ -2,12 +2,14 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
@@ -104,7 +106,10 @@ func (d ReceiptCancelDeps) moveReceiptMaterials(ctx context.Context, g *goodsrec
 
 // ----- start -------------------------------------------------------------------------
 
-// CancelGoodsReceiptCommand asks to cancel a received receipt no bill has taken from.
+// ErrReceiptDebited refuses to cancel a receipt a live debit note returns goods of (409 receipt_has_debit_note).
+var ErrReceiptDebited = errors.New("purchase: a debit note returns goods of this receipt")
+
+// CancelGoodsReceiptCommand asks to cancel a received receipt no bill or debit note has taken from.
 type CancelGoodsReceiptCommand struct {
 	TenantID tenancy.ID
 	Receipt  goodsreceipt.ID
@@ -113,11 +118,18 @@ type CancelGoodsReceiptCommand struct {
 }
 
 // CancelGoodsReceiptHandler starts the cancellation. A receipt that brought nothing in is cancelled at once.
-type CancelGoodsReceiptHandler struct{ d ReceiptCancelDeps }
+type CancelGoodsReceiptHandler struct {
+	d     ReceiptCancelDeps
+	money MoneyLocker
+	notes debitnote.Repository
+}
 
 // NewCancelGoodsReceiptHandler wires the handler; every dependency is required.
-func NewCancelGoodsReceiptHandler(d ReceiptCancelDeps) CancelGoodsReceiptHandler {
-	return CancelGoodsReceiptHandler{d: d.mustBeWired()}
+func NewCancelGoodsReceiptHandler(d ReceiptCancelDeps, money MoneyLocker, notes debitnote.Repository) CancelGoodsReceiptHandler {
+	if money == nil || notes == nil {
+		panic("command: NewCancelGoodsReceiptHandler requires every dependency")
+	}
+	return CancelGoodsReceiptHandler{d: d.mustBeWired(), money: money, notes: notes}
 }
 
 // Handle starts the cancellation, or refuses it.
@@ -125,7 +137,33 @@ func (h CancelGoodsReceiptHandler) Handle(ctx context.Context, cmd CancelGoodsRe
 	if err := requireTenant("cancel goods receipt", cmd.TenantID); err != nil {
 		return err
 	}
-	err := h.d.step(ctx, cmd.TenantID, cmd.Receipt, func(ctx context.Context, g *goodsreceipt.GoodsReceipt, now time.Time) (bool, error) {
+	// whose money lock to take, read before the transaction: a receipt never changes supplier
+	seen, err := h.d.Receipts.GetByID(ctx, cmd.TenantID, cmd.Receipt)
+	if err != nil {
+		return fmt.Errorf("purchase cancel goods receipt: %w", err)
+	}
+	err = h.d.UoW.WithinTenantTx(ctx, cmd.TenantID, func(ctx context.Context) error {
+		// debit notes are issued under this lock, so none can name the receipt while it is cancelled
+		if err := h.money.LockMoney(ctx, cmd.TenantID, seen.SupplierID()); err != nil {
+			return err
+		}
+		return h.cancel(ctx, cmd, seen.SupplierID())
+	})
+	if err != nil {
+		return fmt.Errorf("purchase cancel goods receipt: %w", err)
+	}
+	return nil
+}
+
+func (h CancelGoodsReceiptHandler) cancel(ctx context.Context, cmd CancelGoodsReceiptCommand, supplierID string) error {
+	notes, err := h.notes.ListLiveOfSupplier(ctx, cmd.TenantID, supplierID)
+	if err != nil {
+		return err
+	}
+	if debitnote.NamesReceipt(notes, cmd.Receipt.String()) {
+		return ErrReceiptDebited
+	}
+	return h.d.step(ctx, cmd.TenantID, cmd.Receipt, func(ctx context.Context, g *goodsreceipt.GoodsReceipt, now time.Time) (bool, error) {
 		if err := g.RequestCancel(cmd.Reason, cmd.Actor, h.d.NewID(), now); err != nil {
 			return false, err
 		}
@@ -141,10 +179,6 @@ func (h CancelGoodsReceiptHandler) Handle(ctx context.Context, cmd CancelGoodsRe
 		}
 		return false, &MaterialUsedError{}
 	})
-	if err != nil {
-		return fmt.Errorf("purchase cancel goods receipt: %w", err)
-	}
-	return nil
 }
 
 // ----- packing material --------------------------------------------------------------

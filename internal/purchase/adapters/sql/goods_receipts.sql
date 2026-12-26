@@ -219,10 +219,10 @@ AND    line_key = ANY (sqlc.arg('line_keys')::text[]);
 UPDATE purchase.goods_receipt_keys SET released_at = $3
 WHERE tenant_id = $1 AND goods_receipt_id = $2 AND released_at IS NULL;
 
--- name: LatestGoodsReceiptWithBatch :one
--- The supplier's latest receipt that took stock into an Inventory batch (idx_purchase_grn_lines_gin serves
--- the containment): a return is valued and taxed from that receipt line. batch_ids holds batch_id and the
--- batches re-batched into it; a receipt of batch_id itself wins.
+-- name: ListReceivedGoodsReceiptsWithBatch :many
+-- The supplier's receipts that took stock into an Inventory batch (idx_purchase_grn_lines_gin serves the
+-- containment): a return draws on their lines. batch_ids holds batch_id and the batches re-batched into it;
+-- receipts of batch_id itself come first, then the newest.
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
        version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
        failure_field_code, failed_at, requested_at,
