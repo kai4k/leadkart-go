@@ -106,10 +106,15 @@ func (t *Transactor) withinTxPgxOpts(
 		return err
 	}
 
+	claimed, err := claimCommand(ctx, tx)
+	if err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("pg: commit tx: %w", err)
 	}
 	committed = true
+	claimed()
 	hooks.run(ctx)
 	return nil
 }
@@ -183,10 +188,15 @@ func (t *Transactor) withinTenantTxOpts(
 		return err
 	}
 
+	claimed, err := claimCommand(ctx, tx)
+	if err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("pg: commit tx: %w", err)
 	}
 	committed = true
+	claimed()
 	hooks.run(ctx)
 	return nil
 }

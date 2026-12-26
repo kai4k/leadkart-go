@@ -92,6 +92,10 @@ type Store interface {
 	// via non-key-aware probing).
 	Put(ctx context.Context, r Record) error
 
+	// Committed reports that the command key of a required route ([WithRequiredCommandID]) was
+	// committed with its business transaction. Keys do not expire.
+	Committed(ctx context.Context, callerID string, key uuid.UUID) (bool, error)
+
 	// Purge drops expired records. Implementations may also expire
 	// lazily inside Get; Purge is a forced sweep for ops tooling.
 	Purge(ctx context.Context, now time.Time) (int, error)
@@ -125,6 +129,11 @@ func NewInMemoryStore(now func() time.Time) *InMemoryStore {
 		records: make(map[composite]Record),
 		now:     now,
 	}
+}
+
+// Committed implements [Store.Committed]: no database transaction writes a key in memory.
+func (s *InMemoryStore) Committed(context.Context, string, uuid.UUID) (bool, error) {
+	return false, nil
 }
 
 // Get implements [Store.Get].
@@ -227,6 +236,17 @@ const pgPurgeIdempotency = `
 DELETE FROM common.command_idempotency
 WHERE       expires_at <= $1
 `
+
+// Committed implements [Store.Committed].
+func (s *PostgresStore) Committed(ctx context.Context, callerID string, key uuid.UUID) (bool, error) {
+	var found bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM common.command_keys WHERE caller_id = $1 AND command_id = $2)`,
+		callerID, key.String()).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("idempotency: pg command key: %w", err)
+	}
+	return found, nil
+}
 
 // Get implements [Store.Get].
 func (s *PostgresStore) Get(ctx context.Context, callerID string, key uuid.UUID, bodyHash [32]byte) (Record, error) {

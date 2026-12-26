@@ -223,7 +223,7 @@ func checkIdempotencyOnMutationEndpoints(t *testing.T, root, ext string) []findi
 					hasXCmdID = true
 					break
 				}
-				if ref, _ := pm["$ref"].(string); strings.HasSuffix(ref, "/parameters/XCommandId") {
+				if ref, _ := pm["$ref"].(string); strings.HasSuffix(ref, "/parameters/XCommandId") || strings.HasSuffix(ref, "/parameters/XCommandIdRequired") {
 					hasXCmdID = true
 					break
 				}

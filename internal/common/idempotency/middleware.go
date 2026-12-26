@@ -45,6 +45,8 @@ const (
 	errCodeInvalidCommandID = "idempotency.invalid_command_id"
 	errCodeKeyReuse         = "idempotency.key_reuse"
 	errCodeInProgress       = "idempotency.in_progress"
+	errCodeRequired         = "idempotency.command_id_required"
+	errCodeAlreadyApplied   = "idempotency.already_applied"
 )
 
 // CallerKeyer extracts the caller-scope identifier for idempotency
@@ -106,10 +108,8 @@ func replayableMethod(m string) bool {
 // `ttl` is the per-record retention; 0 means [DefaultTTL].
 // `keyer` extracts the per-caller scope; nil → [DefaultCallerKeyer].
 //
-// In-flight claim: two requests at once under one command id never both run. The claim is kept in this process's memory
-// (flights.go), so it holds for ONE api instance, which is how production runs; before a second instance serves the same
-// callers the claim must move to the store (a row or advisory lock keyed by caller and id), or two instances can still run
-// one command twice. Look at this again before scaling out.
+// In-flight claim: two requests at once under one command id never both run in one process (flights.go). Across processes
+// only the routes of [WithRequiredCommandID] are covered: their command key commits with the business transaction.
 //
 // `log` is required: a failed store write does not change the answer the caller
 // gets, but it means the command cannot be replayed, so it is logged at ERROR.
@@ -151,7 +151,8 @@ func MiddlewareWithOversize(store Store, now func() time.Time, ttl time.Duration
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw := strings.TrimSpace(r.Header.Get(CommandIDHeader))
-			if raw == "" || !replayableMethod(r.Method) {
+			required := cfg.required.Pattern(r) != ""
+			if !replayableMethod(r.Method) || raw == "" && !required {
 				// Opt-in: no header, no idempotency. Call through.
 				next.ServeHTTP(w, r)
 				return
@@ -162,20 +163,8 @@ func MiddlewareWithOversize(store Store, now func() time.Time, ttl time.Duration
 				next.ServeHTTP(w, r)
 				return
 			}
-			key, err := uuid.Parse(raw)
-			if err != nil {
-				writeJSONError(w, http.StatusBadRequest, errCodeInvalidCommandID,
-					"X-Command-Id must be a UUID")
-				return
-			}
-			if callerID == "" {
-				writeJSONError(w, http.StatusBadRequest, errCodeInvalidCommandID,
-					"X-Command-Id requires an authenticated caller scope")
-				return
-			}
-			if len(callerID) > MaxCallerIDLen {
-				writeJSONError(w, http.StatusBadRequest, errCodeInvalidCommandID,
-					"caller scope too long")
+			key, ok := commandKey(w, raw, callerID)
+			if !ok {
 				return
 			}
 
@@ -226,7 +215,7 @@ func MiddlewareWithOversize(store Store, now func() time.Time, ttl time.Duration
 				body:           &bytes.Buffer{},
 				status:         http.StatusOK,
 			}
-			next.ServeHTTP(rec2, r)
+			execute(rec2, r, next, required, store, log, callerID, key)
 
 			rec2.body = bytes.NewBuffer(cfg.replay.storable(r, rec2.body.Bytes()))
 			storeAnswer(r.Context(), store, log, rec2, Record{
@@ -236,6 +225,28 @@ func MiddlewareWithOversize(store Store, now func() time.Time, ttl time.Duration
 			}, now(), ttl)
 		})
 	}
+}
+
+// commandKey reads the command id of a request that runs under one, or answers its 400.
+func commandKey(w http.ResponseWriter, raw, callerID string) (uuid.UUID, bool) {
+	refuse := func(code, message string) (uuid.UUID, bool) {
+		writeJSONError(w, http.StatusBadRequest, code, message)
+		return uuid.Nil, false
+	}
+	if raw == "" {
+		return refuse(errCodeRequired, "this command moves money or stock and needs an X-Command-Id (UUID)")
+	}
+	key, err := uuid.Parse(raw)
+	if err != nil {
+		return refuse(errCodeInvalidCommandID, "X-Command-Id must be a UUID")
+	}
+	if callerID == "" {
+		return refuse(errCodeInvalidCommandID, "X-Command-Id requires an authenticated caller scope")
+	}
+	if len(callerID) > MaxCallerIDLen {
+		return refuse(errCodeInvalidCommandID, "caller scope too long")
+	}
+	return key, true
 }
 
 // storeTimeout bounds the write of a stored answer, which no longer follows the

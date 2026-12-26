@@ -84,6 +84,12 @@ type CommonCommandIdempotency struct {
 	ResponseHeaders []byte
 }
 
+type CommonCommandKey struct {
+	CallerID  string
+	CommandID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 // Durable landing zone for poisoned messages (retries exhausted or NonRetryable). Inspect + replay. Per ADR 0067.
 type CommonDeadLetter struct {
 	ID             pgtype.UUID

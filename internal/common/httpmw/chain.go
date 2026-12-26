@@ -98,6 +98,10 @@ type PublicChainConfig struct {
 	// hashes the body. Every other route keeps the default.
 	RouteBodyLimits map[string]int64
 
+	// RequiredCommandID names the "METHOD /path" routes that move money or stock
+	// ([idempotency.WithRequiredCommandID]).
+	RequiredCommandID []string
+
 	// LimiterNow is the clock of the limiters' sweeps and refills. Nil means
 	// time.Now; tests inject a fixed or stepped clock.
 	LimiterNow func() time.Time
@@ -229,7 +233,8 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 	// anything that reads the query.
 	mws = append(mws, RefuseUnreadableQuery())
 	mws = append(mws, idempotency.MiddlewareWithOversize(cfg.IdempotencyStore, cfg.Now, cfg.IdempotencyTTL, idemKeyer, cfg.Logger, cfg.IdempotencyOversize,
-		idempotency.WithRouteBodyLimits(cfg.RouteBodyLimits), idempotency.WithReplayFields(cfg.ReplayFields)))
+		idempotency.WithRouteBodyLimits(cfg.RouteBodyLimits), idempotency.WithReplayFields(cfg.ReplayFields),
+		idempotency.WithRequiredCommandID(cfg.RequiredCommandID)))
 	return Chain(mws...)
 }
 

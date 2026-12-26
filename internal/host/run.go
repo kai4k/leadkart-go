@@ -388,9 +388,10 @@ func BuildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 			documentsports.UploadRoute:         documentsports.UploadBodyLimit,
 			documentsports.EmployeeUploadRoute: documentsports.EmployeeUploadBodyLimit,
 		},
-		ReplayFields: ReplayFields(),
-		MemberKey:    authn.MemberKey(verifier),
-		RefusalAudit: refusals,
+		ReplayFields:      ReplayFields(),
+		RequiredCommandID: CommandIDRoutes(),
+		MemberKey:         authn.MemberKey(verifier),
+		RefusalAudit:      refusals,
 	})), nil
 }
 
