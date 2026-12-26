@@ -56,7 +56,9 @@ func (r *FakeRepository) ListLiveByReceipts(_ context.Context, tenantID tenancy.
 			out = append(out, b)
 		}
 	}
-	slices.SortFunc(out, func(x, y *bill.Bill) int { return cmp.Compare(x.NumberSeq(), y.NumberSeq()) })
+	slices.SortFunc(out, func(x, y *bill.Bill) int {
+		return cmp.Or(x.CreatedAt().Compare(y.CreatedAt()), cmp.Compare(x.NumberSeq(), y.NumberSeq()))
+	})
 	return out, nil
 }
 

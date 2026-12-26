@@ -22,7 +22,7 @@ type Repository interface {
 	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*Bill, error)
 
 	// ListLiveByReceipts returns the supplier's bills that are not cancelled and bill a line of one of the
-	// receipts, oldest invoice first.
+	// receipts, in the order they were entered: a bill entered later never takes over a bill-less debit note.
 	ListLiveByReceipts(ctx context.Context, tenantID tenancy.ID, supplierID string, grnIDs []string) ([]*Bill, error)
 
 	// ExistsInvoice reports whether the supplier's invoice (its normalised key) was already entered

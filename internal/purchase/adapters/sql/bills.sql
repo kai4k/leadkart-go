@@ -49,7 +49,7 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
 FROM   purchase.bills
 WHERE  tenant_id = sqlc.arg('tenant_id') AND supplier_id = sqlc.arg('supplier_id') AND status <> 'cancelled'
 AND    lines @> ANY (ARRAY(SELECT jsonb_build_array(jsonb_build_object('grn_id', g)) FROM unnest(sqlc.arg('grn_ids')::text[]) AS g))
-ORDER  BY bill_date, created_at, id;
+ORDER  BY created_at, id;
 
 -- name: GetBillByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,

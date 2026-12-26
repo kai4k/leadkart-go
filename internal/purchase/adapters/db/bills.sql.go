@@ -647,7 +647,7 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
 FROM   purchase.bills
 WHERE  tenant_id = $1 AND supplier_id = $2 AND status <> 'cancelled'
 AND    lines @> ANY (ARRAY(SELECT jsonb_build_array(jsonb_build_object('grn_id', g)) FROM unnest($3::text[]) AS g))
-ORDER  BY bill_date, created_at, id
+ORDER  BY created_at, id
 `
 
 type ListLiveBillsByReceiptsParams struct {

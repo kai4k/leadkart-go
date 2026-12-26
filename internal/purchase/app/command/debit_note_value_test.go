@@ -172,3 +172,52 @@ func TestCancelBill_RefusesABillABillLessReturnTookMoneyFrom(t *testing.T) {
 
 	require.ErrorIs(t, err, bill.ErrHasSettlements)
 }
+
+// Units returned before any bill are not billed afterwards; free units absorb a return first.
+func TestPostBill_RefusesUnitsAlreadyReturned(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ free, returned, billable int64 }{
+		"no free units":             {free: 0, returned: 4, billable: 6},
+		"within the free units":     {free: 2, returned: 2, billable: 10},
+		"more than the free units":  {free: 2, returned: 5, billable: 7},
+		"everything that came in":   {free: 0, returned: 10, billable: 0},
+		"all paid units, free held": {free: 2, returned: 10, billable: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			sup, grn, batch := w.receivedOf(10, tc.free)
+			_, err := w.returnOf(sup, "", batch, tc.returned)
+			require.NoError(t, err)
+
+			_, err = w.billHandler("29").Handle(t.Context(), w.billCmd(sup, grn, tc.billable+1, 0))
+			require.ErrorIs(t, err, goodsreceipt.ErrOverBilled)
+			if tc.billable > 0 {
+				_, err = w.billHandler("29").Handle(t.Context(), w.billCmd(sup, grn, tc.billable, 0))
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+// Units drawn at no value, because a rate difference debited the line's whole value, do not block the free units.
+func TestDebitNote_FreeUnitsReturnAfterAFullRateDifference(t *testing.T) {
+	t.Parallel()
+	for name, parts := range map[string][]int64{"in one note": {12}, "in two notes": {10, 2}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			sup, grn, batch := w.receivedOf(10, 2)
+			b, err := w.billHandler("29").Handle(t.Context(), w.billCmd(sup, grn, 10, 0))
+			require.NoError(t, err)
+			_, err = w.issueNote(sup, b.BillID, debitnote.ReasonRateDifference, command.DebitNoteLine{BillLineNo: 1, Qty: 10, RatePaise: 5000})
+			require.NoError(t, err)
+
+			for _, qty := range parts {
+				id, err := w.returnOf(sup, b.BillID.String(), batch, qty)
+				require.NoError(t, err)
+				require.Zero(t, w.notes.Notes[id].Amount())
+			}
+		})
+	}
+}

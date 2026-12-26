@@ -92,3 +92,18 @@ func TestCancelBill_ReleasesTheReceiptAndLeavesPayables(t *testing.T) {
 	apply()
 	b.supplierBill(b.supplier, 2, "INV-1", listDay(2), g.ID().String())
 }
+
+// Bills are read in the order they were entered: a back-dated bill never takes over an earlier bill-less note.
+func TestBillRepository_ListLiveByReceipts_InEntryOrder(t *testing.T) {
+	t.Parallel()
+	b := newOpeningBooks(t)
+	g := b.receipt(b.supplier, 1, "DC-1", listDay(1), false)
+	first := b.supplierBill(b.supplier, 1, "INV-A", listDay(10), g.ID().String())
+	second := b.supplierBill(b.supplier, 2, "INV-B", listDay(1), g.ID().String())
+
+	got, err := adapters.NewBillRepository(purchasePool(t), b.tx).ListLiveByReceipts(t.Context(), b.tid, b.supplier.String(), []string{g.ID().String()})
+
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, []bill.ID{first.ID(), second.ID()}, []bill.ID{got[0].ID(), got[1].ID()})
+}

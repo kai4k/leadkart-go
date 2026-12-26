@@ -57,7 +57,7 @@ type Ledger struct {
 	units map[receiptLineKey]Units
 }
 
-// NewLedger reads prior over slots (the live bills' lines, oldest bill first). Notes that name a bill are
+// NewLedger reads prior over slots (the live bills' lines, first-entered bill first). Notes that name a bill are
 // placed first; the rest fill the bill lines of their receipt line in order.
 func NewLedger(slots []Slot, prior []*DebitNote) *Ledger {
 	l := &Ledger{slots: slots, taken: make([]Debited, len(slots)), units: map[receiptLineKey]Units{}}

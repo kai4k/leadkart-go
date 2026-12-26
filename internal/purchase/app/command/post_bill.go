@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
@@ -54,12 +55,14 @@ type PostBillResult struct {
 	Review bill.Review
 }
 
-// PostBillHandler enters a supplier's bill: ONE tenant transaction, receipts locked in id order (the
-// three-way match: a bill takes at most what was received and not yet billed), the GST split by head,
+// PostBillHandler enters a supplier's bill: ONE tenant transaction under the supplier's money lock, receipts
+// locked in id order (the three-way match: a bill takes at most what was received, is still held and is not yet billed), the GST split by head,
 // the due date from the supplier's terms, and the duplicate guard on (supplier, invoice, fiscal year).
 type PostBillHandler struct {
 	uow       pg.TenantUnitOfWork
+	money     MoneyLocker
 	bills     bill.Repository
+	notes     debitnote.Repository
 	receipts  goodsreceipt.Repository
 	orders    purchaseorder.Repository
 	suppliers supplier.Repository
@@ -72,14 +75,14 @@ type PostBillHandler struct {
 
 // NewPostBillHandler wires the handler; the tolerances (rate variance, invoice total) and newID are
 // required, now is required.
-func NewPostBillHandler(uow pg.TenantUnitOfWork, bills bill.Repository, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, company CompanyStateResolver, numbers docnumber.Allocator, limits TolerancesReader, now func() time.Time, newID func() bill.ID) PostBillHandler {
+func NewPostBillHandler(uow pg.TenantUnitOfWork, money MoneyLocker, bills bill.Repository, notes debitnote.Repository, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, company CompanyStateResolver, numbers docnumber.Allocator, limits TolerancesReader, now func() time.Time, newID func() bill.ID) PostBillHandler {
 	if newID == nil || limits == nil {
 		panic("command: NewPostBillHandler tolerances and newID required")
 	}
 	if now == nil {
 		panic("purchase: now is required")
 	}
-	return PostBillHandler{uow: uow, bills: bills, receipts: receipts, orders: orders, suppliers: suppliers, company: company, numbers: numbers, limits: limits, now: now, newID: newID}
+	return PostBillHandler{uow: uow, money: money, bills: bills, notes: notes, receipts: receipts, orders: orders, suppliers: suppliers, company: company, numbers: numbers, limits: limits, now: now, newID: newID}
 }
 
 // Handle posts the bill. Refusals: supplier.ErrNotFound / ErrSupplierInactive, a company without a GSTIN (*completeness.MissingError),
@@ -100,6 +103,10 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 	}
 	var out PostBillResult
 	err = h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
+		// a goods return counts what is billed: the two never run together
+		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.SupplierID); err != nil {
+			return err
+		}
 		sup, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.SupplierID)
 		if err != nil {
 			return err
@@ -166,6 +173,18 @@ func checkBillable(g *goodsreceipt.GoodsReceipt, supplierID string) error {
 	return nil
 }
 
+// checkStillHeld refuses to bill units the live debit notes already sent back unbilled; free units absorb a
+// return first.
+// shortcut: units returned at no value after a full rate difference count as unbilled too, so such a line may
+// be refused early; store the billed line on a note's line if that happens.
+func checkStillHeld(l goodsreceipt.Line, asked int64, returned debitnote.Units) error {
+	held := l.ReceivedQty + l.FreeQty - returned.All
+	if returned.All > 0 && l.BilledQty-returned.Paid+asked > held {
+		return fmt.Errorf("%w: line %d: %d of the units that came in were sent back", goodsreceipt.ErrOverBilled, l.LineNo, returned.All)
+	}
+	return nil
+}
+
 // stampBillLine is the bill's line stamped from the receipt line it takes, and that receipt line. The
 // reference rate is the receipt's own rate; posting replaces it with the order's for a line received
 // against one.
@@ -207,9 +226,14 @@ func billTax(supplierState, companyState string) func(int64, int) (bill.Tax, err
 // returns the bill's lines stamped from the receipt lines.
 func (h PostBillHandler) takeFromReceipts(ctx context.Context, cmd PostBillCommand) ([]bill.LineInput, error) {
 	grnIDs, byReceipt := groupByReceipt(cmd.Lines)
+	prior, err := h.notes.ListLiveOfSupplier(ctx, cmd.TenantID, cmd.SupplierID)
+	if err != nil {
+		return nil, fmt.Errorf("post bill: %w", err)
+	}
+	returned := debitnote.NewLedger(nil, prior)
 	var out []bill.LineInput
 	for _, grnID := range grnIDs {
-		taken, err := h.takeFromReceipt(ctx, cmd, grnID, byReceipt[grnID])
+		taken, err := h.takeFromReceipt(ctx, cmd, grnID, byReceipt[grnID], returned)
 		if err != nil {
 			return nil, err
 		}
@@ -218,7 +242,7 @@ func (h PostBillHandler) takeFromReceipts(ctx context.Context, cmd PostBillComma
 	return out, nil
 }
 
-func (h PostBillHandler) takeFromReceipt(ctx context.Context, cmd PostBillCommand, grnID string, want []BillLine) ([]bill.LineInput, error) {
+func (h PostBillHandler) takeFromReceipt(ctx context.Context, cmd PostBillCommand, grnID string, want []BillLine, returned *debitnote.Ledger) ([]bill.LineInput, error) {
 	var out []bill.LineInput
 	var poID string
 	// poRefs remembers which bill lines receive an order line, to read the order's rate afterwards.
@@ -230,9 +254,14 @@ func (h PostBillHandler) takeFromReceipt(ctx context.Context, cmd PostBillComman
 		}
 		qs := make([]goodsreceipt.BillQty, 0, len(want))
 		gl := g.Lines()
+		asked := map[int]int64{}
 		for _, w := range want {
 			line, l, err := stampBillLine(grnID, gl, w)
 			if err != nil {
+				return false, err
+			}
+			asked[w.GRNLineNo] += w.Qty
+			if err := checkStillHeld(l, asked[w.GRNLineNo], returned.Units(grnID, l.LineNo)); err != nil {
 				return false, err
 			}
 			qs = append(qs, goodsreceipt.BillQty{LineNo: w.GRNLineNo, Qty: w.Qty})

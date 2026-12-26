@@ -267,7 +267,7 @@ func TestPostGoodsReceiptHandler_SameDeliveryIsBookedOnce(t *testing.T) {
 }
 
 func (w *world) billHandler(companyState string) command.PostBillHandler {
-	return command.NewPostBillHandler(w.uow, w.bills, w.receipts, w.orders, w.suppliers, fakeCompany{state: companyState}, w.nums, w.limits, clock,
+	return command.NewPostBillHandler(w.uow, w.money, w.bills, w.notes, w.receipts, w.orders, w.suppliers, fakeCompany{state: companyState}, w.nums, w.limits, clock,
 		func() bill.ID { return bill.ID(newID()) })
 }
 
@@ -397,7 +397,7 @@ func TestPostBillHandler_Refusals(t *testing.T) {
 	require.ErrorIs(t, err, command.ErrWrongSupplier, "a bill takes only its own supplier's receipts")
 
 	// a company without a GSTIN has no state to choose the tax heads by: the missing_field of purchasing (M5)
-	noState := command.NewPostBillHandler(w.uow, w.bills, w.receipts, w.orders, w.suppliers, fakeCompany{}, w.nums, w.limits, clock,
+	noState := command.NewPostBillHandler(w.uow, w.money, w.bills, w.notes, w.receipts, w.orders, w.suppliers, fakeCompany{}, w.nums, w.limits, clock,
 		func() bill.ID { return bill.ID(newID()) })
 	_, err = noState.Handle(t.Context(), w.billCmd(sup, grn, 1, 0))
 	gap, ok := errors.AsType[*completeness.MissingError](err)

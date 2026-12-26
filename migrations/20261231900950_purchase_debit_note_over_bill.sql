@@ -3,6 +3,8 @@
 --   * debit_notes.over_bill_paise — what the named bill no longer owed of the note's amount; it is held as
 --     credit (unapplied_paise).
 --   * taxable_paise, amount_paise — may be 0: units nobody billed go back as stock only.
+--   * debit_notes.lines — a line written before lines kept their value gets qty x rate, so it is not
+--     read as stock only.
 --
 -- The checks are dropped only to be re-added wider; no row is lost (ADR 0071).
 --
@@ -23,6 +25,21 @@ ALTER TABLE purchase.debit_notes
     DROP CONSTRAINT purchase_debit_notes_unapplied_check,
     ADD CONSTRAINT purchase_debit_notes_unapplied_check CHECK (unapplied_paise = 0
         OR (status = 'issued' AND (bill_id IS NULL OR over_bill_paise > 0)));
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+-- is_platform lets the backfill see every company's rows under FORCE RLS.
+DO $backfill$
+BEGIN
+    PERFORM set_config('app.is_platform', 'true', true);
+    UPDATE purchase.debit_notes d
+    SET lines = (SELECT jsonb_agg(CASE WHEN l ? 'taxable_paise' THEN l
+                     ELSE l || jsonb_build_object('taxable_paise', (l ->> 'qty')::bigint * (l ->> 'rate_paise')::bigint) END ORDER BY n)
+                 FROM jsonb_array_elements(d.lines) WITH ORDINALITY AS t(l, n))
+    WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(d.lines) l WHERE NOT l ? 'taxable_paise');
+    PERFORM set_config('app.is_platform', '', true);
+END
+$backfill$;
 -- +goose StatementEnd
 
 -- +goose Down

@@ -268,6 +268,26 @@ func (h IssueDebitNoteHandler) receiptLines(ctx context.Context, cmd IssueDebitN
 	return out, nil
 }
 
+func billLineOf(bills []*bill.Bill, s debitnote.Slot) bill.Line {
+	return bills[slices.IndexFunc(bills, func(x *bill.Bill) bool { return x.ID().String() == s.BillID })].Lines()[s.BillLine-1]
+}
+
+// spentSlot: a bill line whose whole value is debited owes nothing more, so its units go back as stock only.
+func spentSlot(ledger *debitnote.Ledger, bills []*bill.Bill, s debitnote.Slot) bool {
+	return ledger.Taken(s.BillID, s.BillLine).AllPaise >= billLineOf(bills, s).TaxablePaise
+}
+
+// unpaidUnits are the receipt line's paid units still to be returned for money.
+func unpaidUnits(ledger *debitnote.Ledger, bills []*bill.Bill, c receiptLine) int64 {
+	var owed int64
+	for _, s := range ledger.Slots(c.grnID, c.line.LineNo) {
+		if !spentSlot(ledger, bills, s) {
+			owed += max(s.Qty-ledger.Taken(s.BillID, s.BillLine).Qty, 0)
+		}
+	}
+	return min(owed, max(c.line.BilledQty-ledger.Units(c.grnID, c.line.LineNo).Paid, 0))
+}
+
 // returnLines draws one returned quantity from its receipt lines. No more goes back than a line brought in,
 // free units included, less what live notes already returned. Units still billed go first, each worth its bill
 // line's value; the rest go back as stock only, with no money and no GST. A note that names a bill returns only
@@ -290,18 +310,17 @@ func returnLines(cmd IssueDebitNoteCommand, l DebitNoteLine, cands []receiptLine
 	returnable := func(c receiptLine) int64 {
 		return c.line.ReceivedQty + c.line.FreeQty - ledger.Units(c.grnID, c.line.LineNo).All
 	}
-	unpaid := func(c receiptLine) int64 { return max(c.line.BilledQty-ledger.Units(c.grnID, c.line.LineNo).Paid, 0) }
 
 	for _, c := range cands { // billed units
 		slots := slotsFor(c)
 		onBill = onBill || len(slots) > 0
 		for _, s := range slots {
 			before := ledger.Taken(s.BillID, s.BillLine)
-			qty := min(left, returnable(c), unpaid(c), s.Qty-before.Qty)
-			if qty <= 0 {
+			qty := min(left, returnable(c), unpaidUnits(ledger, bills, c), s.Qty-before.Qty)
+			if qty <= 0 || spentSlot(ledger, bills, s) {
 				continue
 			}
-			whole := bills[slices.IndexFunc(bills, func(x *bill.Bill) bool { return x.ID().String() == s.BillID })].Lines()[s.BillLine-1]
+			whole := billLineOf(bills, s)
 			line := stamp(c, qty)
 			line.HSN, line.GSTRateBps, line.RatePaise = whole.HSN, whole.GSTRateBps, whole.NetRatePaise()
 			line.TaxablePaise = qty * line.RatePaise
@@ -325,7 +344,7 @@ func returnLines(cmd IssueDebitNoteCommand, l DebitNoteLine, cands []receiptLine
 		if b != nil && len(slotsFor(c)) == 0 {
 			continue
 		}
-		if qty := min(left, returnable(c)-unpaid(c)); qty > 0 {
+		if qty := min(left, returnable(c)-unpaidUnits(ledger, bills, c)); qty > 0 {
 			add(stamp(c, qty))
 		}
 	}
