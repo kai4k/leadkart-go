@@ -1,6 +1,7 @@
 package query
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -27,6 +28,9 @@ const (
 	BucketMonth = "month"
 )
 
+// SalesTarget is a member's money target and their team's (their own included); nil when none is set.
+type SalesTarget struct{ Own, Team *int64 }
+
 // salesTargetChunk is the most months one read of the sales targets covers.
 const salesTargetChunk = 12
 
@@ -39,8 +43,9 @@ type Reads struct {
 	Sellers func(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]bool, error)
 	// Basis is the company's targets basis, billed or booked.
 	Basis func(ctx context.Context, tenantID tenancy.ID) (string, error)
-	// SalesTargets sums the sales targets of the scope's members over the months from..to (at most 12).
-	SalesTargets func(ctx context.Context, tenantID tenancy.ID, scope leadscope.Scope, from, to time.Time) (map[string]int64, error)
+	// SalesTargets are the sales targets of the scope's members over the months from..to (at most 12),
+	// rolled up the reporting tree by their owner.
+	SalesTargets func(ctx context.Context, tenantID tenancy.ID, scope leadscope.Scope, from, to time.Time) (map[string]SalesTarget, error)
 	// Offset is the company's business-day offset from UTC, in minutes.
 	Offset func(ctx context.Context, tenantID tenancy.ID) (int, error)
 	Now    func() time.Time
@@ -199,7 +204,30 @@ type GetScorecardsQuery struct {
 	Compare *reportperiod.Period
 }
 
-// Performance is what was sold and done against the targets set, over the months the period touches.
+// likeForLike is against as far as current has run: a period still running is never set against the
+// whole of the other. Spans that start whole months apart stop on the same day, others after as many days.
+func likeForLike(current, against reportperiod.Period, today time.Time) reportperiod.Period {
+	if !current.To.After(today) {
+		return against
+	}
+	back := (current.From.Year()-against.From.Year())*12 + int(current.From.Month()-against.From.Month())
+	end := against.From.AddDate(0, 0, int(today.Sub(current.From)/(24*time.Hour)))
+	if current.From.AddDate(0, -back, 0).Equal(against.From) {
+		end = sameDay(today, back)
+	}
+	if end.Before(against.To) {
+		against.To = end
+	}
+	return against
+}
+
+// monthlyTargetsApply says whether the targets of the period's months measure the period: it starts
+// with a month, and ends with one or today.
+func monthlyTargetsApply(p reportperiod.Period, today time.Time) bool {
+	return p.From.Day() == 1 && (p.To.AddDate(0, 0, 1).Day() == 1 || p.To.Equal(today))
+}
+
+// Performance is what was sold and done against the targets set for the period's months.
 type Performance struct {
 	SalesPaise       int64
 	SalesTargetPaise *int64
@@ -234,9 +262,20 @@ func (s Scorecard) quiet() bool {
 		len(s.OwnPerformance.Targets) == 0 && s.OwnPerformance.SalesTargetPaise == nil
 }
 
+// Frame is what the figures of scorecards are counted over and measured by.
+type Frame struct {
+	Basis string
+	// Through is the last day counted of a period still running, else zero.
+	Through time.Time
+	// ComparePeriod is the days the compare figures count; nil when nothing is compared.
+	ComparePeriod *reportperiod.Period
+	// HasTargets says the period's months measure it; without it there are no targets or percentages.
+	HasTargets bool
+}
+
 // Scorecards are the members as a reporting forest in preorder.
 type Scorecards struct {
-	Basis string
+	Frame
 	Nodes []Scorecard
 }
 
@@ -252,13 +291,27 @@ func (h GetScorecardsHandler) Handle(ctx context.Context, q GetScorecardsQuery) 
 	if err != nil {
 		return Scorecards{}, err
 	}
-	out := Scorecards{Basis: basis, Nodes: []Scorecard{}}
+	_, today, err := h.r.clock(ctx, q.TenantID)
+	if err != nil {
+		return Scorecards{}, err
+	}
+	out := Scorecards{Frame: Frame{Basis: basis, HasTargets: monthlyTargetsApply(q.Period, today)}, Nodes: []Scorecard{}}
+	// what has not happened yet is not counted: a follow-up due later is not one of this period's yet
+	counted := q.Period
+	begun := !q.Period.From.After(today)
+	if begun && q.Period.To.After(today) {
+		counted.To, out.Through = today, today
+	}
+	if q.Compare != nil && begun {
+		against := likeForLike(q.Period, *q.Compare, today)
+		out.ComparePeriod = &against
+	}
 	people, err := h.r.members(ctx, q.TenantID, q.Scope)
 	if err != nil {
 		return Scorecards{}, err
 	}
 	if len(people) > 0 {
-		if out.Nodes, err = h.cards(ctx, q, basis, people); err != nil {
+		if out.Nodes, err = h.cards(ctx, q, out.Frame, counted, people); err != nil {
 			return Scorecards{}, err
 		}
 	}
@@ -280,30 +333,26 @@ func (h GetScorecardsHandler) Handle(ctx context.Context, q GetScorecardsQuery) 
 	return out, nil
 }
 
-func (h GetScorecardsHandler) cards(ctx context.Context, q GetScorecardsQuery, basis string, people []activitytarget.Member) ([]Scorecard, error) {
-	days, err := h.r.days(ctx, q.TenantID, q.Period)
+func (h GetScorecardsHandler) cards(
+	ctx context.Context, q GetScorecardsQuery, frame Frame, counted reportperiod.Period, people []activitytarget.Member,
+) ([]Scorecard, error) {
+	basis := frame.Basis
+	days, err := h.r.days(ctx, q.TenantID, counted)
 	if err != nil {
 		return nil, err
 	}
 	var before map[string][]activity.Day
-	if q.Compare != nil {
-		if before, err = h.r.days(ctx, q.TenantID, *q.Compare); err != nil {
+	if frame.ComparePeriod != nil {
+		if before, err = h.r.days(ctx, q.TenantID, *frame.ComparePeriod); err != nil {
 			return nil, err
 		}
 	}
-	months := monthsOf(q.Period)
-	periods := make([]string, len(months))
-	for i, m := range months {
-		periods[i] = m.Format(activitytarget.PeriodLayout)
-	}
-	plans, err := h.r.Plans.ListByPeriods(ctx, q.TenantID, periods)
-	if err != nil {
-		return nil, fmt.Errorf("analytics scorecards: plans: %w", err)
-	}
-	targets, _ := sumPlans(plans, false)
-	sales, err := h.salesTargets(ctx, q, months)
-	if err != nil {
-		return nil, err
+	var targets map[string]map[string]int64
+	var sales map[string]SalesTarget
+	if frame.HasTargets {
+		if targets, sales, err = h.targets(ctx, q); err != nil {
+			return nil, err
+		}
 	}
 
 	stubs := make(map[string]*MemberView, len(people))
@@ -321,14 +370,12 @@ func (h GetScorecardsHandler) cards(ctx context.Context, q GetScorecardsQuery, b
 		if own.Targets == nil {
 			own.Targets = map[string]int64{}
 		}
-		if v, ok := sales[id]; ok {
-			own.SalesTargetPaise = &v
-		}
+		own.SalesTargetPaise = sales[id].Own
 		for _, b := range Series(q.Period, days[id]) {
 			own.Trend = append(own.Trend, SalesPaise(basis, b))
 		}
 		c.Team, c.CompareTeam = c.Own, c.CompareOwn
-		c.TeamPerformance = Performance{Targets: maps.Clone(own.Targets), SalesTargetPaise: own.SalesTargetPaise, Trend: slices.Clone(own.Trend)}
+		c.TeamPerformance = Performance{Targets: maps.Clone(own.Targets), SalesTargetPaise: sales[id].Team, Trend: slices.Clone(own.Trend)}
 		byID[id] = c
 	}
 	order := preorder(stubs, q.CallerID)
@@ -365,34 +412,46 @@ func (h GetScorecardsHandler) cards(ctx context.Context, q GetScorecardsQuery, b
 	return out, nil
 }
 
-// salesTargets sums each member's money targets over the months.
-func (h GetScorecardsHandler) salesTargets(ctx context.Context, q GetScorecardsQuery, months []time.Time) (map[string]int64, error) {
-	sales := map[string]int64{}
-	// Targets are monthly figures: a month the period only partly covers counts whole, and the response
-	// names the months (target_months) so it is never read as the period's own.
+// targets reads what was set for the period's months: activity targets per member, and their owner's
+// sales targets.
+func (h GetScorecardsHandler) targets(ctx context.Context, q GetScorecardsQuery) (map[string]map[string]int64, map[string]SalesTarget, error) {
+	months := monthsOf(q.Period)
+	periods := make([]string, len(months))
+	for i, m := range months {
+		periods[i] = m.Format(activitytarget.PeriodLayout)
+	}
+	plans, err := h.r.Plans.ListByPeriods(ctx, q.TenantID, periods)
+	if err != nil {
+		return nil, nil, fmt.Errorf("analytics scorecards: plans: %w", err)
+	}
+	set, _ := sumPlans(plans, false)
+	sales := map[string]SalesTarget{}
 	for chunk := range slices.Chunk(months, salesTargetChunk) {
 		got, err := h.r.SalesTargets(ctx, q.TenantID, q.Scope, chunk[0], chunk[len(chunk)-1])
 		if err != nil {
-			return nil, fmt.Errorf("analytics scorecards: sales targets: %w", err)
+			return nil, nil, fmt.Errorf("analytics scorecards: sales targets: %w", err)
 		}
 		for id, v := range got {
-			sales[id] += v
+			sum := sales[id]
+			sales[id] = SalesTarget{Own: addPaise(sum.Own, v.Own), Team: addPaise(sum.Team, v.Team)}
 		}
 	}
-	return sales, nil
+	return set, sales, nil
 }
 
-// add rolls a report's team up into its manager's.
+// addPaise adds two targets, nil being none set.
+func addPaise(a, b *int64) *int64 {
+	if a == nil || b == nil {
+		return cmp.Or(a, b)
+	}
+	sum := *a + *b
+	return &sum
+}
+
+// add rolls a report's team up into its manager's; the sales target arrives already rolled up.
 func (p *Performance) add(q Performance) {
 	for metric, v := range q.Targets {
 		p.Targets[metric] += v
-	}
-	if q.SalesTargetPaise != nil {
-		sum := *q.SalesTargetPaise
-		if p.SalesTargetPaise != nil {
-			sum += *p.SalesTargetPaise
-		}
-		p.SalesTargetPaise = &sum
 	}
 	for i, v := range q.Trend {
 		p.Trend[i] += v
@@ -434,7 +493,7 @@ type GetMemberScorecardQuery struct {
 
 // MemberScorecard is one member's card, their series and what is overdue now.
 type MemberScorecard struct {
-	Basis string
+	Frame
 	Scorecard
 	OpenOverdueFollowUps int64
 }
@@ -463,5 +522,5 @@ func (h GetMemberScorecardHandler) Handle(ctx context.Context, q GetMemberScorec
 	if err != nil {
 		return MemberScorecard{}, fmt.Errorf("analytics scorecard: overdue: %w", err)
 	}
-	return MemberScorecard{Basis: got.Basis, Scorecard: got.Nodes[0], OpenOverdueFollowUps: overdue[q.MembershipID]}, nil
+	return MemberScorecard{Frame: got.Frame, Scorecard: got.Nodes[0], OpenOverdueFollowUps: overdue[q.MembershipID]}, nil
 }

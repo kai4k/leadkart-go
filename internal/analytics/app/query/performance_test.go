@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -40,7 +41,7 @@ func reads(facts []activity.Fact, people staff, today time.Time) Reads {
 			return out, nil
 		},
 		Basis: func(context.Context, tenancy.ID) (string, error) { return "booked", nil },
-		SalesTargets: func(context.Context, tenancy.ID, leadscope.Scope, time.Time, time.Time) (map[string]int64, error) {
+		SalesTargets: func(context.Context, tenancy.ID, leadscope.Scope, time.Time, time.Time) (map[string]SalesTarget, error) {
 			return nil, nil
 		},
 		Offset: func(context.Context, tenancy.ID) (int, error) { return 0, nil },
@@ -93,35 +94,169 @@ func TestSameDay(t *testing.T) {
 	require.Equal(t, date(2026, 1, 20), sameDay(date(2027, 1, 20), 12))
 }
 
-func TestLeaderboard_PagesThroughTiesWithoutSkippingOrRepeating(t *testing.T) {
+func member(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
+
+func sale(member string, day time.Time, paise int64) activity.Fact {
+	f := booked(member+day.Format(time.DateOnly), day, paise)
+	f.MemberID = member
+	return f
+}
+
+func TestLeaderboard_PagesThroughTiesInMemberOrderAndBindsTheBasis(t *testing.T) {
 	t.Parallel()
-	ids := []string{
-		"00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002",
-		"00000000-0000-4000-8000-000000000003",
-	}
+	// ids run against the names, so only the id can order the tie
 	people := staff{
-		{MembershipID: ids[0], Name: "cara", Active: true},
-		{MembershipID: ids[1], Name: "Bo", Active: true},
-		{MembershipID: ids[2], Name: "abe", Active: true},
+		{MembershipID: member(1), Name: "cara", Active: true},
+		{MembershipID: member(2), Name: "Bo", Active: true},
+		{MembershipID: member(3), Name: "abe", Active: true},
+		{MembershipID: member(4), Name: "dee", Active: true},
 	}
-	h := NewGetLeaderboardHandler(reads(nil, people, date(2027, 1, 20)))
+	day := date(2027, 1, 5)
+	r := reads([]activity.Fact{
+		sale(member(1), day, 500), sale(member(2), day, 500), sale(member(3), day, 500), sale(member(4), day, 900),
+	}, people, date(2027, 1, 20))
 	ask := GetLeaderboardQuery{
-		TenantID: "t", CallerID: ids[0], Scope: leadscope.All(), Metric: BoardCalls, Board: "company", PageSize: 2, Names: true,
+		TenantID: "t", CallerID: member(3), Scope: leadscope.All(), Metric: BoardSales, Board: BoardCompany, PageSize: 2, Names: true,
 		Period: reportperiod.Period{From: date(2027, 1, 1), To: date(2027, 1, 31)},
 	}
 
-	first, err := h.Handle(t.Context(), ask)
+	// as the port does: the basis first, then the cursor under it
+	open := func(cursor string) (err error) {
+		ask.Basis, err = NewGetLeaderboardHandler(r).Basis(t.Context(), ask.TenantID)
+		require.NoError(t, err)
+		ask.After, err = pagination.DecodeFor(cursor, LeaderboardBinding(pagination.ListAnalyticsLeaderboard, ask), "", pagination.ValueNum)
+		return err
+	}
+	first, err := NewGetLeaderboardHandler(r).Handle(t.Context(), ask)
 	require.NoError(t, err)
 	require.True(t, first.HasMore)
-	require.Equal(t, 3, first.Of)
-	require.Equal(t, []string{"abe", "Bo"}, []string{first.Entries[0].Name, first.Entries[1].Name})
+	require.Equal(t, 4, first.Of)
+	require.Equal(t, []LeaderboardEntry{
+		{Rank: 1, MembershipID: member(4), Name: "dee", Value: 900},
+		{Rank: 2, MembershipID: member(1), Name: "cara", Value: 500},
+	}, first.Entries)
+	require.Equal(t, 2, first.Me.Rank)
 
-	ask.After, err = pagination.DecodeFor(first.NextCursor, LeaderboardBinding(pagination.ListAnalyticsLeaderboard, ask), "", pagination.ValueNum)
-	require.NoError(t, err)
-	rest, err := h.Handle(t.Context(), ask)
+	require.NoError(t, open(first.NextCursor))
+	rest, err := NewGetLeaderboardHandler(r).Handle(t.Context(), ask)
 	require.NoError(t, err)
 	require.False(t, rest.HasMore)
-	require.Len(t, rest.Entries, 1)
-	require.Equal(t, "cara", rest.Entries[0].Name)
-	require.Equal(t, 1, rest.Entries[0].Rank)
+	require.Equal(t, []LeaderboardEntry{
+		{Rank: 2, MembershipID: member(2), Name: "Bo", Value: 500},
+		{Rank: 2, MembershipID: member(3), Name: "abe", Value: 500},
+	}, rest.Entries)
+
+	r.Basis = func(context.Context, tenancy.ID) (string, error) { return "billed", nil }
+	require.ErrorIs(t, open(first.NextCursor), pagination.ErrInvalidCursor, "the values the cursor orders by changed with the basis")
+}
+
+func TestLeaderboard_ClampsThePageSize(t *testing.T) {
+	t.Parallel()
+	var people staff
+	for i := range pagination.MaxPageSize + 1 {
+		people = append(people, activitytarget.Member{MembershipID: member(i), Active: true})
+	}
+	got, err := NewGetLeaderboardHandler(reads(nil, people, date(2027, 1, 20))).Handle(t.Context(), GetLeaderboardQuery{
+		TenantID: "t", Scope: leadscope.All(), Metric: BoardCalls, Board: BoardCompany, PageSize: 100_000, Names: true,
+		Period: reportperiod.Period{From: date(2027, 1, 1), To: date(2027, 1, 31)},
+	})
+	require.NoError(t, err)
+	require.Len(t, got.Entries, pagination.MaxPageSize)
+	require.True(t, got.HasMore)
+}
+
+func TestGrowth_BilledSalesAreNetOfCreditNotes(t *testing.T) {
+	t.Parallel()
+	at := date(2027, 1, 5).Add(6 * time.Hour)
+	r := reads([]activity.Fact{
+		booked("o", date(2027, 1, 4), 1000),
+		{Kind: activity.KindInvoice, Key: "i", RefID: "o", Amount: 1000, At: at},
+		{Kind: activity.KindCreditNote, Key: "c", RefID: "o", Amount: 300, At: at},
+	}, nil, date(2027, 1, 20))
+	r.Basis = func(context.Context, tenancy.ID) (string, error) { return "billed", nil }
+
+	got, err := NewGetGrowthHandler(r).Handle(t.Context(), GetGrowthQuery{TenantID: "t", Months: []time.Time{date(2027, 1, 1)}})
+
+	require.NoError(t, err)
+	require.EqualValues(t, 700, got.Totals[GrowthSales])
+	require.EqualValues(t, 700, got.Totals[GrowthNet])
+	require.EqualValues(t, 300, got.Totals[GrowthCredited])
+}
+
+func TestScorecards_ComparesARunningPeriodWithTheSameDays(t *testing.T) {
+	t.Parallel()
+	people := staff{{MembershipID: "a", Name: "Asha", Active: true}}
+	h := NewGetScorecardsHandler(reads([]activity.Fact{
+		booked("jan", date(2027, 1, 5), 300), booked("dec-in", date(2026, 12, 20), 100), booked("dec-out", date(2026, 12, 21), 7000),
+	}, people, date(2027, 1, 20)))
+	period := reportperiod.Period{From: date(2027, 1, 1), To: date(2027, 1, 31)}
+	before := period.Previous()
+
+	got, err := h.Handle(t.Context(), GetScorecardsQuery{TenantID: "t", Scope: leadscope.All(), Period: period, Compare: &before})
+
+	require.NoError(t, err)
+	require.Equal(t, date(2027, 1, 20), got.Through)
+	require.Equal(t, &reportperiod.Period{From: date(2026, 12, 1), To: date(2026, 12, 20)}, got.ComparePeriod)
+	n := got.Nodes[0]
+	require.EqualValues(t, 300, n.Own.OrdersPaise)
+	require.EqualValues(t, 100, n.CompareOwn.OrdersPaise)
+	require.EqualValues(t, 100, n.CompareTeam.OrdersPaise)
+}
+
+func TestLikeForLike(t *testing.T) {
+	t.Parallel()
+	p := func(from, to time.Time) reportperiod.Period { return reportperiod.Period{From: from, To: to} }
+	month := p(date(2027, 3, 1), date(2027, 3, 31))
+	for name, c := range map[string]struct {
+		current, against, want reportperiod.Period
+		today                  time.Time
+	}{
+		"ended": {month, month.Previous(), month.Previous(), date(2027, 4, 1)},
+		"the same days of the month before": {
+			month, p(date(2027, 2, 1), date(2027, 2, 28)), p(date(2027, 2, 1), date(2027, 2, 28)), date(2027, 3, 30),
+		},
+		"the same day a year before": {month, month.PreviousYear(), p(date(2026, 3, 1), date(2026, 3, 10)), date(2027, 3, 10)},
+		"as many days when the starts are not months apart": {
+			p(date(2027, 3, 10), date(2027, 3, 19)), p(date(2027, 2, 28), date(2027, 3, 9)),
+			p(date(2027, 2, 28), date(2027, 3, 2)), date(2027, 3, 12),
+		},
+	} {
+		require.Equal(t, c.want, likeForLike(c.current, c.against, c.today), name)
+	}
+}
+
+func TestScorecards_TargetsOnlyForWholeMonthsOrMonthToDate(t *testing.T) {
+	t.Parallel()
+	own, team := int64(100), int64(300)
+	r := reads(nil, staff{{MembershipID: "a", Name: "Asha", Active: true}}, date(2027, 1, 20))
+	r.SalesTargets = func(context.Context, tenancy.ID, leadscope.Scope, time.Time, time.Time) (map[string]SalesTarget, error) {
+		return map[string]SalesTarget{"a": {Own: &own, Team: &team}}, nil
+	}
+	for name, c := range map[string]struct {
+		from, to time.Time
+		targets  bool
+	}{
+		"a whole month":        {date(2026, 12, 1), date(2026, 12, 31), true},
+		"a running month":      {date(2027, 1, 1), date(2027, 1, 31), true},
+		"month to date":        {date(2027, 1, 1), date(2027, 1, 20), true},
+		"stops mid month":      {date(2027, 1, 1), date(2027, 1, 15), false},
+		"starts mid month":     {date(2027, 1, 2), date(2027, 1, 31), false},
+		"whole months, two":    {date(2026, 11, 1), date(2026, 12, 31), true},
+		"past, ends mid month": {date(2026, 11, 1), date(2026, 12, 20), false},
+	} {
+		got, err := NewGetScorecardsHandler(r).Handle(t.Context(), GetScorecardsQuery{
+			TenantID: "t", Scope: leadscope.All(), Period: reportperiod.Period{From: c.from, To: c.to},
+		})
+		require.NoError(t, err, name)
+		require.Equal(t, c.targets, got.HasTargets, name)
+		n := got.Nodes[0]
+		if !c.targets {
+			require.Nil(t, n.OwnPerformance.SalesTargetPaise, name)
+			require.Nil(t, n.TeamPerformance.SalesTargetPaise, name)
+			continue
+		}
+		// orders' own roll-up is taken as it is; the two months of the November case are one read
+		require.EqualValues(t, 100, *n.OwnPerformance.SalesTargetPaise, name)
+		require.EqualValues(t, 300, *n.TeamPerformance.SalesTargetPaise, name)
+	}
 }

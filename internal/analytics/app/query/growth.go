@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/analytics/domain/activity"
-	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/reportperiod"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -142,10 +141,9 @@ func (h GetGrowthHandler) Handle(ctx context.Context, q GetGrowthQuery) (Growth,
 	}
 	if len(q.Compare) > 0 {
 		// the compare months stop where the same day of theirs falls
-		back := (q.Months[0].Year()-q.Compare[0].Year())*12 + int(q.Months[0].Month()-q.Compare[0].Month())
 		asOf := today
-		if back > 0 {
-			asOf = sameDay(today, back)
+		if current := monthsPeriod(q.Months); current.To.After(today) {
+			asOf = likeForLike(current, monthsPeriod(q.Compare), today).To
 		}
 		out.Compare = rows(q.Compare, asOf)
 		out.CompareTotals = totals(out.Compare[:began])
@@ -157,7 +155,8 @@ func (h GetGrowthHandler) Handle(ctx context.Context, q GetGrowthQuery) (Growth,
 	against := func(back int) (map[string]*int64, Compared) {
 		cut := today
 		if begun.Equal(now) {
-			cut = sameDay(today, back)
+			month := []time.Time{begun}
+			cut = likeForLike(monthsPeriod(month), monthsPeriod([]time.Time{begun.AddDate(0, -back, 0)}), today).To
 		}
 		was := rows([]time.Time{begun.AddDate(0, -back, 0)}, cut)[0]
 		is := rows([]time.Time{begun}, today)[0]
@@ -190,6 +189,11 @@ func (h GetGrowthHandler) financialYears(ctx context.Context, tenantID tenancy.I
 }
 
 func endOfMonth(month time.Time) time.Time { return month.AddDate(0, 1, -1) }
+
+// monthsPeriod is every day of the months, which run in order.
+func monthsPeriod(months []time.Time) reportperiod.Period {
+	return reportperiod.Period{From: months[0], To: endOfMonth(months[len(months)-1])}
+}
 
 // span is the days from the first month's start to the last month's end, stopped at asOf.
 func span(first, last, asOf time.Time) reportperiod.Period {
@@ -259,14 +263,11 @@ func newGrowthFold(facts []activity.Fact, basis string, offset int, from, asOf t
 	g := growthFold{months: map[time.Time]map[string]int64{}, active: map[time.Time]map[string]bool{}}
 	day := func(f activity.Fact) time.Time { return expiry.BusinessDay(f.At, offset) }
 	for _, d := range activity.TallyCompany(facts, offset, from, asOf.AddDate(0, 0, 1), asOf) {
-		sales := d.Counts.InvoicedPaise
-		net := NetInvoicedPaise(d.Counts)
-		if basis == commercepolicy.TargetsBooked {
-			sales, net = d.Counts.OrdersPaise, d.Counts.OrdersPaise
-		}
+		sales := SalesPaise(basis, d.Counts)
 		g.add(d.Day, GrowthSales, sales)
 		g.add(d.Day, GrowthCredited, d.Counts.CreditedPaise)
-		g.add(d.Day, GrowthNet, net)
+		// net_paise answers what sales_paise does; a consumed field stays
+		g.add(d.Day, GrowthNet, sales)
 		g.add(d.Day, GrowthCollected, d.Counts.CollectionsPaise)
 		g.add(d.Day, GrowthCustomersNew, d.Counts.NewCustomers)
 	}

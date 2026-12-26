@@ -29,9 +29,6 @@ const (
 )
 
 const (
-	boardCompany = "company"
-	boardTeam    = "team"
-
 	maxGrowthMonths = 36
 	monthLayout     = "2006-01"
 )
@@ -106,9 +103,20 @@ type monthRangeDto struct {
 	To   string `json:"to"`
 }
 
-func targetMonthsOf(p reportperiod.Period) monthRangeDto {
+// targetMonthsOf is nil when the period has no targets to be set against.
+func targetMonthsOf(p reportperiod.Period, has bool) *monthRangeDto {
+	if !has {
+		return nil
+	}
 	first, last := query.TargetMonths(p)
-	return monthRangeDto{From: first.Format(monthLayout), To: last.Format(monthLayout)}
+	return &monthRangeDto{From: first.Format(monthLayout), To: last.Format(monthLayout)}
+}
+
+func dayOf(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.Format(time.DateOnly)
 }
 
 type scorecardNodeDto struct {
@@ -141,7 +149,8 @@ type scorecardsDto struct {
 	ComparePeriod *periodDto         `json:"compare_period,omitzero"`
 	Basis         string             `json:"basis"`
 	SparkBucket   string             `json:"spark_bucket"`
-	TargetMonths  monthRangeDto      `json:"target_months"`
+	Through       string             `json:"through,omitempty"`
+	TargetMonths  *monthRangeDto     `json:"target_months,omitzero"`
 	Nodes         []scorecardNodeDto `json:"nodes"`
 }
 
@@ -179,7 +188,8 @@ type memberScorecardDto struct {
 	ChangeBps            map[string]*int64 `json:"change_bps,omitzero"`
 	OwnPerformance       performanceDto    `json:"own_performance"`
 	TeamPerformance      performanceDto    `json:"team_performance"`
-	TargetMonths         monthRangeDto     `json:"target_months"`
+	Through              string            `json:"through,omitempty"`
+	TargetMonths         *monthRangeDto    `json:"target_months,omitzero"`
 	OpenOverdueFollowUps int64             `json:"open_overdue_follow_ups"`
 	Series               seriesDto         `json:"series"`
 }
@@ -213,9 +223,9 @@ func handleScorecards(log *slog.Logger, a app.Application) http.Handler {
 			writeMemberError(w, log, r, "scorecards", err)
 			return
 		}
-		out := scorecardsDto{periodDto: periodOf(period), Basis: got.Basis, SparkBucket: query.BucketSize(period), TargetMonths: targetMonthsOf(period), Nodes: []scorecardNodeDto{}}
-		if compare != nil {
-			before := periodOf(*compare)
+		out := scorecardsDto{periodDto: periodOf(period), Basis: got.Basis, SparkBucket: query.BucketSize(period), Through: dayOf(got.Through), TargetMonths: targetMonthsOf(period, got.HasTargets), Nodes: []scorecardNodeDto{}}
+		if got.ComparePeriod != nil {
+			before := periodOf(*got.ComparePeriod)
 			out.ComparePeriod = &before
 		}
 		for _, n := range got.Nodes {
@@ -224,7 +234,7 @@ func handleScorecards(log *slog.Logger, a app.Application) http.Handler {
 				Active: n.Active, Left: n.Left, Own: metricsOf(got.Basis, n.Own), Team: metricsOf(got.Basis, n.Team),
 				OwnPerformance: performanceOf(n.OwnPerformance), TeamPerformance: performanceOf(n.TeamPerformance),
 			}
-			if compare != nil {
+			if got.ComparePeriod != nil {
 				node.CompareOwn, node.CompareTeam = metricsOf(got.Basis, n.CompareOwn), metricsOf(got.Basis, n.CompareTeam)
 			}
 			out.Nodes = append(out.Nodes, node)
@@ -273,11 +283,11 @@ func handleMemberScorecard(log *slog.Logger, a app.Application) http.Handler {
 			Member:  memberDto{MembershipID: got.MembershipID, Name: got.Name, Active: got.Active, Left: got.Left},
 			Metrics: metricsOf(got.Basis, got.Own), OpenOverdueFollowUps: got.OpenOverdueFollowUps,
 			OwnPerformance: performanceOf(got.OwnPerformance), TeamPerformance: performanceOf(got.TeamPerformance),
-			TargetMonths: targetMonthsOf(period),
-			Series:       seriesDto{Bucket: query.BucketSize(period), Points: []seriesPointDto{}},
+			Through: dayOf(got.Through), TargetMonths: targetMonthsOf(period, got.HasTargets),
+			Series: seriesDto{Bucket: query.BucketSize(period), Points: []seriesPointDto{}},
 		}
-		if compare != nil {
-			before := periodOf(*compare)
+		if got.ComparePeriod != nil {
+			before := periodOf(*got.ComparePeriod)
 			out.ComparePeriod, out.Compare = &before, metricsOf(got.Basis, got.CompareOwn)
 			out.ChangeBps = query.Change(out.Metrics, out.Compare)
 		}
@@ -340,9 +350,9 @@ func handleLeaderboard(log *slog.Logger, a app.Application) http.Handler {
 		p := permission.IdentityPermissions.Reports
 		board := q.Get("board")
 		if board == "" {
-			board = boardCompany
+			board = query.BoardCompany
 		}
-		if board != boardCompany && (board != boardTeam || !authn.Satisfies(r.Context(), p.Performance.ViewTeam)) {
+		if board != query.BoardCompany && (board != query.BoardTeam || !authn.Satisfies(r.Context(), p.Performance.ViewTeam)) {
 			httpanswer.WriteFieldErrors(w, http.StatusBadRequest, errCodeInvalidBoard, map[string][]string{"board": {"not_allowed"}})
 			return
 		}
@@ -352,12 +362,16 @@ func handleLeaderboard(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		// the company board ranks everyone for whoever may see a board at all
-		if board == boardCompany {
+		if board == query.BoardCompany {
 			scope = leadscope.All()
 		}
 		ask := query.GetLeaderboardQuery{
 			TenantID: tid, CallerID: caller, Scope: scope, Metric: q.Get("metric"), Period: period, Board: board,
 			PageSize: pageSize, Names: authn.Satisfies(r.Context(), p.Leaderboard.View),
+		}
+		if ask.Basis, err = a.Queries.GetLeaderboard.Basis(r.Context(), tid); err != nil {
+			internal(w, log, r, "leaderboard", err)
+			return
 		}
 		ask.After, err = pagination.DecodeFor(q.Get("cursor"), query.LeaderboardBinding(pagination.ListAnalyticsLeaderboard, ask), "", pagination.ValueNum)
 		if httpanswer.ListQueryProblem(w, err) {
@@ -366,6 +380,9 @@ func handleLeaderboard(log *slog.Logger, a app.Application) http.Handler {
 		got, err := a.Queries.GetLeaderboard.Handle(r.Context(), ask)
 		if errors.Is(err, query.ErrInvalidMetric) {
 			httpanswer.WriteFieldErrors(w, http.StatusBadRequest, errCodeInvalidMetric, map[string][]string{"metric": {"not_allowed"}})
+			return
+		}
+		if httpanswer.ListQueryProblem(w, err) {
 			return
 		}
 		if err != nil {
@@ -431,10 +448,7 @@ type growthDto struct {
 func growthRows(rows []query.GrowthRow) []growthRowDto {
 	var out []growthRowDto
 	for _, r := range rows {
-		row := growthRowDto{Month: r.Month.Format(monthLayout), Metrics: r.Metrics}
-		if !r.Through.IsZero() {
-			row.Through = r.Through.Format(time.DateOnly)
-		}
+		row := growthRowDto{Month: r.Month.Format(monthLayout), Through: dayOf(r.Through), Metrics: r.Metrics}
 		out = append(out, row)
 	}
 	return out
@@ -471,6 +485,9 @@ func growthQuery(w http.ResponseWriter, r *http.Request, tid tenancy.ID) (query.
 		}
 		if q.Get("compare_fy") != "" {
 			if out.Compare, ok = year("compare_fy"); !ok {
+				return bad(errCodeInvalidPeriod, "compare_fy")
+			}
+			if out.Compare[0].After(out.Months[0]) {
 				return bad(errCodeInvalidPeriod, "compare_fy")
 			}
 		}

@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 
+	"github.com/leadkart/leadkart-go/internal/analytics/app/query"
 	"github.com/leadkart/leadkart-go/internal/analytics/domain/activitytarget"
 	"github.com/leadkart/leadkart-go/internal/analytics/ports"
 	"github.com/leadkart/leadkart-go/internal/analytics/service"
@@ -140,16 +141,27 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 			return out, nil
 		},
 		Basis: func(context.Context, tenancy.ID) (string, error) { return "billed", nil },
-		SalesTargets: func(_ context.Context, _ tenancy.ID, scope leadscope.Scope, _, _ time.Time) (map[string]int64, error) {
-			out := map[string]int64{}
+		SalesTargets: func(_ context.Context, _ tenancy.ID, scope leadscope.Scope, _, _ time.Time) (map[string]query.SalesTarget, error) {
+			out := map[string]query.SalesTarget{}
+			target := int64(200_00)
 			if scope.Allows(rep.String()) {
-				out[rep.String()] = 200_00
+				out[rep.String()] = query.SalesTarget{Own: &target, Team: &target}
+			}
+			if scope.Allows(manager) {
+				out[manager] = query.SalesTarget{Team: &target}
 			}
 			return out, nil
 		},
 		Now: func() time.Time { return time.Date(2027, 1, 20, 5, 0, 0, 0, time.UTC) },
 	})
 
+	// two calls in the same days of December and one after them, which a month still running leaves out
+	decemberCall := func(d int) any {
+		return &crmevents.CrmCallLoggedV1{
+			TenantIDClaim: company, CallID: uuid.New(), LeadID: uuid.New(), Outcome: "connected", LoggedByMembershipID: rep,
+			OccurredAtUTC: time.Date(2026, 12, d, 6, 0, 0, 0, time.UTC),
+		}
+	}
 	day := func(d int) time.Time { return time.Date(2027, 1, d, 6, 0, 0, 0, time.UTC) }
 	lead, order, undone := uuid.New(), uuid.NewString(), uuid.NewString()
 	confirmed := func(orderID, request string) *ordersevents.OrderConfirmedV1 {
@@ -159,6 +171,7 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 		}
 	}
 	events := []any{
+		decemberCall(5), decemberCall(6), decemberCall(25),
 		&crmevents.CrmCallLoggedV1{
 			TenantIDClaim: company, CallID: uuid.New(), LeadID: lead, Outcome: "connected", LoggedByMembershipID: rep, OccurredAtUTC: day(4),
 		},
@@ -288,6 +301,14 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 	require.Equal(t, below["own_performance"], drill["own_performance"])
 	require.Equal(t, below["team_performance"], drill["team_performance"])
 	require.Nil(t, drill["change_bps"].(map[string]any)["sales_paise"])
+	require.EqualValues(t, -5000, drill["change_bps"].(map[string]any)["calls"])
+	require.EqualValues(t, 2, top["compare_team"].(map[string]any)["calls"])
+	require.Equal(t, "2027-01-20", drill["through"])
+	require.Equal(t, map[string]any{"from": "2026-12-01", "to": "2026-12-20"}, drill["compare_period"])
+	part := get("manager", "scorecards/"+rep.String()+"?from=2027-01-02&to=2027-01-31", http.StatusOK)
+	require.NotContains(t, part, "target_months")
+	require.NotContains(t, part["own_performance"], "sales_target_paise")
+	require.Empty(t, part["team_performance"].(map[string]any)["activity_targets"])
 	require.Len(t, get("owner", "scorecards?"+jan, http.StatusOK)["nodes"], 3)
 
 	// nobody reads beyond their scope, in the tree, the drill, a root or a report
@@ -342,6 +363,8 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 	require.Equal(t, map[string]any{"from": "2027-01-01", "to": "2027-01-20"}, growth["period"])
 	require.Equal(t, map[string]any{"from": "2026-01-01", "to": "2026-01-20"}, growth["compare_period"])
 	require.Equal(t, []any{"2026-27"}, growth["financial_years"])
+	get("owner", "growth?fy=2025-26&compare_fy=2026-27", http.StatusBadRequest)
+	get("owner", "growth?fy=2026-27&compare_fy=2026-27", http.StatusOK)
 }
 
 func memberIDs(v ports.ActivityTargetsResponse) []string {

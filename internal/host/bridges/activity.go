@@ -8,6 +8,7 @@ import (
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"time"
 
+	analyticsquery "github.com/leadkart/leadkart-go/internal/analytics/app/query"
 	"github.com/leadkart/leadkart-go/internal/analytics/domain/activitytarget"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -42,19 +43,17 @@ func (b ActivityMembers) Members(ctx context.Context, tenantID tenancy.ID, ids [
 }
 
 // ActivitySalesTargets answers each member's sales target over the months of from to to, from the Orders targets board.
-func ActivitySalesTargets(targets ordersquery.GetTargetsHandler) func(context.Context, tenancy.ID, leadscope.Scope, time.Time, time.Time) (map[string]int64, error) {
-	return func(ctx context.Context, tenantID tenancy.ID, scope leadscope.Scope, from, to time.Time) (map[string]int64, error) {
+func ActivitySalesTargets(targets ordersquery.GetTargetsHandler) func(context.Context, tenancy.ID, leadscope.Scope, time.Time, time.Time) (map[string]analyticsquery.SalesTarget, error) {
+	return func(ctx context.Context, tenantID tenancy.ID, scope leadscope.Scope, from, to time.Time) (map[string]analyticsquery.SalesTarget, error) {
 		view, err := targets.Handle(ctx, ordersquery.GetTargetsQuery{
 			TenantID: tenantID, Scope: scope, From: from.Format("2006-01"), To: to.Format("2006-01"),
 		})
 		if err != nil {
 			return nil, err
 		}
-		out := make(map[string]int64, len(view.Nodes))
+		out := make(map[string]analyticsquery.SalesTarget, len(view.Nodes))
 		for _, n := range view.Nodes {
-			if n.TargetPaise != nil {
-				out[n.MembershipID] = *n.TargetPaise
-			}
+			out[n.MembershipID] = analyticsquery.SalesTarget{Own: n.TargetPaise, Team: n.TeamTargetPaise}
 		}
 		return out, nil
 	}
