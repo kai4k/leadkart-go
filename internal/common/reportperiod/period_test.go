@@ -132,4 +132,6 @@ func TestPeriod_ComparedPeriods(t *testing.T) {
 	assert.Equal(t, reportperiod.Period{From: day("2027-02-28"), To: day("2027-03-02")}, p.PreviousYear())
 	feb := reportperiod.Period{From: day("2029-02-01"), To: day("2029-02-28")}
 	assert.Equal(t, reportperiod.Period{From: day("2028-02-01"), To: day("2028-02-29")}, feb.PreviousYear())
+	lastDay := reportperiod.Period{From: day("2029-02-28"), To: day("2029-02-28")}
+	assert.Equal(t, reportperiod.Period{From: day("2028-02-28"), To: day("2028-02-28")}, lastDay.PreviousYear())
 }

@@ -112,7 +112,7 @@ func (p Period) Previous() Period {
 }
 
 // PreviousYear is the same dates a year earlier; 29 February becomes 28 February,
-// and an end on a month end stays on that month's end.
+// and a period of whole months stays whole months.
 func (p Period) PreviousYear() Period {
 	back := func(d time.Time) time.Time {
 		out := d.AddDate(-1, 0, 0)
@@ -122,7 +122,7 @@ func (p Period) PreviousYear() Period {
 		return out
 	}
 	to := back(p.To)
-	if p.To.AddDate(0, 0, 1).Day() == 1 {
+	if p.From.Day() == 1 && p.To.AddDate(0, 0, 1).Day() == 1 {
 		to = p.To.AddDate(0, 0, 1).AddDate(-1, 0, -1)
 	}
 	return Period{From: back(p.From), To: to}
