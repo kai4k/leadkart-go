@@ -2,7 +2,7 @@
 -- business transaction, so it exists exactly when the command committed. Unlike
 -- common.command_idempotency (the 24 h replay cache) a key never expires.
 -- Not tenant-RLS: scope is "tenant:<tenant_id>:<acted-on tenant>",
--- so it carries the tenant (tenant offboarding deletes by that prefix).
+-- so it carries the tenant id in its prefix. Keys are kept forever (ADR 0031).
 
 -- +goose Up
 CREATE TABLE common.command_keys (
