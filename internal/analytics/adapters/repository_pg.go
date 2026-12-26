@@ -112,6 +112,20 @@ func (s *FactStore) ListByWindow(ctx context.Context, tenantID tenancy.ID, from,
 	return out, err
 }
 
+// GetEarliestAt implements [activity.Store].
+func (s *FactStore) GetEarliestAt(ctx context.Context, tenantID tenancy.ID) (time.Time, error) {
+	var first time.Time
+	err := s.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries, tid pgtype.UUID) error {
+		at, err := q.EarliestFactAt(ctx, tid)
+		if err != nil {
+			return fmt.Errorf("analytics facts: earliest: %w", err)
+		}
+		first = pgconv.TimeFromPg(at).UTC()
+		return nil
+	})
+	return first, err
+}
+
 // CountOpenOverdue satisfies [activity.Store].
 func (s *FactStore) CountOpenOverdue(ctx context.Context, tenantID tenancy.ID, members []string, asOf time.Time) (map[string]int64, error) {
 	ids := make([]pgtype.UUID, 0, len(members))

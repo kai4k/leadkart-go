@@ -97,6 +97,8 @@ const (
 	ListPeopleReviews               = "people.reviews"
 	ListPeopleReviewBoard           = "people.review_board"
 	ListPeopleTeamToday             = "people.team_today"
+	// analytics
+	ListAnalyticsLeaderboard = "analytics.leaderboard"
 	// platform
 	ListPlatformUnverifiedContacts = "platform.unverified_contacts"
 )

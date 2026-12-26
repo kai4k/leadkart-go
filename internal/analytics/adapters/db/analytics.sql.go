@@ -63,6 +63,17 @@ func (q *Queries) CountOpenOverdueReminders(ctx context.Context, arg CountOpenOv
 	return items, nil
 }
 
+const earliestFactAt = `-- name: EarliestFactAt :one
+SELECT min(at)::timestamptz AS at FROM analytics.facts WHERE tenant_id = $1
+`
+
+func (q *Queries) EarliestFactAt(ctx context.Context, tenantID pgtype.UUID) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, earliestFactAt, tenantID)
+	var at pgtype.Timestamptz
+	err := row.Scan(&at)
+	return at, err
+}
+
 const insertActivityTarget = `-- name: InsertActivityTarget :execrows
 INSERT INTO analytics.activity_targets
     (tenant_id, membership_id, period, targets, version, created_by_membership_id, updated_by_membership_id, updated_at)

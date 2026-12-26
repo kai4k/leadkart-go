@@ -30,7 +30,7 @@ type Neighbours struct {
 	// Sellers, Basis and SalesTargets are the sales side of a scorecard (see query.Reads).
 	Sellers      func(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]bool, error)
 	Basis        func(ctx context.Context, tenantID tenancy.ID) (string, error)
-	SalesTargets func(ctx context.Context, tenantID tenancy.ID, scope leadscope.Scope, from, to time.Time) (map[string]int64, error)
+	SalesTargets func(ctx context.Context, tenantID tenancy.ID, scope leadscope.Scope, from, to time.Time) (map[string]query.SalesTarget, error)
 }
 
 // NewApplication wires the module over its repositories and neighbours.

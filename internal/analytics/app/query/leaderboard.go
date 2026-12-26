@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/analytics/domain/activity"
-	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/reportperiod"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
@@ -21,6 +22,12 @@ const (
 	BoardCollections = "collections"
 	BoardConversions = "conversions"
 	BoardCalls       = "calls"
+)
+
+// The boards a leaderboard is cut for.
+const (
+	BoardCompany = "company"
+	BoardTeam    = "team"
 )
 
 // ErrInvalidMetric is a leaderboard metric there is no board for.
@@ -34,7 +41,14 @@ type GetLeaderboardQuery struct {
 	Scope    leadscope.Scope
 	Metric   string
 	Period   reportperiod.Period
-	Limit    int
+	// Board is the company or team board Scope was cut for.
+	Board    string
+	PageSize int
+	// After is the last entry of the page before; zero is the first page.
+	After pagination.Cursor
+	// Basis is the sales basis After was opened under, so one request ranks and pages on one basis;
+	// empty reads the current one.
+	Basis string
 	// Names lists the ranking; without it the caller sees only their own place.
 	Names bool
 }
@@ -47,12 +61,21 @@ type LeaderboardEntry struct {
 	Value        int64
 }
 
-// Leaderboard is the top of the ranking and the caller's own place, Me nil when they are not in it.
+// Leaderboard is a page of the ranking and the caller's own place, Me nil when they are not in it.
 type Leaderboard struct {
-	Basis   string
-	Entries []LeaderboardEntry
-	Me      *LeaderboardEntry
-	Of      int
+	Basis      string
+	Entries    []LeaderboardEntry
+	HasMore    bool
+	NextCursor string
+	Me         *LeaderboardEntry
+	// Of is how many are ranked, whether or not the caller may see them.
+	Of int
+}
+
+// LeaderboardBinding ties a cursor of the list to the ranking it was minted for.
+func LeaderboardBinding(list string, q GetLeaderboardQuery) pagination.Binding {
+	return pagination.BindTenant(list, q.TenantID).With("metric", q.Metric, "board", q.Board, "basis", q.Basis,
+		"from", q.Period.From.Format(time.DateOnly), "to", q.Period.To.Format(time.DateOnly))
 }
 
 // GetLeaderboardHandler ranks.
@@ -66,10 +89,7 @@ func NewGetLeaderboardHandler(r Reads) GetLeaderboardHandler {
 func boardValue(metric, basis string, c activity.Counts) int64 {
 	switch metric {
 	case BoardSales:
-		if basis == commercepolicy.TargetsBooked {
-			return c.OrdersPaise
-		}
-		return NetInvoicedPaise(c)
+		return SalesPaise(basis, c)
 	case BoardCollections:
 		return c.CollectionsPaise
 	case BoardConversions:
@@ -78,16 +98,23 @@ func boardValue(metric, basis string, c activity.Counts) int64 {
 	return c.Calls
 }
 
+// Basis is the company's current sales basis, which a port needs to open a cursor.
+func (h GetLeaderboardHandler) Basis(ctx context.Context, tenantID tenancy.ID) (string, error) {
+	return h.r.basis(ctx, tenantID)
+}
+
 // Handle ranks the active sellers of the scope, and anyone else with something to count.
 func (h GetLeaderboardHandler) Handle(ctx context.Context, q GetLeaderboardQuery) (Leaderboard, error) {
 	if !slices.Contains([]string{BoardSales, BoardCollections, BoardConversions, BoardCalls}, q.Metric) {
 		return Leaderboard{}, ErrInvalidMetric
 	}
-	// policy-reads: targets.basis
-	basis, err := h.r.Basis(ctx, q.TenantID)
-	if err != nil {
-		return Leaderboard{}, fmt.Errorf("analytics leaderboard: basis: %w", err)
+	if q.Basis == "" {
+		var err error
+		if q.Basis, err = h.Basis(ctx, q.TenantID); err != nil {
+			return Leaderboard{}, err
+		}
 	}
+	basis := q.Basis
 	out := Leaderboard{Basis: basis, Entries: []LeaderboardEntry{}}
 	people, err := h.r.members(ctx, q.TenantID, q.Scope)
 	if err != nil || len(people) == 0 {
@@ -114,9 +141,7 @@ func (h GetLeaderboardHandler) Handle(ctx context.Context, q GetLeaderboardQuery
 			all = append(all, LeaderboardEntry{MembershipID: p.MembershipID, Name: p.Name, Value: v})
 		}
 	}
-	slices.SortFunc(all, func(a, b LeaderboardEntry) int {
-		return cmp.Or(cmp.Compare(b.Value, a.Value), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.MembershipID, b.MembershipID))
-	})
+	slices.SortFunc(all, ranking)
 	out.Of = len(all)
 	for i := range all {
 		all[i].Rank = i + 1
@@ -128,8 +153,34 @@ func (h GetLeaderboardHandler) Handle(ctx context.Context, q GetLeaderboardQuery
 			out.Me = &me
 		}
 	}
-	if q.Names {
-		out.Entries = append(out.Entries, all[:min(q.Limit, len(all))]...)
+	if !q.Names {
+		return out, nil
 	}
+	page, err := pagination.BuildPage(after(all, q.After), pagination.ClampPageSize(q.PageSize), LeaderboardBinding(pagination.ListAnalyticsLeaderboard, q),
+		func(e LeaderboardEntry) pagination.Cursor {
+			return pagination.Cursor{Num: &e.Value, ID: e.MembershipID}
+		})
+	if err != nil {
+		return Leaderboard{}, fmt.Errorf("analytics leaderboard: page: %w", err)
+	}
+	out.Entries = append(out.Entries, page.Items...)
+	out.HasMore, out.NextCursor = page.HasMore, page.NextCursor
 	return out, nil
+}
+
+// ranking orders by value, then member id.
+func ranking(a, b LeaderboardEntry) int {
+	return cmp.Or(cmp.Compare(b.Value, a.Value), strings.Compare(a.MembershipID, b.MembershipID))
+}
+
+// after is what follows the cursor's place.
+func after(all []LeaderboardEntry, c pagination.Cursor) []LeaderboardEntry {
+	if c.ID == "" {
+		return all
+	}
+	i, found := slices.BinarySearchFunc(all, LeaderboardEntry{Value: *c.Num, MembershipID: c.ID}, ranking)
+	if found {
+		i++
+	}
+	return all[i:]
 }

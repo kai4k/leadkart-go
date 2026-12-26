@@ -22,7 +22,7 @@ type HomePerformance struct {
 func (b HomePerformance) Leaderboard(ctx context.Context, tenantID tenancy.ID, caller string, from, to time.Time, names bool) (homefacts.Leaderboard, error) {
 	got, err := b.Ranking.Handle(ctx, analyticsquery.GetLeaderboardQuery{
 		TenantID: tenantID, CallerID: caller, Scope: leadscope.All(), Metric: analyticsquery.BoardSales,
-		Period: reportperiod.Period{From: from, To: to}, Limit: homeBoardRows, Names: names,
+		Period: reportperiod.Period{From: from, To: to}, Board: analyticsquery.BoardCompany, PageSize: homeBoardRows, Names: names,
 	})
 	if err != nil {
 		return homefacts.Leaderboard{}, fmt.Errorf("home performance: leaderboard: %w", err)

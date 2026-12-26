@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 
+	"github.com/leadkart/leadkart-go/internal/analytics/app/query"
 	"github.com/leadkart/leadkart-go/internal/analytics/domain/activitytarget"
 	"github.com/leadkart/leadkart-go/internal/analytics/ports"
 	"github.com/leadkart/leadkart-go/internal/analytics/service"
@@ -140,16 +141,27 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 			return out, nil
 		},
 		Basis: func(context.Context, tenancy.ID) (string, error) { return "billed", nil },
-		SalesTargets: func(_ context.Context, _ tenancy.ID, scope leadscope.Scope, _, _ time.Time) (map[string]int64, error) {
-			out := map[string]int64{}
+		SalesTargets: func(_ context.Context, _ tenancy.ID, scope leadscope.Scope, _, _ time.Time) (map[string]query.SalesTarget, error) {
+			out := map[string]query.SalesTarget{}
+			target := int64(200_00)
 			if scope.Allows(rep.String()) {
-				out[rep.String()] = 200_00
+				out[rep.String()] = query.SalesTarget{Own: &target, Team: &target}
+			}
+			if scope.Allows(manager) {
+				out[manager] = query.SalesTarget{Team: &target}
 			}
 			return out, nil
 		},
 		Now: func() time.Time { return time.Date(2027, 1, 20, 5, 0, 0, 0, time.UTC) },
 	})
 
+	// two calls in the same days of December and one after them, which a month still running leaves out
+	decemberCall := func(d int) any {
+		return &crmevents.CrmCallLoggedV1{
+			TenantIDClaim: company, CallID: uuid.New(), LeadID: uuid.New(), Outcome: "connected", LoggedByMembershipID: rep,
+			OccurredAtUTC: time.Date(2026, 12, d, 6, 0, 0, 0, time.UTC),
+		}
+	}
 	day := func(d int) time.Time { return time.Date(2027, 1, d, 6, 0, 0, 0, time.UTC) }
 	lead, order, undone := uuid.New(), uuid.NewString(), uuid.NewString()
 	confirmed := func(orderID, request string) *ordersevents.OrderConfirmedV1 {
@@ -159,6 +171,7 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 		}
 	}
 	events := []any{
+		decemberCall(5), decemberCall(6), decemberCall(25),
 		&crmevents.CrmCallLoggedV1{
 			TenantIDClaim: company, CallID: uuid.New(), LeadID: lead, Outcome: "connected", LoggedByMembershipID: rep, OccurredAtUTC: day(4),
 		},
@@ -267,9 +280,35 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 	nodes := board["nodes"].([]any)
 	top, below := nodes[0].(map[string]any), nodes[1].(map[string]any)
 	require.Equal(t, below["own"], top["team"])
+	require.EqualValues(t, 100_00, below["own"].(map[string]any)["sales_paise"])
+	// a team row's target, achieved and trend are the team's, and the member's own are named apart
+	team, mine := top["team_performance"].(map[string]any), top["own_performance"].(map[string]any)
+	require.EqualValues(t, 100_00, team["sales_paise"])
+	require.EqualValues(t, 200_00, team["sales_target_paise"])
+	require.EqualValues(t, 5000, team["sales_achieved_bps"])
+	require.EqualValues(t, 40, team["activity_targets"].(map[string]any)["calls"])
+	require.EqualValues(t, 1, team["achieved"].(map[string]any)["calls"])
+	require.EqualValues(t, 250, team["achieved_bps"].(map[string]any)["calls"])
+	require.EqualValues(t, 0, mine["sales_paise"])
+	require.NotContains(t, mine, "sales_target_paise")
+	require.Empty(t, mine["activity_targets"])
+	require.Equal(t, below["own_performance"].(map[string]any)["trend"], team["trend"])
+	require.NotEqual(t, mine["trend"], team["trend"])
 	require.EqualValues(t, 1, below["own"].(map[string]any)["calls"])
-	require.EqualValues(t, 200_00, below["sales_target_paise"])
-	require.Equal(t, below["own"], get("manager", "scorecards/"+rep.String()+"?"+jan, http.StatusOK)["metrics"])
+	require.EqualValues(t, 200_00, below["own_performance"].(map[string]any)["sales_target_paise"])
+	drill := get("manager", "scorecards/"+rep.String()+"?"+jan+"&compare=previous_period", http.StatusOK)
+	require.Equal(t, below["own"], drill["metrics"])
+	require.Equal(t, below["own_performance"], drill["own_performance"])
+	require.Equal(t, below["team_performance"], drill["team_performance"])
+	require.Nil(t, drill["change_bps"].(map[string]any)["sales_paise"])
+	require.EqualValues(t, -5000, drill["change_bps"].(map[string]any)["calls"])
+	require.EqualValues(t, 2, top["compare_team"].(map[string]any)["calls"])
+	require.Equal(t, "2027-01-20", drill["through"])
+	require.Equal(t, map[string]any{"from": "2026-12-01", "to": "2026-12-20"}, drill["compare_period"])
+	part := get("manager", "scorecards/"+rep.String()+"?from=2027-01-02&to=2027-01-31", http.StatusOK)
+	require.NotContains(t, part, "target_months")
+	require.NotContains(t, part["own_performance"], "sales_target_paise")
+	require.Empty(t, part["team_performance"].(map[string]any)["activity_targets"])
 	require.Len(t, get("owner", "scorecards?"+jan, http.StatusOK)["nodes"], 3)
 
 	// nobody reads beyond their scope, in the tree, the drill, a root or a report
@@ -292,9 +331,21 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 	// the company board names people only to leaderboard.view; others see their own place
 	ranked := get("peer", "leaderboards?metric=calls&"+jan, http.StatusOK)
 	require.Len(t, ranked["entries"], 3)
+	require.Equal(t, true, ranked["can_view_entries"])
+	require.EqualValues(t, 3, ranked["total"])
+	require.Equal(t, false, ranked["has_more"])
+	paged := get("peer", "leaderboards?metric=calls&page_size=2&"+jan, http.StatusOK)
+	require.Len(t, paged["entries"], 2)
+	require.Equal(t, true, paged["has_more"])
+	next := paged["next_cursor"].(string)
+	require.Len(t, get("peer", "leaderboards?metric=calls&page_size=2&cursor="+next+"&"+jan, http.StatusOK)["entries"], 1)
+	get("peer", "leaderboards?metric=sales&cursor="+next+"&"+jan, http.StatusBadRequest)
+	get("peer", "leaderboards?metric=calls&page_size=0&"+jan, http.StatusBadRequest)
 	require.EqualValues(t, 2, ranked["me"].(map[string]any)["rank"])
 	own := get("rep", "leaderboards?metric=calls&"+jan, http.StatusOK)
 	require.Empty(t, own["entries"])
+	require.Equal(t, false, own["can_view_entries"])
+	require.EqualValues(t, 3, own["total"])
 	require.EqualValues(t, 1, own["me"].(map[string]any)["rank"])
 	get("rep", "leaderboards?metric=calls&board=team&"+jan, http.StatusBadRequest)
 
@@ -306,6 +357,14 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 	require.EqualValues(t, 3, month["team_size"])
 	require.Nil(t, growth["mom_bps"].(map[string]any)["sales_paise"])
 	require.Len(t, growth["compare_months"], 3)
+	require.Equal(t, "billed", growth["basis"])
+	require.Equal(t, "2027-01-20", growth["rows"].([]any)[0].(map[string]any)["through"])
+	require.Equal(t, "2026-12-20", growth["mom_compared"].(map[string]any)["against"].(map[string]any)["to"])
+	require.Equal(t, map[string]any{"from": "2027-01-01", "to": "2027-01-20"}, growth["period"])
+	require.Equal(t, map[string]any{"from": "2026-01-01", "to": "2026-01-20"}, growth["compare_period"])
+	require.Equal(t, []any{"2026-27"}, growth["financial_years"])
+	get("owner", "growth?fy=2025-26&compare_fy=2026-27", http.StatusBadRequest)
+	get("owner", "growth?fy=2026-27&compare_fy=2026-27", http.StatusOK)
 }
 
 func memberIDs(v ports.ActivityTargetsResponse) []string {

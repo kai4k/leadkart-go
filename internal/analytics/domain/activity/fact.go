@@ -84,6 +84,8 @@ type Store interface {
 	// ListByWindow returns the facts in [from, to), and the facts of any date sharing a ref or party id
 	// with them that [Tally] looks up: all it needs to count that window.
 	ListByWindow(ctx context.Context, tenantID tenancy.ID, from, to time.Time) ([]Fact, error)
+	// GetEarliestAt is the oldest fact's time, zero when there is none.
+	GetEarliestAt(ctx context.Context, tenantID tenancy.ID) (time.Time, error)
 	// CountOpenOverdue counts each member's follow-ups that are neither done nor cancelled and were due
 	// before asOf; a member with none is absent.
 	CountOpenOverdue(ctx context.Context, tenantID tenancy.ID, members []string, asOf time.Time) (map[string]int64, error)

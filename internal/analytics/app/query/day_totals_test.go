@@ -20,6 +20,16 @@ func (s dayFacts) ListByWindow(context.Context, tenancy.ID, time.Time, time.Time
 	return s.facts, nil
 }
 
+func (s dayFacts) GetEarliestAt(context.Context, tenancy.ID) (time.Time, error) {
+	var first time.Time
+	for _, f := range s.facts {
+		if first.IsZero() || f.At.Before(first) {
+			first = f.At
+		}
+	}
+	return first, nil
+}
+
 func (dayFacts) CountOpenOverdue(context.Context, tenancy.ID, []string, time.Time) (map[string]int64, error) {
 	return map[string]int64{"a": 2}, nil
 }
