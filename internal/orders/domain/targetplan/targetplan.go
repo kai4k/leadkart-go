@@ -104,10 +104,13 @@ type Change struct {
 	Reason string
 }
 
+// ID identifies one plan.
+type ID string
+
 // Plan is one member's target for one month.
 type Plan struct {
 	tenantID     tenancy.ID
-	id           string
+	id           ID
 	membershipID memberid.ID
 	period       Period
 	valuePaise   *int64
@@ -120,7 +123,7 @@ type Plan struct {
 }
 
 // New is the empty plan of a member-month that has none yet (version 0, not yet stored).
-func New(tenantID tenancy.ID, id string, member memberid.ID, period Period) (*Plan, error) {
+func New(tenantID tenancy.ID, id ID, member memberid.ID, period Period) (*Plan, error) {
 	if tenantID == "" || id == "" || member == "" {
 		return nil, fmt.Errorf("%w: tenant, id and member required", ErrInvalidPlan)
 	}
@@ -133,7 +136,7 @@ func New(tenantID tenancy.ID, id string, member memberid.ID, period Period) (*Pl
 // Snapshot is the persistence DTO for [UnmarshalFromDB].
 type Snapshot struct {
 	TenantID     tenancy.ID
-	ID           string
+	ID           ID
 	MembershipID memberid.ID
 	Period       Period
 	ValuePaise   *int64
@@ -225,7 +228,7 @@ func (p *Plan) Set(in SetInput) (bool, error) {
 // the money target changed to a value and they still work for the company.
 type SetEvent struct {
 	TenantID     tenancy.ID
-	PlanID       string
+	PlanID       ID
 	MembershipID memberid.ID
 	Period       Period
 	ValuePaise   *int64
@@ -272,7 +275,7 @@ func equalValue(a, b *int64) bool {
 func (p *Plan) TenantID() tenancy.ID { return p.tenantID }
 
 // ID is the plan's identity.
-func (p *Plan) ID() string { return p.id }
+func (p *Plan) ID() ID { return p.id }
 
 // MembershipID is the member the plan is for.
 func (p *Plan) MembershipID() memberid.ID { return p.membershipID }

@@ -94,7 +94,7 @@ func seedOwner(t *testing.T) (*membership.Membership, string) {
 	}))
 
 	box, secret := mfatest.NewFakeBox("k1"), []byte("twenty byte secret!!")
-	f := must(mfa.NewFactor(ids.NewV7().String(), p.ID().String(), "", secret, box, now))(t)
+	f := must(mfa.NewFactor(mfa.ID(ids.NewV7().String()), p.ID().String(), "", secret, box, now))(t)
 	code := must(totp.GenerateCodeCustom(mfa.EncodeSecret(secret), now, totp.ValidateOpts{Period: 30, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1}))(t)
 	ok(t, f.Confirm(code, box, now))
 	ok(t, adapters.NewMfaRepositoryPG(pool, tx).Add(ctx, f))
@@ -106,7 +106,7 @@ func seedOwner(t *testing.T) (*membership.Membership, string) {
 	}
 	fam := must(refreshtoken.NewFamily(refreshtoken.FamilyID(ids.NewV7().String()), refreshtoken.TokenID(ids.NewV7().String()), p.ID(), tn.ID(), "unit", must(refreshmint.Mint())(t).Hash, time.Hour, now))(t)
 	ok(t, adapters.NewRefreshTokenFamilyRepository(pool, tx).Add(ctx, fam))
-	return m, f.ID()
+	return m, string(f.ID())
 }
 
 // Round 5, F2: the way back for a sole super user who lost the phone and the codes. The command ends the

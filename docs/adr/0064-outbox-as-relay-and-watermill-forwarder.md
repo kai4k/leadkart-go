@@ -33,6 +33,6 @@ A deep audit (2026-05-29) found that our hand-rolled per-module outbox forwarder
 
 ## Fitness function
 
-`TestArch_OutboxForwarderUsesTxScopePlatform` + `TestArch_NoDirectOutboxStateAssertions` + `TestArch_EveryTenantTableHasRLSAndForce` (in `internal/architecture/`).
+`TestArch_NoDirectOutboxStateAssertions` + `TestArch_EveryTenantTableHasRLSAndForce` (in `internal/architecture/`).
 
 The forwarder reads under platform scope; tests observe outbox emissions via the bus (never by reading the table); and the RLS gate — once made access-path-aware — asserts tenant-data tables keep RLS while the relay opts out. The Watermill-adoption-specific gate (assert the relay is wired through `forwarder.Forwarder`, not a bespoke poller) lands with the Phase-5 implementation.

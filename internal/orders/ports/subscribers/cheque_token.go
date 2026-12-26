@@ -20,7 +20,7 @@ const (
 	HandlerReturnChequeToken = "orders.subscribers.ReturnChequeToken"
 )
 
-// arch-test:idempotency-via-state-machine — the order's state and its token ref decide: a redelivered take finds the
+// Idempotent by state-machine: the order's state and its token ref decide: a redelivered take finds the
 // order token_paid (or past it) and does nothing, a redelivered return finds no ref of that payment and does nothing.
 
 // ChequeTokenSubscriber is the order's side of a cheque token: the money writers record a cleared line and a returned

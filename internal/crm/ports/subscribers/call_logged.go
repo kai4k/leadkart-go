@@ -26,7 +26,7 @@ const hhmm = `15:04`
 // against the inbox dedup table.
 const HandlerCreateCallbackReminder = "crm.subscribers.CreateCallbackReminder"
 
-// arch-test:idempotency-via-partial-unique-index — duplicate broker delivery for the same call_log_id finds the existing pending callback reminder via uq_crm_reminders_callback_pending; the Add adapter translates SQLSTATE 23505 to reminder.ErrAlreadyExists which the CreateReminderHandler turns into AlreadyExisted=true (success ACK).
+// Idempotent by partial-unique-index: duplicate broker delivery for the same call_log_id finds the existing pending callback reminder via uq_crm_reminders_callback_pending; the Add adapter translates SQLSTATE 23505 to reminder.ErrAlreadyExists which the CreateReminderHandler turns into AlreadyExisted=true (success ACK).
 
 // CallbackReminderCreator is the CRM in-module subscriber that turns
 // `crm.call_logged.v1` envelopes into a pending callback Reminder

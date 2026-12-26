@@ -17,7 +17,7 @@
 //   72. TestArch_IndexNamingConvention
 //   73. TestArch_EveryMigrationHasDownSection
 //   74. TestArch_MigrationFilenameFormat
-//   75. TestArch_PartialUniqueIndexWithSoftDelete
+//   75. (catalog test now: internal/common/pg TestSchema_UniqueIndexesOfSoftDeletableTablesSkipDeletedRows)
 //   76. TestArch_AuditChainColumnsOnTenantTables
 //   77. TestArch_SqlcQueriesParameterized
 //   78. TestArch_NoDropTableWithoutADRRef
@@ -555,18 +555,20 @@ func checkTimestampsAreTimestamptz(t *testing.T, root, _ string) []finding {
 // ----------------------------------------------------------------------------
 //
 // Columns whose name matches money-vocabulary (amount, price, cost,
-// balance, fee, paise, charge, refund, gst_amount, tax_amount) AND
-// aren't enum/text must be `bigint`. Per Stripe canon: money is
+// balance, fee, paise, charge, refund, gst_amount, tax_amount) and
+// hold a number must be `bigint`. Per Stripe canon: money is
 // int64 in smallest unit.
 func TestArch_MoneyColumnsAreBigint(t *testing.T) {
 	t.Parallel()
 	runGate(t, "TestArch_MoneyColumnsAreBigint", checkMoneyColumnsAreBigint)
 }
 
+var inexactNumberRE = regexp.MustCompile(`^(int|int2|int4|integer|smallint|real|float|float4|float8|double|money)$`)
+
 func checkMoneyColumnsAreBigint(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
-	moneyColRE := regexp.MustCompile(`(?im)^\s+(\w*(?:amount|price|cost|balance|fee|paise|fare|charge|refund|gst_amount|tax_amount)\w*)\s+(\w+)`)
+	moneyColRE := regexp.MustCompile(`(?im)(?:^\s+|\bADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?)(\w*(?:amount|price|cost|balance|fee|paise|paisa|fare|charge|refund|gst_amount|tax_amount)\w*)\s+(\w+)`)
 
 	type violation struct {
 		file string
@@ -580,14 +582,9 @@ func checkMoneyColumnsAreBigint(t *testing.T, root, _ string) []finding {
 		for _, mm := range moneyColRE.FindAllStringSubmatch(stripped, -1) {
 			col := strings.ToLower(mm[1])
 			typ := strings.ToLower(mm[2])
-			// Accept bigint/int8/numeric (which we treat as policy
-			// equivalent for tax rates expressed as bps).
-			if typ == "bigint" || typ == "int8" || typ == "numeric" {
-				continue
-			}
-			// Allow text-shaped enums (e.g. a column called
-			// `refund_status` of type varchar — not money).
-			if strings.HasSuffix(col, "_kind") || strings.HasSuffix(col, "_status") || strings.HasSuffix(col, "_type") {
+			// Judged by type: only a narrower or inexact number can hold money wrongly. numeric is
+			// accepted for tax rates in basis points; a uuid, date or text column is not money.
+			if !inexactNumberRE.MatchString(typ) {
 				continue
 			}
 			violations = append(violations, violation{file: m.path, col: col, typ: typ})
@@ -740,58 +737,6 @@ func checkMigrationFilenameFormat(t *testing.T, root, _ string) []finding {
 
 	for _, v := range violations {
 		out = append(out, finding{key: "migrations/" + v.file, msg: fmt.Sprintf("%s — doesn't match %s", v.file, pat.String())})
-	}
-	return out
-}
-
-// ----------------------------------------------------------------------------
-// Test 75: TestArch_PartialUniqueIndexWithSoftDelete
-// ----------------------------------------------------------------------------
-//
-// For tables with soft-delete, every CREATE UNIQUE INDEX on a column
-// that overlaps the deletable surface includes a `WHERE NOT
-// is_deleted` (or `WHERE deleted_at IS NULL`) clause. Without it,
-// restoring a row collides with the active duplicate.
-//
-// Heuristic: per migration, if the file declares ANY `is_deleted`
-// column, every CREATE UNIQUE INDEX in the same file must end with
-// a WHERE clause referencing is_deleted / deleted_at.
-//
-// Only a migration's Up counts, and a migration whose Up DROPS the is_deleted column (ADR 0073:
-// products, roles and drug schedule classes are made inactive, never deleted) leaves its table
-// without a soft-delete surface, so its unique indexes are plain.
-func TestArch_PartialUniqueIndexWithSoftDelete(t *testing.T) {
-	t.Parallel()
-	runGate(t, "TestArch_PartialUniqueIndexWithSoftDelete", checkPartialUniqueIndexWithSoftDelete)
-}
-
-func checkPartialUniqueIndexWithSoftDelete(t *testing.T, root, _ string) []finding {
-	t.Helper()
-	uniqueIdxRE := regexp.MustCompile(`(?is)CREATE\s+UNIQUE\s+INDEX\s+(\w+)[^;]+`)
-	whereSoftDelRE := regexp.MustCompile(`(?i)WHERE\s+(NOT\s+is_deleted|deleted_at\s+IS\s+NULL|is_deleted\s*=\s*false)`)
-	hasIsDeletedRE := regexp.MustCompile(`(?i)\bis_deleted\b`)
-	dropsIsDeletedRE := regexp.MustCompile(`(?i)DROP\s+COLUMN\s+(IF\s+EXISTS\s+)?is_deleted\b`)
-
-	// Index allow-list: indexes that are intentionally GLOBAL UNIQUE
-	// (e.g. session-id uniqueness across all rows including deleted).
-	allowList := map[string]bool{
-		// Populate as encountered; empty for now.
-	}
-
-	var out []finding
-	for _, m := range loadMigrationsIn(t, filepath.Join(root, "migrations")) {
-		up, _, _ := strings.Cut(m.text, "-- +goose Down")
-		stripped := stripSQLComments(up)
-		if !hasIsDeletedRE.MatchString(stripped) || dropsIsDeletedRE.MatchString(stripped) {
-			continue
-		}
-		for _, mm := range uniqueIdxRE.FindAllStringSubmatch(stripped, -1) {
-			idxName := mm[1]
-			if allowList[idxName] || whereSoftDelRE.MatchString(mm[0]) {
-				continue
-			}
-			out = append(out, finding{key: migrationKey(m.path) + ":" + idxName, msg: "unique index " + idxName + " on a soft-deletable table lacks `WHERE NOT is_deleted` / `WHERE deleted_at IS NULL` (ADR 0027)"})
-		}
 	}
 	return out
 }

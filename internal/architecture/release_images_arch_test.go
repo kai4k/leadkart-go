@@ -169,3 +169,61 @@ jobs:
 		t.Errorf("clean input flagged: %v", got)
 	}
 }
+
+// checkReleaseTagsOnlyScannedImages: nothing may carry a release tag or
+// signature before its scan passed. Builds push by digest only, and a job that
+// tags or signs needs a job whose Trivy step fails on findings.
+func checkReleaseTagsOnlyScannedImages(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	var doc struct {
+		Jobs map[string]struct {
+			Needs yaml.Node `yaml:"needs"`
+			Steps []struct {
+				Uses string         `yaml:"uses"`
+				Run  string         `yaml:"run"`
+				With map[string]any `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	raw := mustReadFile(t, filepath.Join(root, ".github", "workflows", "release.yml"))
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatalf("parse release workflow: %v", err)
+	}
+	gating := map[string]bool{}
+	for name, job := range doc.Jobs {
+		for _, step := range job.Steps {
+			if strings.HasPrefix(step.Uses, "aquasecurity/trivy-action@") && step.With["exit-code"] == "1" {
+				gating[name] = true
+			}
+		}
+	}
+	var out []finding
+	publishers := 0
+	for name, job := range doc.Jobs {
+		var needs []string
+		if job.Needs.Kind == yaml.ScalarNode {
+			needs = []string{job.Needs.Value}
+		} else if err := job.Needs.Decode(&needs); err != nil && job.Needs.Kind != 0 {
+			t.Fatalf("job %s needs: %v", name, err)
+		}
+		for _, step := range job.Steps {
+			if strings.HasPrefix(step.Uses, "docker/build-push-action@") {
+				outputs, _ := step.With["outputs"].(string)
+				if step.With["tags"] != nil || step.With["push"] != nil || !strings.Contains(outputs, "push-by-digest=true") {
+					out = append(out, finding{key: name + ":push", msg: name + ": the build must push by digest only, with no tags, so an unscanned image has no name"})
+				}
+			}
+			if strings.Contains(step.Run, "cosign sign") || strings.Contains(step.Run, "imagetools create") {
+				publishers++
+				if !slices.ContainsFunc(needs, func(n string) bool { return gating[n] }) {
+					out = append(out, finding{key: name + ":unscanned-publish", msg: name + ": tags or signs an image without needing a job whose Trivy scan fails on findings"})
+				}
+			}
+		}
+	}
+	return append(out, vacuous(publishers, "tag or sign steps")...)
+}
+
+func TestArch_ReleaseTagsOnlyScannedImages(t *testing.T) {
+	runGate(t, "TestArch_ReleaseTagsOnlyScannedImages", checkReleaseTagsOnlyScannedImages)
+}

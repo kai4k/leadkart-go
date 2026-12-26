@@ -15,7 +15,7 @@ import (
 // HandlerRecordCustomerPhones is the stable cqrs name of the subscriber; the router keys dead letters by it.
 const HandlerRecordCustomerPhones = "platform.subscribers.RecordCustomerPhones"
 
-// arch-test:idempotency-via-upsert — the projection keys one row per CRM lead and an older fact changes nothing.
+// Idempotent by upsert: the projection keys one row per CRM lead and an older fact changes nothing.
 
 // RecordCustomerPhones keeps the phones of each company's customers, so the marketplace stops offering it their listings.
 type RecordCustomerPhones struct {

@@ -1,0 +1,8 @@
+tasks:
+  test:arch:
+    cmds:
+      - go test -run "^Test(Arch|Meta)_" ./internal/architecture/...
+
+  ci:test:arch:
+    cmds:
+      - go test -run "^Test(Arch|Meta)_" ./...

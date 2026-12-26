@@ -12,7 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 )
 
-// arch-test:idempotency-via-dedup-ledger — every kind's chunk subscriber applies and records its chunk in one tenant transaction (ChunkIngest.chunk): command.ApplyChunkHandler.Handle does nothing for a chunk already in imports.import_chunks, and command.RecordChunkHandler.Handle inserts the chunk id there (primary key, ON CONFLICT DO NOTHING) in the same transaction as the log line and the inbox's writes, which are each idempotent on their own (insert-if-absent, a resolve that is a no-op, a version-guarded update).
+// Idempotent by dedup-ledger: every kind's chunk subscriber applies and records its chunk in one tenant transaction (ChunkIngest.chunk): command.ApplyChunkHandler.Handle does nothing for a chunk already in imports.import_chunks, and command.RecordChunkHandler.Handle inserts the chunk id there (primary key, ON CONFLICT DO NOTHING) in the same transaction as the log line and the inbox's writes, which are each idempotent on their own (insert-if-absent, a resolve that is a no-op, a version-guarded update).
 
 // ChunkIngest is what every kind's subscriber hands a chunk event to: the inbox's apply and the import
 // log's record (its failed count: the held rows new to the inbox), one tenant transaction, one chunk ledger (design 2026-12-12 §4.2.3). A delivery that

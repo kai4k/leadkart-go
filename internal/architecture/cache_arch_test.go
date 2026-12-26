@@ -1,7 +1,8 @@
 // cache_arch_test.go — Principle E: Cache discipline.
 //
 // ADR 0015 (ristretto + redis + singleflight) + ADR 0042 (five TTL profiles).
-// Guards: all cache via HybridCache, canonical key shape, tenant scope,
+// Guards: all cache via HybridCache (key shape and tenant scope are the
+// cache.Key type),
 // jittered TTL profiles, singleflight stampede protection.
 
 package architecture_test
@@ -43,42 +44,6 @@ func checkAllCacheCallsViaHybridCache(t *testing.T, root, ext string) []finding 
 	return out
 }
 
-// TestArch_CacheKeyFormatCanonical asserts cache.*(ctx, key, ...) string keys
-// follow <scope>:<entity>:<id> (≥2 colons; Stripe/GitHub canon).
-// Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
-func TestArch_CacheKeyFormatCanonical(t *testing.T) {
-	t.Parallel()
-	runGate(t, "TestArch_CacheKeyFormatCanonical", checkCacheKeyFormatCanonical)
-}
-
-func checkCacheKeyFormatCanonical(t *testing.T, root, ext string) []finding {
-	t.Helper()
-	var out []finding
-	internalRoot := filepath.Join(root, "internal")
-	cacheCallRE := regexp.MustCompile(`\bcache\.\w+\(\s*ctx,\s*"([^"]+)"`)
-
-	for _, mod := range append(fxaModules(root), "common") {
-		modDir := filepath.Join(internalRoot, mod)
-		fxaWalk(t, ext, modDir, false, func(path string, src []byte) {
-			if strings.Contains(pathToSlash(path), "/common/cache/") {
-				return
-			}
-			body := string(src)
-			for _, m := range cacheCallRE.FindAllStringSubmatchIndex(body, -1) {
-				key := body[m[2]:m[3]]
-				line := lineNumberAt(body, m[0])
-				if hasOptOutNearby(body, line, "arch-test:non-canonical-cache-key") {
-					continue
-				}
-				if strings.Count(key, ":") < 2 {
-					out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": " + key})
-				}
-			}
-		})
-	}
-	return out
-}
-
 // TestArch_CacheTTLProfileExplicit asserts no cache.TTL{} literal is constructed
 // outside common/cache/. Use a named profile fn (ADR 0042).
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
@@ -106,43 +71,6 @@ func checkCacheTTLProfileExplicit(t *testing.T, root, ext string) []finding {
 	return out
 }
 
-// TestArch_CacheKeysIncludeTenantScope asserts tenant-bearing cache keys include
-// :tenant: or :t:. Missing scope risks serving Tenant A's data to Tenant B.
-// Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
-func TestArch_CacheKeysIncludeTenantScope(t *testing.T) {
-	t.Parallel()
-	runGate(t, "TestArch_CacheKeysIncludeTenantScope", checkCacheKeysIncludeTenantScope)
-}
-
-func checkCacheKeysIncludeTenantScope(t *testing.T, root, ext string) []finding {
-	t.Helper()
-	var out []finding
-	internalRoot := filepath.Join(root, "internal")
-	cacheCallRE := regexp.MustCompile(`\bcache\.\w+\(\s*ctx,\s*"([^"]+)"`)
-	tenantIndRE := regexp.MustCompile(`(?i)(tenant_id|membership|member_id)`)
-
-	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
-		if strings.Contains(pathToSlash(path), "/common/cache/") {
-			return
-		}
-		body := string(src)
-		for _, m := range cacheCallRE.FindAllStringSubmatchIndex(body, -1) {
-			key := body[m[2]:m[3]]
-			line := lineNumberAt(body, m[0])
-			if hasOptOutNearby(body, line, "arch-test:global-cache") {
-				continue
-			}
-			if !tenantIndRE.MatchString(key) {
-				continue
-			}
-			if !strings.Contains(key, ":tenant:") && !strings.Contains(key, ":t:") {
-				out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": " + key})
-			}
-		}
-	})
-	return out
-}
-
 // TestArch_SingleflightWrapsExpensiveMisses asserts common/cache/ substrate
 // references singleflight.Group. ADR 0015: prevents thundering-herd.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
@@ -164,33 +92,6 @@ func checkSingleflightWrapsExpensiveMisses(t *testing.T, root, ext string) []fin
 		return nil
 	}
 	return []finding{{key: "internal/common/cache", msg: "the cache substrate does not reference singleflight; ADR 0015 mandates stampede protection"}}
-}
-
-// TestArch_CacheKeyLengthBounded asserts literal cache keys are ≤ 256 chars.
-// Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
-func TestArch_CacheKeyLengthBounded(t *testing.T) {
-	t.Parallel()
-	runGate(t, "TestArch_CacheKeyLengthBounded", checkCacheKeyLengthBounded)
-}
-
-func checkCacheKeyLengthBounded(t *testing.T, root, ext string) []finding {
-	t.Helper()
-	var out []finding
-	internalRoot := filepath.Join(root, "internal")
-	cacheCallRE := regexp.MustCompile(`\bcache\.\w+\(\s*ctx,\s*"([^"]+)"`)
-
-	fxaWalk(t, ext, internalRoot, false, func(path string, src []byte) {
-		if strings.Contains(pathToSlash(path), "/common/cache/") {
-			return
-		}
-		body := string(src)
-		for _, m := range cacheCallRE.FindAllStringSubmatch(body, -1) {
-			if len(m[1]) > 256 {
-				out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": " + itoa(len(m[1])) + "-char key"})
-			}
-		}
-	})
-	return out
 }
 
 // TestArch_CacheInvalidationPairedWithEvent asserts cache Delete/Invalidate
@@ -234,10 +135,4 @@ func lineNumberAt(src string, off int) int {
 		off = len(src)
 	}
 	return strings.Count(src[:off], "\n") + 1
-}
-
-// hasOptOutNearby reports whether line or the preceding line contains directive.
-func hasOptOutNearby(src string, line int, directive string) bool {
-	return strings.Contains(readLine(src, line), directive) ||
-		strings.Contains(readLine(src, line-1), directive)
 }

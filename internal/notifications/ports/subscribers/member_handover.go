@@ -29,7 +29,7 @@ const (
 	handoverDeepLinkRequest = "/permission-requests"
 )
 
-// arch-test:idempotency-via-dedup-window — every digest routes through CreateNotification → repository.Add, whose
+// Idempotent by dedup-window: every digest routes through CreateNotification → repository.Add, whose
 // time-windowed dedup probe (recipient, category, source module/type/id) suppresses a re-delivered event
 // (ErrDuplicateInDedupWindow → success); each digest has its own source type, so none is merged with another.
 

@@ -4,7 +4,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 )
 
-// arch-test:idempotency-via-router-middleware — wire-up file only; the cqrs
+// Idempotent by router-middleware: wire-up file only; the cqrs
 // handlers it builds are registered via messaging.Router.AddCqrsHandler, which
 // attaches IdempotencyMiddleware to every handler, so dedup happens at the
 // router layer before any Handle runs.

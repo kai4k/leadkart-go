@@ -1,3 +1,5 @@
 package subscribers
 
-func wire() { router.AddNoPublisherHandler(HandlerWidget, "t", nil, nil) }
+func wire(s *S, name string) {
+	_ = messaging.ReplaySafe(cqrs.NewEventHandler(name, s.X))
+}

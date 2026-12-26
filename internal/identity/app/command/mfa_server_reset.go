@@ -82,8 +82,8 @@ func (h MfaServerResetHandler) Handle(ctx context.Context, cmd MfaServerResetCom
 		if err != nil {
 			return err
 		}
-		done.FactorID, done.Logins = factorID, len(current)
-		return h.audit.RecordMfaServerReset(ctx, MfaServerResetRecord{PersonID: p.ID().String(), FactorID: factorID, Reason: reason, At: now})
+		done.FactorID, done.Logins = string(factorID), len(current)
+		return h.audit.RecordMfaServerReset(ctx, MfaServerResetRecord{PersonID: p.ID().String(), FactorID: string(factorID), Reason: reason, At: now})
 	})
 	if err != nil {
 		return MfaServerReset{}, fmt.Errorf("mfa_server_reset: %w", err)

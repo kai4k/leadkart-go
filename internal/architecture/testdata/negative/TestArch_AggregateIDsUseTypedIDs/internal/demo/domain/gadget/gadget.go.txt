@@ -1,5 +1,7 @@
 package gadget
 
+type Repository interface{ Add(g *Gadget) error }
+
 type ID string
 
 type Gadget struct{ id ID }

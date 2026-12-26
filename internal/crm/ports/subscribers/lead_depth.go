@@ -19,7 +19,7 @@ const (
 	HandlerConversionUndoRefused  = "crm.subscribers.FailConversionUndo"
 )
 
-// arch-test:idempotency-via-natural-key-precheck — only PENDING reminders of the named lead are changed, each under
+// Idempotent by natural-key-precheck: only PENDING reminders of the named lead are changed, each under
 // its row lock, and an undo is completed or failed only while one is pending; a redelivery changes nothing.
 
 // LeadDepthSubscriber follows up a merge and an undone conversion.

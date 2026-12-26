@@ -32,7 +32,7 @@ operational checklist. Trust order: tdl_canon → ADRs → code. Code drift = a 
 
 ## Messaging (current canon — ADR 0067)
 - Produce: per-tx `cqrs.EventBus` over watermill-sql + Forwarder, in the aggregate tx (outbox-first).
-- Consume: `cqrs.EventProcessor` typed handlers; delivery = at-least-once + idempotent handlers (NOT a transactional inbox — evaluated + reverted). Every consumer handler declares its idempotency strategy (`arch-test:idempotency-via-*`).
+- Consume: `cqrs.EventProcessor` typed handlers; delivery = at-least-once + idempotent handlers (NOT a transactional inbox — evaluated + reverted). Every consumer handler says in its comment why it is idempotent; `Router.AddCqrsHandler` dedups each delivery by handler name.
 
 ## Tests (ADR 0062)
 - Per-aggregate fakes co-located in `<aggregate>test/`. Table-driven + `t.Run`.

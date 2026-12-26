@@ -141,8 +141,8 @@ func NewCachedGetCapabilitiesHandler(inner GetCapabilitiesHandler, hc *cache.Hyb
 	}
 	facade := cache.NewFacade[capabilitiesCacheKey, CapabilitiesView](
 		hc, "capabilities",
-		func(k capabilitiesCacheKey) string {
-			return "leadkart:capabilities:t=" + k.TenantID + ":m=" + k.MembershipID + ":s=" + k.SecurityStamp
+		func(k capabilitiesCacheKey) cache.Key {
+			return cache.TenantKey("leadkart", "capabilities", tenancy.ID(k.TenantID), "m="+k.MembershipID, "s="+k.SecurityStamp)
 		},
 		func(ctx context.Context, k capabilitiesCacheKey) (CapabilitiesView, error) {
 			// One DB hit per miss to resolve PersonID; TenantID explicit per ADR 0062.

@@ -1,5 +1,0 @@
-package subscribers
-
-func handle() {
-	create()
-}

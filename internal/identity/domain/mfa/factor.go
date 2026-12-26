@@ -47,7 +47,7 @@ var secretEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 // enrolment ([Factor.OpenSecret]), and never to revoke, list or count, so a factor whose key is gone
 // can still be revoked and reset (review sec1 I2). No print or log form carries it.
 type Factor struct {
-	id                   string
+	id                   ID
 	personID             string
 	enrolmentChallengeID string
 	keyID                string
@@ -62,24 +62,28 @@ type Factor struct {
 	codes                []RecoveryCode
 }
 
+// ID identifies one enrolled factor.
+type ID string
+
 // FactorRecord is a stored factor as the repository reads it: the secret still sealed. Zero times
 // are unset; LastUsedStep counts only when StepUsed.
 type FactorRecord struct {
-	ID, PersonID, EnrolmentChallengeID string
-	KeyID                              string
-	SealedSecret                       []byte
-	CreatedAt, ConfirmedAt             time.Time
-	LastUsedStep                       int64
-	StepUsed                           bool
-	RevokedAt                          time.Time
-	RevokeReason, RevokedBy            string
-	Codes                              []RecoveryCode
+	ID                             ID
+	PersonID, EnrolmentChallengeID string
+	KeyID                          string
+	SealedSecret                   []byte
+	CreatedAt, ConfirmedAt         time.Time
+	LastUsedStep                   int64
+	StepUsed                       bool
+	RevokedAt                      time.Time
+	RevokeReason, RevokedBy        string
+	Codes                          []RecoveryCode
 }
 
 // NewFactor enrols a pending factor of personID with secret (raw bytes, at least [MinSecretSize]),
 // sealed at once by box. challengeID is the sign-in challenge that enrolled it ("" from the account
 // page): the same challenge gets the same factor back. id is given by the caller.
-func NewFactor(id, personID, challengeID string, secret []byte, box SecretBox, now time.Time) (*Factor, error) {
+func NewFactor(id ID, personID, challengeID string, secret []byte, box SecretBox, now time.Time) (*Factor, error) {
 	if id == "" || personID == "" || box == nil {
 		return nil, fmt.Errorf("%w: id, person and box required", ErrInvalidFactor)
 	}
@@ -108,7 +112,7 @@ func UnmarshalFactorFromDB(r FactorRecord) *Factor {
 // sealContext is the additional data the secret is sealed under (the box adds its key id): the factor
 // and its person, so a ciphertext copied onto another row does not open (review sec1 M3).
 func (f *Factor) sealContext() []byte {
-	return []byte("leadkart/mfa-factor/v1|" + f.id + "|" + f.personID)
+	return []byte("leadkart/mfa-factor/v1|" + string(f.id) + "|" + f.personID)
 }
 
 // OpenSecret opens the secret: to check a code, or to show it once while the factor is pending.
@@ -278,7 +282,7 @@ func OTPAuthURI(account string, secret []byte) string {
 }
 
 // ID is the factor's id.
-func (f *Factor) ID() string { return f.id }
+func (f *Factor) ID() ID { return f.id }
 
 // PersonID is the holder.
 func (f *Factor) PersonID() string { return f.personID }

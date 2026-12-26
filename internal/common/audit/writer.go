@@ -48,7 +48,7 @@ type Entry struct {
 	Duration      time.Duration
 	Succeeded     bool
 	FailureReason string
-	Payload       []byte // optional jsonb; nil = SQL NULL
+	Payload       []byte // optional jsonb; nil = SQL NULL. The writer redacts secret members.
 
 	// Impersonation actor chain (RFC 8693 act claim) — populated by
 	// AuditLoggingMiddleware when the request's JWT carries Claims.Act.
@@ -135,7 +135,7 @@ func (w *Writer) WriteStrict(ctx context.Context, e Entry) error {
 		failureReasonArg = e.FailureReason
 	}
 	if len(e.Payload) > 0 {
-		payloadArg = e.Payload
+		payloadArg = redactPayload(e.Payload)
 	}
 	if e.ActOperatorID != uuid.Nil {
 		actOperatorIDArg = e.ActOperatorID
@@ -214,7 +214,7 @@ func (w *Writer) WriteStrictMany(ctx context.Context, entries []Entry) error {
 		operators[i], sessions[i] = uuidText(e.ActOperatorID), uuidText(e.ActSessionID)
 		failures[i], actReasons[i] = nonEmpty(e.FailureReason), nonEmpty(e.ActReason)
 		if len(e.Payload) > 0 {
-			p := string(e.Payload)
+			p := string(redactPayload(e.Payload))
 			payloads[i] = &p
 		}
 	}

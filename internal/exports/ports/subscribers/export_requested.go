@@ -31,7 +31,7 @@ func NewExportRequestedSubscriber(builds jobs.BuildEnqueuer) *ExportRequestedSub
 
 // Handle queues the build.
 //
-// arch-test:idempotency-via-natural-key-precheck — the job is unique by export id, and only a pending request is built.
+// Idempotent by natural-key-precheck: the job is unique by export id, and only a pending request is built.
 func (s *ExportRequestedSubscriber) Handle(ctx context.Context, evt *integrationevents.ExportRequestedV1) error {
 	if tenantID, ok := tenancy.FromContext(ctx); !ok || tenantID.String() != evt.TenantIDClaim.String() {
 		return messaging.NonRetryable(fmt.Errorf("%s: tenant of the message and the event differ", HandlerExportRequested))

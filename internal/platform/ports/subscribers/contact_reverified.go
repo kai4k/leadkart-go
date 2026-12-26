@@ -11,7 +11,7 @@ import (
 // HandlerReverifyLeadOnContactReverified is the stable cqrs name of [ReverifyLeadOnContactReverified]; the router keys dead letters by it.
 const HandlerReverifyLeadOnContactReverified = "platform.subscribers.ReverifyLeadOnContactReverified"
 
-// arch-test:idempotency-via-state-machine — [command.ReverifyLeadHandler] moves the lead only when the re-verify is newer than the
+// Idempotent by state-machine: [command.ReverifyLeadHandler] moves the lead only when the re-verify is newer than the
 // lead's last verification, so a repeated or late delivery finds nothing to do.
 
 // ReverifyLeadOnContactReverified moves a lead's verification time and consent when its contact was verified again. It is the lead's own

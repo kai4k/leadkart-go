@@ -109,7 +109,7 @@ type MfaSettings struct {
 	// Strikes counts the code attempts of each challenge on its row, shared by every replica (at most
 	// [MfaChallengeAttempts] in its lifetime), and spends it once (review sec2 M-1, M-8).
 	Strikes     MfaChallengeStrikes
-	NewFactorID func() string
+	NewFactorID func() mfa.ID
 	Rand        io.Reader
 }
 
@@ -284,7 +284,7 @@ func (m MfaLoginHandler) Handle(ctx context.Context, cmd MfaLoginCommand) (Login
 // ([integrationevents.MfaRecoveryCodeUsedV1]). A wrong code is [errMfaWrongCode]; a factor
 // revoked or unconfirmed meanwhile is [ErrMfaChallengeExpired]. notify is the login whose company
 // inbox is told of a recovery code spent.
-func (h LoginHandler) authenticate(ctx context.Context, factorID, code string, now time.Time, notify memberid.ID) error {
+func (h LoginHandler) authenticate(ctx context.Context, factorID mfa.ID, code string, now time.Time, notify memberid.ID) error {
 	var recovery bool
 	var left int
 	var owner string
@@ -325,12 +325,12 @@ func (h LoginHandler) authenticate(ctx context.Context, factorID, code string, n
 }
 
 // mfaEventIDs parses the person and factor ids an MFA event carries.
-func mfaEventIDs(personID, factorID string) (uuid.UUID, uuid.UUID, error) {
+func mfaEventIDs(personID string, factorID mfa.ID) (uuid.UUID, uuid.UUID, error) {
 	pid, err := uuid.Parse(personID)
 	if err != nil {
 		return uuid.UUID{}, uuid.UUID{}, fmt.Errorf("mfa event: person id: %w", err)
 	}
-	fid, err := uuid.Parse(factorID)
+	fid, err := uuid.Parse(string(factorID))
 	if err != nil {
 		return uuid.UUID{}, uuid.UUID{}, fmt.Errorf("mfa event: factor id: %w", err)
 	}

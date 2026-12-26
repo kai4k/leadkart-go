@@ -54,7 +54,7 @@ type makerLinker interface {
 // what changed and is told apart from the imports module's row for the same message. Each link also writes
 // the record's own updated or filled event to the outbox (ADR 0027).
 //
-// arch-test:idempotency-via-aggregate-state — a link clears the record's pending maker key in the same
+// Idempotent by aggregate-state: a link clears the record's pending maker key in the same
 // transaction as the maker, so a redelivery finds nothing waiting and changes nothing.
 type MakerRelinkSubscriber struct {
 	link makerLinker

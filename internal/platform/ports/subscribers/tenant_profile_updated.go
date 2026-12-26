@@ -9,7 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 )
 
-// arch-test:idempotency-via-natural-key-precheck — [command.RenameLeadAccountHandler] sets the account's company
+// Idempotent by natural-key-precheck: [command.RenameLeadAccountHandler] sets the account's company
 // name to the event's new display name; applying the same rename again writes the same row, and a rename that
 // changes nothing persists nothing.
 

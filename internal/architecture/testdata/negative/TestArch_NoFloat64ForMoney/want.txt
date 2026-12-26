@@ -1,1 +1,3 @@
 internal/demo/domain/bad.go:Amount
+internal/demo/domain/names.go:UnitPrice
+internal/demo/domain/names.go:amountPaisa

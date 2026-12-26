@@ -12,7 +12,7 @@ const HandlerProductsImported = "imports.subscribers.ProductsImported"
 // HandlerBatchesImported is the CI-stable handler name. DO NOT rename.
 const HandlerBatchesImported = "imports.subscribers.BatchesImported"
 
-// arch-test:idempotency-via-dedup-ledger — apply and record share one tenant transaction and the chunk ledger (imports.import_chunks): ChunkIngest does nothing for a chunk already in it (command.ApplyChunkHandler.Handle, command.RecordChunkHandler.Handle); a refused chunk retried under the same X-Command-Id carries the same chunk id (bulkimport.RefusalChunkID).
+// Idempotent by dedup-ledger: apply and record share one tenant transaction and the chunk ledger (imports.import_chunks): ChunkIngest does nothing for a chunk already in it (command.ApplyChunkHandler.Handle, command.RecordChunkHandler.Handle); a refused chunk retried under the same X-Command-Id carries the same chunk id (bulkimport.RefusalChunkID).
 
 // InventoryChunksSubscriber records Inventory's catalogue-import chunks on the import log:
 // inventory.products_imported.v1 and inventory.batches_imported.v1 (each a committed chunk, landed

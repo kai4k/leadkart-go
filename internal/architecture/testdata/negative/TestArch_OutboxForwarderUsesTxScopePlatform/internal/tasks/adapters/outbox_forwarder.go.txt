@@ -1,5 +1,0 @@
-package adapters
-
-func run() {
-	begin(pg.TxScopeTenant)
-}

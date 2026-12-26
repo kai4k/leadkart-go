@@ -53,5 +53,5 @@ func auditReseal(ctx context.Context, q *db.Queries, f *mfa.Factor, from, reason
 		ToKey    string `json:"to_key_id"`
 		Reason   string `json:"reason"`
 		Source   string `json:"source"`
-	}{FactorID: f.ID(), PersonID: f.PersonID(), FromKey: from, ToKey: f.KeyID(), Reason: reason, Source: "cmd/mfa-keys"})
+	}{FactorID: string(f.ID()), PersonID: f.PersonID(), FromKey: from, ToKey: f.KeyID(), Reason: reason, Source: "cmd/mfa-keys"})
 }

@@ -59,7 +59,7 @@ type ownerClaimer interface {
 // ([messaging.AnnotateAudit]) with its own name and the customers each member was given. Each assignment
 // also writes the customer's assigned event to the outbox and its assignment history.
 //
-// arch-test:idempotency-via-aggregate-state — a claim assigns the customer and clears its owner keys in one
+// Idempotent by aggregate-state: a claim assigns the customer and clears its owner keys in one
 // transaction, so a redelivery finds nothing waiting and changes nothing.
 type OwnerRelinkSubscriber struct {
 	claim ownerClaimer

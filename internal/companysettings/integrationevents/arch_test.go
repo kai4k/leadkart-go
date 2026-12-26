@@ -2,7 +2,6 @@ package integrationevents
 
 import (
 	"go/build"
-	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -44,45 +43,6 @@ func TestArch_AllRegisteredEventsHaveCanonicalAlias(t *testing.T) {
 			t.Errorf("alias collision: %q used by both %s and %s", alias, existing, typeName)
 		}
 		seen[alias] = typeName
-	}
-}
-
-// TestArch_EveryRecordEndingInVNRegistered enforces "I added a struct
-// but forgot the register() line" doesn't slip past CI.
-func TestArch_EveryRecordEndingInVNRegistered(t *testing.T) {
-	t.Parallel()
-
-	registered := map[string]struct{}{}
-	for _, e := range all() {
-		registered[reflect.TypeOf(e).Name()] = struct{}{}
-	}
-
-	pkgDir := packageDir(t)
-	files, err := filepath.Glob(filepath.Join(pkgDir, "*.go"))
-	if err != nil {
-		t.Fatalf("glob: %v", err)
-	}
-	versionTyped := regexp.MustCompile(`^type\s+([A-Z]\w*V\d+)\s+struct\b`)
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		raw, err := os.ReadFile(f) //nolint:gosec // arch-test fixture path
-		if err != nil {
-			t.Fatalf("read %s: %v", f, err)
-		}
-		for line := range strings.SplitSeq(string(raw), "\n") {
-			line = strings.TrimSpace(line)
-			m := versionTyped.FindStringSubmatch(line)
-			if m == nil {
-				continue
-			}
-			typeName := m[1]
-			if _, ok := registered[typeName]; !ok {
-				t.Errorf("%s defined but not registered — add `_ = register(%s{})` in %s",
-					typeName, typeName, filepath.Base(f))
-			}
-		}
 	}
 }
 

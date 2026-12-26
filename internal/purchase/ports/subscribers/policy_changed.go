@@ -22,7 +22,7 @@ const HandlerPolicyChanged = "purchase.subscribers.PolicyChanged"
 // HandlerPolicyRepublished is the CI-stable name of the republish handler. DO NOT rename.
 const HandlerPolicyRepublished = "purchase.subscribers.PolicyRepublished"
 
-// arch-test:idempotency-via-noop-on-replay — the replica stores a policy only when its version is newer
+// Idempotent by noop-on-replay: the replica stores a policy only when its version is newer
 // than the stored one, so a replayed or reordered companysettings.policy_changed.v1 carries a version
 // that is not newer and writes nothing.
 

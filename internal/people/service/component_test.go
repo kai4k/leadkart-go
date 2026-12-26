@@ -146,7 +146,7 @@ func serve(t *testing.T) (call, string, func(time.Time), func()) {
 	t.Cleanup(srv.Close)
 	signIn := func(at time.Time) {
 		t.Helper()
-		require.NoError(t, application.Commands.RecordSignIn.Handle(t.Context(), signin.SignIn{
+		require.NoError(t, application.Commands.RecordSignIn.Handle(t.Context(), signin.Start{
 			SessionID: uuid.NewString(), TenantID: tenancy.ID(company), Member: rep, At: at,
 		}))
 	}

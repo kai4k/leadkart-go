@@ -9,7 +9,7 @@ import (
 // HandlerCustomersImported is the CI-stable handler name. DO NOT rename.
 const HandlerCustomersImported = "imports.subscribers.CustomersImported"
 
-// arch-test:idempotency-via-dedup-ledger — apply and record share one tenant transaction and the chunk ledger (imports.import_chunks): ChunkIngest does nothing for a chunk already in it (command.ApplyChunkHandler.Handle, command.RecordChunkHandler.Handle); a refused chunk retried under the same X-Command-Id carries the same chunk id (bulkimport.RefusalChunkID).
+// Idempotent by dedup-ledger: apply and record share one tenant transaction and the chunk ledger (imports.import_chunks): ChunkIngest does nothing for a chunk already in it (command.ApplyChunkHandler.Handle, command.RecordChunkHandler.Handle); a refused chunk retried under the same X-Command-Id carries the same chunk id (bulkimport.RefusalChunkID).
 
 // CRMChunksSubscriber takes in CRM's workbook chunks, for the inbox and the import log:
 // crm.customers_imported.v1 (a landed customers chunk, or a retry from the Import inbox). A per-row

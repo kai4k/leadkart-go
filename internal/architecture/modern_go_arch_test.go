@@ -9,12 +9,15 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // ----------------------------------------------------------------------------
@@ -281,15 +284,15 @@ func TestArch_NoFloat64ForMoney(t *testing.T) {
 func checkNoFloat64ForMoney(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
-	// Money-related identifiers (case-insensitive).
-	moneyRE := regexp.MustCompile(`(?i)(^|_)(money|paise|amount|price|cost|balance|fee|payment|charge|refund|debit|credit|fare|tax|gst_amount)($|_)`)
-
 	isFloatType := func(t ast.Expr) bool {
-		id, ok := t.(*ast.Ident)
-		if !ok {
-			return false
-		}
-		return id.Name == "float32" || id.Name == "float64"
+		found := false
+		ast.Inspect(t, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && (id.Name == "float32" || id.Name == "float64") {
+				found = true
+			}
+			return !found
+		})
+		return found
 	}
 
 	type violation struct {
@@ -303,19 +306,16 @@ func checkNoFloat64ForMoney(t *testing.T, root, ext string) []finding {
 	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
 		fset, f := parseFile(t, path, src)
 		ast.Inspect(f, func(n ast.Node) bool {
-			// Struct field declarations.
-			if st, ok := n.(*ast.StructType); ok && st.Fields != nil {
-				for _, field := range st.Fields.List {
-					if !isFloatType(field.Type) {
-						continue
-					}
+			// Struct fields, parameters and results.
+			if field, ok := n.(*ast.Field); ok {
+				if _, isFunc := field.Type.(*ast.FuncType); !isFunc && isFloatType(field.Type) {
 					for _, name := range field.Names {
-						if moneyRE.MatchString(name.Name) {
+						if isMoneyName(name.Name) {
 							violations = append(violations, violation{
 								file: path,
 								line: fset.Position(field.Pos()).Line,
 								name: name.Name,
-								typ:  typeName(field.Type),
+								typ:  types.ExprString(field.Type),
 							})
 						}
 					}
@@ -332,7 +332,7 @@ func checkNoFloat64ForMoney(t *testing.T, root, ext string) []finding {
 						continue
 					}
 					for _, name := range vs.Names {
-						if moneyRE.MatchString(name.Name) {
+						if isMoneyName(name.Name) {
 							violations = append(violations, violation{
 								file: path,
 								line: fset.Position(name.Pos()).Line,
@@ -351,6 +351,25 @@ func checkNoFloat64ForMoney(t *testing.T, root, ext string) []finding {
 		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.name, msg: fmt.Sprintf("%s:%d — %s %s (money field/var must not be float)", v.file, v.line, v.name, v.typ)})
 	}
 	return out
+}
+
+// moneyWordRE is one word of an identifier that holds money.
+var moneyWordRE = regexp.MustCompile(`^(money|paise|paisa|rupee|amount|price|cost|balance|fee|payment|charge|refund|debit|credit|fare|tax)s?$`)
+
+// isMoneyName reports whether any word of the identifier is money vocabulary.
+func isMoneyName(name string) bool {
+	var words []string
+	start := 0
+	runes := []rune(name)
+	for i := 1; i <= len(runes); i++ {
+		// A word ends at the end, at "_" or a digit, before "aB", and before the "Bc" of "ABc".
+		if i == len(runes) || !unicode.IsLetter(runes[i]) ||
+			(unicode.IsUpper(runes[i]) && (unicode.IsLower(runes[i-1]) || (i+1 < len(runes) && unicode.IsLower(runes[i+1])))) {
+			words = append(words, strings.ToLower(strings.Trim(string(runes[start:i]), "_0123456789")))
+			start = i
+		}
+	}
+	return slices.ContainsFunc(words, moneyWordRE.MatchString)
 }
 
 // ----------------------------------------------------------------------------

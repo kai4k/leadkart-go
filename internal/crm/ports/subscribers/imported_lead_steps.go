@@ -17,7 +17,7 @@ import (
 // HandlerImportedLeadSteps is the CI-stable handler name of the imported leads' next steps. DO NOT rename.
 const HandlerImportedLeadSteps = "crm.subscribers.ImportedLeadSteps"
 
-// arch-test:idempotency-via-natural-key-precheck — each lead's note is keyed by its import and source key and its reminder by an id
+// Idempotent by natural-key-precheck: each lead's note is keyed by its import and source key and its reminder by an id
 // derived from the lead and the due instant, and the lead forgets its step last; a redelivery finds the note and the
 // reminder there and writes nothing twice.
 

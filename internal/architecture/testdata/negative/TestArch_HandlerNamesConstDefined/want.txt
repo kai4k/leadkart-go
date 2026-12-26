@@ -1,1 +1,2 @@
-internal/demo/ports/subscribers/a.go
+internal/demo/ports/subscribers/a.go:"inline-name"
+internal/demo/ports/subscribers/b.go:name

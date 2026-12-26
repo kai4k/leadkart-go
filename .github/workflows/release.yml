@@ -69,23 +69,19 @@ jobs:
           echo "::error::no green CI run of a push to main for ${GITHUB_SHA}: not publishing"
           exit 1
 
-  build-and-push:
+  build-and-scan:
     needs: ci-green
-    name: Build, Push, Sign, SBOM, Scan
+    name: Build and Scan
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # This job holds id-token: write (it can mint signing identities), so every
-    # third-party action in it is pinned to a full commit SHA, its release in the
-    # comment; Dependabot (github-actions) moves the SHA and the comment together.
     permissions:
       contents: read
-      packages: write          # GHCR push
-      id-token: write          # Cosign keyless OIDC
+      packages: write          # GHCR push (by digest: no tag)
       security-events: write   # Trivy SARIF upload
 
     strategy:
       fail-fast: false
-      matrix:
+      matrix: &release_matrix
         target:
           - api
           - worker
@@ -110,6 +106,105 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Multi-arch build, pushed by digest only: nothing can pull it by name until
+      # `publish` tags it. cache-from/cache-to:gha keeps subsequent release builds
+      # fast — buildx layer cache lives on GitHub-hosted storage (~5GB rolling).
+      - name: Build ${{ matrix.target }}
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          labels: |
+            org.opencontainers.image.title=leadkart-${{ matrix.target }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=Proprietary
+          outputs: type=image,name=${{ env.IMAGE_NAMESPACE }}-${{ matrix.target }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,scope=${{ matrix.target }},mode=max
+          provenance: true
+          sbom: false   # we generate via Syft in `publish` for keyless attestation
+
+      # CRITICAL/HIGH fails the job, so no image is tagged. SARIF goes to the
+      # Security tab so historical findings are queryable.
+      - name: Trivy image scan (SARIF + gating)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_NAMESPACE }}-${{ matrix.target }}@${{ steps.build.outputs.digest }}
+          format: sarif
+          output: trivy-${{ matrix.target }}.sarif
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true   # waste-band noise: vulns with no fix can't be acted on at release time
+
+      - name: Trivy image scan, arm64 (gating)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        with:
+          image-ref: ${{ env.IMAGE_NAMESPACE }}-${{ matrix.target }}@${{ steps.build.outputs.digest }}
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true   # waste-band noise: vulns with no fix can't be acted on at release time
+
+      - name: Upload Trivy SARIF to Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-${{ matrix.target }}.sarif
+          category: trivy-${{ matrix.target }}
+
+      - name: Record the scanned digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "${DIGEST}" > digest.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.target }}
+          path: digest.txt
+          retention-days: 1
+
+  # Runs only when every image of the release passed its scan.
+  publish:
+    needs: build-and-scan
+    name: Tag, Sign, SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # This job holds id-token: write (it can mint signing identities), so every
+    # third-party action in it is pinned to a full commit SHA, its release in the
+    # comment; Dependabot (github-actions) moves the SHA and the comment together.
+    permissions:
+      contents: read
+      packages: write          # GHCR push
+      id-token: write          # Cosign keyless OIDC
+
+    strategy:
+      fail-fast: false
+      matrix: *release_matrix
+
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: digest-${{ matrix.target }}
+
+      - name: Read the scanned digest
+        run: echo "DIGEST=$(cat digest.txt)" >> "${GITHUB_ENV}"
+
       # Generate canonical tag set from the SemVer git tag:
       #   v1.2.3 -> :1.2.3, :1.2, :latest, :sha-<short>
       # Per docker/metadata-action canonical patterns + GitHub release
@@ -125,30 +220,19 @@ jobs:
             type=sha,prefix=sha-,format=short
             type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
-          labels: |
-            org.opencontainers.image.title=leadkart-${{ matrix.target }}
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.licenses=Proprietary
 
-      # Multi-arch build + push. cache-from/cache-to:gha keeps subsequent
-      # release builds fast — buildx layer cache lives on GitHub-hosted
-      # storage (~5GB rolling), separate from actions/cache.
-      - name: Build & push ${{ matrix.target }}
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: docker/Dockerfile
-          target: ${{ matrix.target }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: type=gha,scope=${{ matrix.target }},mode=max
-          provenance: true
-          sbom: false   # we generate via Syft below for keyless attestation
+      - name: Tag the scanned image
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          IMAGE: ${{ env.IMAGE_NAMESPACE }}-${{ matrix.target }}
+        run: |
+          args=()
+          for tag in ${TAGS}; do args+=(--tag "${tag}"); done
+          docker buildx imagetools create "${args[@]}" "${IMAGE}@${DIGEST}"
+          for tag in ${TAGS}; do
+            got=$(docker buildx imagetools inspect "${tag}" --format '{{.Manifest.Digest}}')
+            [ "${got}" = "${DIGEST}" ] || { echo "::error::${tag} is ${got}, not the scanned ${DIGEST}"; exit 1; }
+          done
 
       # Cosign keyless OIDC signing — no key material to rotate. Per the
       # canonical sigstore + sigstore/cosign-installer docs (2024+).
@@ -159,26 +243,21 @@ jobs:
 
       - name: Sign image with Cosign (keyless OIDC)
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-          TAGS: ${{ steps.meta.outputs.tags }}
-        run: |
-          for tag in ${TAGS}; do
-            cosign sign --yes "${tag}@${DIGEST}"
-          done
+          IMAGE: ${{ env.IMAGE_NAMESPACE }}-${{ matrix.target }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
 
       # Syft SBOM (SPDX). Attest via cosign so the SBOM lives alongside
       # the signature in Rekor + can be verified at deploy time.
       - name: Generate SBOM (Syft → SPDX)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: ${{ env.IMAGE_NAMESPACE }}-${{ matrix.target }}@${{ steps.build.outputs.digest }}
+          image: ${{ env.IMAGE_NAMESPACE }}-${{ matrix.target }}@${{ env.DIGEST }}
           format: spdx-json
           output-file: sbom-${{ matrix.target }}.spdx.json
           upload-artifact: false   # we attest below + upload as artifact ourselves
 
       - name: Attest SBOM with Cosign
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
           IMAGE: ${{ env.IMAGE_NAMESPACE }}-${{ matrix.target }}
         run: |
           cosign attest --yes \
@@ -192,23 +271,3 @@ jobs:
           name: sbom-${{ matrix.target }}
           path: sbom-${{ matrix.target }}.spdx.json
           retention-days: 90
-
-      # Trivy filesystem + image scan. CRITICAL/HIGH gate fails the job —
-      # release MUST NOT publish a vulnerable image. SARIF goes to the
-      # Security tab so historical findings are queryable.
-      - name: Trivy image scan (SARIF + gating)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ env.IMAGE_NAMESPACE }}-${{ matrix.target }}@${{ steps.build.outputs.digest }}
-          format: sarif
-          output: trivy-${{ matrix.target }}.sarif
-          severity: CRITICAL,HIGH
-          exit-code: "1"
-          ignore-unfixed: true   # waste-band noise: vulns with no fix can't be acted on at release time
-
-      - name: Upload Trivy SARIF to Security tab
-        if: always()
-        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        with:
-          sarif_file: trivy-${{ matrix.target }}.sarif
-          category: trivy-${{ matrix.target }}

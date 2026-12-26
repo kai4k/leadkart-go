@@ -81,7 +81,7 @@ func newMfaRigWith(t *testing.T, required bool, attempts command.MfaAttemptSpend
 		Log: logOr(base.Log), RequestID: base.RequestID,
 		Factors: held, Box: testBox, Required: required, Events: enqueuer,
 		Attempts: attempts, Codes: codes, Strikes: strikes,
-		NewFactorID: func() string { return ids.NewV7().String() }, Rand: rand.Reader,
+		NewFactorID: func() mfa.ID { return mfa.ID(ids.NewV7().String()) }, Rand: rand.Reader,
 	})
 	return mfaRig{wiredLoginRig: rig, factors: factors, codes: codes, events: events, strikes: strikes}
 }
@@ -106,7 +106,7 @@ func seedConfirmedFactor(t *testing.T, factors *mfatest.FakeRepository, personID
 	secret := []byte("0123456789abcdefghij")
 	b32 := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(secret)
 	past := testNow.Add(-2 * time.Minute)
-	f, err := mfa.NewFactor(ids.NewV7().String(), personID, "", secret, testBox, past)
+	f, err := mfa.NewFactor(mfa.ID(ids.NewV7().String()), personID, "", secret, testBox, past)
 	if err != nil {
 		t.Fatalf("NewFactor: %v", err)
 	}
@@ -1644,7 +1644,7 @@ type countedFactors struct {
 	checked *int
 }
 
-func (c countedFactors) UpdateByID(ctx context.Context, id string, fn func(*mfa.Factor) (bool, error)) error {
+func (c countedFactors) UpdateByID(ctx context.Context, id mfa.ID, fn func(*mfa.Factor) (bool, error)) error {
 	*c.checked++
 	return c.Repository.UpdateByID(ctx, id, fn)
 }

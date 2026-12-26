@@ -18,7 +18,7 @@ import (
 // HandlerSignInLog is the CI-stable handler name. DO NOT rename.
 const HandlerSignInLog = "people.subscribers.SignInLog"
 
-// arch-test:idempotency-via-natural-key — sign_ins is unique per session; a replay adds nothing.
+// Idempotent by natural-key: sign_ins is unique per session; a replay adds nothing.
 
 // SignInSubscriber writes the sign-in log from identity.person_session_started.v1.
 type SignInSubscriber struct{ record command.RecordSignInHandler }
@@ -41,7 +41,7 @@ func (h *SignInSubscriber) Handle(ctx context.Context, evt *identityevents.Perso
 	if evt.SessionTenantID == uuid.Nil || evt.SessionMembershipID == uuid.Nil {
 		return nil
 	}
-	return h.record.Handle(ctx, signin.SignIn{
+	return h.record.Handle(ctx, signin.Start{
 		SessionID: evt.SessionID.String(), TenantID: tenancy.ID(evt.SessionTenantID.String()),
 		Member: evt.SessionMembershipID.String(), At: evt.OccurredAtUTC,
 	})

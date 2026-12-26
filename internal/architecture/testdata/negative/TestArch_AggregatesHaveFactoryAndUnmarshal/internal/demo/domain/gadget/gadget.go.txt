@@ -1,6 +1,6 @@
 package gadget
 
-type Repository interface{}
+type Repository interface{ Add(x *Gadget) error }
 
 type Gadget struct{}
 

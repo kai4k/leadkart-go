@@ -38,7 +38,7 @@ const (
 	HandlerOrderConfirmed  = "notifications.subscribers.OrderConfirmed"
 )
 
-// arch-test:idempotency-via-dedup-window — every subscriber routes through
+// Idempotent by dedup-window: every subscriber routes through
 // CreateNotification → repository.Add, whose time-windowed dedup probe
 // suppresses a re-delivered source event (ErrDuplicateInDedupWindow → success).
 // The router IdempotencyMiddleware is the primary dedup; this is the safety net.

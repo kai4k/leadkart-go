@@ -1,0 +1,21 @@
+jobs:
+  build-and-push:
+    steps:
+      - name: Build
+        uses: docker/build-push-action@v7
+        with:
+          push: true
+          tags: ghcr.io/x/api:latest
+      - name: Sign
+        run: cosign sign --yes ghcr.io/x/api:latest
+      - name: Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          exit-code: "1"
+  scan-report-only:
+    steps:
+      - uses: aquasecurity/trivy-action@v0.36.0
+  publish:
+    needs: [scan-report-only]
+    steps:
+      - run: docker buildx imagetools create --tag x:latest x@sha256:abc

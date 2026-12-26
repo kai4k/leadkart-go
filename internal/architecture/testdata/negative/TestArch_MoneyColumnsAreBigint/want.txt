@@ -1,1 +1,2 @@
 migrations/20260101000001_bad.sql:total_amount
+migrations/20260101000003_alter.sql:late_fee

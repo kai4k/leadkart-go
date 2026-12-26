@@ -1,11 +1,13 @@
 package httpmw_test
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,5 +275,49 @@ func TestPublicChain_RefusalAuditWrapsTheLimiters(t *testing.T) {
 	do(t.Context(), h, "POST", "/x", "203.0.113.9:9", "")
 	if len(seen) != 2 || seen[0] != http.StatusCreated || seen[1] != http.StatusTooManyRequests {
 		t.Fatalf("refusal audit saw %v, want [201 429]", seen)
+	}
+}
+
+// The canonical order, outer to inner: Correlation, request log, Recover, rate limit, idempotency. A panic
+// is therefore logged as a 500 under its correlation id, and a limited request never reaches idempotency.
+func TestPublicChain_Order(t *testing.T) {
+	t.Parallel()
+	var log bytes.Buffer
+	keyed := 0
+	h := httpmw.PublicChain(httpmw.PublicChainConfig{
+		Logger:           slog.New(slog.NewJSONHandler(&log, nil)),
+		IdempotencyStore: idempotency.NewInMemoryStore(time.Now),
+		Now:              time.Now,
+		IPRateLimit:      httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 1},
+		IdempotencyKeyer: func(*http.Request) string { keyed++; return idempotency.Ineligible },
+	})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("planted") }))
+	send := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/x", nil)
+		r.Header.Set("X-Command-Id", "0199f1a0-0000-7000-8000-000000000001")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+
+	first := send()
+	id := first.Header().Get("X-Correlation-ID")
+	if first.Code != http.StatusInternalServerError || id == "" {
+		t.Fatalf("a panic answered %d with correlation id %q, want 500 and an id", first.Code, id)
+	}
+	ended := false
+	for line := range strings.Lines(log.String()) {
+		ended = ended || strings.Contains(line, `"status":500`) && strings.Contains(line, id)
+	}
+	if !ended {
+		t.Fatalf("no request log line records the 500 under %s:\n%s", id, log.String())
+	}
+
+	keyed = 0
+	limited := send()
+	if limited.Code != http.StatusTooManyRequests || limited.Header().Get("X-Correlation-ID") == "" {
+		t.Fatalf("over the limit: %d, correlation id %q; want 429 with an id", limited.Code, limited.Header().Get("X-Correlation-ID"))
+	}
+	if keyed != 0 {
+		t.Fatal("a rate-limited request reached idempotency")
 	}
 }

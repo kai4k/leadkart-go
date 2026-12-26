@@ -256,7 +256,7 @@ func TestFactor_NeverPrintsItsSecret(t *testing.T) {
 				t.Errorf("%s prints the secret or a code: %s", name, out)
 			}
 		}
-		if !strings.Contains(out, f.ID()) && name != "code %+v" {
+		if !strings.Contains(out, string(f.ID())) && name != "code %+v" {
 			t.Errorf("%s does not name the factor: %s", name, out)
 		}
 	}
@@ -292,17 +292,17 @@ func TestMfaHolders_RedactInEveryPrinter(t *testing.T) {
 	_, sealed := f.SealedSecret()
 	leaks := []string{string(testSecret), mfa.EncodeSecret(testSecret), hex.EncodeToString(testSecret), fmt.Sprintf("%d", testSecret),
 		string(sealed), hex.EncodeToString(sealed), fmt.Sprintf("%d", sealed), hex.EncodeToString(hashed[0]), fmt.Sprintf("%d", hashed[0])}
-	for _, p := range identitytest.RedactionProblems(f, f.ID(), leaks...) {
+	for _, p := range identitytest.RedactionProblems(f, string(f.ID()), leaks...) {
 		t.Error(p)
 	}
 	for _, p := range identitytest.RedactionProblems(f.RecoveryCodes()[0], "mfa.RecoveryCode", leaks...) {
 		t.Error(p)
 	}
 	record := mfa.FactorRecord{ID: f.ID(), PersonID: f.PersonID(), KeyID: "k1", SealedSecret: sealed, Codes: f.RecoveryCodes()}
-	for _, p := range identitytest.RedactionProblems(record, f.ID(), leaks...) {
+	for _, p := range identitytest.RedactionProblems(record, string(f.ID()), leaks...) {
 		t.Error(p)
 	}
-	for _, p := range identitytest.RedactionProblems(&record, f.ID(), leaks...) {
+	for _, p := range identitytest.RedactionProblems(&record, string(f.ID()), leaks...) {
 		t.Error(p)
 	}
 }

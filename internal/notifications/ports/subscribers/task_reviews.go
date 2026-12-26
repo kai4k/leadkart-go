@@ -14,7 +14,7 @@ import (
 	tasksevents "github.com/leadkart/leadkart-go/internal/tasks/integrationevents"
 )
 
-// arch-test:idempotency-via-dedup-window — every handler routes through CreateNotification → repository.Add,
+// Idempotent by dedup-window: every handler routes through CreateNotification → repository.Add,
 // whose dedup probe (recipient, source, category) suppresses a re-delivered event. The source id carries the
 // event time, so a second submission or return of the same task is a new notice.
 

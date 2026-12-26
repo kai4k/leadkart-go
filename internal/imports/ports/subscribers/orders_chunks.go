@@ -12,7 +12,7 @@ const HandlerCustomerAccountsImported = "imports.subscribers.CustomerAccountsImp
 // HandlerOpeningReceivablesImported is the CI-stable handler name. DO NOT rename.
 const HandlerOpeningReceivablesImported = "imports.subscribers.OpeningReceivablesImported"
 
-// arch-test:idempotency-via-dedup-ledger — apply and record share one tenant transaction and the chunk ledger (imports.import_chunks): ChunkIngest does nothing for a chunk already in it (command.ApplyChunkHandler.Handle, command.RecordChunkHandler.Handle); a refused chunk retried under the same X-Command-Id carries the same chunk id (bulkimport.RefusalChunkID).
+// Idempotent by dedup-ledger: apply and record share one tenant transaction and the chunk ledger (imports.import_chunks): ChunkIngest does nothing for a chunk already in it (command.ApplyChunkHandler.Handle, command.RecordChunkHandler.Handle); a refused chunk retried under the same X-Command-Id carries the same chunk id (bulkimport.RefusalChunkID).
 
 // OrdersChunksSubscriber takes in Orders' workbook chunks, for the inbox and the import log:
 // orders.customer_accounts_imported.v1 and orders.opening_receivables_imported.v1 (a landed chunk of

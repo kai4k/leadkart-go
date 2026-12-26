@@ -1,0 +1,7 @@
+package subscribers
+
+const HandlerWidget = "demo.subscribers.Widget"
+
+func wireGood(s *S) {
+	_ = cqrs.NewEventHandler(HandlerWidget, s.X)
+}

@@ -23,7 +23,7 @@ const (
 	HandlerReleaseEarmark     = "orders.subscribers.ReleaseEarmark"
 )
 
-// arch-test:idempotency-via-state-machine — the order's answer ledger and the receipt's earmark decide: a redelivered
+// Idempotent by state-machine: the order's answer ledger and the receipt's earmark decide: a redelivered
 // receipt gets the answer the order stored for it the first time, a redelivered acceptance
 // finds the receipt held or applied, a redelivered refusal finds it released (only a pending receipt is released).
 

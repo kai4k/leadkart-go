@@ -30,14 +30,14 @@ var _ signin.Repository = (*SignInRepository)(nil)
 
 // Add satisfies [signin.Repository].
 func (r *SignInRepository) Add(ctx context.Context, s *signin.SignIn) error {
-	ids, err := parseUUIDs(s.SessionID, s.Member)
+	ids, err := parseUUIDs(s.SessionID(), s.Member())
 	if err != nil {
 		return err
 	}
-	return r.runInTx(ctx, s.TenantID, func(ctx context.Context, _ pgx.Tx, q *db.Queries, tid uuid.UUID) error {
+	return r.runInTx(ctx, s.TenantID(), func(ctx context.Context, _ pgx.Tx, q *db.Queries, tid uuid.UUID) error {
 		if err := q.InsertSignIn(ctx, db.InsertSignInParams{
 			SessionID: pgconv.PgUUID(ids[0]), TenantID: pgconv.PgUUID(tid), MembershipID: pgconv.PgUUID(ids[1]),
-			SignedInAt: pgconv.PgRequiredTimestamp(s.At),
+			SignedInAt: pgconv.PgRequiredTimestamp(s.At()),
 		}); err != nil {
 			return fmt.Errorf("people repo: add sign-in: %w", err)
 		}
@@ -64,13 +64,13 @@ func (r *SignInRepository) ListByMember(ctx context.Context, in signin.ListQuery
 			})
 		},
 		func(row db.PeopleSignIn) signin.SignIn {
-			return signin.UnmarshalFromDB(signin.SignIn{
+			return signin.UnmarshalFromDB(signin.Start{
 				SessionID: uuidString(row.SessionID), TenantID: tenancy.ID(uuidString(row.TenantID)),
 				Member: uuidString(row.MembershipID), At: pgconv.TimeFromPg(row.SignedInAt),
 			})
 		},
 		func(s signin.SignIn) pagination.Cursor {
-			return pagination.Cursor{Key: "at:desc", SortValue: s.At, ID: s.SessionID}
+			return pagination.Cursor{Key: "at:desc", SortValue: s.At(), ID: s.SessionID()}
 		})
 }
 

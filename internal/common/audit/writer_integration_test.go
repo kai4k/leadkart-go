@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/audit/audittest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/testsupport/db"
 )
 
 // nolint:gochecknoglobals // canonical TestMain shared-fixture pattern
@@ -138,5 +139,31 @@ func TestWriteStrictMany_ASecondSendOfNamedRowsWritesNothingTwice(t *testing.T) 
 	}
 	if got := audittest.CountByAction(t, sharedPG.Pool(t), action); got != int64(len(first)+1) {
 		t.Fatalf("%d rows, want the two once and the new one", got)
+	}
+}
+
+// A credential planted in a payload is not stored, by either write.
+func TestWriter_NeverStoresASecret(t *testing.T) {
+	t.Parallel()
+	w := audit.NewWriter(sharedPG.Pool(t), slog.New(slog.DiscardHandler), time.Now)
+	action := "test.redact." + uuid.NewString()
+	planted := audit.Entry{Action: action, Payload: []byte(`{"body":{"password":"planted"}}`)}
+	if err := w.WriteStrict(t.Context(), planted); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteStrictMany(t.Context(), []audit.Entry{planted}); err != nil {
+		t.Fatal(err)
+	}
+	q := db.New(sharedPG.Pool(t))
+	leaked, err := q.CountAuditByActionPayload(t.Context(), db.CountAuditByActionPayloadParams{Action: action, Payload: planted.Payload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := q.CountAuditByAction(t.Context(), action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows != 2 || leaked != 0 {
+		t.Fatalf("%d of %d rows hold the secret, want none of 2", leaked, rows)
 	}
 }

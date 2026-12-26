@@ -1,1 +1,2 @@
 internal/demo/domain/widget
+internal/demo/domain/rootless

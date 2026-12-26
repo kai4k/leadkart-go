@@ -6,7 +6,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 )
 
-// arch-test:idempotency-via-router-middleware  — wire-up file only; the cqrs handlers it builds are registered via messaging.Router.AddCqrsHandler, which attaches IdempotencyMiddleware to every handler, so dedup happens at the router layer before any Handle runs.
+// Idempotent by router-middleware: wire-up file only; the cqrs handlers it builds are registered via messaging.Router.AddCqrsHandler, which attaches IdempotencyMiddleware to every handler, so dedup happens at the router layer before any Handle runs.
 
 // Handlers returns the CRM in-module cqrs handlers. Each arg may be nil in
 // test fixtures that opt out — nils are skipped.

@@ -16,7 +16,7 @@ import (
 // HandlerCancelCompensation is the CI-stable handler name. DO NOT rename.
 const HandlerCancelCompensation = "orders.subscribers.CancelCompensation"
 
-// arch-test:idempotency-via-dedup-ledger — orders.order_cancel_settlements holds one settlement per order, read under the
+// Idempotent by dedup-ledger: orders.order_cancel_settlements holds one settlement per order, read under the
 // customer's money lock before any step: a redelivered order_cancelled finds it and does nothing.
 
 // CancelCompensationSubscriber is the money side of `orders.order_cancelled.v1` (the cancel saga, ADR 0063 §4, ADR

@@ -18,7 +18,7 @@ import (
 // HandlerHeldRowsReleased is the CI-stable handler name. DO NOT rename.
 const HandlerHeldRowsReleased = "crm.subscribers.HeldRowsReleased"
 
-// arch-test:idempotency-via-natural-key-precheck — a redelivery retries the same rows: a row that landed is
+// Idempotent by natural-key-precheck: a redelivery retries the same rows: a row that landed is
 // a key its lead now carries, so the kind's command answers it already_there and writes nothing; the chunk
 // id is derived from the release (bulkimport.ReleasedChunkID), so the import log counts the replayed chunk
 // once.

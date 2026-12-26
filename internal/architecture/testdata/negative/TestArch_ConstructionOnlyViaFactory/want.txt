@@ -1,1 +1,1 @@
-internal/demo/app/command/make.go:widget.Widget{...}
+internal/demo/app/command/make.go:widget.Gizmo{...}

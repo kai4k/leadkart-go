@@ -44,7 +44,7 @@ Re-issuing every changed payload as `v2` was considered and rejected. Nothing is
 
 ## Fitness function
 
-`TestArch_ReleasedEventSchemasAreStable` and `TestArch_EveryEventTopicIsPinned` pin the schemas. The reflection and the diff are held by `TestEventSchema_NestedSlicesPointersAndOmitzero`, `TestEventSchema_RecordRefusesABreakingChange` and `TestEventSchema_AddingAnOptionalFieldIsNotBreaking`. The registry underneath is held by `TestArch_AllRegisteredEventsHaveCanonicalAlias`, `TestArch_EveryRecordEndingInVNRegistered` and `TestArch_TopicNamingConvention` (every topic is `<module>.<fact>.vN`, every record ending in `VN` is registered).
+`TestArch_ReleasedEventSchemasAreStable` and `TestArch_EveryEventTopicIsPinned` pin the schemas. The reflection and the diff are held by `TestEventSchema_NestedSlicesPointersAndOmitzero`, `TestEventSchema_RecordRefusesABreakingChange` and `TestEventSchema_AddingAnOptionalFieldIsNotBreaking`. The registry underneath is held by `TestArch_AllRegisteredEventsHaveCanonicalAlias`, `TestArch_EveryIntegrationEventIsRegistered` and `TestArch_TopicNamingConvention` (every topic is `<module>.<fact>.vN`, every type with a `Topic()` is registered).
 
 ## Consequences
 

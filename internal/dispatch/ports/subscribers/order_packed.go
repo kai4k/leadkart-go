@@ -23,7 +23,7 @@ const (
 	HandlerCreateConsignmentNote = "dispatch.subscribers.CreateConsignmentNoteOnOrderPacked"
 )
 
-// arch-test:idempotency-via-natural-key-precheck — dedup happens one
+// Idempotent by natural-key-precheck: dedup happens one
 // call-frame down: [command.CreateConsignmentNoteHandler.Handle] runs
 // GetByOrderID inside the same tx and short-circuits with
 // AlreadyExisted=true on replay. The handler returns nil on that

@@ -1,7 +1,7 @@
 // Package subscribers holds CRM-side Watermill subscriber handlers.
 package subscribers
 
-// arch-test:idempotency-via-wire-shape-only — topic constant only; no handler logic, nothing to dedup.
+// Idempotent by wire-shape-only: topic constant only; no handler logic, nothing to dedup.
 
 import (
 	platformevents "github.com/leadkart/leadkart-go/internal/platform/integrationevents"

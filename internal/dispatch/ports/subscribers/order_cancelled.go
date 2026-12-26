@@ -16,7 +16,7 @@ import (
 // HandlerOrderCancelled is the CI-stable handler name. DO NOT rename.
 const HandlerOrderCancelled = "dispatch.subscribers.OrderCancelled"
 
-// arch-test:idempotency-via-state-machine — CancelForOrder is self-idempotent
+// Idempotent by state-machine: CancelForOrder is self-idempotent
 // (failed → failed is a no-op), and a cancel that finds no note at a state with no note to wait for is recorded once
 // (a recorded cancel is kept), so at-least-once replays converge.
 

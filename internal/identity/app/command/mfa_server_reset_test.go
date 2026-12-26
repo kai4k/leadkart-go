@@ -109,7 +109,7 @@ func TestMfaServerReset_DoesWhatTheStaffResetDoesAndLeavesThePasswordAlone(t *te
 	if err != nil {
 		t.Fatalf("reset: %v", err)
 	}
-	if done != (command.MfaServerReset{PersonID: r.who, Name: "Sole Owner", FactorID: live.ID(), Logins: 1}) {
+	if done != (command.MfaServerReset{PersonID: r.who, Name: "Sole Owner", FactorID: string(live.ID()), Logins: 1}) {
 		t.Fatalf("it says it did %+v", done)
 	}
 	if _, err := r.factors.GetLive(t.Context(), r.who.String()); !errors.Is(err, mfa.ErrFactorNotFound) {
@@ -132,7 +132,7 @@ func TestMfaServerReset_DoesWhatTheStaffResetDoesAndLeavesThePasswordAlone(t *te
 	if err != nil || len(open) != 0 {
 		t.Fatalf("%d open sessions after the reset (%v), want none", len(open), err)
 	}
-	if want := (command.MfaServerResetRecord{PersonID: r.who.String(), FactorID: live.ID(), Reason: "lost phone, sole super user", At: testNow}); len(r.audit.rows) != 1 || r.audit.rows[0] != want {
+	if want := (command.MfaServerResetRecord{PersonID: r.who.String(), FactorID: string(live.ID()), Reason: "lost phone, sole super user", At: testNow}); len(r.audit.rows) != 1 || r.audit.rows[0] != want {
 		t.Fatalf("audit rows %+v, want %+v", r.audit.rows, want)
 	}
 	if len(r.events.got) != 1 {

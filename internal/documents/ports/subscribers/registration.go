@@ -11,7 +11,7 @@ const (
 
 // Handlers returns the module's cqrs handlers. None is replay-safe: each issues a document.
 //
-// arch-test:idempotency-via-dedup-ledger — the rendition key (tenant, kind, source, version, variant)
+// Idempotent by dedup-ledger: the rendition key (tenant, kind, source, version, variant)
 // is the ledger: an archived file is read back, never printed twice.
 func Handlers(p *Prerender) []cqrs.EventHandler {
 	return []cqrs.EventHandler{

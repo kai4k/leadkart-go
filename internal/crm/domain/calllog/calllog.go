@@ -11,6 +11,7 @@ package calllog
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -81,16 +82,16 @@ func (o Outcome) Connected() bool {
 	return false
 }
 
-// IsValid reports whether o is a known catalogue entry.
-func (o Outcome) IsValid() bool {
-	switch o {
-	case OutcomeConnected, OutcomeNoAnswer, OutcomeBusy, OutcomeWrongNumber,
-		OutcomeNotInterested, OutcomeInterested, OutcomeCallbackRequested,
-		OutcomeConverted, OutcomeOther:
-		return true
-	}
-	return false
+var outcomes = []Outcome{
+	OutcomeConnected, OutcomeNoAnswer, OutcomeBusy, OutcomeWrongNumber, OutcomeNotInterested,
+	OutcomeInterested, OutcomeCallbackRequested, OutcomeConverted, OutcomeOther,
 }
+
+// Outcomes is the whole catalogue.
+func Outcomes() []Outcome { return slices.Clone(outcomes) }
+
+// IsValid reports whether o is a known catalogue entry.
+func (o Outcome) IsValid() bool { return slices.Contains(outcomes, o) }
 
 // ParseOutcome turns an untrusted string into an [Outcome] or returns
 // [ErrInvalid] wrapped with the bad value.

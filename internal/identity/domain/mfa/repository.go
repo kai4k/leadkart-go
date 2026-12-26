@@ -16,7 +16,7 @@ type Repository interface {
 	// UpdateByID loads the factor (any state) under a row lock, runs fn, and stores what fn changed
 	// when it answers true ([ErrLiveFactorExists] when a confirmation meets another live factor).
 	// [ErrFactorNotFound] if there is no such factor.
-	UpdateByID(ctx context.Context, id string, fn func(f *Factor) (bool, error)) error
+	UpdateByID(ctx context.Context, id ID, fn func(f *Factor) (bool, error)) error
 	// GetLive is the person's live factor (confirmed, unrevoked); [ErrFactorNotFound] if none. A
 	// pending factor is never live.
 	GetLive(ctx context.Context, personID string) (*Factor, error)

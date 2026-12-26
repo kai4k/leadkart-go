@@ -17,7 +17,7 @@ const (
 	HandlerIngestLeadPurchased = "crm.subscribers.IngestLeadPurchased"
 )
 
-// arch-test:idempotency-via-natural-key-precheck — dedup happens one call-frame down: command.IngestPurchasedLeadHandler.Handle runs GetBySourcePurchaseID(PurchaseID) inside the same tx and short-circuits with AlreadyExisted=true on replay (ADR 0060). The handler returns nil on that branch so Watermill ACKs the duplicate.
+// Idempotent by natural-key-precheck: dedup happens one call-frame down: command.IngestPurchasedLeadHandler.Handle runs GetBySourcePurchaseID(PurchaseID) inside the same tx and short-circuits with AlreadyExisted=true on replay (ADR 0060). The handler returns nil on that branch so Watermill ACKs the duplicate.
 
 // PurchasedLeadIngestor is the CRM-side subscriber that turns
 // `platform.lead-purchased.v1` envelopes into CrmLead aggregates via

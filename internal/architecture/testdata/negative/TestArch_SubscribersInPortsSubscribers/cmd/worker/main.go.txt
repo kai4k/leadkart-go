@@ -1,0 +1,5 @@
+package main
+
+func run(p *cqrs.EventProcessor) {
+	_, _ = p.AddHandler(h)
+}

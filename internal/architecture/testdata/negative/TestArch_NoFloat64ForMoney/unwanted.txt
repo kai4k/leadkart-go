@@ -1,1 +1,3 @@
 internal/demo/domain/good.go:Amount
+internal/demo/domain/names.go:FeedRate
+internal/demo/domain/names.go:TaxiKm

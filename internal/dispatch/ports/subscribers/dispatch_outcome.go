@@ -19,7 +19,7 @@ const (
 	HandlerOrderDispatchRefused = "dispatch.subscribers.OrderDispatchRefused"
 )
 
-// arch-test:idempotency-via-state-machine — both handlers move the note only while it is dispatching AND its
+// Idempotent by state-machine: both handlers move the note only while it is dispatching AND its
 // attempt id equals the event's (CompleteDispatch, FailDispatch): a redelivery, a repeated answer from the
 // participants' ledgers and a late answer of an older attempt are no-ops. A failure of a reopened order's note also
 // withdraws it (only a note whose pack is before the recorded reopen; a withdrawn note stays withdrawn on a redelivery).

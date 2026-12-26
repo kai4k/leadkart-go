@@ -13,24 +13,39 @@ import (
 // ErrInvalid says a sign-in lacks its session, company, member or time.
 var ErrInvalid = errors.New("signin: session, company, member and time are required")
 
-// SignIn is one session's start.
-type SignIn struct {
+// Start is one session's start, as it arrives and as it is stored.
+type Start struct {
 	SessionID string
 	TenantID  tenancy.ID
 	Member    string
 	At        time.Time
 }
 
+// SignIn is a logged sign-in.
+type SignIn struct{ start Start }
+
 // NewSignIn refuses a row the log could not be read back by.
-func NewSignIn(s SignIn) (*SignIn, error) {
+func NewSignIn(s Start) (*SignIn, error) {
 	if s.SessionID == "" || s.TenantID == "" || s.Member == "" || s.At.IsZero() {
 		return nil, ErrInvalid
 	}
-	return &s, nil
+	return &SignIn{start: s}, nil
 }
 
 // UnmarshalFromDB rehydrates a stored sign-in.
-func UnmarshalFromDB(s SignIn) SignIn { return s }
+func UnmarshalFromDB(s Start) SignIn { return SignIn{start: s} }
+
+// SessionID names the session.
+func (s SignIn) SessionID() string { return s.start.SessionID }
+
+// TenantID names the company signed into.
+func (s SignIn) TenantID() tenancy.ID { return s.start.TenantID }
+
+// Member is the membership that signed in.
+func (s SignIn) Member() string { return s.start.Member }
+
+// At is when the session started.
+func (s SignIn) At() time.Time { return s.start.At }
 
 // ListQuery is one page of a member's sign-ins, newest first; At lies in [From, Until).
 type ListQuery struct {

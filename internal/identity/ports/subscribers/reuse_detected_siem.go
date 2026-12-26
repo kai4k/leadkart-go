@@ -8,7 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
-// arch-test:idempotency-via-append-only-log — emits a WARN slog record only; duplicate dispatch produces duplicate audit lines which is the correct (lossy-tolerant) behaviour for SIEM ingest. No state mutation to dedup.
+// Idempotent by append-only-log: emits a WARN slog record only; duplicate dispatch produces duplicate audit lines which is the correct (lossy-tolerant) behaviour for SIEM ingest. No state mutation to dedup.
 
 // ReuseDetectedSIEM is the security-incident subscriber for RFC 9700
 // §4.13 reuse-detection events. Fires only when a

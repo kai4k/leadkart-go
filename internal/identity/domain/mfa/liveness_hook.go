@@ -35,7 +35,7 @@ func (r livenessRepository) Add(ctx context.Context, f *Factor) error {
 }
 
 // UpdateByID runs the hook when fn wrote a change of the factor's liveness.
-func (r livenessRepository) UpdateByID(ctx context.Context, id string, fn func(f *Factor) (bool, error)) error {
+func (r livenessRepository) UpdateByID(ctx context.Context, id ID, fn func(f *Factor) (bool, error)) error {
 	var person string
 	var changed bool
 	err := r.Repository.UpdateByID(ctx, id, func(f *Factor) (bool, error) {

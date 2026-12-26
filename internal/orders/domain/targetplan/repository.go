@@ -11,7 +11,7 @@ import (
 type Repository interface {
 	// UpdateByID locks one stored plan and lets fn change it; fn returns true to persist the
 	// change (and its history row). A plan that does not exist is [ErrNotFound].
-	UpdateByID(ctx context.Context, tenantID tenancy.ID, id string, fn func(*Plan) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, fn func(*Plan) (bool, error)) error
 	// UpdateByPeriod locks the plans of members for one month, gives fn a map holding a plan
 	// for EVERY asked member (a member without a stored plan gets an empty one at version 0),
 	// and persists the plans fn changed ([Plan.TakeChange] non-nil) with their history rows,

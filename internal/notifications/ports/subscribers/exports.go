@@ -21,7 +21,7 @@ const (
 	HandlerExportFailed = "notifications.subscribers.ExportFailed"
 )
 
-// arch-test:idempotency-via-dedup-window — each notice routes through CreateNotification →
+// Idempotent by dedup-window: each notice routes through CreateNotification →
 // repository.Add, whose time-windowed dedup probe (recipient, category, source module/type/id)
 // suppresses a re-delivered event; an export becomes ready or fails once, so its id is the source id.
 

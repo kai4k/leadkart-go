@@ -1,0 +1,9 @@
+package rootless
+
+type Repository interface{ Get(id string) error }
+
+type Rootless struct{}
+
+func NewRootless() (*Rootless, error) { return &Rootless{}, nil }
+
+func UnmarshalRootlessFromDB() *Rootless { return &Rootless{} }

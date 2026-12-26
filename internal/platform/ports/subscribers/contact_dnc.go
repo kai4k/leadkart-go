@@ -11,7 +11,7 @@ import (
 // HandlerUnlistLeadOnDoNotContact is the stable cqrs name of [UnlistLeadOnDoNotContact]; the router keys dead letters by it.
 const HandlerUnlistLeadOnDoNotContact = "platform.subscribers.UnlistLeadOnDoNotContact"
 
-// arch-test:idempotency-via-natural-key-precheck — [command.FollowDoNotContactHandler] applies a change to a lead only when the
+// Idempotent by natural-key-precheck: [command.FollowDoNotContactHandler] applies a change to a lead only when the
 // change's version is newer than the last one the lead applied, so a replayed or out-of-order delivery is a no-op.
 
 // UnlistLeadOnDoNotContact makes the leads of a number follow its do-not-contact mark. It is a second aggregate (each lead) in a

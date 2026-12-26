@@ -13,7 +13,7 @@ import (
 // HandlerFirstCallReminder is the CI-stable handler name of the first-call reminder. DO NOT rename.
 const HandlerFirstCallReminder = "crm.subscribers.FirstCallReminder"
 
-// arch-test:idempotency-via-natural-key-precheck — the reminder's id is derived from the lead and the assignment it follows, so a
+// Idempotent by natural-key-precheck: the reminder's id is derived from the lead and the assignment it follows, so a
 // redelivery meets its primary key.
 
 // FirstCallReminderSubscriber raises the reminder to call a newly assigned lead (`crm.lead_assigned.v1`), when the company set

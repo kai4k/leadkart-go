@@ -31,7 +31,7 @@ jobs:
       - name: Vet (task vet)
         run: task vet
 
-      - name: Generated sqlc code is current (task sqlc:check — regenerate, fail on any diff)
+      - name: Generated sqlc code is current (task sqlc:check — sqlc diff)
         run: task sqlc:check
 
       - name: Go files are gofmt-formatted (task fmt:check — verify, never rewrite)

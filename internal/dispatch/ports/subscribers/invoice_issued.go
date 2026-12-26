@@ -19,7 +19,7 @@ import (
 // HandlerRecordInvoiceValue is the CI-stable handler name. DO NOT rename.
 const HandlerRecordInvoiceValue = "dispatch.subscribers.RecordInvoiceValue"
 
-// arch-test:idempotency-via-state-machine — the first value recorded for an order wins and is copied only onto a note
+// Idempotent by state-machine: the first value recorded for an order wins and is copied only onto a note
 // that has none: a redelivery changes nothing.
 
 // InvoiceIssuedSubscriber keeps the number and e-way value of each order's invoice, which the e-way rule reads.

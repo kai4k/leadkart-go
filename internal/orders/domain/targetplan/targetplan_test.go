@@ -13,7 +13,7 @@ import (
 
 func newPlan(t *testing.T) *targetplan.Plan {
 	t.Helper()
-	p, err := targetplan.New("11111111-1111-1111-1111-111111111111", uuid.NewString(), "22222222-2222-2222-2222-222222222222", "2026-11")
+	p, err := targetplan.New("11111111-1111-1111-1111-111111111111", targetplan.ID(uuid.NewString()), "22222222-2222-2222-2222-222222222222", "2026-11")
 	if err != nil {
 		t.Fatal(err)
 	}

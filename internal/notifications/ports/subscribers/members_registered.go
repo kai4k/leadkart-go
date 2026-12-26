@@ -20,7 +20,7 @@ const HandlerMembersRegistered = "notifications.subscribers.MembersRegistered"
 
 const membersRegisteredDeepLink = "/settings/users"
 
-// arch-test:idempotency-via-dedup-window — each notice routes through CreateNotification →
+// Idempotent by dedup-window: each notice routes through CreateNotification →
 // repository.Add, whose time-windowed dedup probe (recipient, category, source module/type/id) suppresses
 // a re-delivered event (ErrDuplicateInDedupWindow → success); the source id is the manager's first new
 // report in the event, which a redelivery does not change.

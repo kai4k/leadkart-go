@@ -1,7 +1,7 @@
 package widget
 
-type Repository interface{}
+type Repository interface{ Update(id string, fn func(*Gizmo) error) error }
 
-type Widget struct{}
+type Gizmo struct{}
 
-func NewWidget() *Widget { return &widget.Widget{} }
+func NewGizmo() *Gizmo { return &Gizmo{} }

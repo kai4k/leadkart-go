@@ -1,0 +1,3 @@
+build-and-push:push
+build-and-push:unscanned-publish
+publish:unscanned-publish

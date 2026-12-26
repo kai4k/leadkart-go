@@ -1,5 +1,5 @@
 package widget
 
-type Repository interface{}
+type Repository interface{ Add(g *Gizmo) error }
 
-type Widget struct{ id string }
+type Gizmo struct{ id string }

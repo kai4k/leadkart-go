@@ -17,10 +17,10 @@ const claimTimeout = 500 * time.Millisecond
 // ttl unless it is already there, and reports whether this call set it. It is the
 // "use this once" primitive. A caller's cancellation does not skip the write: a
 // client that hangs up must not leave its one-time value unused.
-func (h *HybridCache) Claim(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+func (h *HybridCache) Claim(ctx context.Context, key Key, ttl time.Duration) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), claimTimeout)
 	defer cancel()
-	err := h.L2.SetArgs(ctx, key, "1", redis.SetArgs{Mode: "NX", TTL: ttl}).Err()
+	err := h.L2.SetArgs(ctx, key.String(), "1", redis.SetArgs{Mode: "NX", TTL: ttl}).Err()
 	switch {
 	case err == nil:
 		return true, nil

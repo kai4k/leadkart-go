@@ -1,7 +1,8 @@
 package widget
 
-type Repository interface{}
+type Repository interface{ Add(g *Gizmo) error }
 
-type Widget struct{ Name string }
+// Gizmo is the root although the package is named widget.
+type Gizmo struct{ Name string }
 
 type WidgetEvent struct{ ID string }

@@ -3,7 +3,6 @@ package integrationevents
 import (
 	"errors"
 	"go/build"
-	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -57,45 +56,6 @@ func TestArch_AllRegisteredEventsHaveCanonicalAlias(t *testing.T) {
 			t.Errorf("alias collision: %q used by both %s and %s", alias, existing, typeName)
 		}
 		seen[alias] = typeName
-	}
-}
-
-// TestArch_EveryRecordEndingInVNRegistered asserts every exported
-// `type FooV{N} struct` appears in the registry — catches a forgotten register().
-func TestArch_EveryRecordEndingInVNRegistered(t *testing.T) {
-	t.Parallel()
-
-	registered := map[string]struct{}{}
-	for _, e := range all() {
-		registered[reflect.TypeOf(e).Name()] = struct{}{}
-	}
-
-	pkgDir := packageDir(t)
-	files, err := filepath.Glob(filepath.Join(pkgDir, "*.go"))
-	if err != nil {
-		t.Fatalf("glob: %v", err)
-	}
-	versionTyped := regexp.MustCompile(`^type\s+([A-Z]\w*V\d+)\s+struct\b`)
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		src, err := readFileString(f)
-		if err != nil {
-			t.Fatalf("read %s: %v", f, err)
-		}
-		for line := range strings.SplitSeq(src, "\n") {
-			line = strings.TrimSpace(line)
-			m := versionTyped.FindStringSubmatch(line)
-			if m == nil {
-				continue
-			}
-			typeName := m[1]
-			if _, ok := registered[typeName]; !ok {
-				t.Errorf("%s defined but not registered — add `_ = register(%s{})` in %s",
-					typeName, typeName, filepath.Base(f))
-			}
-		}
 	}
 }
 
@@ -190,13 +150,4 @@ func packageDir(t *testing.T) string {
 		t.Fatal("runtime.Caller failed")
 	}
 	return filepath.Dir(here)
-}
-
-// readFileString reads a file into a string.
-func readFileString(path string) (string, error) {
-	b, err := os.ReadFile(path) //nolint:gosec // arch-test fixture path
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
 }

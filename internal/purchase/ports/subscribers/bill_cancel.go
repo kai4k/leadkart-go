@@ -16,7 +16,7 @@ import (
 // HandlerBillCancelledReleaseReceipts is the CI-stable name of the receipts' side of a cancelled bill. DO NOT rename.
 const HandlerBillCancelledReleaseReceipts = "purchase.subscribers.BillCancelledReleaseReceipts"
 
-// arch-test:idempotency-via-state-machine — a receipt remembers the cancelled bills it has released
+// Idempotent by state-machine: a receipt remembers the cancelled bills it has released
 // (goods_receipts.released_bill_ids), so a redelivery changes nothing and a half-applied event finishes.
 
 // BillCancelledSubscriber gives a cancelled bill's quantities back to the receipts it billed.

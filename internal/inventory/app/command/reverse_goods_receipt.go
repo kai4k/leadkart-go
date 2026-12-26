@@ -33,7 +33,7 @@ type ReverseGoodsReceiptCommand struct {
 // [integrationevents.PurchasedStockReversedV1], or [integrationevents.PurchaseReversalRefusedV1] with
 // batch_not_found or stock_moved (nothing moved).
 //
-// arch-test:idempotency-via-dedup-ledger — the request id is the cancel attempt id, kept in
+// Idempotent by dedup-ledger: the request id is the cancel attempt id, kept in
 // inventory.stock_requests in the same transaction as the movements and its reply.
 type ReverseGoodsReceiptHandler struct {
 	host          requestHost

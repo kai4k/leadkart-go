@@ -48,7 +48,7 @@ func newMfaRig(t *testing.T) mfaRig {
 // enrol is a pending factor of a sign-in challenge (not yet stored).
 func (r mfaRig) enrol(t *testing.T, personID string) *mfa.Factor {
 	t.Helper()
-	f, err := mfa.NewFactor(ids.NewV7().String(), personID, "jti-"+ids.NewV7().String(), mfaTestSecret, r.box, mfaNow)
+	f, err := mfa.NewFactor(mfa.ID(ids.NewV7().String()), personID, "jti-"+ids.NewV7().String(), mfaTestSecret, r.box, mfaNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,11 +139,11 @@ func TestMfaRepositoryPG(t *testing.T) {
 		if live, err := r.repo.GetLive(t.Context(), person); err != nil || live.ID() != pending.ID() {
 			t.Fatalf("GetLive = %v, %v; want the newly confirmed factor", live, err)
 		}
-		if err := r.repo.UpdateByID(t.Context(), ids.NewV7().String(), func(*mfa.Factor) (bool, error) { return true, nil }); !errors.Is(err, mfa.ErrFactorNotFound) {
+		if err := r.repo.UpdateByID(t.Context(), mfa.ID(ids.NewV7().String()), func(*mfa.Factor) (bool, error) { return true, nil }); !errors.Is(err, mfa.ErrFactorNotFound) {
 			t.Fatalf("UpdateByID of a missing factor: %v, want ErrFactorNotFound", err)
 		}
 
-		row, err := db.New(repoFixture(t)).GetMfaFactorForUpdate(t.Context(), pgconv.PgUUID(uuid.MustParse(pending.ID())))
+		row, err := db.New(repoFixture(t)).GetMfaFactorForUpdate(t.Context(), pgconv.PgUUID(uuid.MustParse(string(pending.ID()))))
 		if err != nil {
 			t.Fatal(err)
 		}

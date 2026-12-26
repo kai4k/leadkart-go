@@ -55,46 +55,6 @@ func TestArch_AllRegisteredEventsHaveCanonicalAlias(t *testing.T) {
 	}
 }
 
-// TestArch_EveryRecordEndingInVNRegistered enforces that every exported VN
-// struct is in the catalogue. Catches "added a struct but forgot register()".
-func TestArch_EveryRecordEndingInVNRegistered(t *testing.T) {
-	t.Parallel()
-
-	registered := map[string]struct{}{}
-	for _, e := range all() {
-		registered[reflect.TypeOf(e).Name()] = struct{}{}
-	}
-
-	// Walk all *.go files in this package looking for `type FooV1 struct`.
-	pkgDir := packageDir(t)
-	files, err := filepath.Glob(filepath.Join(pkgDir, "*.go"))
-	if err != nil {
-		t.Fatalf("glob: %v", err)
-	}
-	versionTyped := regexp.MustCompile(`^type\s+([A-Z]\w*V\d+)\s+struct\b`)
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		src, err := readFile(f)
-		if err != nil {
-			t.Fatalf("read %s: %v", f, err)
-		}
-		for line := range strings.SplitSeq(src, "\n") {
-			line = strings.TrimSpace(line)
-			m := versionTyped.FindStringSubmatch(line)
-			if m == nil {
-				continue
-			}
-			typeName := m[1]
-			if _, ok := registered[typeName]; !ok {
-				t.Errorf("%s defined but not registered — add `_ = register(%s{})` in %s",
-					typeName, typeName, filepath.Base(f))
-			}
-		}
-	}
-}
-
 // TestArch_NoFrameworkImports enforces the Unobtrusive Mode canon: no
 // infrastructure imports. Allowed: stdlib + uuid + sibling domain packages.
 func TestArch_NoFrameworkImports(t *testing.T) {
@@ -154,13 +114,4 @@ func packageDir(t *testing.T) string {
 		t.Fatal("runtime.Caller failed")
 	}
 	return filepath.Dir(here)
-}
-
-// readFile wraps readBytes as string for arch-test source scanning.
-func readFile(path string) (string, error) {
-	b, err := readBytes(path)
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
 }

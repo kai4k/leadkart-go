@@ -123,7 +123,7 @@ func mfaResetReason(raw string) (string, error) {
 // reset is what every reset does, in the caller's transaction and under its person guard, once the caller
 // decided it may: see [MfaResetHandler]. by is the staff member, empty for [MfaServerResetHandler]. It
 // answers the factor that was live.
-func (h MfaResetHandler) reset(ctx context.Context, who person.ID, reason string, by person.ID, current []*membership.Membership, now time.Time) (string, error) {
+func (h MfaResetHandler) reset(ctx context.Context, who person.ID, reason string, by person.ID, current []*membership.Membership, now time.Time) (mfa.ID, error) {
 	factorID, err := h.revokeFactor(ctx, who, reason, by, now)
 	if err != nil {
 		return "", err
@@ -144,7 +144,7 @@ func (h MfaResetHandler) reset(ctx context.Context, who person.ID, reason string
 	return factorID, h.announce(ctx, who, factorID, by, current, now)
 }
 
-func (h MfaResetHandler) revokeFactor(ctx context.Context, who person.ID, reason string, by person.ID, now time.Time) (string, error) {
+func (h MfaResetHandler) revokeFactor(ctx context.Context, who person.ID, reason string, by person.ID, now time.Time) (mfa.ID, error) {
 	live, err := h.factors.GetLive(ctx, who.String())
 	switch {
 	case errors.Is(err, mfa.ErrFactorNotFound):
@@ -171,7 +171,7 @@ func (h MfaResetHandler) revokeFactor(ctx context.Context, who person.ID, reason
 
 // revokeOne revokes factor id; never opening its secret, so a factor whose key is gone still resets
 // (review sec1 I2).
-func (h MfaResetHandler) revokeOne(ctx context.Context, id, reason string, by person.ID, now time.Time) error {
+func (h MfaResetHandler) revokeOne(ctx context.Context, id mfa.ID, reason string, by person.ID, now time.Time) error {
 	err := h.factors.UpdateByID(ctx, id, func(f *mfa.Factor) (bool, error) {
 		if by.IsZero() {
 			return true, f.RevokeOnServer(reason, now)
@@ -187,7 +187,7 @@ func (h MfaResetHandler) revokeOne(ctx context.Context, id, reason string, by pe
 	return nil
 }
 
-func (h MfaResetHandler) announce(ctx context.Context, who person.ID, factorID string, by person.ID, current []*membership.Membership, now time.Time) error {
+func (h MfaResetHandler) announce(ctx context.Context, who person.ID, factorID mfa.ID, by person.ID, current []*membership.Membership, now time.Time) error {
 	pid, fid, err := mfaEventIDs(who.String(), factorID)
 	if err != nil {
 		return err

@@ -13,7 +13,7 @@ import (
 // HandlerLeadLostReminders is the CI-stable handler name of the lost-lead cancellation. DO NOT rename.
 const HandlerLeadLostReminders = "crm.subscribers.CancelRemindersOfLostLead"
 
-// arch-test:idempotency-via-natural-key-precheck — the command lists only PENDING reminders and cancels each under its row
+// Idempotent by natural-key-precheck: the command lists only PENDING reminders and cancels each under its row
 // lock; a reminder already done answers a conflict that is skipped, so a redelivery cancels nothing more.
 
 // LeadLostSubscriber ends a lost lead's follow-ups (`crm.lead_lost.v1`): every pending reminder of the lead is cancelled,

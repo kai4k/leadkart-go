@@ -24,7 +24,7 @@ const (
 	HandlerLeadLastContactedImported = "crm.subscribers.LeadLastContactedImported"
 )
 
-// arch-test:idempotency-via-natural-key-precheck — the last-contacted write only moves its column forward (`last_contacted_at < logged_at`) and the next follow-up is recomputed from the lead's pending reminders, never from the event: a redelivered or reordered event writes the same value.
+// Idempotent by natural-key-precheck: the last-contacted write only moves its column forward (`last_contacted_at < logged_at`) and the next follow-up is recomputed from the lead's pending reminders, never from the event: a redelivered or reordered event writes the same value.
 
 // LeadProjectionSubscriber keeps the lead's list projections current from CRM's own events.
 type LeadProjectionSubscriber struct{ proj command.LeadProjection }

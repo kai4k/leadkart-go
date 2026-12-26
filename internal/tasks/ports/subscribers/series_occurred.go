@@ -20,7 +20,7 @@ import (
 // HandlerSeriesOccurred is the CI-stable handler name for the series subscriber.
 const HandlerSeriesOccurred = "tasks.subscribers.SeriesOccurred"
 
-// arch-test:idempotency-via-natural-key-precheck — one work item per (series, date) is unique in the
+// Idempotent by natural-key-precheck: one work item per (series, date) is unique in the
 // database, so a replay is refused as already existing and acked.
 
 // SeriesOccurredSubscriber raises the work item of one occurrence.

@@ -25,7 +25,7 @@ const (
 	maxSignedInElsewhereNotice = 20
 )
 
-// arch-test:idempotency-via-dedup-window — each notice routes through CreateNotification →
+// Idempotent by dedup-window: each notice routes through CreateNotification →
 // repository.Add, whose time-windowed dedup probe (recipient, category, source module/type/id) suppresses
 // a re-delivered event (ErrDuplicateInDedupWindow → success); the source id is the member's membership and
 // the session, so a redelivery of one sign-in is one row and each sign-in its own.

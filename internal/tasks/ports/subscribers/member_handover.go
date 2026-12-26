@@ -21,7 +21,7 @@ const (
 	HandlerMemberHandoverRetry = "tasks.subscribers.MemberHandoverRetry"
 )
 
-// arch-test:idempotency-via-natural-key-precheck — the handler moves only the open tasks the leaver still holds, a redelivered auto plan reuses the receiver of the batch's first history row, the counts are read from the batch's history, and the result row is dropped by its primary key.
+// Idempotent by natural-key-precheck: the handler moves only the open tasks the leaver still holds, a redelivered auto plan reuses the receiver of the batch's first history row, the counts are read from the batch's history, and the result row is dropped by its primary key.
 
 // MemberHandoverSubscriber moves a leaver's open tasks as the plan on
 // identity.membership_left.v1 says (ADR 0077, 0079). An event without a plan is none of its business.

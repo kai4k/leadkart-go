@@ -23,7 +23,7 @@ const (
 	HandlerOrderStockShipRefused = "orders.subscribers.OrderStockShipRefused"
 )
 
-// arch-test:idempotency-via-dedup-ledger — every handler here decides against orders.dispatch_requests,
+// Idempotent by dedup-ledger: every handler here decides against orders.dispatch_requests,
 // keyed by the attempt id and written in the same transaction as the order's change and the reply: a
 // request already in the ledger is answered again from it and changes nothing, so a redelivery or a
 // stale request (refused earlier, redelivered after the order was invoiced) is never accepted late.

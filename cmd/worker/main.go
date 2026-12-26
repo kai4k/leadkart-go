@@ -225,7 +225,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	}
 	var cqrsHandlers []cqrs.EventHandler
 	stalls := map[string]messaging.StallCounter{}
-	periodics := []*river.PeriodicJob{jobs.DeadLetterReplayPeriodicJob(), jobs.IdempotencyPurgePeriodicJob()}
+	var periodics []*river.PeriodicJob
 	for _, m := range modules {
 		cqrsHandlers = append(cqrsHandlers, m.handlers...)
 		periodics = append(periodics, m.periodics...)
@@ -267,14 +267,11 @@ func run(ctx context.Context, stdout *os.File) error {
 	if err := registerHandlers(router, eventProcessor, cqrsHandlers); err != nil {
 		return err
 	}
-	// A handler attempt that timed out is dead-lettered after one retry; this delivers it
-	// again, off the lane (bounded, with backoff; review G2b H1).
-	if err := river.AddWorkerSafely(workers, jobs.NewDeadLetterReplayWorker(messaging.NewDeadLetterReplayer(pool, logger, replaySafe), logger, time.Now)); err != nil {
-		return fmt.Errorf("register dead letter replay worker: %w", err)
+	hostPeriodics, err := registerHostJobs(workers, messaging.NewDeadLetterReplayer(pool, logger, replaySafe), idempotency.NewPostgresStore(pool), logger)
+	if err != nil {
+		return err
 	}
-	if err := river.AddWorkerSafely(workers, jobs.NewIdempotencyPurgeWorker(idempotency.NewPostgresStore(pool), logger, time.Now)); err != nil {
-		return fmt.Errorf("register idempotency purge worker: %w", err)
-	}
+	periodics = append(periodics, hostPeriodics...)
 	riverClient, err := jobs.NewClient(jobs.Config{
 		Pool:         pool,
 		Workers:      workers,
@@ -380,6 +377,19 @@ func runWorkerServices(
 		return err
 	}
 	return nil
+}
+
+// registerHostJobs registers the jobs that belong to no module and returns their schedules.
+func registerHostJobs(workers *river.Workers, replayer jobs.DeadLetterReplayer, store jobs.IdempotencyPurger, logger *slog.Logger) ([]*river.PeriodicJob, error) {
+	// A handler attempt that timed out is dead-lettered after one retry; this delivers it
+	// again, off the lane (bounded, with backoff; review G2b H1).
+	if err := river.AddWorkerSafely(workers, jobs.NewDeadLetterReplayWorker(replayer, logger, time.Now)); err != nil {
+		return nil, fmt.Errorf("register dead letter replay worker: %w", err)
+	}
+	if err := river.AddWorkerSafely(workers, jobs.NewIdempotencyPurgeWorker(store, logger, time.Now)); err != nil {
+		return nil, fmt.Errorf("register idempotency purge worker: %w", err)
+	}
+	return []*river.PeriodicJob{jobs.DeadLetterReplayPeriodicJob(), jobs.IdempotencyPurgePeriodicJob()}, nil
 }
 
 // registerHandlers puts every module's typed handlers on the router, each with the canonical resilience stack. The

@@ -22,7 +22,7 @@ const (
 	HandlerCustomerLicencesChanged = "orders.subscribers.CustomerLicencesChanged"
 )
 
-// arch-test:idempotency-via-noop-on-replay — a close rewrites the same state and CRM ignores a repeated answer; a
+// Idempotent by noop-on-replay: a close rewrites the same state and CRM ignores a repeated answer; a
 // reopen only opens a customer closed before the conversion; licences are stored only when newer.
 
 // CustomerStandingSubscriber applies CRM's facts about a customer (undo of a conversion, conversion, licences).
