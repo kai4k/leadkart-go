@@ -1,4 +1,20 @@
-# Mutating routes that move no money or stock, or carry their own key (the bulk imports require X-Command-Id already).
+# Mutating routes that take no command claim: they move no money or stock, or a resend is safe without one.
+# The bulk imports require X-Command-Id already, but dedupe by their rows' source keys, not by the command id.
+# PUT /orders/cheques/{chequeId}/allocations moves money in one transaction; a repeat of it adds no lines.
+#
+# Safe to resend by state (ADR 0031). Each writes one transaction per item, so it cannot take the claim; a call that
+# stopped half way is sent again and finishes the rest (a *Resend* test beside each handler):
+#   dispatches: a dispatching note with the same docket starts nothing
+#   checkouts: a lead with a pending or confirmed purchase of the company is refused
+#   bulk-approve: a decided request is skipped
+#   credit-applications (orders, purchase): an applied party's digest no longer matches the fingerprint
+POST /api/v1/dispatch/consignment-notes/dispatches
+POST /api/v1/marketplace/checkouts
+POST /api/v1/orders/approvals/bulk-approve
+POST /api/v1/orders/imports/{importId}/credit-applications
+POST /api/v1/purchase/imports/{importId}/credit-applications
+#
+# The rest.
 DELETE /api/v1/auth/sessions
 DELETE /api/v1/auth/sessions/{familyId}
 DELETE /api/v1/platform/impersonation/sessions/{sessionId}

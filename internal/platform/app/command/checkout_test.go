@@ -154,3 +154,35 @@ type pendingRoom struct {
 func (p pendingRoom) Capacity(context.Context, platformlead.TenantID) (command.Capacity, error) {
 	return command.Capacity{AllowanceLeft: p.allowance, Pending: p.pending}, nil
 }
+
+// stopsAt fails the request of one lead, as a database going away half way through a cart does.
+type stopsAt struct {
+	command.PurchaseRequester
+	lead platformlead.ID
+}
+
+func (s stopsAt) Handle(ctx context.Context, cmd command.RequestPurchaseCommand) (command.RequestPurchaseResult, error) {
+	if cmd.PlatformLeadID == s.lead {
+		return command.RequestPurchaseResult{}, errors.New("database away")
+	}
+	return s.PurchaseRequester.Handle(ctx, cmd)
+}
+
+// A checkout is one transaction a lead and takes no command claim: a cart that stopped half way is sent again, the leads already
+// requested are refused by their own state and the rest are requested.
+func TestCheckout_ResendFinishesTheCartAndBuysNothingTwice(t *testing.T) {
+	t.Parallel()
+	saga := newSaga(t)
+	l := []platformlead.ID{seedAvailableLead(t, saga.leads), seedAvailableLead(t, saga.leads), seedAvailableLead(t, saga.leads)}
+
+	cart := checkoutOf(l)
+	cart.TenantID, cart.MembershipID = platformlead.TenantID(ids.NewV7().String()), unverifiedcontact.MembershipID(ids.NewV7().String())
+	cart.AssignToMembershipID = unverifiedcontact.MembershipID(ids.NewV7().String())
+
+	_, err := command.NewCheckoutHandler(stopsAt{saga.request, l[2]}, capacityOf{}).Handle(t.Context(), cart)
+	require.Error(t, err)
+
+	out, err := command.NewCheckoutHandler(saga.request, capacityOf{}).Handle(t.Context(), cart)
+	require.NoError(t, err)
+	require.Equal(t, []string{command.LinePurchasePending, command.LinePurchasePending, command.LineRequested}, resultsOf(out))
+}

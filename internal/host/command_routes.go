@@ -2,11 +2,10 @@ package host
 
 import "slices"
 
-// commandIDRoutes are the routes that move money or stock: each refuses a request without
+// commandIDRoutes are the single-transaction routes that move money or stock (ADR 0031): each refuses a request without
 // X-Command-Id and books a command id once ([idempotency.WithRequiredCommandID]). A new mutating
 // route belongs here or in testdata/command_id_exempt.txt (TestCommandIDRoutes_EveryMutationIsClassified).
 var commandIDRoutes = []string{
-	"POST /api/v1/dispatch/consignment-notes/dispatches",
 	"POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/dispatch",
 	"POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/redispatch",
 	"POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/in-transit",
@@ -19,7 +18,6 @@ var commandIDRoutes = []string{
 	"POST /api/v1/inventory/adjustment-requests/{requestId}/approve",
 	"POST /api/v1/inventory/stock-counts/{countId}/approve",
 	"POST /api/v1/marketplace/purchases",
-	"POST /api/v1/marketplace/checkouts",
 	"POST /api/v1/marketplace/purchases/{purchaseId}/retry",
 	"POST /api/v1/orders/receipts",
 	"POST /api/v1/orders/receipts/{receiptId}/cancellations",
@@ -30,7 +28,6 @@ var commandIDRoutes = []string{
 	"POST /api/v1/orders/advance-refunds/{advanceRefundId}/reversals",
 	"POST /api/v1/orders/credit-applications",
 	"POST /api/v1/orders/credit-applications/{applicationId}/reversals",
-	"POST /api/v1/orders/imports/{importId}/credit-applications",
 	"POST /api/v1/orders/cheques",
 	"POST /api/v1/orders/cheques/{chequeId}/deposits",
 	"POST /api/v1/orders/cheques/{chequeId}/clearances",
@@ -41,7 +38,6 @@ var commandIDRoutes = []string{
 	"POST /api/v1/orders/deposit-slips/{slipId}/deposits",
 	"POST /api/v1/orders/deposit-slips/{slipId}/clearances",
 	"POST /api/v1/orders/opening-receivables/{openingReceivableId}/credit-notes",
-	"POST /api/v1/orders/approvals/bulk-approve",
 	"POST /api/v1/orders/approvals/{approvalId}/approve",
 	"POST /api/v1/orders/orders/{orderId}/confirm",
 	"POST /api/v1/orders/orders/{orderId}/pack",
@@ -58,7 +54,6 @@ var commandIDRoutes = []string{
 	"POST /api/v1/purchase/bills/{billId}/cancellations",
 	"POST /api/v1/purchase/payments",
 	"POST /api/v1/purchase/payments/{paymentId}/cancellations",
-	"POST /api/v1/purchase/imports/{importId}/credit-applications",
 	"POST /api/v1/purchase/credit-applications",
 	"POST /api/v1/purchase/credit-applications/{applicationId}/reversals",
 	"POST /api/v1/purchase/goods-receipts",

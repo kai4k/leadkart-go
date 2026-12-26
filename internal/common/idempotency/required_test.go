@@ -18,7 +18,8 @@ const moneyPath = "/money"
 
 func requiredChain(store idempotency.Store, next http.Handler) http.Handler {
 	return idempotency.MiddlewareWithOversize(store, time.Now, 0, defaultTestKeyer, quietLog(), nil,
-		idempotency.WithRequiredCommandID([]string{"POST " + moneyPath}))(next)
+		idempotency.WithRequiredCommandID([]string{"POST " + moneyPath},
+			func(*http.Request) (string, bool) { return "tenant:t:", true }))(next)
 }
 
 func moneyPOST(t *testing.T, commandID string) *http.Request {
@@ -75,6 +76,36 @@ func TestMiddleware_RequiredRoute(t *testing.T) {
 			}
 			if tc.wantCode != "" && strings.Contains(w.Body.String(), "from") {
 				t.Fatalf("the handler's answer leaked into the refusal: %s", w.Body)
+			}
+		})
+	}
+}
+
+// Without a caller the route answers its own 401; a signed-in caller of no company is refused, never
+// run unguarded.
+func TestMiddleware_RequiredRouteNeedsATenant(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		signedIn  bool
+		commandID string
+		want      int
+		wantCalls int32
+	}{
+		"anonymous reaches the route's 401":  {false, "", http.StatusUnauthorized, 1},
+		"signed in without a tenant":         {true, uuid.NewString(), http.StatusBadRequest, 0},
+		"signed in, no tenant, no id either": {true, "", http.StatusBadRequest, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var calls atomic.Int32
+			d := &downstream{calls: &calls, status: http.StatusUnauthorized, body: `{}`}
+			chain := idempotency.MiddlewareWithOversize(idempotency.NewInMemoryStore(time.Now), time.Now, 0, defaultTestKeyer, quietLog(), nil,
+				idempotency.WithRequiredCommandID([]string{"POST " + moneyPath},
+					func(*http.Request) (string, bool) { return "", tc.signedIn }))(d.handler())
+			w := httptest.NewRecorder()
+			chain.ServeHTTP(w, moneyPOST(t, tc.commandID))
+			if w.Code != tc.want || calls.Load() != tc.wantCalls {
+				t.Fatalf("status %d, handler ran %d times; body %s", w.Code, calls.Load(), w.Body)
 			}
 		})
 	}

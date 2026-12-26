@@ -124,6 +124,31 @@ func IdempotencyCallerKeyer(verifier Verifier) idempotency.CallerKeyer {
 	}
 }
 
+// CommandScope names whose command ids a request's X-Command-Id is one of, for the permanent command
+// keys of money and stock commands: "tenant:<tenant_id>:<acted-on tenant>". The person, the session and
+// the path are left out on purpose: the answer that was lost may be asked again from a renewed session,
+// and a key that changed with it would book twice. Signature and expiry only, like the keyer above.
+func CommandScope(verifier Verifier) idempotency.CommandScoper {
+	if verifier == nil {
+		panic("authn: CommandScope verifier required")
+	}
+	return func(r *http.Request) (string, bool) {
+		token := extractBearer(r.Header)
+		if token == "" {
+			return "", false
+		}
+		c, err := verifier.Verify(token)
+		if err != nil || c == nil {
+			return "", false
+		}
+		tenant := strings.TrimSpace(c.TenantID)
+		if tenant == "" {
+			return "", true
+		}
+		return "tenant:" + tenant + ":" + tenantScopeOf(r, c), true
+	}
+}
+
 // MemberKey returns the function the public chain's global rate limiter uses to key a
 // signed-in request by the member behind it (final review N-7(b)): the membership id of a
 // VERIFIED bearer token, or "" when there is none (anonymous, an unverifiable token, a token

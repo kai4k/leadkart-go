@@ -2,6 +2,7 @@ package command_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -550,4 +551,38 @@ func TestStartDispatch_TheCompanysGate(t *testing.T) {
 			require.Equal(t, "payment_gate_not_met", got.Reason)
 		})
 	}
+}
+
+// failsDecision fails the write of one approval request.
+type failsDecision struct {
+	approval.Repository
+	id approval.ID
+}
+
+func (f failsDecision) UpdateByID(ctx context.Context, t tenancy.ID, id approval.ID, fn func(*approval.Request) (bool, error)) error {
+	if id == f.id {
+		return errors.New("database away")
+	}
+	return f.Repository.UpdateByID(ctx, t, id, fn)
+}
+
+// A bulk approve is one transaction a request and takes no command claim: a run that stopped half way is sent again, the
+// request already approved is skipped as decided and the rest are approved.
+func TestBulkApprove_ResendFinishesTheRestAndDecidesNothingTwice(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	by := caller(manager, 20, approval.KindDiscount)
+	first, second := w.pendingDiscount(), w.pendingDiscount()
+	decide := command.NewDecideApprovalHandler(fakeUoW{}, w.money, failsDecision{w.approvals, second}, w.team, w.policy, w.orders, w.writeOffs,
+		w.balances, w.numbers, now, func() writeoff.ID { return writeoff.ID(uuid.NewString()) })
+	_, err := command.NewBulkApproveHandler(decide).Handle(t.Context(),
+		command.BulkApproveCommand{TenantID: w.tid, RequestIDs: []approval.ID{first, second}, Caller: by})
+	require.Error(t, err)
+
+	res, err := w.bulkApprove(by, "", first, second)
+	require.NoError(t, err)
+	require.Equal(t, []approval.ID{second}, res.Approved)
+	require.Len(t, res.Skipped, 1)
+	require.Equal(t, first, res.Skipped[0].ID)
+	require.ErrorIs(t, res.Skipped[0].Reason, approval.ErrInvalidTransition)
 }

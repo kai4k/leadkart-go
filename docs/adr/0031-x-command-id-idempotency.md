@@ -1,7 +1,7 @@
 # ADR 0031 — HTTP idempotency via `X-Command-Id`
 
 **Status:** Accepted
-**Date:** 2026-05-08
+**Date:** 2026-05-08 (command keys added 2026-12-26)
 
 ## Context
 
@@ -36,6 +36,29 @@ Storage: `idempotency.Store` interface; `InMemoryStore` for v0.2 single-replica 
 
 Auditing: every replay attempt is recorded via `audit.Writer.Write` so operators can see retry patterns.
 
+## Command keys (money and stock routes)
+
+The replay cache is per process and expires, so it cannot alone stop a second booking. The routes in
+`internal/host/command_routes.go` also take a **command key**:
+
+- A signed-in caller must send `X-Command-Id` (400 `idempotency.command_id_required`).
+- The key is inserted into `common.command_keys` in the business transaction ([`pg.CommandClaim`]), so both commit or
+  neither does. A later repeat that is past the replay cache answers 409 `idempotency.already_applied`.
+- Scope is **(tenant, acted-on tenant, command id)**. Person, session, impersonation session and URL path are left
+  out, so the id stays taken after a new login or a differently written path.
+- A signed-in caller with no tenant is refused on these routes: its command would run unguarded.
+- **Keys are kept forever.** No purge job; a purged key lets an old command book again. Tenant offboarding may delete
+  that tenant's rows by the `tenant:<id>:` scope prefix.
+- A listed route **writes in one transaction**. A stop between two would leave a command whose resend is refused, so
+  the transactor refuses the second writing transaction (500 `idempotency.second_write`).
+
+A command of many transactions is therefore not listed. It must be safe to resend by the state it leaves, proven by a
+`*Resend*` test beside its handler: bulk dispatch, checkout, bulk approve and import credit applications (orders and
+purchase). `internal/host/testdata/command_id_exempt.txt` records the reason for each.
+
+There is no static gate for the one-transaction rule: handlers reach the database through interfaces and closures, so
+a source check could be fooled silently. The runtime refusal is the guard.
+
 ## Consequences
 
 **Positive:**
@@ -67,4 +90,6 @@ Auditing: every replay attempt is recorded via `audit.Writer.Write` so operators
 - ADR 0008 (Watermill) + ADR 0027 (audit log outbox) — sibling dedup layers; this ADR defines the HTTP layer above them.
 
 
-**Fitness function:** convention-only — not mechanically expressible. `X-Command-Id` handling lives inside the `internal/common/idempotency` middleware + is covered by its unit tests.
+## Fitness function
+
+`TestCommandIDRoutes_EveryMutationIsClassified` (every mutating operation is listed or exempted by name). The one-transaction rule is enforced at runtime only. The rest of the `X-Command-Id` handling is covered by the `internal/common/idempotency` unit tests.

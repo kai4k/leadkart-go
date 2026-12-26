@@ -5314,8 +5314,9 @@ paths:
         `purchase_id`, pending, as `POST /marketplace/purchases` answers) or why not: `lead_sold_out`, `already_owned`, `purchase_pending`,
         `lead_not_found` (an unknown or unlisted lead), and, once the allowance or the day's cap the account holds is taken by the lines
         before it, `allowance_exhausted` or `daily_cap_reached`. A replay of the same `X-Command-Id` answers the first answer.
+        After a run that did only part, sending the cart again requests the rest and buys no lead twice.
       parameters:
-        - $ref: '#/components/parameters/XCommandIdRequired'
+        - $ref: '#/components/parameters/XCommandId'
       requestBody:
         required: true
         content:
@@ -9707,13 +9708,13 @@ paths:
         `docket_number_too_long`, `docket_number_invalid_characters`, `invalid_consignment_note` for another
         docket on a note already dispatched), and a note that failed for no reason of its own is skipped as
         `internal_error` while the others go on.
-        Retried with the same `X-Command-Id` it replays the stored answer. Gate
-        `dispatch.consignment_notes.manage`.
+        Retried with the same `X-Command-Id` it replays the stored answer; after a run that did only part,
+        sending it again asks the rest and asks no note twice. Gate `dispatch.consignment_notes.manage`.
 
         Answers: 400 `invalid_body`, `invalid_selection` (no notes, or one note with two dockets),
         `invalid_consignment_note_id`, `docket_number_required`, `too_many_consignment_notes`.
       parameters:
-        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
         required: true
@@ -9731,8 +9732,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '500': { $ref: '#/components/responses/InternalServerError' }
-        '409':
-          $ref: '#/components/responses/CommandAlreadyApplied'
 
   /api/v1/dispatch/consignment-notes/{consignmentNoteId}/dispatch:
     post:
@@ -10455,7 +10454,7 @@ paths:
         approved before it stays approved, and a retry skips it as `not_pending`.
         The answer is its own envelope, not a request; `approved` is a count.
       parameters:
-        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - { $ref: '#/components/parameters/XCommandId' }
       requestBody:
         required: true
         content:
@@ -10473,8 +10472,6 @@ paths:
         '422': { description: "A `note` over 1000 bytes or holding U+0000; nothing is approved", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
-        '409':
-          $ref: '#/components/responses/CommandAlreadyApplied'
 
   /api/v1/orders/approvals/{approvalId}:
     get:
@@ -13206,7 +13203,7 @@ paths:
         409 `nothing_to_apply`. Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
-        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - { $ref: '#/components/parameters/XCommandId' }
         - { name: importId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -18982,7 +18979,7 @@ paths:
         `nothing_to_apply`. Gate `purchase.payments.record`.
       x-required-permissions: [purchase.payments.record]
       parameters:
-        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - { $ref: '#/components/parameters/XCommandId' }
         - { name: importId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -20872,8 +20869,9 @@ components:
         refused: 400 `idempotency.command_id_required`. The id is booked in the same database
         transaction as the command and does not expire. A repeat within the 24 h replay window is
         answered with the first 2xx; any other repeat of a committed command is
-        409 `idempotency.already_applied` (saved already, for a many-item command perhaps only in
-        part: read the records before entering it again). A request that failed books nothing.
+        409 `idempotency.already_applied` (saved already: read the records before entering it again).
+        A request that failed books nothing. These routes save in one transaction; a second one is
+        refused with 500 `idempotency.second_write` (a server defect: read the records).
       schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
     Cursor:
       name: cursor

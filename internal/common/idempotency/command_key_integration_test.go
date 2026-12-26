@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -108,5 +109,54 @@ func TestCommandKey_BooksOnceAcrossInstances(t *testing.T) {
 	}
 	if code := post(instance(func() {}, false), id); code != http.StatusCreated || booked(id) != 1 {
 		t.Fatalf("its retry: %d, booked %d times", code, booked(id))
+	}
+}
+
+// TestCommandKey_RefusesASecondWritingTransaction keeps a command of many transactions off the list: its
+// second write does not commit and the answer is a 500, even from a handler that swallows the refusal.
+func TestCommandKey_RefusesASecondWritingTransaction(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	owner, err := pgxpool.New(ctx, sharedPG.OwnerDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(owner.Close)
+	pool, err := pgxpool.New(ctx, sharedPG.AppDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	admin := testdb.New(owner)
+	for _, ddl := range []func(context.Context) error{admin.CreateFailTargetsTable, admin.GrantFailTargets} {
+		if err := ddl(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx := pg.NewTransactor(pool)
+	id := uuid.NewString()
+	var second error
+	chain := requiredChain(idempotency.NewPostgresStore(pool), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		write := func() error {
+			return tx.WithinTxPgx(r.Context(), pg.TxScopePlatform, func(ctx context.Context, q pgx.Tx) error {
+				return testdb.New(q).InsertFailTarget(ctx, &id)
+			})
+		}
+		if err := write(); err != nil {
+			t.Error(err)
+		}
+		second = write()
+		w.WriteHeader(http.StatusCreated)
+	}))
+	w := httptest.NewRecorder()
+	chain.ServeHTTP(w, moneyPOST(t, id))
+	n, err := admin.CountFailTargets(ctx, &id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(second, pg.ErrCommandSecondWrite) || n != 1 || w.Code != http.StatusInternalServerError ||
+		!strings.Contains(w.Body.String(), "idempotency.second_write") {
+		t.Fatalf("second write: %v, booked %d times, answer %d %s", second, n, w.Code, w.Body)
 	}
 }

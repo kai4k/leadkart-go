@@ -94,7 +94,7 @@ type Store interface {
 
 	// Committed reports that the command key of a required route ([WithRequiredCommandID]) was
 	// committed with its business transaction. Keys do not expire.
-	Committed(ctx context.Context, callerID string, key uuid.UUID) (bool, error)
+	Committed(ctx context.Context, scope string, key uuid.UUID) (bool, error)
 
 	// Purge drops expired records. Implementations may also expire
 	// lazily inside Get; Purge is a forced sweep for ops tooling.
@@ -238,10 +238,10 @@ WHERE       expires_at <= $1
 `
 
 // Committed implements [Store.Committed].
-func (s *PostgresStore) Committed(ctx context.Context, callerID string, key uuid.UUID) (bool, error) {
+func (s *PostgresStore) Committed(ctx context.Context, scope string, key uuid.UUID) (bool, error) {
 	var found bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM common.command_keys WHERE caller_id = $1 AND command_id = $2)`,
-		callerID, key.String()).Scan(&found)
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM common.command_keys WHERE scope = $1 AND command_id = $2)`,
+		scope, key.String()).Scan(&found)
 	if err != nil {
 		return false, fmt.Errorf("idempotency: pg command key: %w", err)
 	}

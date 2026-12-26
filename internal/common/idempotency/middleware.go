@@ -47,6 +47,7 @@ const (
 	errCodeInProgress       = "idempotency.in_progress"
 	errCodeRequired         = "idempotency.command_id_required"
 	errCodeAlreadyApplied   = "idempotency.already_applied"
+	errCodeSecondWrite      = "idempotency.second_write"
 )
 
 // CallerKeyer extracts the caller-scope identifier for idempotency
@@ -157,9 +158,8 @@ func MiddlewareWithOversize(store Store, now func() time.Time, ttl time.Duration
 				next.ServeHTTP(w, r)
 				return
 			}
-			callerID := keyer(r)
-			if callerID == Ineligible {
-				// Not a command to replay: the header is ignored, even a malformed one.
+			callerID, scope, run := cfg.caller(r, keyer(r), required)
+			if !run {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -215,7 +215,7 @@ func MiddlewareWithOversize(store Store, now func() time.Time, ttl time.Duration
 				body:           &bytes.Buffer{},
 				status:         http.StatusOK,
 			}
-			execute(rec2, r, next, required, store, log, callerID, key)
+			execute(rec2, r, next, store, log, scope, key)
 
 			rec2.body = bytes.NewBuffer(cfg.replay.storable(r, rec2.body.Bytes()))
 			storeAnswer(r.Context(), store, log, rec2, Record{
@@ -225,6 +225,23 @@ func MiddlewareWithOversize(store Store, now func() time.Time, ttl time.Duration
 			}, now(), ttl)
 		})
 	}
+}
+
+// caller answers the replay cache's caller ("" refuses the command) and, on a required route, the command
+// scope; run is false for a request that goes through without idempotency.
+func (s *settings) caller(r *http.Request, callerID string, required bool) (caller, scope string, run bool) {
+	if !required {
+		// Ineligible is not a command to replay: the header is ignored, even a malformed one.
+		return callerID, "", callerID != Ineligible
+	}
+	scope, signedIn := s.commandScope(r)
+	if !signedIn {
+		return "", "", false // the route's own 401
+	}
+	if scope == "" || callerID == Ineligible {
+		callerID = "" // a command of nobody would run unguarded
+	}
+	return callerID, scope, true
 }
 
 // commandKey reads the command id of a request that runs under one, or answers its 400.

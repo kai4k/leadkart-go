@@ -449,3 +449,24 @@ func TestPurchaseImportCredits_ACutDuringTheLastSupplierIsAnError(t *testing.T) 
 	_, err := iw.handler(abortApps{Repository: iw.apps, party: last, cancel: cancel}).Handle(ctx, iw.cmd(iw.fingerprint()))
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+// A confirm is one transaction a supplier and takes no command claim: a run cut half way is sent again with the same
+// fingerprint, the supplier already applied is skipped as changed and the rest are applied.
+func TestPurchaseImportCredits_ResendFinishesTheRestAndAppliesNothingTwice(t *testing.T) {
+	t.Parallel()
+	iw := newImportWorld(t)
+	fp := iw.fingerprint()
+	ctx, cancel := context.WithCancel(t.Context())
+	_, err := iw.handler(&cancelAfterApps{Repository: iw.apps, n: 1, cancel: cancel}).Handle(ctx, iw.cmd(fp))
+	require.ErrorIs(t, err, context.Canceled)
+
+	first, second := min(iw.a, iw.b), max(iw.a, iw.b) // parties are walked in id order
+	got, err := iw.handler(iw.apps).Handle(t.Context(), iw.cmd(fp))
+	require.NoError(t, err)
+	require.Equal(t, 1, got.AppliedParties)
+	require.Len(t, got.Skipped, 1)
+	require.Equal(t, first, got.Skipped[0].PartyID)
+	require.Equal(t, "changed", got.Skipped[0].Reason)
+	require.Equal(t, int64(0), iw.outstanding(iw.credit[second]))
+	require.Len(t, iw.apps.Rows, 3, "A's two lines once, B's one")
+}

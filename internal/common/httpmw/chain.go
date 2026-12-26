@@ -102,6 +102,9 @@ type PublicChainConfig struct {
 	// ([idempotency.WithRequiredCommandID]).
 	RequiredCommandID []string
 
+	// CommandScope is whose command ids those of RequiredCommandID are; required with it.
+	CommandScope idempotency.CommandScoper
+
 	// LimiterNow is the clock of the limiters' sweeps and refills. Nil means
 	// time.Now; tests inject a fixed or stepped clock.
 	LimiterNow func() time.Time
@@ -234,7 +237,7 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 	mws = append(mws, RefuseUnreadableQuery())
 	mws = append(mws, idempotency.MiddlewareWithOversize(cfg.IdempotencyStore, cfg.Now, cfg.IdempotencyTTL, idemKeyer, cfg.Logger, cfg.IdempotencyOversize,
 		idempotency.WithRouteBodyLimits(cfg.RouteBodyLimits), idempotency.WithReplayFields(cfg.ReplayFields),
-		idempotency.WithRequiredCommandID(cfg.RequiredCommandID)))
+		idempotency.WithRequiredCommandID(cfg.RequiredCommandID, cfg.CommandScope)))
 	return Chain(mws...)
 }
 
