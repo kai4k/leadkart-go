@@ -87,7 +87,7 @@ type CommonCommandIdempotency struct {
 }
 
 type CommonCommandKey struct {
-	CallerID  string
+	Scope     string
 	CommandID string
 	CreatedAt pgtype.Timestamptz
 }
