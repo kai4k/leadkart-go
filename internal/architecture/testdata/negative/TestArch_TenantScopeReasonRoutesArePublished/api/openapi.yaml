@@ -1,0 +1,10 @@
+openapi: 3.1.0
+paths:
+  /api/v1/tenants/{tenantId}:
+    get:
+      x-tenant-scope-reason-param: tenantId
+  /api/v1/tenants/{tenantId}/suspend:
+    post: {}
+  /api/v1/users/{userId}:
+    get:
+      x-tenant-scope-reason-param: userId

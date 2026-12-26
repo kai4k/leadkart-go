@@ -103,6 +103,7 @@ jobs:
               - '**.go'
               - 'go.mod'
               - 'go.sum'
+              - 'api/**'
               - 'migrations/**'
               - 'internal/*/adapters/sql/**'
               - 'sqlc.yaml'

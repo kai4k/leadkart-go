@@ -2773,3 +2773,8 @@ All under `/api/v1/people`; see `api/openapi.yaml` for bodies.
 - `PATCH tasks/series/{id}` and `.../pause|resume`: 403 `forbidden` unless the caller created the series, or holds reassign reach over an assignee other than themselves.
 - A task approve or return by whoever submitted it is 403 `self_decision`; reassigning an `in_review` task puts it back to `in_progress`.
 - Performance reviews: a draft is visible only to its reviewer (list, one review; the board keeps `state: draft` without `review_id`/`rating`); edit and share by anyone else are 403 `not_reviewer`.
+
+## 5zzf. Contract files the web reads instead of copying (PBI-104)
+
+- `api/role-catalog.json` (generated, freshness-tested): `roles` (the seeded tenant roles with `permissions` and `effective_permissions`), `permissions`, `platform_reserved`, `platform_equivalents`, `platform_managed_role`, `implied_by_tenant_admin` (with `admin_tier_only` and `admin_tier_rank`, the rules for what holding `tenant.admin` or a company-wide permission satisfies). The platform Super Admin role is created by `cmd/bootstrap`, not seeded, so it is not listed.
+- `api/openapi.yaml`: `x-impersonation-refused: true` on every operation refused under impersonation; `x-tenant-scope-reason-param: <path parameter>` on every operation that answers 400 `tenant_scope_reason_required` when that parameter names another tenant than the operator's. The same answer for another tenant in `X-Tenant-Id` applies to any route and has no flag.
