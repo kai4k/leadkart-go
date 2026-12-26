@@ -5,8 +5,7 @@
 // Used by:
 //
 //   - GSTIN validation cross-check (positions 1-2 of GSTIN MUST match
-//     a known state code) — `internal/common/gst/` already does the
-//     range check; this package adds the name resolution.
+//     a known state code): `internal/common/gst/` asks this catalogue.
 //   - Address VO + Pincode lookup — display the state name from the
 //     2-digit code when a tenant declares an address.
 //   - GSTR-1 export — invoice line items need the state name + 2-letter
@@ -14,8 +13,7 @@
 //     determination.
 //
 // Catalogue is the OFFICIAL list as of 2026. Updates land in this
-// file (rare — last addition was Ladakh in 2020). Six "special" codes
-// 96+ cover "Other Territory" + central jurisdictions.
+// file (rare — last addition was Ladakh in 2020).
 //
 // It is also the one list a customer's state is picked from (GOR-I1): CRM stores a lead's state as
 // one of the [Current] codes, and the sales documents take their place of supply from it. Two codes
@@ -52,8 +50,7 @@ type State struct {
 }
 
 // catalogue is the full GST state list per gst.gov.in (frozen 2026).
-// Codes 01-37 cover states + UTs; 38 is Ladakh; 96-99 are special
-// jurisdictions (other territory + foreign + CG-jurisdiction).
+// Codes 01-38 cover states + UTs (38 is Ladakh); 97 is Other Territory.
 //
 //nolint:gochecknoglobals // catalogue is a read-only frozen table.
 var catalogue = []State{

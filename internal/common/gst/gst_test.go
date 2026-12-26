@@ -2,9 +2,11 @@ package gst_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/gst"
+	"github.com/leadkart/leadkart-go/internal/common/gststate"
 )
 
 func TestNew_AcceptsValidGSTIN(t *testing.T) {
@@ -53,7 +55,7 @@ func TestNew_RejectsInvalid(t *testing.T) {
 		{"lowercase", "29abcde1234f1z5"},
 		{"missing Z at 14", "29ABCDE1234F1A5"},
 		{"state 00", "00ABCDE1234F1Z5"},
-		{"state 38", "38ABCDE1234F1Z5"},
+		{"state 39", "39ABCDE1234F1Z5"},
 		{"state 96 not 97", "96ABCDE1234F1Z5"},
 		{"non-digit state", "AAABCDE1234F1Z5"},
 	}
@@ -65,6 +67,19 @@ func TestNew_RejectsInvalid(t *testing.T) {
 				t.Errorf("New(%q): got %v, want gst.ErrInvalid", tc.raw, err)
 			}
 		})
+	}
+}
+
+// The state digits are exactly the gststate catalogue's codes: retired ones included (old GSTINs
+// carry them), Ladakh (38) included, nothing else.
+func TestNew_StateDigitsAreTheCatalogueCodes(t *testing.T) {
+	t.Parallel()
+	for i := range 100 {
+		code := fmt.Sprintf("%02d", i)
+		_, err := gst.New(code + "ABCDE1234F1Z5")
+		if got, want := err == nil, gststate.IsKnownCode(code); got != want {
+			t.Errorf("state %s: accepted=%v, want %v (%v)", code, got, want, err)
+		}
 	}
 }
 
