@@ -10,5 +10,5 @@ func (s Sender) Send() error { return s.out.Publish("topic") }
 // Forward reaches Send one call further down.
 func Forward(s Sender) error { return s.Send() }
 
-// Store is how a repository writes the outbox: calls through it are not followed.
+// Store is a repository port.
 type Store interface{ Save() error }

@@ -9,7 +9,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 )
 
@@ -34,7 +33,7 @@ func ResealMfaFactors(ctx context.Context, r *MfaRepositoryPG, box mfa.SecretBox
 				if err != nil || !changed {
 					return false, err
 				}
-				return true, auditReseal(ctx, db.New(tx), f, from, reason, now())
+				return true, auditReseal(ctx, tx, f, from, reason, now())
 			})
 		})
 		if err != nil {
@@ -45,8 +44,8 @@ func ResealMfaFactors(ctx context.Context, r *MfaRepositoryPG, box mfa.SecretBox
 	return moved, nil
 }
 
-func auditReseal(ctx context.Context, q *db.Queries, f *mfa.Factor, from, reason string, at time.Time) error {
-	return addMfaOperatorAudit(ctx, q, audit.ActionMfaFactorResealed, at, audit.NewPayload(audit.MfaFactorResealed{
+func auditReseal(ctx context.Context, tx pgx.Tx, f *mfa.Factor, from, reason string, at time.Time) error {
+	return addMfaOperatorAudit(ctx, tx, audit.ActionMfaFactorResealed, at, audit.NewPayload(audit.MfaFactorResealed{
 		FactorID: string(f.ID()), PersonID: f.PersonID(), FromKey: from, ToKey: f.KeyID(), Reason: reason, Source: "cmd/mfa-keys",
 	}))
 }

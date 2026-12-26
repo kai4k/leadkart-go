@@ -1,0 +1,3 @@
+package adapters
+
+const seed = `INSERT INTO common.audit_log_entry (id, payload) SELECT gen_random_uuid(), '{}'::jsonb`

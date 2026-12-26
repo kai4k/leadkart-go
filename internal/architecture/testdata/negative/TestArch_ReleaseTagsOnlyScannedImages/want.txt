@@ -13,3 +13,10 @@ release.yml/always:unscanned-publish
 release.yml/other-matrix:unscanned-publish
 release.yml/own-token:unscanned-publish
 nightly.yml/undeclared:unscanned-publish
+release.yml/step-env:unscanned-publish
+release.yml/all-secrets:unscanned-publish
+release.yml/container-secret:unscanned-publish
+release.yml/gated-build:unscanned-publish
+release.yml/bake-push:unknown-action
+release.yml/gated-action:unknown-action
+release.yml/called:unknown-action

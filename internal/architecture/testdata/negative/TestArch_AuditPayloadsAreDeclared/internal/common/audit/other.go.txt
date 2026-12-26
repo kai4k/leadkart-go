@@ -1,0 +1,25 @@
+package audit
+
+// A record declared outside payload.go, with marshalling of its own.
+type Masked struct{ ID string }
+
+func (Masked) MarshalJSON() ([]byte, error) { return nil, nil }
+
+type Elsewhere string
+
+func Raw(b []byte) Payload { return Payload{json: b} }
+
+func (p *Payload) UnmarshalJSON(b []byte) error {
+	p.json = b
+	return nil
+}
+
+func Convert(b []byte) Payload { return Payload(struct{ json []byte }{b}) }
+
+func InsertRaw(exec func(string, ...any) error, b []byte) error {
+	return exec(`INSERT INTO common.audit_log_entry (id, payload) VALUES ($1, $2)`, "x", b)
+}
+
+func Insert(exec func(string, ...any) error, p Payload) error {
+	return exec(`INSERT INTO common.audit_log_entry (id, payload) VALUES ($1, $2)`, "x", p.JSON())
+}

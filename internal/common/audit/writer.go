@@ -108,9 +108,20 @@ func (w *Writer) WriteStrict(ctx context.Context, e Entry) error {
 	if e.OccurredAtUTC.IsZero() {
 		e.OccurredAtUTC = w.now()
 	}
-	e.OccurredAtUTC = e.OccurredAtUTC.UTC()
+	return Insert(e, func(query string, args ...any) error {
+		_, err := w.pool.Exec(ctx, query, args...)
+		return err
+	})
+}
+
+// Insert writes e as one row through exec, the Exec of a pgx or database/sql transaction. An operator
+// command writes its row in its own transaction with it, so every row's payload is a declared record.
+func Insert(e Entry, exec func(query string, args ...any) error) error {
 	if e.Action == "" {
 		return fmt.Errorf("%w: Entry.Action required", errInvalidEntry)
+	}
+	if e.OccurredAtUTC.IsZero() {
+		return fmt.Errorf("%w: Entry.OccurredAtUTC required", errInvalidEntry)
 	}
 
 	var (
@@ -148,7 +159,7 @@ func (w *Writer) WriteStrict(ctx context.Context, e Entry) error {
 		actReasonArg = e.ActReason
 	}
 
-	_, err := w.pool.Exec(ctx, `
+	return exec(`
 		INSERT INTO common.audit_log_entry
 			(id, action, user_id, tenant_id, correlation_id,
 			 occurred_at_utc, duration_ms, succeeded, failure_reason, payload,
@@ -160,7 +171,7 @@ func (w *Writer) WriteStrict(ctx context.Context, e Entry) error {
 		userIDArg,
 		tenantIDArg,
 		correlationIDArg,
-		e.OccurredAtUTC,
+		e.OccurredAtUTC.UTC(),
 		e.Duration.Milliseconds(),
 		e.Succeeded,
 		failureReasonArg,
@@ -169,7 +180,6 @@ func (w *Writer) WriteStrict(ctx context.Context, e Entry) error {
 		actSessionIDArg,
 		actReasonArg,
 	)
-	return err
 }
 
 // WriteStrictMany is [Writer.WriteStrict] for several rows in ONE statement: all of them are written,

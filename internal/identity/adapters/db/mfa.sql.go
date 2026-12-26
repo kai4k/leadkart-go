@@ -53,30 +53,6 @@ func (q *Queries) AddMfaFactor(ctx context.Context, arg AddMfaFactorParams) erro
 	return err
 }
 
-const addMfaOperatorCommandAudit = `-- name: AddMfaOperatorCommandAudit :exec
-INSERT INTO common.audit_log_entry (id, action, occurred_at_utc, duration_ms, succeeded, payload)
-VALUES ($1, $2, $3, 0, true, $4)
-`
-
-type AddMfaOperatorCommandAuditParams struct {
-	ID            pgtype.UUID
-	Action        string
-	OccurredAtUtc pgtype.Timestamptz
-	Payload       []byte
-}
-
-// The audit row of an operator command on one factor (cmd/mfa-keys moving it to the front key, review sec1
-// I2; cmd/mfa-reset), in the factor's transaction: no actor, no company; never the secret.
-func (q *Queries) AddMfaOperatorCommandAudit(ctx context.Context, arg AddMfaOperatorCommandAuditParams) error {
-	_, err := q.db.Exec(ctx, addMfaOperatorCommandAudit,
-		arg.ID,
-		arg.Action,
-		arg.OccurredAtUtc,
-		arg.Payload,
-	)
-	return err
-}
-
 const addMfaRecoveryCode = `-- name: AddMfaRecoveryCode :exec
 INSERT INTO identity.mfa_recovery_codes (factor_id, code_hmac, key_id, created_at, used_at, revoked_at)
 VALUES ($1, $2, $3, $4, $5, $6)

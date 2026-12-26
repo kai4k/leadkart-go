@@ -29,6 +29,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"golang.org/x/tools/go/packages"
 )
 
 // ----------------------------------------------------------------------------
@@ -622,8 +624,9 @@ func checkHandlerNamesConstDefined(t *testing.T, root, ext string) []finding {
 // A subscriber publishes when it calls anything named Publish, declares a value of a publishing
 // type, or statically reaches (through any number of module functions) a method of one. A
 // publishing type implements watermill's message.Publisher or is a library struct holding one
-// (cqrs.EventBus, cqrs.CommandBus). Calls through a module interface are not followed: that is
-// how a repository writes the outbox.
+// (cqrs.EventBus, cqrs.CommandBus). A call through a module interface is followed into every module
+// type that implements it. messaging.PublishOutbox, the transactional outbox, is the one publish a
+// subscriber may reach; a function value handed in by the composition root is not followed.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_SubscribersDontPublish(t *testing.T) {
 	t.Parallel()
@@ -649,6 +652,8 @@ func checkSubscribersDontPublish(t *testing.T, root, ext string) []finding {
 			}
 		}
 	}
+	outbox := goModule + "internal/common/messaging.PublishOutbox"
+	implementations := moduleImplementations(pkgs)
 	var out []finding
 	examined := 0
 	for _, p := range pkgs {
@@ -685,13 +690,16 @@ func checkSubscribersDontPublish(t *testing.T, root, ext string) []finding {
 					if !ok {
 						return true
 					}
-					fn = fn.Origin()
-					if recv := fn.Signature().Recv(); recv != nil && fn.Name() != "Close" && isPublishingType(recv.Type()) {
-						publishes = "reaches " + fn.FullName()
-					}
-					if b, ok := bodies[fn.FullName()]; ok && !seen[fn.FullName()] {
-						seen[fn.FullName()] = true
-						queue = append(queue, b)
+					for _, target := range append(implementations(fn), fn) {
+						target = target.Origin()
+						name := target.FullName()
+						if recv := target.Signature().Recv(); recv != nil && target.Name() != "Close" && isPublishingType(recv.Type()) {
+							publishes = "reaches " + name
+						}
+						if b, ok := bodies[name]; ok && !seen[name] && name != outbox {
+							seen[name] = true
+							queue = append(queue, b)
+						}
 					}
 					return true
 				})
@@ -706,6 +714,45 @@ func checkSubscribersDontPublish(t *testing.T, root, ext string) []finding {
 
 // isPublishingType reports whether t, or what it points to, is a watermill
 // message.Publisher or a struct outside this module that holds one.
+// moduleImplementations answers, for a method of a module interface, that method of every module type
+// that implements the interface; nil for any other function.
+func moduleImplementations(pkgs []*packages.Package) func(*types.Func) []*types.Func {
+	var named []*types.Named
+	for _, p := range pkgs {
+		scope := p.Types.Scope()
+		for _, name := range scope.Names() {
+			if tn, ok := scope.Lookup(name).(*types.TypeName); ok && !tn.IsAlias() {
+				if n, ok := tn.Type().(*types.Named); ok && !types.IsInterface(n) {
+					named = append(named, n)
+				}
+			}
+		}
+	}
+	return func(fn *types.Func) []*types.Func {
+		recv := fn.Signature().Recv()
+		if recv == nil || fn.Pkg() == nil || !strings.HasPrefix(fn.Pkg().Path(), goModule) {
+			return nil
+		}
+		iface, ok := recv.Type().Underlying().(*types.Interface)
+		if !ok {
+			return nil
+		}
+		var out []*types.Func
+		for _, n := range named {
+			ptr := types.NewPointer(n)
+			// An uninstantiated generic type has no method set to compare: the method name alone counts.
+			if n.TypeParams().Len() == 0 && !types.Implements(ptr, iface) {
+				continue
+			}
+			obj, _, _ := types.LookupFieldOrMethod(ptr, true, fn.Pkg(), fn.Name())
+			if m, ok := obj.(*types.Func); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+}
+
 func isPublishingType(t types.Type) bool {
 	if ptr, ok := t.(*types.Pointer); ok {
 		t = ptr.Elem()

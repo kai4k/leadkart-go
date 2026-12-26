@@ -9,6 +9,7 @@
 package architecture_test
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -187,8 +188,6 @@ type workflowJob struct {
 	Uses        string         `yaml:"uses"`
 	Permissions any            `yaml:"permissions"`
 	Secrets     any            `yaml:"secrets"`
-	Env         any            `yaml:"env"`
-	With        any            `yaml:"with"`
 	Loose       any            `yaml:"continue-on-error"` //nolint:tagliatelle // GitHub Actions' key
 	Steps       []workflowStep `yaml:"steps"`
 	Strategy    struct {
@@ -196,12 +195,13 @@ type workflowJob struct {
 	} `yaml:"strategy"`
 }
 
-var secretRead = regexp.MustCompile(`\bsecrets\s*(?:\.\s*(\w+)|\[)`)
+var secretRead = regexp.MustCompile(`(?i)\bsecrets\s*(?:\.\s*(\w+)|\[|\))`)
 
 // holdsRegistryCredential: the job's token may write packages (no declared
 // permissions leaves that to a repository setting), or it reads a secret other
-// than that token, whose reach nothing here bounds.
-func holdsRegistryCredential(t *testing.T, workflowPerms, workflowEnv any, job workflowJob) bool {
+// than that token, whose reach nothing here bounds. text is the undecoded YAML
+// that reaches the job, so no key can hide a read.
+func holdsRegistryCredential(t *testing.T, workflowPerms any, job workflowJob, text ...any) bool {
 	t.Helper()
 	perms := job.Permissions
 	if perms == nil {
@@ -219,16 +219,33 @@ func holdsRegistryCredential(t *testing.T, workflowPerms, workflowEnv any, job w
 			return true
 		}
 	}
-	text, err := yaml.Marshal([]any{workflowEnv, job})
+	raw, err := yaml.Marshal(text)
 	if err != nil {
 		t.Fatalf("marshal job: %v", err)
 	}
-	for _, m := range secretRead.FindAllStringSubmatch(string(text), -1) {
-		if m[1] != "GITHUB_TOKEN" {
+	for _, m := range secretRead.FindAllStringSubmatch(string(raw), -1) {
+		if !strings.EqualFold(m[1], "GITHUB_TOKEN") {
 			return true
 		}
 	}
 	return job.Secrets == "inherit"
+}
+
+const buildAction = "docker/build-push-action"
+
+// nonPublishingActions cannot put an image in a registry. What an action does is
+// not visible in the workflow, so a job holding the credential may use only the
+// build, the scan and these; adding one is a review of what it publishes.
+var nonPublishingActions = map[string]bool{
+	"actions/checkout": true, "actions/upload-artifact": true, "actions/download-artifact": true,
+	"docker/setup-qemu-action": true, "docker/setup-buildx-action": true, "docker/login-action": true,
+	"docker/metadata-action": true, "sigstore/cosign-installer": true, "anchore/sbom-action": true,
+	"github/codeql-action/upload-sarif": true,
+}
+
+func actionName(step workflowStep) string {
+	name, _, _ := strings.Cut(step.Uses, "@")
+	return name
 }
 
 // blockingScans reads one job: which of its builds a failing Trivy step covers,
@@ -237,8 +254,8 @@ func blockingScans(job workflowJob) (complete bool, last int, faults []string) {
 	built := map[string]bool{} // image-ref of each build's digest, true once scanned
 	last = -1
 	for i, step := range job.Steps {
-		switch {
-		case strings.HasPrefix(step.Uses, "docker/build-push-action@"):
+		switch action := actionName(step); {
+		case action == buildAction:
 			outputs, _ := step.With["outputs"].(string)
 			if step.With["tags"] != nil || step.With["push"] != nil || !strings.Contains(outputs, "push-by-digest=true") {
 				faults = append(faults, "push")
@@ -249,7 +266,7 @@ func blockingScans(job workflowJob) (complete bool, last int, faults []string) {
 					built[name+"@${{ steps."+step.ID+".outputs.digest }}"] = false
 				}
 			}
-		case strings.HasPrefix(step.Uses, "aquasecurity/trivy-action@"):
+		case action == "aquasecurity/trivy-action":
 			ref, _ := step.With["image-ref"].(string)
 			_, own := built[ref]
 			if !own || step.With["exit-code"] != "1" || step.If != "" || step.Loose != nil || job.Loose != nil {
@@ -257,6 +274,8 @@ func blockingScans(job workflowJob) (complete bool, last int, faults []string) {
 				continue
 			}
 			built[ref], last = true, i
+		case action != "" && !nonPublishingActions[action]:
+			faults = append(faults, "unknown-action")
 		}
 	}
 	complete = len(built) > 0 && !slices.Contains(slices.Collect(maps.Values(built)), false) &&
@@ -266,8 +285,10 @@ func blockingScans(job workflowJob) (complete bool, last int, faults []string) {
 
 // checkReleaseTagsOnlyScannedImages: nothing may carry a release tag or
 // signature before its scan passed. Every job of every workflow that holds a
-// registry credential either builds by digest and scans that digest, or needs
-// such a job over the same matrix.
+// registry credential uses no action that could publish on its own, scans every
+// digest it builds, and if it builds none, needs a job that did over the same
+// matrix. What a run: script does is not decidable here; it is only ordered
+// after the job's own scans.
 func checkReleaseTagsOnlyScannedImages(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.y*ml"))
@@ -279,14 +300,17 @@ func checkReleaseTagsOnlyScannedImages(t *testing.T, root, _ string) []finding {
 	for _, file := range files {
 		var doc struct {
 			Permissions any                    `yaml:"permissions"`
-			Env         any                    `yaml:"env"`
 			Jobs        map[string]workflowJob `yaml:"jobs"`
 		}
-		if err := yaml.Unmarshal([]byte(mustReadFile(t, file)), &doc); err != nil {
+		var raw map[string]any
+		src := []byte(mustReadFile(t, file))
+		if err := errors.Join(yaml.Unmarshal(src, &doc), yaml.Unmarshal(src, &raw)); err != nil {
 			t.Fatalf("parse %s: %v", file, err)
 		}
+		rawJobs, _ := raw["jobs"].(map[string]any)
+		delete(raw, "jobs") // every other workflow key reaches every job
 		for name, job := range doc.Jobs {
-			if !holdsRegistryCredential(t, doc.Permissions, doc.Env, job) {
+			if !holdsRegistryCredential(t, doc.Permissions, job, raw, rawJobs[name]) {
 				continue
 			}
 			holders++
@@ -294,10 +318,14 @@ func checkReleaseTagsOnlyScannedImages(t *testing.T, root, _ string) []finding {
 			add := func(kind, msg string) { out = append(out, finding{key: id + ":" + kind, msg: id + ": " + msg}) }
 
 			scansAll, lastScan, faults := blockingScans(job)
+			if job.Uses != "" { // a reusable workflow is an action too
+				faults = append(faults, "unknown-action")
+			}
 			for _, f := range faults {
 				add(f, map[string]string{
-					"push":      "the build must push by digest only, with no tags, so an unscanned image has no name",
-					"weak-scan": "a Trivy step must fail the job (exit-code 1, no if, no continue-on-error) and scan the digest this job built",
+					"push":           "the build must push by digest only, with no tags, so an unscanned image has no name",
+					"weak-scan":      "a Trivy step must fail the job (exit-code 1, no if, no continue-on-error) and scan the digest this job built",
+					"unknown-action": "a job holding the credential may only build, scan and use actions reviewed as unable to publish",
 				}[f])
 			}
 
@@ -311,15 +339,17 @@ func checkReleaseTagsOnlyScannedImages(t *testing.T, root, _ string) []finding {
 				ok, _, _ := blockingScans(dep)
 				return ok && reflect.DeepEqual(dep.Strategy.Matrix, job.Strategy.Matrix)
 			})
-			if gated {
-				continue
-			}
-			if !scansAll {
+			builds := slices.ContainsFunc(job.Steps, func(s workflowStep) bool { return actionName(s) == buildAction })
+			// Its own builds are scanned here; another job's scan says nothing about them.
+			if !scansAll && (builds || !gated) {
 				add("unscanned-publish", "can write to the registry without building and scanning its images or needing the job that does, over the same matrix")
 				continue
 			}
+			if !builds {
+				continue
+			}
 			for i, step := range job.Steps {
-				if (step.Run != "" || strings.HasPrefix(step.Uses, "./")) && (i < lastScan || step.If != "") {
+				if step.Run != "" && (i < lastScan || step.If != "") {
 					add("unguarded-run", "a script runs with the registry credential before the scans passed; move it after them, without if:")
 				}
 			}

@@ -10,3 +10,6 @@ release.yml/reader:push
 release.yml/reader:weak-scan
 release.yml/reader:unscanned-publish
 release.yml/reader:unguarded-run
+release.yml/good-scan:unknown-action
+release.yml/good-publish:unknown-action
+release.yml/reader:unknown-action

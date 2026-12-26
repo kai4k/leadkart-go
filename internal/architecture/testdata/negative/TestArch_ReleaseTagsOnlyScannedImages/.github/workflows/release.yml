@@ -119,3 +119,50 @@ jobs:
     permissions: {contents: read}
     steps:
       - run: crane auth login ghcr.io -p "${{ secrets.REGISTRY_PAT }}"
+  step-env:
+    permissions: {contents: read}
+    steps:
+      - run: crane auth login ghcr.io -p "$TOKEN"
+        env:
+          TOKEN: ${{ secrets.REGISTRY_PAT }}
+  all-secrets:
+    permissions: {contents: read}
+    steps:
+      - run: echo '${{ toJSON(secrets) }}'
+  container-secret:
+    permissions: {contents: read}
+    container:
+      image: ghcr.io/x/tools
+      credentials: {username: ci, password: "${{ SECRETS.REGISTRY_PAT }}"}
+    steps:
+      - run: crane tag ghcr.io/x/api@sha256:abc latest
+  gated-build:
+    permissions: {packages: write}
+    needs: good-scan
+    steps:
+      - uses: docker/build-push-action@v7
+        with:
+          outputs: type=image,name=ghcr.io/x/api,push-by-digest=true,push=true
+  bake-push:
+    permissions: {packages: write}
+    steps:
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          outputs: type=image,name=ghcr.io/x/api,push-by-digest=true,push=true
+      - uses: docker/bake-action@v6
+        with:
+          push: true
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ghcr.io/x/api@${{ steps.build.outputs.digest }}
+          exit-code: "1"
+  gated-action:
+    permissions: {packages: write}
+    needs: good-scan
+    steps:
+      - uses: ./.github/actions/push-image
+  called:
+    permissions: {packages: write}
+    needs: good-scan
+    uses: ./.github/workflows/push.yml

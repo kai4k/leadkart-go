@@ -1,0 +1,28 @@
+package wrapper
+
+import (
+	"context"
+
+	"github.com/ThreeDotsLabs/watermill/components/cqrs"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+)
+
+// Bus puts an event bus behind a method of another name.
+type Bus struct{ bus *cqrs.EventBus }
+
+func (b Bus) PublishEvent(ctx context.Context) error { return b.bus.Publish(ctx, nil) }
+
+// Box is the same behind a generic type.
+type Box[T any] struct{ bus *cqrs.EventBus }
+
+func (b Box[T]) Deliver(ctx context.Context, v T) error { return b.bus.Publish(ctx, v) }
+
+// Repository writes its events to the transactional outbox.
+type Repository struct{ tx pgx.Tx }
+
+func (r Repository) Save() error {
+	return messaging.PublishOutbox(context.Background(), r.tx, "tasks", uuid.Nil, []messaging.OutboxEvent{})
+}

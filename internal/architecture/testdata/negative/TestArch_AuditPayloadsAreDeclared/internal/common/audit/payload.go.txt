@@ -3,7 +3,7 @@ package audit
 import "encoding/json"
 
 type Record interface {
-	Fine | Free | Deep | Elsewhere
+	Fine | Free | Deep | Elsewhere | Masked
 }
 
 type Fine struct {
@@ -24,4 +24,14 @@ type Deep struct {
 
 type Item struct {
 	Value any `json:"value"`
+}
+
+// Payload is what a row holds.
+type Payload struct{ json []byte }
+
+func (p Payload) JSON() []byte { return p.json }
+
+func NewPayload[R Record](r R) Payload {
+	b, _ := json.Marshal(r)
+	return Payload{json: b}
 }

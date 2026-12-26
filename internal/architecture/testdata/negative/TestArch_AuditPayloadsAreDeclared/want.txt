@@ -3,3 +3,10 @@ internal/common/audit:Free.Extra
 internal/common/audit:Free.Raw
 internal/common/audit:Item.Value
 internal/common/audit:Record
+internal/common/audit:Masked.MarshalJSON
+internal/common/audit:Raw
+internal/common/audit:UnmarshalJSON
+internal/common/audit:Convert
+internal/common/audit:InsertRaw
+internal/identity/adapters/rogue.go
+internal/identity/adapters/copy.go
