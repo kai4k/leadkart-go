@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/gst"
+	"github.com/leadkart/leadkart-go/internal/common/pan"
 )
 
 // ErrInvalid is the sentinel for lead-form invariant violations.
@@ -102,8 +104,6 @@ func (t BuyTimeline) String() string { return string(t) }
 var (
 	mobileRE  = regexp.MustCompile(`^\+91[0-9]{10}$`)
 	pincodeRE = regexp.MustCompile(`^[0-9]{6}$`)
-	gstRE     = regexp.MustCompile(`^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z][Z][0-9A-Z]$`)
-	panRE     = regexp.MustCompile(`^[A-Z]{5}[0-9]{4}[A-Z]$`)
 )
 
 // Form is the immutable BRD §5 value object. Compare via [Form.Equal].
@@ -163,10 +163,10 @@ func New(in Input) (Form, error) {
 
 	gstNorm := strings.TrimSpace(strings.ToUpper(in.GstNumber))
 	panNorm := strings.TrimSpace(strings.ToUpper(in.PanNumber))
-	if err := checkNumber("gst_number", in.HasGst, gstNorm, gstRE); err != nil {
+	if err := checkNumber("gst_number", in.HasGst, gstNorm, gst.New); err != nil {
 		return Form{}, err
 	}
-	if err := checkNumber("pan_number", in.HasPan, panNorm, panRE); err != nil {
+	if err := checkNumber("pan_number", in.HasPan, panNorm, pan.New); err != nil {
 		return Form{}, err
 	}
 
@@ -378,12 +378,14 @@ func checkForm(in Input) error {
 
 // checkNumber refuses a registration number that disagrees with its declaration: declared and missing (required) or malformed
 // (invalid_format), or given without being declared (mismatch). norm is the trimmed, upper-cased number.
-func checkNumber(field string, declared bool, norm string, re *regexp.Regexp) error {
+func checkNumber[N any](field string, declared bool, norm string, parse func(string) (N, error)) error {
 	switch {
 	case declared && norm == "":
 		return refuse(field, CodeRequired, field+" required when declared")
-	case declared && !re.MatchString(norm):
-		return refuse(field, CodeInvalidFormat, field+" is not a valid number")
+	case declared:
+		if _, err := parse(norm); err != nil {
+			return refuse(field, CodeInvalidFormat, field+" is not a valid number")
+		}
 	case !declared && norm != "":
 		return refuse(field, CodeMismatch, field+" supplied but not declared")
 	}
