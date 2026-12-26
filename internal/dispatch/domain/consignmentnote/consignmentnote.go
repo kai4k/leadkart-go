@@ -681,15 +681,52 @@ func (cn *ConsignmentNote) MarkDelivered(actor memberid.ID, now time.Time) error
 	return nil
 }
 
-// MarkFailed transitions to the terminal-failure state with a
-// carrier-supplied reason. Acceptable from pending / dispatch_failed / dispatched /
-// in_transit (any non-terminal state a person may move). A dispatching note is
-// [ErrDispatchInProgress]: only the saga, or a cancelled order ([ConsignmentNote.CancelForOrder]), ends it.
+// MarkFailed records a failed delivery with the carrier's reason: only goods that left can fail (dispatched or
+// in_transit; a repeat on a failed note is a no-op). A dispatching note is [ErrDispatchInProgress]: only the saga, or a
+// cancelled order ([ConsignmentNote.CancelForOrder]), ends it.
 func (cn *ConsignmentNote) MarkFailed(reason string, actor memberid.ID, now time.Time) error {
-	if cn.status == StatusDispatching {
+	switch cn.status {
+	case StatusDispatching:
 		return ErrDispatchInProgress
+	case StatusDispatched, StatusInTransit, StatusFailed:
+		return cn.fail(reason, actor, now)
 	}
-	return cn.fail(reason, actor, now)
+	return fmt.Errorf("%w: only dispatched goods can fail delivery (note is %s)", ErrInvalidTransition, cn.status)
+}
+
+// Redispatch sends a failed delivery out again on the same note (same order and invoice) under a new docket. The
+// stock and the invoice already left with the first dispatch, so only the note moves: failed → dispatched. A note that
+// never left is refused; a repeat with the same docket is a no-op.
+func (cn *ConsignmentNote) Redispatch(docketNumber string, actor memberid.ID, now time.Time) error {
+	if err := ValidateDocketNumber(docketNumber); err != nil {
+		return err
+	}
+	doc := strings.TrimSpace(docketNumber)
+	if cn.status == StatusDispatched && cn.docketNumber == doc {
+		return nil
+	}
+	if cn.status != StatusFailed || cn.dispatchedAt == nil {
+		return fmt.Errorf("%w: only a failed delivery can be dispatched again (note is %s)", ErrInvalidTransition, cn.status)
+	}
+	if err := validateUUID("actor", actor.String()); err != nil {
+		return err
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	cn.status = StatusDispatched
+	cn.docketNumber, cn.dispatchedAt = doc, &now
+	cn.inTransitAt, cn.failedAt, cn.failureReason = nil, nil, ""
+	cn.recordEvent(StatusChangedEvent{
+		ConsignmentNoteID:        cn.id,
+		TenantID:                 cn.tenantID,
+		OrderID:                  cn.orderID,
+		PriorStatus:              StatusFailed,
+		NewStatus:                StatusDispatched,
+		TransitionedAt:           now,
+		TransitionedByMembership: actor,
+	})
+	return nil
 }
 
 // CancelForOrder fails the note because its order was cancelled (a compensation, not a person's

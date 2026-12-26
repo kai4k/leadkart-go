@@ -167,15 +167,18 @@ func TestOrder_ClearToken(t *testing.T) {
 }
 
 // A cancel's state refusal is known before the money is read (Task 10: the order's own refusal answers first, never a
-// money question about an order that cannot be cancelled): a dispatching order is ErrDispatchInProgress, a complete
-// one ErrInvalidTransition; every other state may be cancelled (a cancelled one again is the cancel's no-op).
+// money question about an order that cannot be cancelled): a dispatching order is ErrDispatchInProgress; a
+// dispatched, delivered or complete one ErrInvalidTransition (the goods left: they come back on a return); every
+// state before that may be cancelled (a cancelled one again is the cancel's no-op).
 func TestOrder_CheckCancel(t *testing.T) {
 	t.Parallel()
 	for _, state := range []order.State{order.StateQuotationApproved, order.StateTokenPaid, order.StateConfirmed, order.StatePacked,
-		order.StateInvoiced, order.StateDispatched, order.StateDelivered} {
+		order.StateInvoiced} {
 		require.NoError(t, advanceTo(t, state).CheckCancel(), state)
 	}
-	require.ErrorIs(t, advanceTo(t, order.StateComplete).CheckCancel(), order.ErrInvalidTransition)
+	for _, state := range []order.State{order.StateDispatched, order.StateDelivered, order.StateComplete} {
+		require.ErrorIs(t, advanceTo(t, state).CheckCancel(), order.ErrInvalidTransition, state)
+	}
 	dispatching := advanceTo(t, order.StateInvoiced)
 	require.NoError(t, dispatching.StartDispatch(memberid.ID(ids.NewV7().String()), fixedNow()))
 	require.ErrorIs(t, dispatching.CheckCancel(), order.ErrDispatchInProgress)

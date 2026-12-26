@@ -15,6 +15,7 @@ const (
 	errCodeCustomerQueryTooBroad   = "customer_query_too_broad"
 	errCodeSearchTooBroad          = "search_too_broad"
 	errCodeOrderNotFound           = "order_not_found"
+	errCodeOrderNotPacked          = "order_not_packed"
 	errCodeDocketRequired          = "docket_number_required"
 	errCodeReasonRequired          = "reason_required"
 	errCodeConsignmentNoteNotFound = "consignment_note_not_found"

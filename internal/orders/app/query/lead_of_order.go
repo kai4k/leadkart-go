@@ -7,10 +7,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
-// OrderLeadReader reads the customer lead an order belongs to. The pg adapter reads orders.orders.
+// OrderLeadReader reads what other modules ask of one order. The pg adapter reads orders.orders.
 type OrderLeadReader interface {
-	// LeadOfOrder answers the order's customer lead and whether the order exists in the tenant.
-	LeadOfOrder(ctx context.Context, tenantID tenancy.ID, orderID string) (leadID string, found bool, err error)
+	// LeadOfOrder answers the order's facts; Found is false for an order the tenant does not have.
+	LeadOfOrder(ctx context.Context, tenantID tenancy.ID, orderID string) (LeadOfOrderResult, error)
 }
 
 // LeadOfOrderQuery asks which lead an order belongs to.
@@ -23,6 +23,9 @@ type LeadOfOrderQuery struct {
 type LeadOfOrderResult struct {
 	LeadID string
 	Found  bool
+	// State is the order's state; GoodsReturned whether a credit note took goods of it back.
+	State         string
+	GoodsReturned bool
 }
 
 // LeadOfOrderHandler is the read other modules ask of Orders (a consignment note follows its
@@ -41,9 +44,9 @@ func NewLeadOfOrderHandler(orders OrderLeadReader) LeadOfOrderHandler {
 
 // Handle answers the order's lead.
 func (h LeadOfOrderHandler) Handle(ctx context.Context, q LeadOfOrderQuery) (LeadOfOrderResult, error) {
-	lead, found, err := h.orders.LeadOfOrder(ctx, tenancy.ID(q.TenantID.String()), q.OrderID)
+	r, err := h.orders.LeadOfOrder(ctx, q.TenantID, q.OrderID)
 	if err != nil {
 		return LeadOfOrderResult{}, fmt.Errorf("lead of order: %w", err)
 	}
-	return LeadOfOrderResult{LeadID: lead, Found: found}, nil
+	return r, nil
 }

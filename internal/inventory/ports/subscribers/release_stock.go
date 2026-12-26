@@ -50,11 +50,20 @@ func NewReleaseStockSubscriber(release command.ReleaseOrderStockHandler, reopene
 
 // Handle is the typed cqrs handler for orders.order_cancelled.v1.
 func (h *ReleaseStockSubscriber) Handle(ctx context.Context, evt *ordersevents.OrderCancelledV1) error {
+	reservationID := uuid.Nil
+	if evt.ReservationRequestID != "" {
+		var err error
+		if reservationID, err = uuid.Parse(evt.ReservationRequestID); err != nil {
+			// a malformed event never succeeds: dead-lettered for a person
+			return messaging.NonRetryable(fmt.Errorf("inventory release-stock: reservation id %q: %w", evt.ReservationRequestID, err))
+		}
+	}
 	_, err := h.release.Handle(ctx, command.ReleaseOrderStockCommand{
-		TenantID:          tenancy.ID(evt.TenantIDClaim.String()),
-		OrderID:           evt.OrderID,
-		ActorMembershipID: memberid.ID(evt.CancelledByMembership),
-		Reason:            evt.Reason,
+		TenantID:             tenancy.ID(evt.TenantIDClaim.String()),
+		OrderID:              evt.OrderID,
+		ReservationRequestID: reservationID,
+		ActorMembershipID:    memberid.ID(evt.CancelledByMembership),
+		Reason:               evt.Reason,
 	})
 	if err != nil {
 		return fmt.Errorf("inventory release-stock: %w", err)

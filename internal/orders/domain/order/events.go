@@ -61,6 +61,8 @@ type CancelledEvent struct {
 	CancelledAt                 time.Time
 	CancelledByMembership       memberid.ID
 	CancelledByOperatorPersonID string
+	// ReservationRequestID is the confirm's reserve ("" before a confirm): Inventory voids it if it has not run yet.
+	ReservationRequestID string
 }
 
 func (CancelledEvent) isOrderEvent() {}

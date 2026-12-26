@@ -309,7 +309,7 @@ func orderCancelled(e order.CancelledEvent) (Event, error) {
 		uuidField{"cancelled_by_operator_person_id", e.CancelledByOperatorPersonID, true}); err != nil {
 		return nil, err
 	}
-	return OrderCancelledV1{OrderID: e.OrderID.String(), TenantIDClaim: tid, PriorState: e.PriorState.String(), Reason: e.Reason,
+	return OrderCancelledV1{OrderID: e.OrderID.String(), ReservationRequestID: e.ReservationRequestID, TenantIDClaim: tid, PriorState: e.PriorState.String(), Reason: e.Reason,
 		Money: string(e.Money), Refund: refundInstruction(e.Refund), CancelledAtUTC: e.CancelledAt.UTC(),
 		CancelledByMembership: e.CancelledByMembership.String(), CancelledByOperatorPersonID: e.CancelledByOperatorPersonID}, nil
 }

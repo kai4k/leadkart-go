@@ -66,7 +66,7 @@ func newReservationRig(t *testing.T) reservationRig {
 		// command.ReservationLedger (the outstanding-by-batch reads).
 		reserve:   command.NewReserveOrderStockHandler(tx, batches, movements, movements, requests, enq, policytest.Default(), clk, newMID),
 		reopened:  command.NewReleaseReopenedOrderStockHandler(tx, requests, batches, movements, movements, enq, clk, newMID),
-		release:   command.NewReleaseOrderStockHandler(tx, batches, movements, movements, clk, newMID),
+		release:   command.NewReleaseOrderStockHandler(tx, batches, movements, movements, requests, clk, newMID),
 		shipper:   command.NewShipOrderForDispatchHandler(tx, requests, batches, movements, movements, policytest.Default(), enq, clk, newMID),
 		requests:  requests,
 		tx:        tx,

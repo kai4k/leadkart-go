@@ -43,8 +43,8 @@ func TestBulkDispatch_SkipsNotPacked(t *testing.T) {
 	tID, first, actor := seedPending(t, repo)
 	failed := addPending(t, repo, tID, actor)
 	last := addPending(t, repo, tID, actor)
-	require.NoError(t, command.NewMarkFailedHandler(repo, fixedNow).Handle(t.Context(), command.MarkFailedCommand{
-		TenantID: tID, ConsignmentNoteID: failed, Reason: "cancelled by the customer", TransitionedByMembership: actor,
+	require.NoError(t, repo.UpdateByID(t.Context(), tID, failed, func(cn *consignmentnote.ConsignmentNote) (bool, error) {
+		return true, cn.CancelForOrder("cancelled by the customer", actor, fixedNow())
 	}))
 	unknown := consignmentnote.ID(ids.NewV7().String())
 	repo.DrainedEvents = nil

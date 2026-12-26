@@ -373,7 +373,7 @@ func TestReleaseOrderStock_ReleasesOutstandingHold(t *testing.T) {
 		{BatchID: b.ID(), ProductID: p.ID(), Quantity: 30},
 	}}
 
-	h := command.NewReleaseOrderStockHandler(uow, batches, movements, ledger, fixedClock, testNewMovementID)
+	h := command.NewReleaseOrderStockHandler(uow, batches, movements, ledger, stockrequesttest.NewFakeRepository(), fixedClock, testNewMovementID)
 	res, err := h.Handle(t.Context(), command.ReleaseOrderStockCommand{
 		TenantID: p.TenantID(), OrderID: uuid.NewString(), ActorMembershipID: actor, Reason: "order cancelled",
 	})
@@ -393,7 +393,7 @@ func TestReleaseOrderStock_NothingOutstandingIsNoOp(t *testing.T) {
 	ledger := &fakeReservationLedger{outstanding: nil}
 	actor := newMembershipID(t)
 
-	h := command.NewReleaseOrderStockHandler(uow, batches, movements, ledger, fixedClock, testNewMovementID)
+	h := command.NewReleaseOrderStockHandler(uow, batches, movements, ledger, stockrequesttest.NewFakeRepository(), fixedClock, testNewMovementID)
 	res, err := h.Handle(t.Context(), command.ReleaseOrderStockCommand{
 		TenantID: newTenantID(t), OrderID: uuid.NewString(), ActorMembershipID: actor, Reason: "x",
 	})

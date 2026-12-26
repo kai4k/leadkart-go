@@ -29,5 +29,6 @@ func WireDispatch(deps Deps) dispatchapp.Application {
 		LeadTeam:        NewProductionHierarchyReader(tx),
 		LeadAssignments: bridges.NewLeadAssignments(tx),
 		OrderLeads:      bridges.NewOrderLeads(tx),
+		Shipments:       bridges.NewOrderLeads(tx),
 	})
 }

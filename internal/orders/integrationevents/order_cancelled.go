@@ -26,6 +26,8 @@ type OrderCancelledV1 struct {
 	CancelledAtUTC              time.Time          `json:"cancelled_at_utc"`
 	CancelledByMembership       string             `json:"cancelled_by_membership_id"`
 	CancelledByOperatorPersonID string             `json:"cancelled_by_operator_person_id,omitzero"`
+	// ReservationRequestID is the confirm's reserve (omitted before a confirm): Inventory voids it if it has not run.
+	ReservationRequestID string `json:"reservation_request_id,omitzero"`
 }
 
 // RefundInstruction is how money is paid back to the customer: the method (a payment method), the bank reference

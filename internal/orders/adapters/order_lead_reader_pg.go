@@ -30,29 +30,29 @@ func NewOrderLeadReader(pool *pgxpool.Pool, tx *pg.Transactor) *OrderLeadReader 
 }
 
 // LeadOfOrder satisfies [query.OrderLeadReader].
-func (r *OrderLeadReader) LeadOfOrder(ctx context.Context, tenantID tenancy.ID, orderID string) (string, bool, error) {
+func (r *OrderLeadReader) LeadOfOrder(ctx context.Context, tenantID tenancy.ID, orderID string) (query.LeadOfOrderResult, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {
-		return "", false, fmt.Errorf("orders lead of order: parse tenant id %q: %w", tenantID, err)
+		return query.LeadOfOrderResult{}, fmt.Errorf("orders lead of order: parse tenant id %q: %w", tenantID, err)
 	}
 	oid, err := uuid.Parse(orderID)
 	if err != nil {
-		return "", false, fmt.Errorf("orders lead of order: parse order id %q: %w", orderID, err)
+		return query.LeadOfOrderResult{}, fmt.Errorf("orders lead of order: parse order id %q: %w", orderID, err)
 	}
-	var lead string
-	found := false
+	var out query.LeadOfOrderResult
 	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).OrderLeadByID(ctx, db.OrderLeadByIDParams{TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(oid)})
 		if qerr != nil {
 			return fmt.Errorf("orders lead of order: query: %w", qerr)
 		}
 		if len(rows) == 1 {
-			lead, found = id(rows[0]), true
+			out = query.LeadOfOrderResult{LeadID: id(rows[0].CustomerLeadID), Found: true,
+				State: rows[0].State, GoodsReturned: rows[0].GoodsReturned}
 		}
 		return nil
 	})
 	if err != nil {
-		return "", false, err
+		return query.LeadOfOrderResult{}, err
 	}
-	return lead, found, nil
+	return out, nil
 }

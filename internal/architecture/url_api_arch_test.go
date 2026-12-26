@@ -320,6 +320,7 @@ func checkRoutesUsePluralNouns(t *testing.T, root, ext string) []finding {
 		"assign":      true,
 		"lose":        true,
 		"reopen":      true, // CRM lead lost -> contacted, the reverse state transition
+		"redispatch":  true, // POST …/consignment-notes/{id}/redispatch: a failed delivery sent again
 		"stage":       true,
 		"temperature": true,
 		"purchase":    true,
