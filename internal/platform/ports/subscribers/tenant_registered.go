@@ -17,7 +17,7 @@ const (
 	HandlerRenameLeadAccount     = "platform.subscribers.RenameLeadAccount"
 )
 
-// arch-test:idempotency-via-natural-key-precheck — dedup happens one
+// Idempotent by natural-key-precheck: dedup happens one
 // call-frame down: [command.InitialiseLeadAccountHandler.Handle] adds the
 // account under its tenant key and treats "already there" as a replay
 // (AlreadyExisted=true), leaving a staff-set entitlement untouched. The handler

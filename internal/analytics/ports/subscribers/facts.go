@@ -20,7 +20,7 @@ import (
 	tasksevents "github.com/leadkart/leadkart-go/internal/tasks/integrationevents"
 )
 
-// arch-test:idempotency-via-noop-on-replay — a fact's key is the source record's identity and the
+// Idempotent by noop-on-replay: a fact's key is the source record's identity and the
 // insert ignores one already stored, so a redelivered or replayed event changes nothing.
 
 // FactsSubscriber records what each event says happened.

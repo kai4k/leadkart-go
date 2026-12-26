@@ -48,7 +48,8 @@ type Entry struct {
 	Duration      time.Duration
 	Succeeded     bool
 	FailureReason string
-	Payload       []byte // optional jsonb; nil = SQL NULL
+	Payload       Payload // what is written; the zero value is SQL NULL
+	Stored        []byte  // the row's jsonb as read back; the writer ignores it
 
 	// Impersonation actor chain (RFC 8693 act claim) — populated by
 	// AuditLoggingMiddleware when the request's JWT carries Claims.Act.
@@ -107,9 +108,20 @@ func (w *Writer) WriteStrict(ctx context.Context, e Entry) error {
 	if e.OccurredAtUTC.IsZero() {
 		e.OccurredAtUTC = w.now()
 	}
-	e.OccurredAtUTC = e.OccurredAtUTC.UTC()
+	return Insert(e, func(query string, args ...any) error {
+		_, err := w.pool.Exec(ctx, query, args...)
+		return err
+	})
+}
+
+// Insert writes e as one row through exec, the Exec of a pgx or database/sql transaction. An operator
+// command writes its row in its own transaction with it, so every row's payload is a declared record.
+func Insert(e Entry, exec func(query string, args ...any) error) error {
 	if e.Action == "" {
 		return fmt.Errorf("%w: Entry.Action required", errInvalidEntry)
+	}
+	if e.OccurredAtUTC.IsZero() {
+		return fmt.Errorf("%w: Entry.OccurredAtUTC required", errInvalidEntry)
 	}
 
 	var (
@@ -134,8 +146,8 @@ func (w *Writer) WriteStrict(ctx context.Context, e Entry) error {
 	if e.FailureReason != "" {
 		failureReasonArg = e.FailureReason
 	}
-	if len(e.Payload) > 0 {
-		payloadArg = e.Payload
+	if p := e.Payload.JSON(); p != nil {
+		payloadArg = p
 	}
 	if e.ActOperatorID != uuid.Nil {
 		actOperatorIDArg = e.ActOperatorID
@@ -147,7 +159,7 @@ func (w *Writer) WriteStrict(ctx context.Context, e Entry) error {
 		actReasonArg = e.ActReason
 	}
 
-	_, err := w.pool.Exec(ctx, `
+	return exec(`
 		INSERT INTO common.audit_log_entry
 			(id, action, user_id, tenant_id, correlation_id,
 			 occurred_at_utc, duration_ms, succeeded, failure_reason, payload,
@@ -159,7 +171,7 @@ func (w *Writer) WriteStrict(ctx context.Context, e Entry) error {
 		userIDArg,
 		tenantIDArg,
 		correlationIDArg,
-		e.OccurredAtUTC,
+		e.OccurredAtUTC.UTC(),
 		e.Duration.Milliseconds(),
 		e.Succeeded,
 		failureReasonArg,
@@ -168,7 +180,6 @@ func (w *Writer) WriteStrict(ctx context.Context, e Entry) error {
 		actSessionIDArg,
 		actReasonArg,
 	)
-	return err
 }
 
 // WriteStrictMany is [Writer.WriteStrict] for several rows in ONE statement: all of them are written,
@@ -213,10 +224,7 @@ func (w *Writer) WriteStrictMany(ctx context.Context, entries []Entry) error {
 		users[i], tenants[i], corrs[i] = uuidText(e.UserID), uuidText(e.TenantID), uuidText(e.CorrelationID)
 		operators[i], sessions[i] = uuidText(e.ActOperatorID), uuidText(e.ActSessionID)
 		failures[i], actReasons[i] = nonEmpty(e.FailureReason), nonEmpty(e.ActReason)
-		if len(e.Payload) > 0 {
-			p := string(e.Payload)
-			payloads[i] = &p
-		}
+		payloads[i] = nonEmpty(e.Payload.String())
 	}
 	_, err := w.pool.Exec(ctx, `
 		INSERT INTO common.audit_log_entry

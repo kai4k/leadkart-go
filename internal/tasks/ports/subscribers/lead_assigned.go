@@ -15,7 +15,7 @@ import (
 // HandlerLeadAssigned is the CI-stable handler name for the lead-assigned subscriber.
 const HandlerLeadAssigned = "tasks.subscribers.LeadAssigned"
 
-// arch-test:idempotency-via-natural-key-precheck — the move only touches open tasks still held by
+// Idempotent by natural-key-precheck: the move only touches open tasks still held by
 // the event's previous assignee, so a replay finds none and changes nothing.
 
 // LeadAssignedSubscriber is the Tasks-side subscriber that turns `crm.lead_assigned.v1` envelopes

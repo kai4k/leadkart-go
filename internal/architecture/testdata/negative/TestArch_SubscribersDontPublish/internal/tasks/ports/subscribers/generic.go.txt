@@ -1,0 +1,9 @@
+package subscribers
+
+import "context"
+
+func generic(d interface {
+	Deliver(ctx context.Context, v int) error
+}) error {
+	return d.Deliver(context.Background(), 1)
+}

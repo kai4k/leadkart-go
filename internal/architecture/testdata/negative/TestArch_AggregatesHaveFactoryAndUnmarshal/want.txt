@@ -1,1 +1,4 @@
 internal/demo/domain/widget
+internal/demo/domain/rootless
+internal/demo/domain/embedded
+internal/demo/domain/stored

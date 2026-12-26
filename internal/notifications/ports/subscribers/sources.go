@@ -1,6 +1,6 @@
 package subscribers
 
-// arch-test:idempotency-via-subscriber-files — this file holds constants only, no handler; each
+// Idempotent by subscriber-files: this file holds constants only, no handler; each
 // subscriber that uses them declares its own idempotency strategy.
 
 // The source types the subscribers write (notifications.source_entity_type), each the key the web's

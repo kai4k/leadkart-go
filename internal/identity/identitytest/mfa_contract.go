@@ -61,7 +61,7 @@ func MfaRepositoryContract(t *testing.T, box mfa.SecretBox, newRepo func() mfa.R
 // pending is a new pending factor of person enrolled by challenge, not yet stored.
 func (r mfaRig) pending(t *testing.T, person, challenge string) *mfa.Factor {
 	t.Helper()
-	f, err := mfa.NewFactor(uuid.NewString(), person, challenge, mfaContractSecret, r.box, mfaContractNow)
+	f, err := mfa.NewFactor(mfa.ID(uuid.NewString()), person, challenge, mfaContractSecret, r.box, mfaContractNow)
 	if err != nil {
 		t.Fatalf("NewFactor: %v", err)
 	}
@@ -87,7 +87,7 @@ func (r mfaRig) add(t *testing.T, f *mfa.Factor) {
 }
 
 // update runs fn on the stored factor id and wants it to succeed.
-func (r mfaRig) update(t *testing.T, id string, fn func(*mfa.Factor) (bool, error)) {
+func (r mfaRig) update(t *testing.T, id mfa.ID, fn func(*mfa.Factor) (bool, error)) {
 	t.Helper()
 	if err := r.repo.UpdateByID(t.Context(), id, fn); err != nil {
 		t.Fatalf("UpdateByID: %v", err)
@@ -95,7 +95,7 @@ func (r mfaRig) update(t *testing.T, id string, fn func(*mfa.Factor) (bool, erro
 }
 
 // withCodes stores ten fresh recovery codes on the factor id and answers them in plain.
-func (r mfaRig) withCodes(t *testing.T, id string) []string {
+func (r mfaRig) withCodes(t *testing.T, id mfa.ID) []string {
 	t.Helper()
 	plain, keyID, hashed, err := mfa.NewRecoveryCodes(rand.Reader, r.box)
 	if err != nil {
@@ -106,7 +106,7 @@ func (r mfaRig) withCodes(t *testing.T, id string) []string {
 }
 
 // useCode spends the recovery code on the stored factor id and reports whether it was live.
-func (r mfaRig) useCode(t *testing.T, id, code string) bool {
+func (r mfaRig) useCode(t *testing.T, id mfa.ID, code string) bool {
 	t.Helper()
 	var used bool
 	r.update(t, id, func(f *mfa.Factor) (bool, error) {
@@ -247,7 +247,7 @@ func updateOnlyOnTrue(t *testing.T, r mfaRig) {
 	})
 	got, err := r.repo.GetLive(t.Context(), f.PersonID())
 	wantNotFound(t, "GetLive after a true fn revoked it", got, err)
-	if err := r.repo.UpdateByID(t.Context(), uuid.NewString(), func(*mfa.Factor) (bool, error) { return true, nil }); !errors.Is(err, mfa.ErrFactorNotFound) {
+	if err := r.repo.UpdateByID(t.Context(), mfa.ID(uuid.NewString()), func(*mfa.Factor) (bool, error) { return true, nil }); !errors.Is(err, mfa.ErrFactorNotFound) {
 		t.Fatalf("UpdateByID of no factor: %v, want ErrFactorNotFound", err)
 	}
 }

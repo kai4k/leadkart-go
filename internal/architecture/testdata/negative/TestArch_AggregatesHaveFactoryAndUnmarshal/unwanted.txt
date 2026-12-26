@@ -1,1 +1,2 @@
 internal/demo/domain/gadget
+internal/demo/domain/valued

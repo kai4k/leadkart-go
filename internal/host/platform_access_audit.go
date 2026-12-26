@@ -8,7 +8,6 @@ package host
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 
@@ -59,22 +58,12 @@ func scopeAccessEntry(a authn.ScopeAccess) (audit.Entry, error) {
 	if err != nil {
 		return audit.Entry{}, err
 	}
-	payload, err := json.Marshal(struct {
-		Method  string            `json:"method"`
-		Route   string            `json:"route"`
-		PathIDs map[string]string `json:"path_ids,omitzero"`
-		Status  int               `json:"status"`
-		Reason  string            `json:"reason"`
-	}{a.Method, a.Route, a.PathIDs, a.Status, a.Reason})
-	if err != nil {
-		return audit.Entry{}, err
-	}
 	action := audit.ActionPlatformScopeWrite
 	if a.Method == http.MethodGet || a.Method == http.MethodHead {
 		action = audit.ActionPlatformScopeRead
 	}
 	return audit.Entry{
 		Action: action, UserID: operator, TenantID: tenantID, Duration: a.Duration, Succeeded: a.Status < http.StatusBadRequest,
-		Payload: payload, ActOperatorID: operator, ActReason: a.Door, // the door it entered by (review AUD N-4)
+		Payload: audit.NewPayload(audit.ScopeAccess{Method: a.Method, Route: a.Route, PathIDs: a.PathIDs, Status: a.Status, Reason: a.Reason}), ActOperatorID: operator, ActReason: a.Door, // the door it entered by (review AUD N-4)
 	}, nil
 }

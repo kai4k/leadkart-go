@@ -16,7 +16,7 @@ import (
 // previously processed message "fresh" against the inbox dedup table.
 const HandlerSeedSettings = "companysettings.subscribers.SeedSettings"
 
-// arch-test:idempotency-via-natural-key-precheck — the seed command runs under the
+// Idempotent by natural-key-precheck: the seed command runs under the
 // tenant's policy row lock and stores version 1 only when the stored version is 0;
 // a replay finds version 1 already stored and acknowledges without writing.
 

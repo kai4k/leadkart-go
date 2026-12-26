@@ -36,7 +36,7 @@ func (f *FakeRepository) UpdateByPeriod(_ context.Context, tn tenancy.ID, period
 			m[id] = targetplan.UnmarshalFromDB(targetplan.Snapshot{TenantID: tn, ID: p.ID(), MembershipID: id, Period: period, ValuePaise: p.ValuePaise(), Lines: p.Lines(), Version: p.Version()})
 			continue
 		}
-		p, _ := targetplan.New(tn, fmt.Sprintf("plan-%d", len(f.Stored)+1), id, period)
+		p, _ := targetplan.New(tn, targetplan.ID(fmt.Sprintf("plan-%d", len(f.Stored)+1)), id, period)
 		m[id] = p
 	}
 	ok, err := fn(m)
@@ -58,7 +58,7 @@ func (f *FakeRepository) UpdateByPeriod(_ context.Context, tn tenancy.ID, period
 
 // UpdateByID satisfies [targetplan.Repository]: it finds the plan by its id, lets fn change it
 // and keeps the change only when fn answers true.
-func (f *FakeRepository) UpdateByID(_ context.Context, _ tenancy.ID, id string, fn func(*targetplan.Plan) (bool, error)) error {
+func (f *FakeRepository) UpdateByID(_ context.Context, _ tenancy.ID, id targetplan.ID, fn func(*targetplan.Plan) (bool, error)) error {
 	for key, p := range f.Stored {
 		if p.ID() != id {
 			continue

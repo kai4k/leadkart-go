@@ -1,0 +1,14 @@
+package valued
+
+import "context"
+
+type Store interface {
+	Save(ctx context.Context, x Pass) error
+	Find(ctx context.Context, id string) (Pass, error)
+}
+
+type Pass struct{ n int }
+
+func NewPass() (Pass, error) { return Pass{}, nil }
+
+func UnmarshalPassFromDB() Pass { return Pass{} }

@@ -1,0 +1,5 @@
+package command
+
+import "github.com/leadkart/leadkart-go/internal/demo/domain/widget"
+
+func zeroed(err error) (widget.Gizmo, error) { return widget.Gizmo{}, err }

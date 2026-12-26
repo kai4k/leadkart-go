@@ -40,7 +40,7 @@ import (
 // The next Get re-queries the source.
 type Facade[K comparable, V any] struct {
 	cache   *HybridCache
-	keyer   func(K) string
+	keyer   func(K) Key
 	factory func(ctx context.Context, key K) (V, error)
 	ttl     TTL
 	name    string
@@ -114,8 +114,7 @@ func WithOmitL1() FacadeOption {
 // NewFacade wires a typed facade.
 //
 //   - name appears in logs + metric labels.
-//   - keyer maps K → canonical Redis key (e.g.
-//     "identity:security_stamp:tenant=abc:membership=def").
+//   - keyer maps K to its [Key], which says whose data the entry holds.
 //   - factory is the source-of-truth fetch on miss (typically a
 //     repository call). MUST be context-aware.
 //
@@ -123,7 +122,7 @@ func WithOmitL1() FacadeOption {
 func NewFacade[K comparable, V any](
 	cache *HybridCache,
 	name string,
-	keyer func(K) string,
+	keyer func(K) Key,
 	factory func(ctx context.Context, key K) (V, error),
 	opts ...FacadeOption,
 ) *Facade[K, V] {
@@ -154,7 +153,7 @@ func NewFacade[K comparable, V any](
 // through to the next layer (cache outage doesn't fail the request)
 // but ARE logged at WARN.
 func (f *Facade[K, V]) Get(ctx context.Context, key K) (V, error) {
-	keyStr := f.keyer(key)
+	keyStr := f.keyer(key).String()
 
 	// L1 hit? (skipped entirely when omitL1).
 	if !f.omitL1 {
@@ -261,7 +260,7 @@ func (f *Facade[K, V]) Get(ctx context.Context, key K) (V, error) {
 // eviction returns the redis error if any; caller may choose to retry.
 func (f *Facade[K, V]) Invalidate(ctx context.Context, key K) error {
 	f.gen.Add(1)
-	keyStr := f.keyer(key)
+	keyStr := f.keyer(key).String()
 	if !f.omitL1 {
 		f.cache.L1.Del(keyStr)
 		f.cache.L1.Wait()
@@ -289,7 +288,7 @@ func (f *Facade[K, V]) InvalidateMany(ctx context.Context, keys []K) error {
 	f.gen.Add(1)
 	strs := make([]string, len(keys))
 	for i, k := range keys {
-		s := f.keyer(k)
+		s := f.keyer(k).String()
 		if !f.omitL1 {
 			f.cache.L1.Del(s)
 		}
@@ -313,7 +312,7 @@ func (f *Facade[K, V]) InvalidateMany(ctx context.Context, keys []K) error {
 // truth at this moment, an in-flight factory's older read should
 // not overwrite it.
 func (f *Facade[K, V]) Set(ctx context.Context, key K, value V) error {
-	keyStr := f.keyer(key)
+	keyStr := f.keyer(key).String()
 	raw, err := f.cache.Codec.Encode(value)
 	if err != nil {
 		return fmt.Errorf("cache %s: encode: %w", f.name, err)

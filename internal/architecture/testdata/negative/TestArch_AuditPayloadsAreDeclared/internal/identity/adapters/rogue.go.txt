@@ -1,0 +1,3 @@
+package adapters
+
+const rogue = `INSERT INTO common.audit_log_entry (id, action, payload) VALUES ($1, $2, $3)`

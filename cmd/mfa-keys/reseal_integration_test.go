@@ -65,14 +65,14 @@ func TestMfaKeys_ResealMovesEveryFactorToTheFrontKeyAudited(t *testing.T) {
 			LastName:  "Member",
 			Email:     ids.NewV7().String() + "@mfa-keys.test",
 		})
-		f, err := mfa.NewFactor(ids.NewV7().String(), person, "jti-"+person, secret, old, time.Now())
+		f, err := mfa.NewFactor(mfa.ID(ids.NewV7().String()), person, "jti-"+person, secret, old, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := repo.Add(ctx, f); err != nil {
 			t.Fatal(err)
 		}
-		factorIDs = append(factorIDs, f.ID())
+		factorIDs = append(factorIDs, string(f.ID()))
 	}
 	env := map[string]string{"LEADKART_POSTGRES__DSN": sharedPG.AppDSN(t), "LEADKART_IDENTITY__MFA_KEYS": ringEntry("k1", 2) + "," + ringEntry("k0", 1)}
 	getenv := func(k string) string { return env[k] }
@@ -100,7 +100,7 @@ func TestMfaKeys_ResealMovesEveryFactorToTheFrontKeyAudited(t *testing.T) {
 	}
 	for _, id := range factorIDs {
 		var got []byte
-		if err := repo.UpdateByID(ctx, id, func(f *mfa.Factor) (bool, error) {
+		if err := repo.UpdateByID(ctx, mfa.ID(id), func(f *mfa.Factor) (bool, error) {
 			got, err = f.OpenSecret(front)
 			return false, err
 		}); err != nil || !bytes.Equal(got, secret) {

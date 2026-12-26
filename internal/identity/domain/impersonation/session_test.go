@@ -14,7 +14,7 @@ var fixedNow = time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC)
 
 func TestNewSession_RejectsShortReason(t *testing.T) {
 	t.Parallel()
-	_, err := impersonation.NewSession(ids.NewV7().String(), "op-1", "tenant-1", "short", 0, fixedNow)
+	_, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "op-1", "tenant-1", "short", 0, fixedNow)
 	if err == nil {
 		t.Fatal("expected error on short reason")
 	}
@@ -22,7 +22,7 @@ func TestNewSession_RejectsShortReason(t *testing.T) {
 
 func TestNewSession_RejectsExcessiveDuration(t *testing.T) {
 	t.Parallel()
-	_, err := impersonation.NewSession(ids.NewV7().String(), "op-1", "tenant-1",
+	_, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "op-1", "tenant-1",
 		"diagnostic: investigating tenant outage 2026-05-07",
 		5*time.Hour, fixedNow)
 	if err == nil {
@@ -33,7 +33,7 @@ func TestNewSession_RejectsExcessiveDuration(t *testing.T) {
 func TestNewSession_AppliesDefaultDuration(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC)
-	s, err := impersonation.NewSession(ids.NewV7().String(), "op-1", "tenant-1",
+	s, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "op-1", "tenant-1",
 		"diagnostic: legitimate audit reason here",
 		0, now)
 	if err != nil {
@@ -56,7 +56,7 @@ func TestNewSession_NormalisesUTC_AndExpiresAfterDuration(t *testing.T) {
 	t.Parallel()
 	reason := "diagnostic: investigating customer outage now"
 	dur := 45 * time.Minute
-	s, err := impersonation.NewSession(ids.NewV7().String(), "op-7", "tenant-9", reason, dur, nonUTCNow())
+	s, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "op-7", "tenant-9", reason, dur, nonUTCNow())
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestNewSession_NormalisesUTC_AndExpiresAfterDuration(t *testing.T) {
 
 func TestNewSession_RejectsEmptyOperatorID(t *testing.T) {
 	t.Parallel()
-	_, err := impersonation.NewSession(ids.NewV7().String(), "", "tenant-1",
+	_, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "", "tenant-1",
 		"diagnostic: legitimate audit reason here", 0, fixedNow)
 	if err == nil {
 		t.Fatal("expected error on empty operatorID")
@@ -85,7 +85,7 @@ func TestNewSession_RejectsEmptyOperatorID(t *testing.T) {
 
 func TestNewSession_RejectsEmptyTargetTenantID(t *testing.T) {
 	t.Parallel()
-	_, err := impersonation.NewSession(ids.NewV7().String(), "op-1", "",
+	_, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "op-1", "",
 		"diagnostic: legitimate audit reason here", 0, fixedNow)
 	if err == nil {
 		t.Fatal("expected error on empty targetTenantID")
@@ -96,7 +96,7 @@ func TestNewSession_DurationAtMaxBoundary_Accepted(t *testing.T) {
 	t.Parallel()
 	// MaxDuration is the inclusive upper bound (`duration > MaxDuration`
 	// fails). Equal to MaxDuration MUST succeed.
-	s, err := impersonation.NewSession(ids.NewV7().String(), "op-1", "tenant-1",
+	s, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "op-1", "tenant-1",
 		"diagnostic: legitimate audit reason here",
 		impersonation.MaxDuration, fixedNow)
 	if err != nil {
@@ -112,7 +112,7 @@ func TestUnmarshalSession_RoundTripsEveryField_AndNormalisesUTC(t *testing.T) {
 	t.Parallel()
 	createdAt := nonUTCNow()
 	expiresAt := createdAt.Add(time.Hour)
-	s := impersonation.UnmarshalSession(
+	s := impersonation.UnmarshalSessionFromDB(
 		"sess-id-1",
 		"op-2",
 		"tenant-3",
@@ -154,7 +154,7 @@ func TestSession_IsExpired_TruthTable(t *testing.T) {
 	t.Parallel()
 	created := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 	dur := time.Hour
-	s, err := impersonation.NewSession(ids.NewV7().String(), "op-1", "tenant-1",
+	s, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "op-1", "tenant-1",
 		"diagnostic: legitimate audit reason here", dur, created)
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
@@ -187,13 +187,13 @@ func TestNewSession_RefusesAReasonWithDirectionOverrideOrControlCharacters(t *te
 		"ticket 4711\nsecond line",
 		"ticket 4711 " + string(rune(0x200b)) + "zero width",
 	} {
-		_, err := impersonation.NewSession(ids.NewV7().String(), "op-1", "tenant-1", reason, 0, fixedNow)
+		_, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "op-1", "tenant-1", reason, 0, fixedNow)
 		var he *humantext.Error
 		if !errors.As(err, &he) || he.Field != "reason" {
 			t.Errorf("reason %q: err = %v, want humantext.Error for reason", reason, err)
 		}
 	}
-	if _, err := impersonation.NewSession(ids.NewV7().String(), "op-1", "tenant-1", "ticket 4711 diagnose onboarding", 0, fixedNow); err != nil {
+	if _, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "op-1", "tenant-1", "ticket 4711 diagnose onboarding", 0, fixedNow); err != nil {
 		t.Errorf("a clean reason: %v", err)
 	}
 }
@@ -202,18 +202,18 @@ func TestNewSession_RefusesAReasonWithDirectionOverrideOrControlCharacters(t *te
 func TestNewSession_ReasonIsTrimmedBeforeTheLengthCheckAndStoredTrimmed(t *testing.T) {
 	t.Parallel()
 	for _, blank := range []string{strings.Repeat(" ", 10), strings.Repeat(" ", 40), "\t\t\t\t\t\t\t\t\t\t", "   short    ", "  abcdefghi  "} {
-		if _, err := impersonation.NewSession(ids.NewV7().String(), "op-1", "tenant-1", blank, 0, fixedNow); err == nil {
+		if _, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "op-1", "tenant-1", blank, 0, fixedNow); err == nil {
 			t.Errorf("reason %q (%d bytes, fewer than 10 once trimmed) opened a session", blank, len(blank))
 		}
 	}
-	s, err := impersonation.NewSession(ids.NewV7().String(), "op-1", "tenant-1", "   investigating ticket 4711   ", 0, fixedNow)
+	s, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "op-1", "tenant-1", "   investigating ticket 4711   ", 0, fixedNow)
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
 	if s.Reason() != "investigating ticket 4711" {
 		t.Errorf("stored reason = %q, want it trimmed", s.Reason())
 	}
-	if _, err := impersonation.NewSession(ids.NewV7().String(), "op-1", "tenant-1", "  abcdefghij  ", 0, fixedNow); err != nil {
+	if _, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "op-1", "tenant-1", "  abcdefghij  ", 0, fixedNow); err != nil {
 		t.Errorf("exactly 10 characters once trimmed was refused: %v", err)
 	}
 }

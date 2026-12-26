@@ -73,7 +73,7 @@ func TestScopeAccessRecorder_WritesOneRowPerRequestAndCountsFailures(t *testing.
 		t.Errorf("read row = %+v, write row succeeded = %v (a 404 did not succeed)", read, write.Succeeded)
 	}
 	var p map[string]any // arch-test:bare-any-generic — decoding a free-form payload in a test
-	if err := json.Unmarshal(read.Payload, &p); err != nil {
+	if err := json.Unmarshal(read.Payload.JSON(), &p); err != nil {
 		t.Fatalf("payload: %v", err)
 	}
 	if p["route"] != "GET /api/v1/users/{userId}" || p["reason"] != "support ticket 4412" || p["method"] != "GET" || p["status"] != float64(200) {

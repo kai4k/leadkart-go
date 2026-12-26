@@ -20,7 +20,7 @@ const (
 	HandlerLinkPurchaseOnCrmPurchaseAttached = "platform.subscribers.LinkPurchaseOnCrmPurchaseAttached"
 )
 
-// arch-test:idempotency-via-state-machine — [platformlead.PlatformLead.LinkCrmLead] keeps the first CRM lead reported for a
+// Idempotent by state-machine: [platformlead.PlatformLead.LinkCrmLead] keeps the first CRM lead reported for a
 // purchase: a redelivered event, or a later one, leaves the purchase as it is and writes nothing.
 
 // LinkPurchaseOnCrmLeadRegistered links each bought lead the CRM registered to its purchase: the purchase now names the CRM lead the

@@ -17,11 +17,11 @@ import (
 // unrevoked) factor per person; UpdateByID stores what fn changed only when it answers true. Single owner
 // (TDL canon): no lock, so concurrency is pinned on Postgres alone (identitytest.MfaRepositoryContract).
 type FakeRepository struct {
-	factors map[string]*mfa.Factor
+	factors map[mfa.ID]*mfa.Factor
 }
 
 // NewFakeRepository returns an empty repository.
-func NewFakeRepository() *FakeRepository { return &FakeRepository{factors: map[string]*mfa.Factor{}} }
+func NewFakeRepository() *FakeRepository { return &FakeRepository{factors: map[mfa.ID]*mfa.Factor{}} }
 
 var _ mfa.Repository = (*FakeRepository)(nil)
 
@@ -35,7 +35,7 @@ func (r *FakeRepository) Add(_ context.Context, f *mfa.Factor) error {
 }
 
 // slotTaken is the partial unique indexes: another factor of the person in the same live or pending slot.
-func (r *FakeRepository) slotTaken(f *mfa.Factor, self string) error {
+func (r *FakeRepository) slotTaken(f *mfa.Factor, self mfa.ID) error {
 	for id, got := range r.factors {
 		if id == self || got.PersonID() != f.PersonID() {
 			continue
@@ -51,7 +51,7 @@ func (r *FakeRepository) slotTaken(f *mfa.Factor, self string) error {
 }
 
 // UpdateByID satisfies [mfa.Repository].
-func (r *FakeRepository) UpdateByID(_ context.Context, id string, fn func(*mfa.Factor) (bool, error)) error {
+func (r *FakeRepository) UpdateByID(_ context.Context, id mfa.ID, fn func(*mfa.Factor) (bool, error)) error {
 	got, ok := r.factors[id]
 	if !ok {
 		return mfa.ErrFactorNotFound

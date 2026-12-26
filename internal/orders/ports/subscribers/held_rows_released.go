@@ -16,7 +16,7 @@ import (
 // HandlerHeldRowsReleased is the CI-stable handler name. DO NOT rename.
 const HandlerHeldRowsReleased = "orders.subscribers.HeldRowsReleased"
 
-// arch-test:idempotency-via-natural-key — a redelivery lands nothing twice: each row's key is on its
+// Idempotent by natural-key: a redelivery lands nothing twice: each row's key is on its
 // record after the first delivery, so the second reads it already_there and writes no record, and the
 // chunk id is derived from the release id and the kind, so the import log records one chunk.
 

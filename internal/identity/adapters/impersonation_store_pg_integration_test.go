@@ -53,7 +53,7 @@ func TestImpersonationStore(t *testing.T) {
 		pool := repoFixture(t)
 		at := identitytest.NewClock(impersonationClockStart)
 		before := adapters.NewImpersonationStorePG(pool, pg.NewTransactor(pool), at.Now)
-		sess, err := impersonation.NewSession(ids.NewV7().String(), uuid.NewString(), uuid.NewString(), "deploy survival ticket 7001", time.Hour, at.Now())
+		sess, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), uuid.NewString(), uuid.NewString(), "deploy survival ticket 7001", time.Hour, at.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -117,17 +117,17 @@ func TestImpersonationEnder_NoEndEventNoEnd(t *testing.T) {
 	if err := store.Add(t.Context(), sess); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	if _, err := command.NewImpersonationEnder(tx, store, failingEnds{}, at.Now).End(t.Context(), sess.ID(), impersonation.EndStampRotated); err == nil {
+	if _, err := command.NewImpersonationEnder(tx, store, failingEnds{}, at.Now).End(t.Context(), string(sess.ID()), impersonation.EndStampRotated); err == nil {
 		t.Fatal("an end whose event was refused answered success")
 	}
 	if _, err := store.GetByID(t.Context(), sess.ID()); err != nil {
 		t.Fatalf("the session ended without its end event: %v", err)
 	}
-	ended, err := command.NewImpersonationEnder(tx, store, adapters.NewOutboxEnqueuer(), at.Now).End(t.Context(), sess.ID(), impersonation.EndStampRotated)
+	ended, err := command.NewImpersonationEnder(tx, store, adapters.NewOutboxEnqueuer(), at.Now).End(t.Context(), string(sess.ID()), impersonation.EndStampRotated)
 	if err != nil || !ended {
 		t.Fatalf("the retry = %v, %v; want ended", ended, err)
 	}
-	if got := impersonationEnds(t, pool, sess.ID()); len(got) != 1 || !strings.Contains(got[0], `"end_reason":"`+string(impersonation.EndStampRotated)+`"`) {
+	if got := impersonationEnds(t, pool, string(sess.ID())); len(got) != 1 || !strings.Contains(got[0], `"end_reason":"`+string(impersonation.EndStampRotated)+`"`) {
 		t.Fatalf("end events = %+v, want one, stamp_rotated", got)
 	}
 }
@@ -151,13 +151,13 @@ func TestImpersonationEnd_NoEndEventStaysOpen(t *testing.T) {
 		t.Fatalf("Add: %v", err)
 	}
 	end := command.NewEndImpersonationSessionHandler(store, tx, failingEnds{}, at.Now)
-	if _, err := end.Handle(t.Context(), command.EndImpersonationSessionCommand{OperatorID: sess.OperatorID(), SessionID: sess.ID()}); err == nil {
+	if _, err := end.Handle(t.Context(), command.EndImpersonationSessionCommand{OperatorID: sess.OperatorID(), SessionID: string(sess.ID())}); err == nil {
 		t.Fatal("an END whose event was refused answered success")
 	}
 	if _, err := store.GetByID(t.Context(), sess.ID()); err != nil {
 		t.Fatalf("the session ended without its end event: %v", err)
 	}
-	if got := impersonationEnds(t, pool, sess.ID()); len(got) != 0 {
+	if got := impersonationEnds(t, pool, string(sess.ID())); len(got) != 0 {
 		t.Fatalf("end events = %+v, want none", got)
 	}
 }

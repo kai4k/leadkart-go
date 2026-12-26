@@ -1,0 +1,9 @@
+package subscribers
+
+import "context"
+
+type eventPublisher interface {
+	PublishEvent(ctx context.Context) error
+}
+
+func local(p eventPublisher) error { return p.PublishEvent(context.Background()) }

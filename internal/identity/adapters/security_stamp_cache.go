@@ -69,8 +69,8 @@ func NewSecurityStampCache(hybrid *cache.HybridCache, guards PersonStampReader) 
 // securityStampKey produces the Redis key, namespaced under `identity:`. The key
 // names the value's shape (a [SessionGuard]), so an entry written by an earlier build
 // (a bare stamp string, or a guard without its second-factor bit) is never decoded as one.
-func securityStampKey(id person.ID) string {
-	return fmt.Sprintf("identity:session_guards:v2:person=%s", id)
+func securityStampKey(id person.ID) cache.Key {
+	return cache.PlatformKey("identity", "session_guards", "v2", fmt.Sprintf("person=%s", id))
 }
 
 // Get returns the current [SessionGuard] for the PersonID, populating from
@@ -159,7 +159,7 @@ func (v *SecurityStampValidator) IsSessionLive(ctx context.Context, sessionID, o
 	if v.sessions == nil || sessionID == "" {
 		return false, nil
 	}
-	sess, err := v.sessions.GetByID(ctx, sessionID)
+	sess, err := v.sessions.GetByID(ctx, impersonation.ID(sessionID))
 	if errors.Is(err, impersonation.ErrSessionNotFound) {
 		return false, nil
 	}

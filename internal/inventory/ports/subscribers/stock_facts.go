@@ -35,7 +35,7 @@ type stockFactsRecomputer interface {
 // Inventory's own events: every product gets a row when it is registered or imported, and every batch
 // registration, fill and movement (reserve, ship, quarantine and the rest each log one) recomputes it.
 //
-// arch-test:idempotency-via-aggregate-state — the facts are recomputed from the live batches, so a
+// Idempotent by aggregate-state: the facts are recomputed from the live batches, so a
 // redelivery, or a late one, writes what is true now.
 type StockFactsSubscriber struct {
 	recompute stockFactsRecomputer

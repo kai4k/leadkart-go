@@ -26,7 +26,7 @@ const (
 	HandlerHandoverTasksResult = "identity.subscribers.HandoverTasksResult"
 )
 
-// arch-test:idempotency-via-natural-key-precheck — the result row's primary key is (handover, kind) and the insert is ON CONFLICT DO NOTHING, so a redelivered event writes nothing, and the completion event is only emitted by the call that stored a result.
+// Idempotent by natural-key-precheck: the result row's primary key is (handover, kind) and the insert is ON CONFLICT DO NOTHING, so a redelivered event writes nothing, and the completion event is only emitted by the call that stored a result.
 
 // HandoverResults stores what the CRM and Tasks modules report about a leaver's work (ADR 0077):
 // one row per kind of work, shown on the leaver's page as the handover's status. The call that stores

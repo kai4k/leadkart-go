@@ -81,7 +81,7 @@ func TestListPlatformAccess_ProjectsThePayloadAndForwardsTheFilter(t *testing.T)
 	r := &fakeAuditReader{accessEntries: []audit.Entry{{
 		ID: uuid.MustParse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), Action: audit.ActionPlatformScopeRead, UserID: op, TenantID: tn,
 		OccurredAtUTC: at, Duration: 12 * time.Millisecond, Succeeded: true,
-		Payload: []byte(`{"method":"GET","route":"GET /api/v1/users/{userId}","path_ids":{"userId":"u-1"},"status":200,"reason":"ticket 4412"}`),
+		Stored: []byte(`{"method":"GET","route":"GET /api/v1/users/{userId}","path_ids":{"userId":"u-1"},"status":200,"reason":"ticket 4412"}`),
 	}}}
 	h := query.NewListPlatformAccessHandler(r)
 	page, err := h.Handle(t.Context(), query.ListPlatformAccessQuery{
@@ -102,7 +102,7 @@ func TestListPlatformAccess_ProjectsThePayloadAndForwardsTheFilter(t *testing.T)
 		t.Errorf("reader args = %+v", r.accessArgs)
 	}
 	// a row whose payload is not what the middleware writes still lists, with the typed fields empty
-	r2 := &fakeAuditReader{accessEntries: []audit.Entry{{Action: audit.ActionPlatformScopeWrite, OccurredAtUTC: at, Payload: []byte(`not json`)}}}
+	r2 := &fakeAuditReader{accessEntries: []audit.Entry{{Action: audit.ActionPlatformScopeWrite, OccurredAtUTC: at, Stored: []byte(`not json`)}}}
 	page, err = query.NewListPlatformAccessHandler(r2).Handle(t.Context(), query.ListPlatformAccessQuery{})
 	if err != nil || len(page.Items) != 1 || page.Items[0].Route != "" {
 		t.Errorf("a malformed payload must list, empty: %+v err %v", page.Items, err)

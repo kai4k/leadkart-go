@@ -68,7 +68,7 @@ func FromDomainEvent(d any) (Event, error) {
 			return nil, err
 		}
 		return TargetPlanSetV1{
-			TenantIDClaim: tid, PlanID: e.PlanID, MembershipID: e.MembershipID.String(), Period: e.Period.String(),
+			TenantIDClaim: tid, PlanID: string(e.PlanID), MembershipID: e.MembershipID.String(), Period: e.Period.String(),
 			ValuePaise: e.ValuePaise, PreviousValuePaise: e.PreviousValuePaise, MemberActive: e.MemberActive,
 			Version: e.Version, ChangedByMembershipID: e.ChangedBy.String(), SetAtUTC: e.At.UTC(),
 		}, nil

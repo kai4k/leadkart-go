@@ -10,11 +10,11 @@ import (
 
 func TestNewSignIn(t *testing.T) {
 	t.Parallel()
-	whole := signin.SignIn{SessionID: "s", TenantID: "t", Member: "m", At: time.Unix(1, 0)}
+	whole := signin.Start{SessionID: "s", TenantID: "t", Member: "m", At: time.Unix(1, 0)}
 	if _, err := signin.NewSignIn(whole); err != nil {
 		t.Fatalf("whole: %v", err)
 	}
-	for name, s := range map[string]signin.SignIn{
+	for name, s := range map[string]signin.Start{
 		"session": {TenantID: "t", Member: "m", At: whole.At},
 		"company": {SessionID: "s", Member: "m", At: whole.At},
 		"member":  {SessionID: "s", TenantID: "t", At: whole.At},

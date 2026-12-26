@@ -19,7 +19,7 @@ const (
 	HandlerConsignmentDelivered = "orders.subscribers.ConsignmentDelivered"
 )
 
-// arch-test:idempotency-via-state-machine — every step is replay-tolerant at
+// Idempotent by state-machine: every step is replay-tolerant at
 // the aggregate: AttachConsignment no-ops on the same consignment at any later
 // state; MarkDelivered no-ops once deliveredAt is stamped.
 //

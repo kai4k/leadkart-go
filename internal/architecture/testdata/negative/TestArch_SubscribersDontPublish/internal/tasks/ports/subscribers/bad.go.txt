@@ -1,5 +1,5 @@
 package subscribers
 
-func handle() {
-	bus.Publish(ctx, e)
-}
+type bus interface{ Publish(e int) }
+
+func byName(b bus) { b.Publish(1) }

@@ -18,7 +18,7 @@ import (
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
-// arch-test:idempotency-via-dedup-window — both handlers route through CreateNotification →
+// Idempotent by dedup-window: both handlers route through CreateNotification →
 // repository.Add, whose time-windowed dedup probe (recipient, source request, category) suppresses a
 // re-delivered event (ErrDuplicateInDedupWindow → success); the router IdempotencyMiddleware is the
 // primary dedup.

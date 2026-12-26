@@ -55,14 +55,14 @@ type sessionRow struct {
 }
 
 func (r sessionRow) session() impersonation.Session {
-	return impersonation.UnmarshalSession(pgconv.UUIDFromPg(r.ID).String(), pgconv.UUIDFromPg(r.OperatorPersonID).String(),
+	return impersonation.UnmarshalSessionFromDB(impersonation.ID(pgconv.UUIDFromPg(r.ID).String()), pgconv.UUIDFromPg(r.OperatorPersonID).String(),
 		pgconv.UUIDFromPg(r.TargetTenantID).String(), r.Reason, pgconv.TimeFromPg(r.CreatedAt), pgconv.TimeFromPg(r.ExpiresAt),
 		r.OperatorSuperUser)
 }
 
 // Add satisfies [impersonation.Store]. A session already held is left as it is.
 func (s *ImpersonationStorePG) Add(ctx context.Context, sess impersonation.Session) error {
-	id, err := pgconv.ParseUUID("session id", sess.ID())
+	id, err := pgconv.ParseUUID("session id", string(sess.ID()))
 	if err != nil {
 		return fmt.Errorf("impersonation store: add: %w", err)
 	}
@@ -88,8 +88,8 @@ func (s *ImpersonationStorePG) Add(ctx context.Context, sess impersonation.Sessi
 
 // GetByID satisfies [impersonation.Store]: [impersonation.ErrSessionNotFound] for a missing, ended or
 // expired session, and for an id that is not a uuid.
-func (s *ImpersonationStorePG) GetByID(ctx context.Context, id string) (impersonation.Session, error) {
-	key, ok := sessionKey(id)
+func (s *ImpersonationStorePG) GetByID(ctx context.Context, id impersonation.ID) (impersonation.Session, error) {
+	key, ok := sessionKey(string(id))
 	if !ok {
 		return impersonation.Session{}, impersonation.ErrSessionNotFound
 	}
@@ -112,8 +112,8 @@ func (s *ImpersonationStorePG) GetByID(ctx context.Context, id string) (imperson
 
 // Remove satisfies [impersonation.Store]: ends the session (live or expired) for reason and returns
 // it, once; [impersonation.ErrSessionNotFound] if it is missing or already ended.
-func (s *ImpersonationStorePG) Remove(ctx context.Context, id string, reason impersonation.EndReason) (impersonation.Session, error) {
-	key, ok := sessionKey(id)
+func (s *ImpersonationStorePG) Remove(ctx context.Context, id impersonation.ID, reason impersonation.EndReason) (impersonation.Session, error) {
+	key, ok := sessionKey(string(id))
 	if !ok {
 		return impersonation.Session{}, impersonation.ErrSessionNotFound
 	}

@@ -1,0 +1,7 @@
+package subscribers
+
+import "github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_SubscribersDontPublish/internal/tasks/wrapper"
+
+var sender wrapper.Sender
+
+func reached() error { return wrapper.Forward(sender) }

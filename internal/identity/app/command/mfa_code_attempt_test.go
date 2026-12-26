@@ -30,11 +30,11 @@ type triedFactors struct {
 	onTry *func(ctx context.Context)
 }
 
-func (f triedFactors) UpdateByID(ctx context.Context, id string, fn func(*mfa.Factor) (bool, error)) error {
+func (f triedFactors) UpdateByID(ctx context.Context, id mfa.ID, fn func(*mfa.Factor) (bool, error)) error {
 	if *f.onTry != nil {
 		(*f.onTry)(ctx)
 	}
-	return f.Repository.UpdateByID(ctx, id, fn)
+	return f.Repository.UpdateByID(ctx, mfa.ID(id), fn)
 }
 
 // newTriedHolder is newHolder with a hook on each try of a code, off until the test sets it.

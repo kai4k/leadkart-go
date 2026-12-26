@@ -83,7 +83,7 @@ type ReserveOrderStockResult struct {
 // multi-line, single-tx: all reservations commit together or not at all, so a
 // partially-stocked order never half-reserves.
 //
-// arch-test:idempotency-via-dedup-ledger — the reserve is decided once per request id in inventory.stock_requests: the
+// Idempotent by dedup-ledger: the reserve is decided once per request id in inventory.stock_requests: the
 // order_reservation row (done, or refused stock_short) carries the answer and commits in one transaction with the
 // batch moves and the outbox event, so a redelivery moves nothing and gets the same answer again. A reserve the order's
 // return to quotation voided first finds the request decided and answers nothing.

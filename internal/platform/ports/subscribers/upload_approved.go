@@ -14,7 +14,7 @@ import (
 // HandlerVerifyUploadContacts is the stable cqrs name of [VerifyUploadContacts]; the router keys dead letters by it.
 const HandlerVerifyUploadContacts = "platform.subscribers.VerifyUploadContacts"
 
-// arch-test:idempotency-via-state-machine — [command.VerifyUploadContactHandler] verifies a contact only while it is in the queue
+// Idempotent by state-machine: [command.VerifyUploadContactHandler] verifies a contact only while it is in the queue
 // (new, in call, busy), decided under the contact's row lock: one that was verified, rejected or marked since is skipped, so a
 // delivery that repeats the event finds nothing left to do.
 

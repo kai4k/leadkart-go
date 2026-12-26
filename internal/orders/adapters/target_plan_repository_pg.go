@@ -53,13 +53,13 @@ func (r *TargetPlanRepository) UpdateByPeriod(
 }
 
 // UpdateByID satisfies [targetplan.Repository].
-func (r *TargetPlanRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, planID string, fn func(*targetplan.Plan) (bool, error)) error {
+func (r *TargetPlanRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, planID targetplan.ID, fn func(*targetplan.Plan) (bool, error)) error {
 	run := func(ctx context.Context, tx pgx.Tx) error {
 		tid, err := uuid.Parse(tenantID.String())
 		if err != nil {
 			return fmt.Errorf("orders targets: parse tenant id: %w", err)
 		}
-		pid, err := uuid.Parse(planID)
+		pid, err := uuid.Parse(string(planID))
 		if err != nil {
 			return fmt.Errorf("orders targets: parse plan id: %w", err)
 		}
@@ -80,7 +80,7 @@ func (r *TargetPlanRepository) UpdateByID(ctx context.Context, tenantID tenancy.
 			lines = append(lines, targetplan.Line{ProductID: id(l.ProductID), Quantity: l.Quantity})
 		}
 		p := targetplan.UnmarshalFromDB(targetplan.Snapshot{
-			TenantID: tenantID, ID: id(row.ID), MembershipID: memberid.ID(id(row.MembershipID)), Period: targetplan.Period(row.Period),
+			TenantID: tenantID, ID: targetplan.ID(id(row.ID)), MembershipID: memberid.ID(id(row.MembershipID)), Period: targetplan.Period(row.Period),
 			ValuePaise: row.ValuePaise, Lines: lines, Version: int(row.Version), UpdatedBy: updatedByOf(row.UpdatedBy),
 			UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		})
@@ -138,7 +138,7 @@ func (r *TargetPlanRepository) updateOnTx(
 	for _, row := range rows {
 		m := memberid.ID(id(row.MembershipID))
 		plans[m] = targetplan.UnmarshalFromDB(targetplan.Snapshot{
-			TenantID: tenantID, ID: id(row.ID), MembershipID: m, Period: period, ValuePaise: row.ValuePaise,
+			TenantID: tenantID, ID: targetplan.ID(id(row.ID)), MembershipID: m, Period: period, ValuePaise: row.ValuePaise,
 			Lines: linesOf[id(row.ID)], Version: int(row.Version), UpdatedBy: updatedByOf(row.UpdatedBy),
 			UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		})
@@ -148,7 +148,7 @@ func (r *TargetPlanRepository) updateOnTx(
 		if plans[m] != nil {
 			continue
 		}
-		p, nerr := targetplan.New(tenantID, ids.NewV7().String(), m, period)
+		p, nerr := targetplan.New(tenantID, targetplan.ID(ids.NewV7().String()), m, period)
 		if nerr != nil {
 			return fmt.Errorf("orders targets: new plan: %w", nerr)
 		}
@@ -215,7 +215,7 @@ func (r *TargetPlanRepository) insert(ctx context.Context, q *db.Queries, tid pg
 }
 
 func (r *TargetPlanRepository) write(ctx context.Context, tx pgx.Tx, q *db.Queries, tid pgtype.UUID, p *targetplan.Plan, c *targetplan.Change, exists bool) error {
-	planID, err := uuid.Parse(p.ID())
+	planID, err := uuid.Parse(string(p.ID()))
 	if err != nil {
 		return fmt.Errorf("orders targets: parse plan id: %w", err)
 	}

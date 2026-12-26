@@ -28,7 +28,7 @@ const (
 	maxEmailChangeApproverNotice = 20
 )
 
-// arch-test:idempotency-via-dedup-window — every handler routes through CreateNotification →
+// Idempotent by dedup-window: every handler routes through CreateNotification →
 // repository.Add, whose time-windowed dedup probe (recipient, category, source type and id)
 // suppresses a re-delivered event (ErrDuplicateInDedupWindow → success): the source id is the
 // change (person and instant) or the request, so two different changes never merge.

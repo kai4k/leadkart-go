@@ -16,6 +16,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	crmjobs "github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
+	importssubscribers "github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
+	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
+	notificationssubscribers "github.com/leadkart/leadkart-go/internal/notifications/ports/subscribers"
+	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
 
 // registeredHandlerNames wires every module as the worker does and registers its handlers on a router through
@@ -75,6 +79,25 @@ func TestWiring_TheCrmListHandlersAreOnTheRouterAndTheScanIsAWorker(t *testing.T
 	}
 	if err := river.AddWorkerSafely(workers, &sameKindWorker{}); err == nil {
 		t.Error("the due-reminder scan is not a worker of the set: registering its kind again must be refused")
+	}
+}
+
+// Without these no import chunk reaches the import log, a product stays unlinked from a late maker, a
+// customer from a late owner, a cheque pays no token, an invoice is never owed and no notice is raised.
+func TestWiring_TheProcessHandlersAreOnTheRouter(t *testing.T) {
+	t.Parallel()
+	names := registeredHandlerNames(t, river.NewWorkers())
+	for _, want := range []string{
+		importssubscribers.HandlerProductsImported, importssubscribers.HandlerBatchesImported,
+		inventorysubscribers.HandlerMakerRelink, inventorysubscribers.HandlerMakerRelinkProducts, inventorysubscribers.HandlerMakerRelinkBatches,
+		crmsubscribers.HandlerOwnerRelinkMembers, crmsubscribers.HandlerOwnerRelinkProfile, crmsubscribers.HandlerOwnerRelinkReactivated,
+		crmsubscribers.HandlerOwnerRelinkCustomers, crmsubscribers.HandlerOwnerRelinkLeads, crmsubscribers.HandlerOwnerRelinkEmailChanged,
+		orderssubscribers.HandlerTakeChequeToken, orderssubscribers.HandlerReturnChequeToken, orderssubscribers.HandlerOpenInvoiceReceivable,
+		notificationssubscribers.HandlerReminderDue, notificationssubscribers.HandlerLeadConverted,
+	} {
+		if !slices.Contains(names, want) {
+			t.Errorf("the router holds no handler %q", want)
+		}
 	}
 }
 

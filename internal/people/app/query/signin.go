@@ -39,7 +39,7 @@ func (h SignInsHandler) Handle(ctx context.Context, q signin.ListQuery) (paginat
 	}
 	out := pagination.Page[SignInView]{Items: make([]SignInView, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
 	for _, s := range page.Items {
-		out.Items = append(out.Items, SignInView{SessionID: s.SessionID, Member: s.Member, At: s.At})
+		out.Items = append(out.Items, SignInView{SessionID: s.SessionID(), Member: s.Member(), At: s.At()})
 	}
 	return out, nil
 }

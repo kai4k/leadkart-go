@@ -22,7 +22,7 @@ const (
 	HandlerFailPurchaseOnDeclined           = "platform.subscribers.FailPurchaseOnDeclined"
 )
 
-// arch-test:idempotency-via-state-machine — the three steps decide against what they hold: the account's ledger keeps one
+// Idempotent by state-machine: the three steps decide against what they hold: the account's ledger keeps one
 // entry per purchase (a request answered before changes nothing and repeats the recorded answer, whatever staff changed since), and the
 // lead's purchase moves pending to confirmed or failed once (the same answer again is a no-op, the opposite one an error).
 

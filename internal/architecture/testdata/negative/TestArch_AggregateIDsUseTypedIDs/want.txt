@@ -1,1 +1,1 @@
-internal/demo/domain/widget/widget.go:Widget
+internal/demo/domain/widget/widget.go:Gizmo

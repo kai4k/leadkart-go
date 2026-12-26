@@ -1,3 +1,7 @@
 package subscribers
 
-func wire() { router.AddNoPublisherHandler("inline-name", "t", nil, nil) }
+import "github.com/ThreeDotsLabs/watermill/components/cqrs"
+
+func wire(s *S) {
+	_ = cqrs.NewEventHandler("inline-name", s.X)
+}

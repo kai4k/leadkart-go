@@ -8,7 +8,6 @@ package host
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -48,40 +47,6 @@ func NewWriteRecorder(w StrictAuditWriter, log *slog.Logger, meter metric.Meter)
 	}
 }
 
-// writePayload is the payload of a write row: what the request was and how it was answered. Never a
-// body, never a header value but the X-Command-Id and the scope reason.
-type writePayload struct {
-	Method       string            `json:"method"`
-	Route        string            `json:"route"`
-	PathIDs      map[string]string `json:"path_ids,omitzero"`
-	Status       int               `json:"status"`
-	Code         string            `json:"code,omitzero"`
-	CommandID    string            `json:"command_id,omitzero"`
-	MembershipID string            `json:"membership_id,omitzero"`
-	// OperatorMembershipID is a foreign-scope write's operator membership (in the platform company).
-	OperatorMembershipID string `json:"operator_membership_id,omitzero"`
-	IsSuperUser          bool   `json:"is_super_user"`
-	IsPlatform           bool   `json:"is_platform"`
-	Reason               string `json:"reason,omitzero"`
-	// Targets are the ids the handler vetted (authn.NoteWriteTarget).
-	Targets map[string]string `json:"targets,omitzero"`
-	// ClientSupplied names the ids the client chose (command_id, correlation_id): correlation hints,
-	// never attribution (review AUD M-9).
-	ClientSupplied []string `json:"client_supplied,omitzero"`
-	// Stage is "before_routing" for a write the public chain refused before the mux (review AUD I-2).
-	Stage string `json:"stage,omitzero"`
-	// Suppressed, on a before-routing summary row, is how many more refused writes of the caller its
-	// window left without a row (review AUD N-1).
-	Suppressed int `json:"suppressed,omitzero"`
-	// Format, Rows and Params are an export row's file (ADR 0092): the format, the rows that left and
-	// the filters asked, never a free-text search.
-	Format string            `json:"format,omitzero"`
-	Rows   *int              `json:"rows,omitzero"`
-	Params map[string]string `json:"params,omitzero"`
-	// ExportRoute is the POST route that asked for a downloaded file (ADR 0094).
-	ExportRoute string `json:"export_route,omitzero"`
-}
-
 func writeEntry(ctx context.Context, rec authn.WriteRecord) (audit.Entry, error) {
 	return RowEntry(rec, uuidOrNil(httpmw.CorrelationIDFromContext(ctx)), clientSupplied(ctx, rec))
 }
@@ -106,7 +71,7 @@ func SummaryRowID(person string, window time.Time) uuid.UUID {
 
 // RowEntry is rec as its audit row, with the correlation it carries.
 func RowEntry(rec authn.WriteRecord, correlation uuid.UUID, supplied []string) (audit.Entry, error) {
-	body := writePayload{
+	body := audit.Write{
 		Method: rec.Method, Route: rec.Route, PathIDs: rec.PathIDs, Status: rec.Status, Code: rec.Code, CommandID: rec.CommandID,
 		MembershipID: rec.MembershipID, OperatorMembershipID: rec.OperatorMembershipID, IsSuperUser: rec.IsSuperUser,
 		IsPlatform: rec.IsPlatform, Reason: rec.ScopeReason, Targets: rec.Targets, ClientSupplied: supplied,
@@ -119,10 +84,6 @@ func RowEntry(rec authn.WriteRecord, correlation uuid.UUID, supplied []string) (
 		if ex.Rows > 0 || (succeeded && rec.Method == http.MethodGet) {
 			body.Rows = &ex.Rows
 		}
-	}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return audit.Entry{}, err
 	}
 	action := audit.ActionAPIWrite
 	switch {
@@ -139,7 +100,7 @@ func RowEntry(rec authn.WriteRecord, correlation uuid.UUID, supplied []string) (
 		OccurredAtUTC: rec.OccurredAt, // zero but on a summary: the writer stamps its own time
 		Duration:      rec.Duration,
 		Succeeded:     succeeded,
-		Payload:       payload,
+		Payload:       audit.NewPayload(body),
 		ActOperatorID: uuidOrNil(rec.ActOperatorID),
 		ActSessionID:  uuidOrNil(rec.ActSessionID),
 		ActReason:     rec.ActReason,

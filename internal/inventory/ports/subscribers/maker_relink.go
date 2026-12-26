@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -54,7 +55,7 @@ type makerLinker interface {
 // what changed and is told apart from the imports module's row for the same message. Each link also writes
 // the record's own updated or filled event to the outbox (ADR 0027).
 //
-// arch-test:idempotency-via-aggregate-state — a link clears the record's pending maker key in the same
+// Idempotent by aggregate-state: a link clears the record's pending maker key in the same
 // transaction as the maker, so a redelivery finds nothing waiting and changes nothing.
 type MakerRelinkSubscriber struct {
 	link makerLinker
@@ -132,17 +133,9 @@ func (s *MakerRelinkSubscriber) HandleBatchesRegistered(ctx context.Context, evt
 
 // finish annotates the audit row, tells the refused records, and answers the handler's error.
 func (s *MakerRelinkSubscriber) finish(ctx context.Context, handler string, tenantID, importID uuid.UUID, out command.LinkMakersResult, err error) error {
-	type linked struct {
-		SupplierKey string   `json:"supplier_key"`
-		ProductIDs  []string `json:"product_ids,omitzero"`
-		BatchIDs    []string `json:"batch_ids,omitzero"`
-	}
-	details := struct {
-		Linked  []linked `json:"linked,omitzero"`
-		Refused []string `json:"refused,omitzero"`
-	}{Refused: out.Refused}
+	details := audit.Changes{Refused: out.Refused}
 	for _, l := range out.Linked {
-		d := linked{SupplierKey: l.SupplierKey}
+		d := audit.Linked{SupplierKey: l.SupplierKey}
 		for _, id := range l.ProductIDs {
 			d.ProductIDs = append(d.ProductIDs, id.String())
 		}

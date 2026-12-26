@@ -19,7 +19,7 @@ func NewRecordSignInHandler(repo signin.Repository) RecordSignInHandler {
 }
 
 // Handle records it; the same session again changes nothing.
-func (h RecordSignInHandler) Handle(ctx context.Context, s signin.SignIn) error {
+func (h RecordSignInHandler) Handle(ctx context.Context, s signin.Start) error {
 	in, err := signin.NewSignIn(s)
 	if err != nil {
 		return err

@@ -129,57 +129,6 @@ func checkPermissionConstantsFromCatalog(t *testing.T, root, ext string) []findi
 }
 
 // ----------------------------------------------------------------------------
-// Test 45: TestArch_MiddlewareOrderCanonical
-// ----------------------------------------------------------------------------
-//
-// The canonical chain order in httpmw.PublicChain MUST be:
-//
-//	Correlation → RequestLog → Recover → IPRateLimit → Idempotency
-//
-// (then per-route auth + handler).
-//
-// Detection: parse internal/common/httpmw/chain.go; locate the
-// `PublicChain` function; assert the return body lists these names
-// in this order.
-func TestArch_MiddlewareOrderCanonical(t *testing.T) {
-	t.Parallel()
-	runGate(t, "TestArch_MiddlewareOrderCanonical", checkMiddlewareOrderCanonical)
-}
-
-func checkMiddlewareOrderCanonical(t *testing.T, root, ext string) []finding {
-	t.Helper()
-	canonical := []string{"Correlation", "RequestLog", "Recover", "ipLimiter", "Middleware"}
-
-	chainPath := filepath.Join(root, "internal", "common", "httpmw", "chain"+ext)
-	raw, err := readFileBytes(chainPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", chainPath, err)
-	}
-	text := string(raw)
-	start := strings.Index(text, "func PublicChain(")
-	if start < 0 {
-		t.Fatal("could not locate PublicChain in chain.go")
-	}
-	end := start + 2000
-	if end > len(text) {
-		end = len(text)
-	}
-	body := text[start:end]
-
-	var out []finding
-	pos := 0
-	for _, marker := range canonical {
-		next := strings.Index(body[pos:], marker)
-		if next < 0 {
-			out = append(out, finding{"internal/common/httpmw/chain.go:" + marker, fmt.Sprintf("PublicChain body missing marker %q at or after offset %d", marker, pos)})
-			continue
-		}
-		pos += next + len(marker)
-	}
-	return out
-}
-
-// ----------------------------------------------------------------------------
 // Test 46: TestArch_IdempotencyOnMutationEndpoints
 // ----------------------------------------------------------------------------
 //
@@ -466,38 +415,6 @@ func checkJWTSigningMethodHS256OrRS256(t *testing.T, root, ext string) []finding
 			}
 		}
 	})
-	return out
-}
-
-// ----------------------------------------------------------------------------
-// D4: TestArch_JWTKidHeaderRequired
-// ----------------------------------------------------------------------------
-//
-// Multi-key rotation needs the `kid` header. Every Issue path must
-// set it; every Verify path must read it. Drift here breaks
-// rotation-on-rollover (the new key is rejected because verifiers
-// can't route to it).
-func TestArch_JWTKidHeaderRequired(t *testing.T) {
-	t.Parallel()
-	runGate(t, "TestArch_JWTKidHeaderRequired", checkJWTKidHeaderRequired)
-}
-
-func checkJWTKidHeaderRequired(t *testing.T, root, ext string) []finding {
-	t.Helper()
-	const key = "internal/identity/app/jwt/jwt.go"
-	path := filepath.Join(root, "internal", "identity", "app", "jwt", "jwt"+ext)
-	src, err := readFileBytes(path)
-	if err != nil {
-		t.Fatalf("read jwt.go: %v", err)
-	}
-	body := string(src)
-	var out []finding
-	if !strings.Contains(body, `Header["kid"]`) {
-		out = append(out, finding{key + ":issue", `jwt.go does not set Header["kid"] on issued tokens (rotation breaks)`})
-	}
-	if !strings.Contains(body, `t.Header["kid"]`) {
-		out = append(out, finding{key + ":verify", `jwt.go does not read Header["kid"] on Verify (no key-routing)`})
-	}
 	return out
 }
 

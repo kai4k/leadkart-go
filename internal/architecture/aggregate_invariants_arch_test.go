@@ -21,10 +21,131 @@ package architecture_test
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
+	"go/types"
+	"maps"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+// domainAggregate is a domain package that declares `type Repository interface`.
+// Its roots are read from that interface: every struct of the package that a
+// method takes by pointer, directly or through a callback, is one the
+// repository writes. No root is guessed from the package's name.
+type domainAggregate struct {
+	dir   string // internal/<module>/domain/<package>
+	roots map[string]bool
+	files map[string]*ast.File // rel path -> parsed source
+	fset  map[string]*token.FileSet
+}
+
+func domainAggregates(t *testing.T, root, ext string) []domainAggregate {
+	t.Helper()
+	byDir := map[string]*domainAggregate{}
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if mod, rest, ok := internalModuleOf(goModule + rel); !ok || mod == "common" || mod == "architecture" || !under(rest, "domain") {
+			return
+		}
+		fset, f := parseFile(t, rel, src)
+		dir := path.Dir(rel)
+		a := byDir[dir]
+		if a == nil {
+			a = &domainAggregate{dir: dir, files: map[string]*ast.File{}, fset: map[string]*token.FileSet{}}
+			byDir[dir] = a
+		}
+		a.files[rel], a.fset[rel] = f, fset
+	})
+	roots := aggregateRoots(t, root, ext)
+	var out []domainAggregate
+	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
+		a := byDir[dir]
+		if found, ok := roots[dir]; ok {
+			a.roots = found
+			out = append(out, *a)
+		}
+	}
+	return out
+}
+
+// aggregateRoots types every domain package and returns, per package directory,
+// its aggregate roots. A port is an interface with a method taking a context,
+// whatever it is called, embedded methods included. A struct of the package is a
+// root when a port takes it by pointer (also inside a slice or an update func),
+// or when it guards state (has an unexported field) and a port both takes and
+// returns it by value. A package is listed when it has a root or declares a
+// Repository, so a Repository that names none still fails the factory gate.
+func aggregateRoots(t *testing.T, root, ext string) map[string]map[string]bool {
+	t.Helper()
+	out := map[string]map[string]bool{}
+	inDomain := func(dir string) bool { return strings.Contains(dir+"/", "/domain/") }
+	for _, p := range typedPackages(t, root, ext, inDomain) {
+		if len(p.GoFiles) == 0 {
+			continue
+		}
+		dir := fxaKey(root, filepath.Dir(p.GoFiles[0]))
+		byPointer, taken, returned := map[string]bool{}, map[string]bool{}, map[string]bool{}
+		// guarded collects structs with unexported state; byPointer is nil for results.
+		var walk func(x types.Type, guarded, byPointer map[string]bool, pointed bool)
+		walk = func(x types.Type, guarded, byPointer map[string]bool, pointed bool) {
+			switch x := x.(type) {
+			case *types.Pointer:
+				walk(x.Elem(), guarded, byPointer, true)
+			case *types.Slice:
+				walk(x.Elem(), guarded, byPointer, pointed)
+			case *types.Map:
+				walk(x.Key(), guarded, byPointer, pointed)
+				walk(x.Elem(), guarded, byPointer, pointed)
+			case *types.Signature:
+				for i := range x.Params().Len() {
+					walk(x.Params().At(i).Type(), guarded, byPointer, pointed)
+				}
+			case *types.Named:
+				st, ok := x.Underlying().(*types.Struct)
+				if !ok || x.Obj().Pkg() != p.Types {
+					return
+				}
+				if pointed && byPointer != nil {
+					byPointer[x.Obj().Name()] = true
+				}
+				for i := range st.NumFields() {
+					if !st.Field(i).Exported() {
+						guarded[x.Obj().Name()] = true
+					}
+				}
+			}
+		}
+		repository := false
+		for _, name := range p.Types.Scope().Names() {
+			iface, ok := p.Types.Scope().Lookup(name).Type().Underlying().(*types.Interface)
+			if !ok {
+				continue
+			}
+			repository = repository || name == "Repository"
+			for i := range iface.NumMethods() {
+				sig := iface.Method(i).Signature()
+				if sig.Params().Len() == 0 || sig.Params().At(0).Type().String() != "context.Context" {
+					continue
+				}
+				walk(sig, taken, byPointer, false)
+				for j := range sig.Results().Len() {
+					walk(sig.Results().At(j).Type(), returned, nil, false)
+				}
+			}
+		}
+		for name := range taken {
+			if returned[name] {
+				byPointer[name] = true
+			}
+		}
+		if repository || len(byPointer) > 0 {
+			out[dir] = byPointer
+		}
+	}
+	return out
+}
 
 // ----------------------------------------------------------------------------
 // Test 16: TestArch_AggregatesHaveFactoryAndUnmarshal
@@ -35,9 +156,8 @@ import (
 // `Unmarshal*FromDB(snapshot) *<Agg>` re-hydration (repository-only,
 // does NOT re-validate).
 //
-// AGGREGATE DETECTION: a directory is an aggregate iff it declares a
-// `type Repository interface`. VOs (leadform) and policy packages
-// (permission, passwordpolicy, impersonation) are not aggregates.
+// AGGREGATE DETECTION: see domainAggregates. A Repository that names no root
+// fails here, so no aggregate can slip past the other gates.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_AggregatesHaveFactoryAndUnmarshal(t *testing.T) {
 	t.Parallel()
@@ -47,69 +167,36 @@ func TestArch_AggregatesHaveFactoryAndUnmarshal(t *testing.T) {
 func checkAggregatesHaveFactoryAndUnmarshal(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
-	type violation struct {
-		pkgDir  string
-		missing []string
-	}
-	var violations []violation
-
-	for _, mod := range fxaModules(root) {
-		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
-		entries, err := readDirSafe(domainDir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
-			}
-			pkgDir := filepath.Join(domainDir, e.Name())
-			isAgg := false
-			hasFactory := false
-			hasUnmarshal := false
-
-			fxaWalk(t, ext, pkgDir, false, func(path string, src []byte) {
-				_, f := parseFile(t, path, src)
-				ast.Inspect(f, func(n ast.Node) bool {
-					ts, isType := n.(*ast.TypeSpec)
-					if isType && ts.Name.Name == "Repository" {
-						if _, ok := ts.Type.(*ast.InterfaceType); ok {
-							isAgg = true
-						}
-					}
-					fd, isFunc := n.(*ast.FuncDecl)
-					if !isFunc || fd.Recv != nil {
-						return true
-					}
-					name := fd.Name.Name
-					if strings.HasPrefix(name, "New") && returnsPointerAndError(fd) {
-						hasFactory = true
-					}
-					if strings.HasPrefix(name, "Unmarshal") && strings.HasSuffix(name, "FromDB") {
-						hasUnmarshal = true
-					}
-					return true
-				})
-			})
-
-			if !isAgg {
-				continue
-			}
-			var missing []string
-			if !hasFactory {
-				missing = append(missing, "New<Agg>(...) (*<Agg>, error) factory")
-			}
-			if !hasUnmarshal {
-				missing = append(missing, "Unmarshal[<Type>]FromDB re-hydration")
-			}
-			if len(missing) > 0 {
-				violations = append(violations, violation{pkgDir: pkgDir, missing: missing})
+	for _, a := range domainAggregates(t, root, ext) {
+		hasFactory, hasUnmarshal := false, false
+		for _, f := range a.files {
+			for _, decl := range f.Decls {
+				fd, ok := decl.(*ast.FuncDecl)
+				if !ok || fd.Recv != nil {
+					continue
+				}
+				name := fd.Name.Name
+				if strings.HasPrefix(name, "New") && returnsRootAndError(fd, a.roots) {
+					hasFactory = true
+				}
+				if strings.HasPrefix(name, "Unmarshal") && strings.HasSuffix(name, "FromDB") {
+					hasUnmarshal = true
+				}
 			}
 		}
-	}
-
-	for _, v := range violations {
-		out = append(out, finding{key: fxaKey(root, v.pkgDir), msg: fmt.Sprintf("%s — missing: %v", v.pkgDir, v.missing)})
+		var missing []string
+		if len(a.roots) == 0 {
+			missing = append(missing, "a port method that takes the aggregate root")
+		}
+		if !hasFactory {
+			missing = append(missing, "New<Agg>(...) factory returning a root and an error")
+		}
+		if !hasUnmarshal {
+			missing = append(missing, "Unmarshal[<Type>]FromDB re-hydration")
+		}
+		if len(missing) > 0 {
+			out = append(out, finding{key: a.dir, msg: fmt.Sprintf("%s — missing: %v", a.dir, missing)})
+		}
 	}
 	return out
 }
@@ -198,9 +285,7 @@ func checkDomainEventsSealed(t *testing.T, root, ext string) []finding {
 // access via methods only. Per Vernon IDDD ch. 5: invariants are
 // enforced by the aggregate; exposing a field bypasses that.
 //
-// AGGREGATE DETECTION: same as test 16 — directories that declare
-// `type Repository interface`. The aggregate root struct is the
-// exported struct with the same name as the package (PascalCase).
+// AGGREGATE DETECTION: see domainAggregates.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_AggregatesNoPublicFields(t *testing.T) {
 	t.Parallel()
@@ -210,109 +295,55 @@ func TestArch_AggregatesNoPublicFields(t *testing.T) {
 func checkAggregatesNoPublicFields(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
-	type violation struct {
-		file  string
-		line  int
-		typ   string
-		field string
-	}
-	var violations []violation
-
-	for _, mod := range fxaModules(root) {
-		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
-		entries, err := readDirSafe(domainDir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
+	forEachRootStruct(t, root, ext, func(rel string, fset *token.FileSet, name string, st *ast.StructType) {
+		for _, field := range st.Fields.List {
+			for _, fn := range fieldNames(field) {
+				if ast.IsExported(fn) {
+					out = append(out, finding{key: rel + ":" + name + "." + fn, msg: fmt.Sprintf("%s:%d — %s has exported field %s (must be unexported)", rel, fset.Position(field.Pos()).Line, name, fn)})
+				}
 			}
-			pkgDir := filepath.Join(domainDir, e.Name())
-			isAgg := false
-			// First pass: detect aggregate via Repository interface.
-			fxaWalk(t, ext, pkgDir, false, func(path string, src []byte) {
-				_, f := parseFile(t, path, src)
-				ast.Inspect(f, func(n ast.Node) bool {
-					ts, ok := n.(*ast.TypeSpec)
-					if !ok || ts.Name.Name != "Repository" {
-						return true
-					}
-					if _, ok := ts.Type.(*ast.InterfaceType); ok {
-						isAgg = true
-					}
-					return true
-				})
-			})
-			if !isAgg {
-				continue
-			}
-			// Second pass: walk every struct in the package; for any
-			// exported struct whose name matches the expected aggregate
-			// root naming, flag exported fields.
-			//
-			// Heuristic for "root struct": exported, non-event, non-snapshot.
-			// We exclude *Event* + *Snapshot* + obvious VO suffixes.
-			fxaWalk(t, ext, pkgDir, false, func(path string, src []byte) {
-				fset, f := parseFile(t, path, src)
-				ast.Inspect(f, func(n ast.Node) bool {
-					ts, ok := n.(*ast.TypeSpec)
-					if !ok {
-						return true
-					}
-					st, ok := ts.Type.(*ast.StructType)
-					if !ok {
-						return true
-					}
-					name := ts.Name.Name
-					if !ast.IsExported(name) {
-						return true
-					}
-					// Skip events, snapshots, DTOs, VOs, options.
-					skipSuffixes := []string{"Event", "Snapshot", "Spec", "Options", "DTO", "Dto", "Config", "Settings"}
-					for _, s := range skipSuffixes {
-						if strings.HasSuffix(name, s) {
-							return true
-						}
-					}
-					// Skip if the struct has zero methods (likely a VO).
-					// We can't easily tell from a single TypeSpec; rely on
-					// the aggregate-root naming heuristic: the struct name
-					// must NOT be a verb-noun (e.g. `RoleAssignment`) — too
-					// generous. Instead, restrict to exported structs that
-					// match the package name (PascalCase).
-					pkgName := f.Name.Name
-					// PascalCase of pkgName: e.g. tenant -> Tenant, refreshtoken -> Family.
-					// We special-case: aggregate root = the exported struct whose
-					// name starts with capitalised package or matches the file basename.
-					// Fall back to: only flag the EXACT pkgName-cased struct.
-					expected := strings.ToUpper(pkgName[:1]) + pkgName[1:]
-					if name != expected {
-						return true
-					}
-					// All fields must be unexported.
-					for _, field := range st.Fields.List {
-						for _, fn := range field.Names {
-							if ast.IsExported(fn.Name) {
-								violations = append(violations, violation{
-									file:  path,
-									line:  fset.Position(fn.Pos()).Line,
-									typ:   name,
-									field: fn.Name,
-								})
-							}
-						}
-					}
-					return true
-				})
-			})
 		}
-	}
-
-	for _, v := range violations {
-		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.typ + "." + v.field, msg: fmt.Sprintf("%s:%d — %s has exported field %s (must be unexported)", v.file, v.line, v.typ, v.field)})
-	}
+	})
 	return out
+}
+
+// fieldNames lists a struct field's names; an embedded field is named by its type.
+func fieldNames(field *ast.Field) []string {
+	if len(field.Names) == 0 {
+		t := field.Type
+		if star, ok := t.(*ast.StarExpr); ok {
+			t = star.X
+		}
+		if sel, ok := t.(*ast.SelectorExpr); ok {
+			return []string{sel.Sel.Name}
+		}
+		if id, ok := t.(*ast.Ident); ok {
+			return []string{id.Name}
+		}
+		return nil
+	}
+	names := make([]string, len(field.Names))
+	for i, n := range field.Names {
+		names[i] = n.Name
+	}
+	return names
+}
+
+// forEachRootStruct calls fn for the declaration of every aggregate root.
+func forEachRootStruct(t *testing.T, root, ext string, fn func(rel string, fset *token.FileSet, name string, st *ast.StructType)) {
+	t.Helper()
+	for _, a := range domainAggregates(t, root, ext) {
+		for rel, f := range a.files {
+			ast.Inspect(f, func(n ast.Node) bool {
+				if ts, ok := n.(*ast.TypeSpec); ok && a.roots[ts.Name.Name] {
+					if st, ok := ts.Type.(*ast.StructType); ok {
+						fn(rel, a.fset[rel], ts.Name.Name, st)
+					}
+				}
+				return true
+			})
+		}
+	}
 }
 
 // ----------------------------------------------------------------------------
@@ -320,13 +351,12 @@ func checkAggregatesNoPublicFields(t *testing.T, root, ext string) []finding {
 // ----------------------------------------------------------------------------
 //
 // Outside the aggregate's own package, no composite literal
-// `<aggPkg>.<AggType>{...}` outside test files. Forces `New<X>` or
+// `<aggPkg>.<Root>{...}` outside test files. Forces `New<X>` or
 // `Unmarshal<X>FromDB` usage.
 //
-// Detection: parse every non-test .go file; flag composite literals
-// whose type is a SelectorExpr `pkg.TypeName` where pkg matches an
-// aggregate-package basename AND TypeName matches the canonical
-// PascalCase of pkg.
+// The literal's package is resolved through the file's imports, so two modules
+// with a package of the same name (orders and purchase `payment`) stay apart.
+// The empty literal returned beside an error is the zero value, not an aggregate.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_ConstructionOnlyViaFactory(t *testing.T) {
 	t.Parallel()
@@ -336,89 +366,47 @@ func TestArch_ConstructionOnlyViaFactory(t *testing.T) {
 func checkConstructionOnlyViaFactory(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
-	// Discover aggregate (pkg, type) pairs.
-	aggregates := map[string]string{} // pkg -> exported type
-	for _, mod := range fxaModules(root) {
-		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
-		entries, err := readDirSafe(domainDir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
-			}
-			pkgDir := filepath.Join(domainDir, e.Name())
-			isAgg := false
-			fxaWalk(t, ext, pkgDir, false, func(path string, src []byte) {
-				_, f := parseFile(t, path, src)
-				ast.Inspect(f, func(n ast.Node) bool {
-					ts, ok := n.(*ast.TypeSpec)
-					if !ok || ts.Name.Name != "Repository" {
-						return true
-					}
-					if _, ok := ts.Type.(*ast.InterfaceType); ok {
-						isAgg = true
-					}
-					return true
-				})
-			})
-			if !isAgg {
-				continue
-			}
-			pkgName := e.Name()
-			expected := strings.ToUpper(pkgName[:1]) + pkgName[1:]
-			aggregates[pkgName] = expected
-		}
+	roots := map[string]map[string]bool{} // import path -> roots
+	for _, a := range domainAggregates(t, root, ext) {
+		roots[goModule+a.dir] = a.roots
 	}
-
-	type violation struct {
-		file string
-		line int
-		expr string
-	}
-	var violations []violation
-
-	fxaWalk(t, ext, filepath.Join(root, "internal"), false, func(path string, src []byte) {
-		// Determine which aggregate package this file belongs to (if any).
-		slashPath := pathToSlash(path)
-		for pkg, typ := range aggregates {
-			// Skip the aggregate's own package (composite literals inside
-			// the package are fine — they're the factory's internal use).
-			ownPkgFragment := "/domain/" + pkg + "/"
-			if strings.Contains(slashPath, ownPkgFragment) {
-				continue
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		fset, f := parseFile(t, rel, src)
+		imports := map[string]string{} // local name -> import path
+		for _, imp := range f.Imports {
+			p := strings.Trim(imp.Path.Value, `"`)
+			name := path.Base(p)
+			if imp.Name != nil {
+				name = imp.Name.Name
 			}
-			// Parse + AST-walk for composite literals with that selector.
-			fset, f := parseFile(t, path, src)
-			ast.Inspect(f, func(n ast.Node) bool {
-				cl, ok := n.(*ast.CompositeLit)
-				if !ok {
-					return true
+			imports[name] = p
+		}
+		zero := map[ast.Expr]bool{} // T{} in `return T{}, err`
+		ast.Inspect(f, func(n ast.Node) bool {
+			if ret, ok := n.(*ast.ReturnStmt); ok && len(ret.Results) > 1 {
+				if last, ok := ret.Results[len(ret.Results)-1].(*ast.Ident); !ok || last.Name != "nil" {
+					for _, r := range ret.Results {
+						if cl, ok := r.(*ast.CompositeLit); ok && len(cl.Elts) == 0 {
+							zero[cl] = true
+						}
+					}
 				}
-				sel, ok := cl.Type.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				id, ok := sel.X.(*ast.Ident)
-				if !ok {
-					return true
-				}
-				if id.Name == pkg && sel.Sel.Name == typ {
-					violations = append(violations, violation{
-						file: path,
-						line: fset.Position(cl.Pos()).Line,
-						expr: pkg + "." + typ + "{...}",
-					})
-				}
+			}
+			cl, ok := n.(*ast.CompositeLit)
+			if !ok || zero[cl] {
 				return true
-			})
-		}
+			}
+			sel, ok := cl.Type.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := sel.X.(*ast.Ident); ok && roots[imports[id.Name]][sel.Sel.Name] {
+				expr := id.Name + "." + sel.Sel.Name + "{...}"
+				out = append(out, finding{key: rel + ":" + expr, msg: fmt.Sprintf("%s:%d — %s outside the aggregate's own package", rel, fset.Position(cl.Pos()).Line, expr)})
+			}
+			return true
+		})
 	})
-
-	for _, v := range violations {
-		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.expr, msg: fmt.Sprintf("%s:%d — %s outside the aggregate's own package", v.file, v.line, v.expr)})
-	}
 	return out
 }
 
@@ -634,73 +622,26 @@ func TestArch_AggregateIDsUseTypedIDs(t *testing.T) {
 func checkAggregateIDsUseTypedIDs(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
-	type violation struct {
-		file string
-		line int
-		typ  string
-	}
-	var violations []violation
-
-	for _, mod := range fxaModules(root) {
-		domainDir := filepath.Join(filepath.Join(root, "internal"), mod, "domain")
-		entries, err := readDirSafe(domainDir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
+	forEachRootStruct(t, root, ext, func(rel string, fset *token.FileSet, name string, st *ast.StructType) {
+		for _, field := range st.Fields.List {
+			for _, fn := range field.Names {
+				if fn.Name != "id" && fn.Name != "ID" {
+					continue
+				}
+				// Acceptable types: Ident `ID` (in-package), or
+				// SelectorExpr `<pkg>.ID`.
+				typed := false
+				switch tt := field.Type.(type) {
+				case *ast.Ident:
+					typed = strings.HasSuffix(tt.Name, "ID")
+				case *ast.SelectorExpr:
+					typed = strings.HasSuffix(tt.Sel.Name, "ID")
+				}
+				if !typed {
+					out = append(out, finding{key: rel + ":" + name, msg: fmt.Sprintf("%s:%d — %s.id is not a typed ID (use named type ending in `ID`)", rel, fset.Position(field.Pos()).Line, name)})
+				}
 			}
-			pkgDir := filepath.Join(domainDir, e.Name())
-			pkgName := e.Name()
-			expected := strings.ToUpper(pkgName[:1]) + pkgName[1:]
-
-			fxaWalk(t, ext, pkgDir, false, func(path string, src []byte) {
-				fset, f := parseFile(t, path, src)
-				ast.Inspect(f, func(n ast.Node) bool {
-					ts, ok := n.(*ast.TypeSpec)
-					if !ok || ts.Name.Name != expected {
-						return true
-					}
-					st, ok := ts.Type.(*ast.StructType)
-					if !ok {
-						return true
-					}
-					for _, field := range st.Fields.List {
-						for _, fn := range field.Names {
-							if fn.Name != "id" && fn.Name != "ID" {
-								continue
-							}
-							// Acceptable types: Ident `ID` (in-package), or
-							// SelectorExpr `<pkg>.ID`.
-							ok := false
-							switch t := field.Type.(type) {
-							case *ast.Ident:
-								if t.Name == "ID" || strings.HasSuffix(t.Name, "ID") {
-									ok = true
-								}
-							case *ast.SelectorExpr:
-								if t.Sel.Name == "ID" || strings.HasSuffix(t.Sel.Name, "ID") {
-									ok = true
-								}
-							}
-							if !ok {
-								violations = append(violations, violation{
-									file: path,
-									line: fset.Position(field.Pos()).Line,
-									typ:  expected,
-								})
-							}
-						}
-					}
-					return true
-				})
-			})
 		}
-	}
-
-	for _, v := range violations {
-		out = append(out, finding{key: fxaKey(root, v.file) + ":" + v.typ, msg: fmt.Sprintf("%s:%d — %s.id is not a typed ID (use named type ending in `ID`)", v.file, v.line, v.typ)})
-	}
+	})
 	return out
 }

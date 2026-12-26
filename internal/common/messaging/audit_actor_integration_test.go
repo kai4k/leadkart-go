@@ -160,7 +160,7 @@ func TestAuditMiddleware_CarriesWhatTheHandlerAnnotated(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = r.Close() })
 	r.AddSubscriber("annotated", "test.annotated.topic", func(ctx context.Context, _ string, _ *message.Message) error {
-		messaging.AnnotateAudit(ctx, "test.subscribers.Annotated", map[string]any{"changed": []string{"p1", "p2"}})
+		messaging.AnnotateAudit(ctx, "test.subscribers.Annotated", audit.Changes{Refused: []string{"p1", "p2"}})
 		return nil
 	})
 	t.Cleanup(runRouter(t, r))
@@ -173,7 +173,7 @@ func TestAuditMiddleware_CarriesWhatTheHandlerAnnotated(t *testing.T) {
 	}
 	waitAuditRow(t, pool, action)
 	row, _ := audittest.RowByAction(t, pool, action)
-	for _, want := range []string{`"handler"`, "test.subscribers.Annotated", `"changed"`, "p1", "p2"} {
+	for _, want := range []string{`"handler"`, "test.subscribers.Annotated", `"refused"`, "p1", "p2"} {
 		if !strings.Contains(string(row.Payload), want) {
 			t.Fatalf("audit payload %s lacks %q", row.Payload, want)
 		}
@@ -218,10 +218,10 @@ func TestAuditMiddleware_AppendsEveryAttemptsAnnotation(t *testing.T) {
 	var attempt atomic.Int32
 	r.AddSubscriber("retried", "test.retried.topic", func(ctx context.Context, _ string, _ *message.Message) error {
 		if attempt.Add(1) == 1 {
-			messaging.AnnotateAudit(ctx, "test.subscribers.Retried", map[string]any{"changed": []string{"first-attempt-id"}})
+			messaging.AnnotateAudit(ctx, "test.subscribers.Retried", audit.Changes{Refused: []string{"first-attempt-id"}})
 			return errors.New("transient")
 		}
-		messaging.AnnotateAudit(ctx, "test.subscribers.Retried", map[string]any{"changed": []string{"second-attempt-id"}})
+		messaging.AnnotateAudit(ctx, "test.subscribers.Retried", audit.Changes{Refused: []string{"second-attempt-id"}})
 		return nil
 	})
 	t.Cleanup(runRouter(t, r))

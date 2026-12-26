@@ -20,7 +20,7 @@ import (
 // HandlerWithdrawOnOrderReopened is the CI-stable handler name. DO NOT rename.
 const HandlerWithdrawOnOrderReopened = "dispatch.subscribers.WithdrawOnOrderReopened"
 
-// arch-test:idempotency-via-state-machine — the withdraw moves only a pending or dispatch_failed note whose pack is
+// Idempotent by state-machine: the withdraw moves only a pending or dispatch_failed note whose pack is
 // before the reopen, and the reopen record keeps the later time: a redelivery finds the note withdrawn (or of a later
 // pack) and the record unchanged.
 

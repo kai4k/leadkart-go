@@ -250,14 +250,6 @@ func callPkgAndName(e ast.Expr) (pkg, name string) {
 	return "", ""
 }
 
-// typeName returns the name of an Ident-typed expression, or "<complex-type>".
-func typeName(e ast.Expr) string {
-	if id, ok := e.(*ast.Ident); ok {
-		return id.Name
-	}
-	return "<complex-type>"
-}
-
 // isHandlerReceiver reports whether the receiver type ends in "Handler".
 func isHandlerReceiver(recv *ast.FieldList) bool {
 	if recv == nil || len(recv.List) == 0 {
@@ -272,6 +264,21 @@ func isHandlerReceiver(recv *ast.FieldList) bool {
 		return false
 	}
 	return strings.HasSuffix(id.Name, "Handler")
+}
+
+// returnsRootAndError reports whether fd builds an aggregate: (*T, error), or
+// (T, error) for a root that travels by value.
+func returnsRootAndError(fd *ast.FuncDecl, roots map[string]bool) bool {
+	if returnsPointerAndError(fd) {
+		return true
+	}
+	res := fd.Type.Results
+	if res == nil || len(res.List) != 2 {
+		return false
+	}
+	first, ok := res.List[0].Type.(*ast.Ident)
+	second, isErr := res.List[1].Type.(*ast.Ident)
+	return ok && isErr && roots[first.Name] && second.Name == "error"
 }
 
 // returnsPointerAndError reports whether the result list is exactly (*T, error).

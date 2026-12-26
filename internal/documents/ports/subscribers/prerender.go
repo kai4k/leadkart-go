@@ -49,7 +49,7 @@ func (p *Prerender) HandleReceiptRecorded(ctx context.Context, e *ordersevents.R
 // archive renders both files (the print variant archives the share copy too). The rendition key makes
 // a redelivery a read.
 //
-// arch-test:idempotency-via-dedup-ledger — the rendition key (tenant, kind, source, version, variant) is the ledger.
+// Idempotent by dedup-ledger: the rendition key (tenant, kind, source, version, variant) is the ledger.
 func (p *Prerender) archive(ctx context.Context, tenantID tenancy.ID, slug kind.Slug, sourceID string) error {
 	res, err := p.render.Handle(ctx, command.RenderDocumentCommand{
 		TenantID: tenantID, Kind: slug, SourceID: sourceID, Variant: rendition.VariantPrint,

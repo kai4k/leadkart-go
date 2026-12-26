@@ -16,9 +16,9 @@ on every run.
 
 ## Current state — measured 2026-12-22
 
-**387 top-level tests in this package: 341 `TestArch_*`, 10 `TestMeta_*`, 36 supporting.**
+**382 top-level tests in this package: 336 `TestArch_*`, 10 `TestMeta_*`, 36 supporting.**
 
-**Negative-fixture catalog — 302 directories under `testdata/negative/`: 302 live, 0 stubs.**
+**Negative-fixture catalog — 298 directories under `testdata/negative/`: 298 live, 0 stubs.**
 
 Both lines are read by `TestArch_KnownViolationsCountsMatchTheCode`, so each
 stays on one line and neither can rot the way this file's old "230 tests total"
@@ -28,7 +28,7 @@ one anywhere else.
 
 | State | Count | What it proves |
 |---|---|---|
-| Live | 302 | The directory holds the fixture its test reads. 299 of these are driven by `runGate`, which reports the fixture's `want.txt` keys and none in `unwanted.txt`, so the gate is shown to bite before it is run on the repo. The other 3 carry a bespoke fixture their own test reads (a golden file, a `gate.go.txt`, a pair of raw `.go` sources). |
+| Live | 297 | The directory holds the fixture its test reads. 294 of these are driven by `runGate`, which reports the fixture's `want.txt` keys and none in `unwanted.txt`, so the gate is shown to bite before it is run on the repo. The other 3 carry a bespoke fixture their own test reads (a golden file, a `gate.go.txt`, a pair of raw `.go` sources). |
 | Stub | 0 | A `PLACEHOLDER.md` and nothing else. Satisfies `TestMeta_EveryFitnessFunctionHasNegativeFixture`'s presence check and proves nothing about the gate. Filling one means writing a fixture the test is shown to fail on. |
 
 The stubs are counted, not hidden: `TestMeta_EveryFitnessFunctionHasNegativeFixture`
@@ -61,7 +61,7 @@ the per-test catalog + closure details.
 | 6 | `TestArch_CorrelationIDPropagation` (P12) | Production sweep confirmed every ctx-bearing call site already uses `slog.<Level>Context` (0 violations found at PR time). Skip removed; predicate now `t.Errorf`s on any regression. |
 | 7 | `TestArch_OTelSpansOnExternalCalls` (P12) | **Test renamed + repurposed** to `TestArch_OTelInstrumentationViaLibraries` — the previous "every adapter opens an explicit `tracer.Start` span" was anti-canon per OpenTelemetry-Go contrib README ("prefer instrumented drivers") + exaring/otelpgx README. Now asserts `otelpgx.NewTracer` + `otelpgx.RecordStats` are wired in `internal/common/pg/pool.go` + `otelhttp.NewHandler` wraps the mux in `cmd/api/main.go`. |
 | 8 | `TestArch_AuditChainColumnsOnTenantTables` (P11) | Migration `20260603000301_audit_chain_columns_on_tenant_tables.sql` adds `created_by_membership_id uuid NULL` (idempotent via `IF NOT EXISTS`) on `identity.roles`, `identity.role_assignments`, `inventory.products`, `inventory.batches`. Test predicate rewritten to walk every `CREATE TABLE` with `tenant_id` + assert the column exists either inline or via subsequent ALTER. Explicit allow-list documents 19 exempt tables (global aggregates, append-only ledgers, outbox infra). |
-| 9 | `TestArch_PartialUniqueIndexWithSoftDelete` (P11) | Audit found ZERO violations — every soft-deletable table's unique indexes already carry `WHERE NOT is_deleted`. Skip flipped to `t.Errorf` so future regressions fail. (Companion migration `20260603000302_partial_unique_indexes_soft_delete.sql` ships as documented no-op + template for future fixes.) |
+| 9 | `TestSchema_UniqueIndexesOfSoftDeletableTablesSkipDeletedRows` (`internal/common/pg`, was a text gate) | No violations. Reads the catalog of the fully migrated schema; plants its own violation. |
 | 10 | `TestArch_KeysetQueryEXPLAINTest` (P13) | 3 new `*_explain_integration_test.go` files cover every `*Page` adapter in `internal/inventory/adapters/` + `internal/platform/adapters/`. Each EXPLAINs the keyset query under RLS, asserts Index Scan on the supporting partial composite index, no Seq Scan. Skip → `t.Errorf`. |
 | 11 | `TestArch_NoNPlusOneInLoops` (P13) | Two real N+1s in `internal/identity/app/query/users.go` (ListUsers + ListUsersPaged hydrating Person per Membership) replaced with batched `person.Repository.GetByIDs(ctx, []ID) (map[ID]*Person, error)` — single `WHERE id = ANY($1::uuid[])` query. Brandur "Postgres at Scale" canon. Companion `internal/common/pg/QueryCounter` (pgx.QueryTracer impl) ships as the load-bearing RUNTIME N+1 detector. Allowlist for `/app/seed/` (boot-time one-shot) added. |
 | 12 | `TestArch_PgxpoolConfigBounded` (P13) | `internal/common/pg/pool.go` PoolConfig + NewPool extended with explicit `MaxConns/MinConns/MaxConnLifetime/MaxConnIdleTime/HealthCheckPeriod` fields with sensible defaults (Brandur sizing). Test predicate tightened to skip files that only mention `pgxpool` in godoc. |
@@ -112,7 +112,6 @@ review rejects it.
 | `TestArch_NoMustInRequestPath` | Constructor-form regex `Must(New\|Parse\|Compile\|Load\|Init\|Build\|Open\|Create\|Configure)` | Avoids flagging `person.MustChangePassword()` boolean getter. |
 | `TestArch_NoBannedDeps` | Filters to **direct** `require` entries | `sirupsen/logrus` is transitively pulled by testcontainers-go; the ban applies to direct deps only. |
 | `TestArch_NoDropTableWithoutADRRef` | Only flags DROP TABLE in `-- +goose Up` section | DROP in the Down section is a rollback declaration, not destructive. |
-| `TestArch_SubscribersAreIdempotent` | An inline `arch-test:idempotency-via-<mechanism> — <reason>` marker | Each marked subscriber documents its idempotency rationale in its own file. |
 
 ## TD25 — the arch suite skips nothing
 

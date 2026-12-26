@@ -1,5 +1,11 @@
 package gadget
 
+import "context"
+
+type Repository interface {
+	Add(ctx context.Context, g *Gadget) error
+}
+
 type ID string
 
 type Gadget struct{ id ID }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -190,7 +191,7 @@ func NewCachedSearchHandler(inner SearchHandler, hc *cache.HybridCache) CachedSe
 	}
 	facade := cache.NewFacade[searchCacheKey, SearchView](
 		hc, "search",
-		func(k searchCacheKey) string {
+		func(k searchCacheKey) cache.Key {
 			// Include category flags in the key to prevent cross-category cache hits.
 			persons := "0"
 			if k.IncludePersons {
@@ -201,8 +202,8 @@ func NewCachedSearchHandler(inner SearchHandler, hc *cache.HybridCache) CachedSe
 				tenants = "1"
 			}
 			// Hashed: the query is personal data and keys reach logs.
-			return fmt.Sprintf("leadkart:search:q=%x:p=%s:t=%s:l=%d",
-				sha256.Sum256([]byte(k.Q)), persons, tenants, k.PerCategoryLimit)
+			return cache.PlatformKey("leadkart", "search",
+				fmt.Sprintf("q=%x", sha256.Sum256([]byte(k.Q))), "p="+persons, "t="+tenants, "l="+strconv.Itoa(k.PerCategoryLimit))
 		},
 		func(ctx context.Context, k searchCacheKey) (SearchView, error) {
 			view, err := inner.Handle(ctx, SearchQuery{

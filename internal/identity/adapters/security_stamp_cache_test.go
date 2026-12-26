@@ -347,7 +347,7 @@ func TestSecurityStampValidator_IsSessionLive(t *testing.T) {
 	clock := time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC)
 	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return clock })
 	v := adapters.NewSecurityStampValidator(fx.stamps).WithImpersonationSessions(store)
-	sess, err := impersonation.NewSession(ids.NewV7().String(), "op-1", "tenant-1", "audit: investigating ticket 1", 30*time.Minute, clock)
+	sess, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "op-1", "tenant-1", "audit: investigating ticket 1", 30*time.Minute, clock)
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
@@ -362,26 +362,26 @@ func TestSecurityStampValidator_IsSessionLive(t *testing.T) {
 		}
 		return got
 	}
-	if !live(sess.ID(), "op-1", tenancy.ID("tenant-1")) {
+	if !live(string(sess.ID()), "op-1", tenancy.ID("tenant-1")) {
 		t.Error("the operator's own live session must be live")
 	}
-	if live(sess.ID(), "op-2", tenancy.ID("tenant-1")) {
+	if live(string(sess.ID()), "op-2", tenancy.ID("tenant-1")) {
 		t.Error("another operator's session must not be live")
 	}
-	if live(sess.ID(), "op-1", tenancy.ID("tenant-2")) {
+	if live(string(sess.ID()), "op-1", tenancy.ID("tenant-2")) {
 		t.Error("a session aimed at another tenant must not be live")
 	}
 	if live("", "op-1", tenancy.ID("tenant-1")) || live("no-such-session", "op-1", tenancy.ID("tenant-1")) {
 		t.Error("a missing session must not be live")
 	}
 	if bare := adapters.NewSecurityStampValidator(fx.stamps); func() bool {
-		got, _ := bare.IsSessionLive(t.Context(), sess.ID(), "op-1", tenancy.ID("tenant-1"))
+		got, _ := bare.IsSessionLive(t.Context(), string(sess.ID()), "op-1", tenancy.ID("tenant-1"))
 		return got
 	}() {
 		t.Error("a validator without a session store must vouch for nothing")
 	}
 	clock = clock.Add(31 * time.Minute)
-	if live(sess.ID(), "op-1", tenancy.ID("tenant-1")) {
+	if live(string(sess.ID()), "op-1", tenancy.ID("tenant-1")) {
 		t.Error("an expired session must not be live")
 	}
 	clock = clock.Add(-31 * time.Minute)
@@ -391,7 +391,7 @@ func TestSecurityStampValidator_IsSessionLive(t *testing.T) {
 	if _, err := store.Remove(t.Context(), sess.ID(), impersonation.EndStampRotated); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if live(sess.ID(), "op-1", tenancy.ID("tenant-1")) {
+	if live(string(sess.ID()), "op-1", tenancy.ID("tenant-1")) {
 		t.Error("an ended session must not be live")
 	}
 }
@@ -426,7 +426,7 @@ func BenchmarkSecurityStampValidator_IsFresh_Warm(b *testing.B) {
 // failingSessionStore answers every Get with a store failure.
 type failingSessionStore struct{ impersonation.Store }
 
-func (failingSessionStore) GetByID(context.Context, string) (impersonation.Session, error) {
+func (failingSessionStore) GetByID(context.Context, impersonation.ID) (impersonation.Session, error) {
 	return impersonation.Session{}, errors.New("store unavailable")
 }
 
@@ -455,7 +455,7 @@ func TestSecurityStampValidator_EndSessionTakesItOnceAndSaysWhy(t *testing.T) {
 	fx := newHybridFixture(t, pid, testStamp1)
 	now := time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC)
 	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return now })
-	sess, err := impersonation.NewSession(ids.NewV7().String(), pid.String(), "tenant-1", "diagnostic: legitimate audit reason here", time.Hour, now)
+	sess, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), pid.String(), "tenant-1", "diagnostic: legitimate audit reason here", time.Hour, now)
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
@@ -467,16 +467,16 @@ func TestSecurityStampValidator_EndSessionTakesItOnceAndSaysWhy(t *testing.T) {
 	var ended []end
 	v := adapters.NewSecurityStampValidator(fx.stamps).WithImpersonationSessions(store).
 		WithSessionEnder(func(ctx context.Context, id string, why impersonation.EndReason) (bool, error) {
-			s, err := store.Remove(ctx, id, why)
+			s, err := store.Remove(ctx, impersonation.ID(id), why)
 			if err != nil {
 				return false, nil
 			}
-			ended = append(ended, end{s.ID(), why})
+			ended = append(ended, end{string(s.ID()), why})
 			return true, nil
 		})
-	v.EndSession(t.Context(), sess.ID(), string(impersonation.EndStampRotated))
-	v.EndSession(t.Context(), sess.ID(), string(impersonation.EndSignedInElsewhere))
-	if len(ended) != 1 || ended[0] != (end{sess.ID(), impersonation.EndStampRotated}) {
+	v.EndSession(t.Context(), string(sess.ID()), string(impersonation.EndStampRotated))
+	v.EndSession(t.Context(), string(sess.ID()), string(impersonation.EndSignedInElsewhere))
+	if len(ended) != 1 || ended[0] != (end{string(sess.ID()), impersonation.EndStampRotated}) {
 		t.Fatalf("ended = %+v, want the session once, stamp_rotated", ended)
 	}
 	if _, err := store.GetByID(t.Context(), sess.ID()); !errors.Is(err, impersonation.ErrSessionNotFound) {

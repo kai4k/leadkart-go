@@ -64,7 +64,7 @@ type noteReturner interface {
 // OrderDispatchStartedSubscriber ships the hold of an order Orders locked for a dispatch attempt
 // (orders.order_dispatch_started.v1). The actor is the member who pressed Dispatch.
 //
-// arch-test:idempotency-via-dedup-ledger — the attempt id is the request id, decided once in
+// Idempotent by dedup-ledger: the attempt id is the request id, decided once in
 // inventory.stock_requests together with the shipment and the reply; a redelivery is answered again.
 type OrderDispatchStartedSubscriber struct{ ship shipper }
 
@@ -97,7 +97,7 @@ func (s *OrderDispatchStartedSubscriber) Handle(ctx context.Context, evt *orders
 // GoodsReceiptRecordedSubscriber takes the product lines of a recorded goods receipt into stock
 // (purchase.goods_receipt_recorded.v1). The actor is the member who recorded the receipt.
 //
-// arch-test:idempotency-via-dedup-ledger — the receipt id is the request id, decided once in
+// Idempotent by dedup-ledger: the receipt id is the request id, decided once in
 // inventory.stock_requests together with the stock and the reply; a redelivery is answered again.
 type GoodsReceiptRecordedSubscriber struct{ receive receiptReceiver }
 
@@ -134,7 +134,7 @@ func (s *GoodsReceiptRecordedSubscriber) Handle(ctx context.Context, evt *purcha
 // DebitNoteRecordedSubscriber sends the quarantined units of a recorded goods-return debit note back to the
 // maker (purchase.debit_note_recorded.v1). The actor is the member who issued the note.
 //
-// arch-test:idempotency-via-dedup-ledger — the note id is the request id, decided once in
+// Idempotent by dedup-ledger: the note id is the request id, decided once in
 // inventory.stock_requests together with the return and the reply; a redelivery is answered again.
 type DebitNoteRecordedSubscriber struct{ send noteReturner }
 
@@ -172,7 +172,7 @@ type receiptReverser interface {
 // GoodsReceiptCancelRequestedSubscriber takes the units of a goods receipt being cancelled back out of their
 // batches (purchase.goods_receipt_cancel_requested.v1). The actor is the member who asked to cancel.
 //
-// arch-test:idempotency-via-dedup-ledger — the cancel attempt is the request id, decided once in
+// Idempotent by dedup-ledger: the cancel attempt is the request id, decided once in
 // inventory.stock_requests together with the movements and the reply; a redelivery is answered again.
 type GoodsReceiptCancelRequestedSubscriber struct{ reverse receiptReverser }
 
@@ -210,7 +210,7 @@ type customerReturner interface {
 // SalesReturnRequestedSubscriber takes the goods a credit note returns back into their batches
 // (orders.sales_return_requested.v1). The actor is the member who wrote the note.
 //
-// arch-test:idempotency-via-dedup-ledger — the credit note id is the request id, kept in
+// Idempotent by dedup-ledger: the credit note id is the request id, kept in
 // inventory.stock_requests together with the movements; a redelivery moves nothing.
 type SalesReturnRequestedSubscriber struct{ receive customerReturner }
 

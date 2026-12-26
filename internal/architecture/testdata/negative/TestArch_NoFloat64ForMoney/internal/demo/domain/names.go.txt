@@ -1,0 +1,10 @@
+package domain
+
+type Line struct{ UnitPrice *float64 }
+
+func Charge(amountPaisa float64) {}
+
+type Fine struct {
+	FeedRate float64
+	TaxiKm   float64
+}

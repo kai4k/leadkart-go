@@ -101,8 +101,8 @@ func slotViolation(err error) error {
 }
 
 // UpdateByID satisfies [mfa.Repository].
-func (r *MfaRepositoryPG) UpdateByID(ctx context.Context, id string, fn func(*mfa.Factor) (bool, error)) error {
-	key, err := pgconv.ParseUUID("factor id", id)
+func (r *MfaRepositoryPG) UpdateByID(ctx context.Context, id mfa.ID, fn func(*mfa.Factor) (bool, error)) error {
+	key, err := pgconv.ParseUUID("factor id", string(id))
 	if err != nil {
 		return mfa.ErrFactorNotFound
 	}
@@ -195,15 +195,15 @@ func (r *MfaRepositoryPG) GetForChallenge(ctx context.Context, personID, challen
 
 // ListIDsSealedOutside is every unrevoked factor (live or pending) that a key other than frontKeyID
 // sealed: what cmd/mfa-keys reseal moves under the front key (review sec1 I2).
-func (r *MfaRepositoryPG) ListIDsSealedOutside(ctx context.Context, frontKeyID string) ([]string, error) {
-	var out []string
+func (r *MfaRepositoryPG) ListIDsSealedOutside(ctx context.Context, frontKeyID string) ([]mfa.ID, error) {
+	var out []mfa.ID
 	err := r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).ListMfaFactorIDsSealedOutside(ctx, frontKeyID)
 		if err != nil {
 			return fmt.Errorf("mfa repository: list sealed outside: %w", err)
 		}
 		for _, id := range rows {
-			out = append(out, pgconv.UUIDFromPg(id).String())
+			out = append(out, mfa.ID(pgconv.UUIDFromPg(id).String()))
 		}
 		return nil
 	})
@@ -255,7 +255,7 @@ func (r *MfaRepositoryPG) hydrate(ctx context.Context, q *db.Queries, row mfaFac
 		codes = append(codes, mfa.UnmarshalRecoveryCodeFromDB(c.KeyID, c.CodeHmac, pgconv.TimeFromPg(c.CreatedAt), time.Time{}, time.Time{}))
 	}
 	rec := mfa.FactorRecord{
-		ID: pgconv.UUIDFromPg(row.ID).String(), PersonID: pgconv.UUIDFromPg(row.PersonID).String(),
+		ID: mfa.ID(pgconv.UUIDFromPg(row.ID).String()), PersonID: pgconv.UUIDFromPg(row.PersonID).String(),
 		KeyID: row.KeyID, SealedSecret: row.SecretCiphertext,
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), ConfirmedAt: pgconv.TimeFromPg(row.ConfirmedAt),
 		StepUsed: row.LastUsedStep != nil, RevokedAt: pgconv.TimeFromPg(row.RevokedAt), RevokeReason: row.RevokeReason,
@@ -309,7 +309,7 @@ func (r *MfaRepositoryPG) writeCodes(ctx context.Context, q *db.Queries, factor 
 func codeKey(c mfa.RecoveryCode) string { return c.KeyID() + ":" + hex.EncodeToString(c.HMAC()) }
 
 func factorKeys(f *mfa.Factor) (id, person pgtype.UUID, err error) {
-	if id, err = pgconv.ParseUUID("factor id", f.ID()); err != nil {
+	if id, err = pgconv.ParseUUID("factor id", string(f.ID())); err != nil {
 		return id, person, fmt.Errorf("mfa repository: %w", err)
 	}
 	if person, err = pgconv.ParseUUID("person id", f.PersonID()); err != nil {

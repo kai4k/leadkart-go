@@ -1,5 +1,7 @@
 package subscribers
 
-func wire(router *Router) {
-	router.AddSubscriber("x", nil)
+import "github.com/ThreeDotsLabs/watermill/components/cqrs"
+
+func wire(s *S) {
+	_ = cqrs.NewEventHandler(HandlerX, s.X)
 }

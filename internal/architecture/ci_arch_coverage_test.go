@@ -10,8 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // TestArch_CIUnitJobInvokesTaskRunner asserts the unit job in ci.yml calls
@@ -165,42 +168,141 @@ func repoRootDir(t *testing.T) string {
 	}
 }
 
-// TestArch_EveryModuleWithIntegrationTestsHasACIShard asserts every module under internal/ that
-// has integration tests (a *_integration_test.go file, or a file with the integration build tag)
-// has a row in the ci.yml integration matrix whose pkg is ./internal/<module>/...; otherwise its
-// tests run only on a developer machine (review G2i S2).
-//
-// arch-test:no-negative-fixture — assertion target is the shipping ci.yml and the shipping tree.
+// TestArch_ArchTasksRunEveryPackage: a gate or a spec test runs wherever it lives, so both
+// arch tasks of the Taskfile test ./..., never a hand-kept package list.
+func TestArch_ArchTasksRunEveryPackage(t *testing.T) {
+	t.Parallel()
+	runGate(t, "TestArch_ArchTasksRunEveryPackage", checkArchTasksRunEveryPackage)
+}
+
+func checkArchTasksRunEveryPackage(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	body := strings.ReplaceAll(mustReadFile(t, filepath.Join(root, "Taskfile.yml")), "\r\n", "\n")
+	nextTask := regexp.MustCompile(`(?m)^  \S`)
+	archRun := regexp.MustCompile(`(?m)^\s*- .*\^Test\(Arch\|Meta\)_.*$`)
+	var out []finding
+	for _, task := range []string{"test:arch", "ci:test:arch"} {
+		_, block, found := strings.Cut(body, "\n  "+task+":\n")
+		if loc := nextTask.FindStringIndex(block); loc != nil {
+			block = block[:loc[0]]
+		}
+		runs := archRun.FindAllString(block, -1)
+		if !found || len(runs) == 0 {
+			out = append(out, finding{key: "Taskfile.yml:" + task, msg: "the task runs no Test(Arch|Meta)_ tests"})
+		}
+		for _, run := range runs {
+			if !strings.HasSuffix(strings.TrimSpace(run), " ./...") {
+				out = append(out, finding{key: "Taskfile.yml:" + task, msg: "the arch run must test ./..., not a package list"})
+			}
+		}
+	}
+	return out
+}
+
+// TestArch_EveryModuleWithIntegrationTestsHasACIShard: every package of the repository that has
+// integration tests is under the pkg of a ci.yml integration matrix row; otherwise its tests run
+// only on a developer machine (review G2i S2).
 func TestArch_EveryModuleWithIntegrationTestsHasACIShard(t *testing.T) {
 	t.Parallel()
-	root := repoRootDir(t)
+	runGate(t, "TestArch_EveryModuleWithIntegrationTestsHasACIShard", checkEveryIntegrationPackageHasACIShard)
+}
+
+func checkEveryIntegrationPackageHasACIShard(t *testing.T, root, ext string) []finding {
+	t.Helper()
 	ci := mustReadFile(t, filepath.Join(root, ".github", "workflows", "ci.yml"))
-	block := extractCIJobBlock(t, ci, "integration")
-	if block == "" {
-		t.Fatal("ci.yml: could not locate `integration:` job block")
-	}
-	mods, err := os.ReadDir(filepath.Join(root, "internal"))
-	if err != nil {
-		t.Fatalf("read internal: %v", err)
+	var shards []string
+	for _, m := range regexp.MustCompile(`pkg:\s*\./([\w./-]*?)/\.\.\.`).FindAllStringSubmatch(extractCIJobBlock(t, ci, "integration"), -1) {
+		shards = append(shards, m[1])
 	}
 	tagRE := regexp.MustCompile(`(?m)^//go:build\s+.*\bintegration\b`)
-	for _, m := range mods {
-		if !m.IsDir() {
-			continue
+	missing := map[string]bool{}
+	examined := 0
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-		dir := filepath.Join(root, "internal", m.Name())
-		has := false
-		_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || has || !strings.HasSuffix(p, "_test.go") {
-				return nil
-			}
-			if strings.HasSuffix(p, "_integration_test.go") || tagRE.MatchString(mustReadFile(t, p)) {
-				has = true
+		if d.IsDir() {
+			if p != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata" || d.Name() == "vendor") {
+				return filepath.SkipDir
 			}
 			return nil
-		})
-		if has && !strings.Contains(block, "pkg: ./internal/"+m.Name()+"/...") {
-			t.Errorf("internal/%s has integration tests but the ci.yml integration matrix has no `pkg: ./internal/%s/...` row: they would never run in CI", m.Name(), m.Name())
+		}
+		if !strings.HasSuffix(p, "_test"+ext) || (!strings.HasSuffix(p, "_integration_test"+ext) && !tagRE.MatchString(mustReadFile(t, p))) {
+			return nil
+		}
+		rel, err := filepath.Rel(root, filepath.Dir(p))
+		if err != nil {
+			return err
+		}
+		examined++
+		dir := filepath.ToSlash(rel)
+		if !slices.ContainsFunc(shards, func(s string) bool { return dir == s || strings.HasPrefix(dir, s+"/") }) {
+			missing[dir] = true
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", root, err)
+	}
+	out := vacuous(examined, "integration test file")
+	for dir := range missing {
+		out = append(out, finding{key: dir, msg: "has integration tests but no ci.yml integration matrix row covers ./" + dir + ": they never run in CI"})
+	}
+	return out
+}
+
+// checkArchitectureCIJobAlwaysRuns: the arch gates read the spec, the
+// Dockerfile, workflows and ADRs, so no path filter may skip them on a PR.
+func checkArchitectureCIJobAlwaysRuns(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	var doc struct {
+		On struct {
+			PullRequest map[string]any `yaml:"pull_request"`
+		} `yaml:"on"`
+		Jobs map[string]map[string]any `yaml:"jobs"`
+	}
+	raw := mustReadFile(t, filepath.Join(root, ".github", "workflows", "ci.yml"))
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatalf("parse ci workflow: %v", err)
+	}
+	var out []finding
+	for _, key := range []string{"paths", "paths-ignore"} {
+		if doc.On.PullRequest[key] != nil {
+			out = append(out, finding{key: "pull_request:paths", msg: "pull_request." + key + " skips the whole workflow, architecture included"})
 		}
 	}
+	job, ok := doc.Jobs["architecture"]
+	if !ok {
+		return append(out, finding{key: "architecture:missing", msg: "ci.yml has no architecture job"})
+	}
+	if job["if"] != nil || job["needs"] != nil {
+		out = append(out, finding{key: "architecture:gated", msg: "the architecture job must run on every pull request: no if, no needs"})
+	}
+	return out
+}
+
+func TestArch_ArchitectureCIJobAlwaysRuns(t *testing.T) {
+	runGate(t, "TestArch_ArchitectureCIJobAlwaysRuns", checkArchitectureCIJobAlwaysRuns)
+}
+
+// checkSqlcCheckComparesGeneratedCode: regenerate-then-`git diff` passes for a
+// generated file git does not track yet; `sqlc diff` compares what is there.
+func checkSqlcCheckComparesGeneratedCode(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	var doc struct {
+		Tasks map[string]struct {
+			Cmds []any `yaml:"cmds"`
+		} `yaml:"tasks"`
+	}
+	if err := yaml.Unmarshal([]byte(mustReadFile(t, filepath.Join(root, "Taskfile.yml"))), &doc); err != nil {
+		t.Fatalf("parse Taskfile: %v", err)
+	}
+	if !slices.Equal(doc.Tasks["sqlc:check"].Cmds, []any{"go tool sqlc diff"}) {
+		return []finding{{key: "sqlc:check", msg: "task sqlc:check must be exactly `go tool sqlc diff`"}}
+	}
+	return nil
+}
+
+func TestArch_SqlcCheckComparesGeneratedCode(t *testing.T) {
+	runGate(t, "TestArch_SqlcCheckComparesGeneratedCode", checkSqlcCheckComparesGeneratedCode)
 }

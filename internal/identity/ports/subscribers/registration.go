@@ -12,7 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
-// arch-test:idempotency-via-router-middleware — wire-up file only; the cqrs handlers this file builds are registered via messaging.Router.AddCqrsHandler in the composition root, which attaches IdempotencyMiddleware to every handler, so dedup happens at the router layer before any Handle is called.
+// Idempotent by router-middleware: wire-up file only; the cqrs handlers this file builds are registered via messaging.Router.AddCqrsHandler in the composition root, which attaches IdempotencyMiddleware to every handler, so dedup happens at the router layer before any Handle is called.
 
 // Identity subscriber-handler names (CI-stable). Changing one of these
 // makes every previously-processed message "fresh" against

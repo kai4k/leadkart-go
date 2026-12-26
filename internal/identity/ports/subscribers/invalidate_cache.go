@@ -19,7 +19,7 @@ type SecurityStampInvalidator interface {
 	Invalidate(ctx context.Context, id person.ID) error
 }
 
-// arch-test:idempotency-via-noop-on-replay — cache.Invalidate is unconditional Del; replaying it 1..N times yields identical post-state. Documented in the doctrine block below ("The handler is idempotent: cache.Invalidate is unconditional Del...").
+// Idempotent by noop-on-replay: cache.Invalidate is unconditional Del; replaying it 1..N times yields identical post-state. Documented in the doctrine block below ("The handler is idempotent: cache.Invalidate is unconditional Del...").
 
 // InvalidateSecurityStampCache evicts the cached SecurityStamp for a
 // Person whenever a stamp-rotation event fires

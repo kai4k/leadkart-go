@@ -1,0 +1,5 @@
+package command
+
+import "github.com/leadkart/leadkart-go/internal/demo/domain/widget"
+
+func blank() (widget.Gizmo, error) { return widget.Gizmo{}, nil }

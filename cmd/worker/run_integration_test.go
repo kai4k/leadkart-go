@@ -14,11 +14,13 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/goleak"
 
 	"github.com/leadkart/leadkart-go/internal/common/jobs"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 )
 
 func TestMain(m *testing.M) {
@@ -57,6 +59,24 @@ func TestRun_BootsReportsHealthyAndShutsDownCleanly(t *testing.T) {
 	if err := jobs.GrantApplicationRole(t.Context(), ownerPool); err != nil {
 		t.Fatal(err)
 	}
+	// An expired inbox row and a dead session's token: the retention purge runs at start.
+	conn, err := ownerPool.Acquire(t.Context()) // one session, for session_replication_role
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	seed, family := ownerseed.New(conn), uuid.NewString()
+	for _, run := range []func(context.Context) error{
+		func(ctx context.Context) error { return seed.WorkerReplicationRole(ctx, "replica") },
+		seed.WorkerSeedExpiredInboxRow,
+		func(ctx context.Context) error { return seed.WorkerSeedDeadFamily(ctx, family) },
+		func(ctx context.Context) error { return seed.WorkerSeedExpiredToken(ctx, family) },
+		func(ctx context.Context) error { return seed.WorkerReplicationRole(ctx, "origin") },
+	} {
+		if err := run(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for k, v := range map[string]string{
 		"LEADKART_POSTGRES__DSN":        db.AppDSN,
 		"LEADKART_REDIS__ADDR":          miniredis.RunT(t).Addr(),
@@ -86,6 +106,20 @@ func TestRun_BootsReportsHealthyAndShutsDownCleanly(t *testing.T) {
 				_ = resp.Body.Close()
 				ready = resp.StatusCode == http.StatusOK
 			}
+		}
+	}
+	for purged := false; !purged; {
+		left, err := ownerseed.New(ownerPool).WorkerExpiredRowsLeft(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if purged = left == 0; purged {
+			break
+		}
+		select {
+		case <-give:
+			t.Fatalf("the retention purge left %d expired rows", left)
+		case <-tick.C:
 		}
 	}
 	if err := healthcheck(); err != nil {

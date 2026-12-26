@@ -43,8 +43,8 @@ name: CI
 #
 # PATH-AWARE GATING: `changes` runs dorny/paths-filter once + emits per-
 # area outputs; jobs gate against `needs.changes.outputs.<area>` so a
-# pure-docs PR (paths-ignore filter above) doesn't even spin runners,
-# and a Go-only PR skips docker-build + smoke.
+# Go-only PR skips docker-build + smoke. `architecture` is never gated: its
+# rules read the spec, Dockerfile, ADRs and other non-Go files.
 #
 # COMMAND CANON: every test invocation goes through `task <name>` — the
 # Taskfile owns the package list / flags / pinned tool versions.
@@ -55,12 +55,6 @@ name: CI
 
 on:
   pull_request:
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - '.claude/**'
-      - 'LICENSE'
-      - '.gitignore'
   push:
     branches: [main]
     paths-ignore:
@@ -170,8 +164,6 @@ jobs:
   # ---------------------------------------------------------------------------
   architecture:
     name: Architecture
-    needs: changes
-    if: needs.changes.outputs.go == 'true' || github.event_name == 'push'
     uses: ./.github/workflows/_go-test.yml
     with:
       job-name: architecture
@@ -224,6 +216,7 @@ jobs:
           - { name: cmd-bootstrap,  pkg: ./cmd/bootstrap/... }
           - { name: cmd-mfa-keys,   pkg: ./cmd/mfa-keys/... }
           - { name: cmd-mfa-reset,  pkg: ./cmd/mfa-reset/... }
+          - { name: cmd-worker,     pkg: ./cmd/worker/... }
     uses: ./.github/workflows/_go-test.yml
     with:
       job-name: integration-${{ matrix.name }}

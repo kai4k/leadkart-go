@@ -1,0 +1,37 @@
+package audit
+
+import "encoding/json"
+
+type Record interface {
+	Fine | Free | Deep | Elsewhere | Masked
+}
+
+type Fine struct {
+	ID     string            `json:"id"`
+	Params map[string]string `json:"params"`
+	Rows   *int              `json:"rows"`
+}
+
+type Free struct {
+	Body  json.RawMessage `json:"body"`
+	Extra map[string]any  `json:"extra"`
+	Raw   []byte          `json:"raw"`
+}
+
+type Deep struct {
+	Items []Item `json:"items"`
+}
+
+type Item struct {
+	Value any `json:"value"`
+}
+
+// Payload is what a row holds.
+type Payload struct{ json []byte }
+
+func (p Payload) JSON() []byte { return p.json }
+
+func NewPayload[R Record](r R) Payload {
+	b, _ := json.Marshal(r)
+	return Payload{json: b}
+}

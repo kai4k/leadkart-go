@@ -21,7 +21,7 @@ const (
 	HandlerChequeRepresented    = "tasks.subscribers.ChequeRepresented"
 )
 
-// arch-test:idempotency-via-natural-key-precheck — dedup happens one call-frame down:
+// Idempotent by natural-key-precheck: dedup happens one call-frame down:
 // command.AutoCreateChequeFollowUpHandler.Handle hits the partial-unique-index uq_tasks_source_open
 // on (entity type, cheque id:presentation) and short-circuits with AlreadyExisted=true on replay; the
 // auto-complete of a settlement or re-presentation is a no-op once the task is closed.

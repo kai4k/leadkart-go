@@ -118,7 +118,7 @@ func NewCachedPlatformStatsHandler(inner PlatformStatsHandler, hc *cache.HybridC
 	}
 	facade := cache.NewFacade[string, PlatformStatsView](
 		hc, "platform-stats",
-		func(k string) string { return "leadkart:platform-stats:window=" + k },
+		func(k string) cache.Key { return cache.PlatformKey("leadkart", "platform-stats", "window="+k) },
 		func(ctx context.Context, k string) (PlatformStatsView, error) {
 			dur, label, err := ParseDeltaWindow(k)
 			if err != nil {

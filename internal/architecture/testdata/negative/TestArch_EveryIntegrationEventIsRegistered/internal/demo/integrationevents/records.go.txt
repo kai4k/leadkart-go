@@ -1,0 +1,11 @@
+package integrationevents
+
+type KeptV1 struct{}
+
+func (KeptV1) Topic() string { return "demo.kept.v1" }
+
+type ForgottenV1 struct{}
+
+func (ForgottenV1) Topic() string { return "demo.forgotten.v1" }
+
+var _ = register(KeptV1{})

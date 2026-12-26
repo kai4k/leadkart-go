@@ -23,7 +23,7 @@ const (
 	HandlerStockReturnRefused     = "purchase.subscribers.StockReturnRefused"
 )
 
-// arch-test:idempotency-via-state-machine — every handler here settles a document that is Pending and leaves any
+// Idempotent by state-machine: every handler here settles a document that is Pending and leaves any
 // other as it is: a redelivered answer, or a late one for a document that already ended (an answer that raced a
 // "Try again"), changes nothing. A refusal is a domain outcome and ends the document as failed, so it never
 // dead-letters; only a reason outside the closed list does, and no retry can change that.

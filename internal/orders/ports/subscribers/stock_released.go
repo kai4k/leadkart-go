@@ -17,7 +17,7 @@ import (
 // HandlerStockReleased is the CI-stable handler name. DO NOT rename.
 const HandlerStockReleased = "orders.subscribers.StockReleased"
 
-// arch-test:idempotency-via-state-machine — the order clears its stock release only when the answer names the release it
+// Idempotent by state-machine: the order clears its stock release only when the answer names the release it
 // waits for; a redelivered or stale answer finds another (or no) release and changes nothing.
 
 // StockReleasedSubscriber is the order's side of the stock release an order sent back to quotation asked for: Inventory's

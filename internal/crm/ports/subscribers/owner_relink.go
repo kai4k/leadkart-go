@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -59,7 +60,7 @@ type ownerClaimer interface {
 // ([messaging.AnnotateAudit]) with its own name and the customers each member was given. Each assignment
 // also writes the customer's assigned event to the outbox and its assignment history.
 //
-// arch-test:idempotency-via-aggregate-state — a claim assigns the customer and clears its owner keys in one
+// Idempotent by aggregate-state: a claim assigns the customer and clears its owner keys in one
 // transaction, so a redelivery finds nothing waiting and changes nothing.
 type OwnerRelinkSubscriber struct {
 	claim ownerClaimer
@@ -161,21 +162,15 @@ func checkOwnerEnvelope(ctx context.Context, what string, payloadTenant uuid.UUI
 
 // finishOwners annotates the audit row with the customers each member was given and answers the error.
 func finishOwners(ctx context.Context, handler string, out command.ClaimOwnersResult, err error) error {
-	type claimed struct {
-		MembershipID string   `json:"membership_id"`
-		LeadIDs      []string `json:"lead_ids"`
-	}
-	details := struct {
-		Claimed []claimed `json:"claimed,omitzero"`
-	}{}
+	var details audit.Changes
 	for member, ls := range out.Claimed {
-		c := claimed{MembershipID: member}
+		c := audit.Claimed{MembershipID: member}
 		for _, id := range ls {
 			c.LeadIDs = append(c.LeadIDs, id.String())
 		}
 		details.Claimed = append(details.Claimed, c)
 	}
-	slices.SortFunc(details.Claimed, func(a, b claimed) int { return strings.Compare(a.MembershipID, b.MembershipID) })
+	slices.SortFunc(details.Claimed, func(a, b audit.Claimed) int { return strings.Compare(a.MembershipID, b.MembershipID) })
 	messaging.AnnotateAudit(ctx, handler, details)
 	if err != nil {
 		return fmt.Errorf("crm owner relink: %w", err)

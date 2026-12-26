@@ -16,7 +16,7 @@ import (
 // HandlerHeldRowsReleased is the CI-stable handler name. DO NOT rename.
 const HandlerHeldRowsReleased = "inventory.subscribers.HeldRowsReleased"
 
-// arch-test:idempotency-via-natural-key-precheck — a released row lands under its source key: one already landed is already_there, and the chunk id is derived from the release (bulkimport.ReleasedChunkID), so a redelivery is the same chunk to the import log.
+// Idempotent by natural-key-precheck: a released row lands under its source key: one already landed is already_there, and the chunk id is derived from the release (bulkimport.ReleasedChunkID), so a redelivery is the same chunk to the import log.
 
 // HeldRowsReleasedSubscriber retries, in Inventory's own transaction, the held rows of a catalogue kind
 // that a landed key released (imports.held_rows_released.v1, design 2026-12-12 §4.2.3). The event names

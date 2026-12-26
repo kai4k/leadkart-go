@@ -1,0 +1,15 @@
+package stored
+
+import "context"
+
+type Store interface {
+	Save(ctx context.Context, x []Lot) error
+	Find(ctx context.Context, q Query) (Lot, error)
+}
+
+type Lot struct{ n int }
+
+// Query only goes in, so it is no root.
+type Query struct{ id string }
+
+func NewQuery() Query { return Query{} }

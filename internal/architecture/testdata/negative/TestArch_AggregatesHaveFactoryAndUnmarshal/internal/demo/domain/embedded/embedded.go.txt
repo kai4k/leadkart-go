@@ -1,0 +1,11 @@
+package embedded
+
+import "context"
+
+type writer interface {
+	Add(ctx context.Context, x *Cog) error
+}
+
+type Ports interface{ writer }
+
+type Cog struct{}

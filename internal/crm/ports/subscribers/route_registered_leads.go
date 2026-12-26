@@ -16,7 +16,7 @@ import (
 // HandlerRouteRegisteredLeads is the CI-stable handler name of the routing of new leads. DO NOT rename.
 const HandlerRouteRegisteredLeads = "crm.subscribers.RouteRegisteredLeads"
 
-// arch-test:idempotency-via-natural-key-precheck — a lead's pick is a unique row (tenant, lead): the routing that finds it recorded
+// Idempotent by natural-key-precheck: a lead's pick is a unique row (tenant, lead): the routing that finds it recorded
 // writes nothing and raises nothing, so a redelivery routes no lead twice.
 
 // RouteRegisteredLeadsSubscriber routes the leads of `crm.leads_registered.v1` that came with no assignee: the company's rules pick a

@@ -23,7 +23,7 @@ import (
 // makes processed messages "fresh" against the inbox dedup table).
 const HandlerAutoInvoice = "orders.subscribers.AutoInvoice"
 
-// arch-test:idempotency-via-natural-key-precheck — InvoiceOrder's invoices.Add
+// Idempotent by natural-key-precheck: InvoiceOrder's invoices.Add
 // hits uq_orders_invoices_order; a replay (or a manual invoice already issued)
 // surfaces invoice.ErrAlreadyExistsForOrder, which this handler treats as
 // success (the number increment rolls back with the tx — gapless).

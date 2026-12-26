@@ -56,7 +56,7 @@ func (u *UsedCaptchas) Claim(ctx context.Context, signature string, ttl time.Dur
 	if used {
 		return false
 	}
-	first, err := u.cache.Claim(ctx, "identity:captcha:"+signature, ttl)
+	first, err := u.cache.Claim(ctx, cache.PlatformKey("identity", "captcha", signature), ttl)
 	if err != nil {
 		u.log.WarnContext(ctx, "captcha replay check is per process: redis unavailable",
 			slog.Any("error", err), slog.Bool("recorded", recorded))

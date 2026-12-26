@@ -15,7 +15,7 @@ import (
 // HandlerAssignRoutedLead is the CI-stable handler name of the assignment of a routed lead. DO NOT rename.
 const HandlerAssignRoutedLead = "crm.subscribers.AssignRoutedLead"
 
-// arch-test:idempotency-via-natural-key-precheck — the assignment is made only while the lead is still nobody's (checked under the
+// Idempotent by natural-key-precheck: the assignment is made only while the lead is still nobody's (checked under the
 // lead's row lock), so a redelivery finds it assigned and writes nothing.
 
 // AssignRoutedLeadSubscriber gives a lead to the member the rules chose (`crm.lead_routed.v1`).

@@ -34,29 +34,29 @@ func TestAuditList_ModuleAndRecords(t *testing.T) {
 
 	t0 := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	n := 0
-	insert := func(action, payload string) uuid.UUID {
+	insert := func(action string, payload audit.Payload) uuid.UUID {
 		t.Helper()
 		id := ids.NewV7()
 		n++
 		err := audit.NewWriter(pool, slog.Default(), time.Now).WriteStrictMany(t.Context(), []audit.Entry{{
 			ID: id, Action: action, TenantID: tn, OccurredAtUTC: t0.Add(time.Duration(n) * time.Minute),
-			Duration: time.Millisecond, Succeeded: true, Payload: []byte(payload),
+			Duration: time.Millisecond, Succeeded: true, Payload: payload,
 		}})
 		require.NoError(t, err)
 		return id
 	}
-	write := func(route, pathIDs string) uuid.UUID {
-		return insert(audit.ActionAPIWrite, `{"route":"`+route+`","path_ids":`+pathIDs+`}`)
+	write := func(route string, pathIDs map[string]string) uuid.UUID {
+		return insert(audit.ActionAPIWrite, audit.NewPayload(audit.Write{Route: route, PathIDs: pathIDs}))
 	}
-	crmWrite := write("PATCH /api/v1/crm/leads/{leadId}", `{"leadId":"`+lead.String()+`"}`)
-	crmEvent := insert("crm.lead.assigned.v1", `{}`)
-	loserWrite := write("POST /api/v1/crm/leads/{leadId}/notes", `{"leadId":"`+loser.String()+`"}`)
-	orderWrite := write("POST /api/v1/orders/{orderId}/confirm", `{"orderId":"`+order.String()+`"}`)
-	targets := write("PUT /api/v1/sales-targets/{targetId}", `{"targetId":"invalid:abc"}`)
-	users := write("PATCH /api/v1/users/{userId}", `{}`)
-	tenantWrite := write("PATCH /api/v1/tenants/{tenantId}/settings", `{"tenantId":"`+tn.String()+`"}`)
-	company := write("PUT /api/v1/company/profile", `{}`)
-	unrouted := insert(audit.ActionAPIWrite, `{}`)
+	crmWrite := write("PATCH /api/v1/crm/leads/{leadId}", map[string]string{"leadId": lead.String()})
+	crmEvent := insert("crm.lead.assigned.v1", audit.Payload{})
+	loserWrite := write("POST /api/v1/crm/leads/{leadId}/notes", map[string]string{"leadId": loser.String()})
+	orderWrite := write("POST /api/v1/orders/{orderId}/confirm", map[string]string{"orderId": order.String()})
+	targets := write("PUT /api/v1/sales-targets/{targetId}", map[string]string{"targetId": "invalid:abc"})
+	users := write("PATCH /api/v1/users/{userId}", nil)
+	tenantWrite := write("PATCH /api/v1/tenants/{tenantId}/settings", map[string]string{"tenantId": tn.String()})
+	company := write("PUT /api/v1/company/profile", nil)
+	unrouted := insert(audit.ActionAPIWrite, audit.Payload{})
 
 	list := func(f audit.TenantFilter) []uuid.UUID {
 		t.Helper()

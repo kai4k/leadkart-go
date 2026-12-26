@@ -13,7 +13,7 @@ import (
 // HandlerImportedLicences is the CI-stable handler name. DO NOT rename.
 const HandlerImportedLicences = "crm.subscribers.RecordImportedLicences"
 
-// arch-test:idempotency-via-natural-key-precheck — a number the lead already holds is skipped, so a redelivery adds nothing.
+// Idempotent by natural-key-precheck: a number the lead already holds is skipped, so a redelivery adds nothing.
 
 // ImportedLicencesSubscriber records the drug licence numbers of imported leads (`crm.leads_imported.v1`).
 type ImportedLicencesSubscriber struct {

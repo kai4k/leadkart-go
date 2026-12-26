@@ -6,7 +6,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 )
 
-// arch-test:idempotency-via-router-middleware — the cqrs handlers built here are
+// Idempotent by router-middleware: the cqrs handlers built here are
 // registered via messaging.Router.AddCqrsHandler, which attaches
 // IdempotencyMiddleware to every handler; per-handler idempotency strategy is
 // documented at each subscriber (reserve = ledger precheck; release =

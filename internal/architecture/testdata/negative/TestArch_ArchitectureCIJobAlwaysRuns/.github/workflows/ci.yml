@@ -1,0 +1,9 @@
+on:
+  pull_request:
+    paths-ignore: ['**.md']
+jobs:
+  changes: {runs-on: ubuntu-latest}
+  architecture:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    uses: ./.github/workflows/_go-test.yml

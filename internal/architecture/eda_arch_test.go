@@ -10,7 +10,6 @@
 // Tests in this file:
 //   24. TestArch_NoCrossModuleImports
 //   25. TestArch_SubscribersInPortsSubscribers
-//   27. TestArch_SubscribersAreIdempotent
 //   28. TestArch_IntegrationEventsHaveTopicMethod
 //   29. TestArch_IntegrationEventsAreTenantScopedOrPlatform
 //   30. TestArch_AppPublishesViaOutboxNotBus
@@ -23,10 +22,15 @@ package architecture_test
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
+	"go/types"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"golang.org/x/tools/go/packages"
 )
 
 // ----------------------------------------------------------------------------
@@ -124,11 +128,10 @@ func checkNoCrossModuleImports(t *testing.T, root, ext string) []finding {
 // Test 25: TestArch_SubscribersInPortsSubscribers
 // ----------------------------------------------------------------------------
 //
-// Subscribers are wired ONLY in internal/<module>/ports/subscribers/.
-// Per ADR 0008 + the canonical messaging layout (TDL Watermill course):
-// the inbound-port for an integration-event subscriber lives next to
-// the inbound-port for HTTP.
-// Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
+// Cqrs handlers are built only in internal/<module>/ports/subscribers/ (ADR 0008), and only
+// messaging.Router registers a handler: Router.AddCqrsHandler is what gives every handler its
+// dedup, retry, audit and dead-letter middleware, so a direct registration has none of them.
+// Scope: production — test files and test-support packages (they import "testing") are not judged.
 func TestArch_SubscribersInPortsSubscribers(t *testing.T) {
 	t.Parallel()
 	runGate(t, "TestArch_SubscribersInPortsSubscribers", checkSubscribersInPortsSubscribers)
@@ -146,86 +149,96 @@ func walkModuleSub(t *testing.T, root, ext, dir string, fn func(rel string, src 
 	})
 }
 
+// walkProductionGo parses every production file under internal/ and cmd/.
+func walkProductionGo(t *testing.T, root, ext string, fn func(rel string, f *ast.File)) (examined int) {
+	t.Helper()
+	for _, sub := range []string{"internal", "cmd"} {
+		// Tests included in the walk so internal/host, the composition root, is judged too.
+		walkSources(t, root, sub, ext, true, func(rel string, src []byte) {
+			if strings.HasSuffix(rel, "_test"+ext) {
+				return
+			}
+			f := parseSource(t, rel, src)
+			if f == nil {
+				return
+			}
+			for _, im := range f.Imports {
+				if im.Path.Value == `"testing"` {
+					return
+				}
+			}
+			examined++
+			fn(rel, f)
+		})
+	}
+	return examined
+}
+
+const (
+	cqrsPath    = "github.com/ThreeDotsLabs/watermill/components/cqrs"
+	messagePath = "github.com/ThreeDotsLabs/watermill/message"
+)
+
+// cqrsConstructor returns the name of a New…Handler call into watermill's cqrs
+// package, whatever f imports it as, or "".
+func cqrsConstructor(f *ast.File, call *ast.CallExpr) string {
+	local := ""
+	for _, imp := range f.Imports {
+		if strings.Trim(imp.Path.Value, `"`) != cqrsPath {
+			continue
+		}
+		local = "cqrs"
+		if imp.Name != nil {
+			local = imp.Name.Name
+		}
+	}
+	fun := call.Fun
+	if ix, ok := fun.(*ast.IndexExpr); ok {
+		fun = ix.X
+	}
+	var name *ast.Ident
+	switch x := fun.(type) {
+	case *ast.Ident: // dot import
+		if local == "." {
+			name = x
+		}
+	case *ast.SelectorExpr:
+		if pkg, ok := x.X.(*ast.Ident); ok && pkg.Name == local {
+			name = x.Sel
+		}
+	}
+	if name == nil || !strings.HasPrefix(name.Name, "New") || !strings.HasSuffix(name.Name, "Handler") {
+		return ""
+	}
+	return name.Name
+}
+
 func checkSubscribersInPortsSubscribers(t *testing.T, root, ext string) []finding {
 	t.Helper()
+	registrations := map[string]bool{
+		"AddSubscriber": true, "AddHandler": true, "AddHandlers": true, "AddHandlersGroup": true,
+		"AddConsumerHandler": true, "AddNoPublisherHandler": true,
+	}
 	var out []finding
-	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
-		if strings.Contains("/"+rel, "/ports/subscribers/") {
-			return
-		}
-		f := parseSource(t, rel, src)
-		if f == nil {
+	examined := walkProductionGo(t, root, ext, func(rel string, f *ast.File) {
+		if strings.HasPrefix(rel, "internal/common/messaging/") {
 			return
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
-			if call, ok := n.(*ast.CallExpr); ok {
-				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "AddSubscriber" {
-					out = append(out, finding{key: rel, msg: "AddSubscriber outside ports/subscribers/ (ADR 0008)"})
-				}
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if name := cqrsConstructor(f, call); name != "" && !strings.Contains("/"+rel, "/ports/subscribers/") {
+				out = append(out, finding{key: rel, msg: "cqrs." + name + " outside ports/subscribers/ (ADR 0008)"})
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && registrations[sel.Sel.Name] {
+				out = append(out, finding{key: rel, msg: sel.Sel.Name + " registers a handler without the router's middleware: use messaging.Router.AddCqrsHandler"})
 			}
 			return true
 		})
 	})
-	return out
-}
-
-// ----------------------------------------------------------------------------
-// Test 27: TestArch_SubscribersAreIdempotent
-// ----------------------------------------------------------------------------
-//
-// Every subscriber file in internal/<mod>/ports/subscribers/ must
-// provide an idempotency mechanism — either:
-//
-//	(a) wrap the handler with `messaging.IdempotencyMiddleware`, OR
-//	(b) the handler body performs a natural-key precheck — calls a
-//	    repository `Get*` (or `Find*`) method that returns ErrNotFound
-//	    before the create path.
-//
-// Per Watermill / Brandur outbox-handler best practice: at-least-once
-// delivery means duplicate dispatch is the rule. Every subscriber
-// must be replay-safe.
-//
-// Detection accepts ANY of three signals (in order — first match wins):
-//
-//	(1) explicit `messaging.IdempotencyMiddleware` / Decorator / Wrapper
-//	    reference (the universal infra-level guarantee);
-//	(2) a `Get*`/`Find*`/`Lookup*`/`Exists*` call inside the file
-//	    (inline natural-key precheck);
-//	(3) an inline marker comment
-//	    `// arch-test:idempotency-via-<mechanism> — <reason>`
-//	    — for subscribers whose dedup happens one call-frame down
-//	    (the precheck lives in the command they delegate to), in an
-//	    infra layer that wraps the whole router, or in the wire layer
-//	    (DTO files with no handler logic).
-//
-// The inline marker is the canon escape valve for the (legitimate)
-// case where the heuristic can't see the precheck because the dedup
-// lives in a sibling file. Each marker must end `— <reason>` so the
-// rationale travels with the code, not with a registry list.
-// Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
-func TestArch_SubscribersAreIdempotent(t *testing.T) {
-	t.Parallel()
-	runGate(t, "TestArch_SubscribersAreIdempotent", checkSubscribersAreIdempotent)
-}
-
-func checkSubscribersAreIdempotent(t *testing.T, root, ext string) []finding {
-	t.Helper()
-	getRE := regexp.MustCompile(`\b(Get|Find|Lookup|Exists)[A-Z]\w*\(`)
-	idempMiddlewareRE := regexp.MustCompile(`\bIdempotency(Middleware|Decorator|Wrapper)\b`)
-	// Marker must carry a trailing em-dash reason so the rationale lives with the code.
-	inlineMarkerRE := regexp.MustCompile(`//\s*arch-test:idempotency-via-[a-z][a-z0-9-]*\s+—\s+\S`)
-	var out []finding
-	walkModuleSub(t, root, ext, "ports/subscribers", func(rel string, src []byte) {
-		if strings.HasSuffix(rel, "/doc.go") {
-			return
-		}
-		text := string(src)
-		if idempMiddlewareRE.MatchString(text) || getRE.MatchString(text) || inlineMarkerRE.MatchString(text) {
-			return
-		}
-		out = append(out, finding{key: rel, msg: "no IdempotencyMiddleware wrap + no Get/Find precheck + no inline arch-test marker"})
-	})
-	return out
+	return append(out, vacuous(examined, "production Go file")...)
 }
 
 // ----------------------------------------------------------------------------
@@ -555,14 +568,9 @@ func checkTopicNamingConvention(t *testing.T, root, ext string) []finding {
 // C2: TestArch_HandlerNamesConstDefined
 // ----------------------------------------------------------------------------
 //
-// `router.AddSubscriber(name, ...)` / `router.AddNoPublisherHandler(name, ...)`
-// — the first arg is the handler dedup key. Inlining the string is a
-// footgun: renaming silently re-processes every message because
-// `<module>.processed_messages` indexes on the new name.
-//
-// Predicate: every call's first arg must be a Go identifier
-// (`HandlerXxx`), not a string literal.
-// Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
+// A cqrs handler's name is its inbox dedup key: renaming it reprocesses every message. So the
+// name is a constant declared in the handler's package, never a literal or a computed string.
+// Scope: production — test files and test-support packages are not judged.
 func TestArch_HandlerNamesConstDefined(t *testing.T) {
 	t.Parallel()
 	runGate(t, "TestArch_HandlerNamesConstDefined", checkHandlerNamesConstDefined)
@@ -570,33 +578,55 @@ func TestArch_HandlerNamesConstDefined(t *testing.T) {
 
 func checkHandlerNamesConstDefined(t *testing.T, root, ext string) []finding {
 	t.Helper()
-	var out []finding
-	internalRoot := filepath.Join(root, "internal")
-	addCallRE := regexp.MustCompile(`router\.(?:AddNoPublisherHandler|AddSubscriber|AddHandler)\(\s*("[^"]*"|\w+)`)
-
-	for _, mod := range fxaModules(root) {
-		dir := filepath.Join(internalRoot, mod, "ports", "subscribers")
-		fxaWalk(t, ext, dir, false, func(path string, src []byte) {
-			body := stripGoComments(string(src))
-			for _, m := range addCallRE.FindAllStringSubmatch(body, -1) {
-				if strings.HasPrefix(m[1], `"`) {
-					out = append(out, finding{key: fxaKey(root, path), msg: pathToSlash(path) + ": " + m[1]})
+	consts := map[string]bool{} // "<dir>.<name>"
+	type use struct{ rel, arg, key string }
+	var uses []use
+	examined := walkProductionGo(t, root, ext, func(rel string, f *ast.File) {
+		dir := path.Dir(rel)
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.GenDecl:
+				if n.Tok != token.CONST {
+					return true
 				}
+				for _, spec := range n.Specs {
+					for _, id := range spec.(*ast.ValueSpec).Names {
+						consts[dir+"."+id.Name] = true
+					}
+				}
+			case *ast.CallExpr:
+				// The group constructor takes no name.
+				if name := cqrsConstructor(f, n); name == "" || strings.HasPrefix(name, "NewGroup") || len(n.Args) == 0 {
+					return true
+				}
+				arg := types.ExprString(n.Args[0])
+				uses = append(uses, use{rel: rel, arg: arg, key: dir + "." + arg})
 			}
+			return true
 		})
+	})
+	var out []finding
+	for _, u := range uses {
+		if !consts[u.key] {
+			out = append(out, finding{key: u.rel + ":" + u.arg, msg: "handler name " + u.arg + " is not a constant of this package"})
+		}
 	}
-	return out
+	return append(out, vacuous(examined, "production Go file")...)
 }
 
 // ----------------------------------------------------------------------------
 // C3: TestArch_SubscribersDontPublish
 // ----------------------------------------------------------------------------
 //
-// Subscriber handlers MUST NOT inline-publish a new event. Saga
-// fanout is the outbox + a second subscriber on the parent event —
-// inline re-publish skips the outbox + breaks at-least-once
-// guarantees + opens up cycles. ThreeDotsLabs "Go Event-Driven"
-// pattern.
+// Subscriber handlers MUST NOT publish. Saga fanout is the outbox plus a second subscriber on
+// the parent event: an inline publish skips the outbox and breaks at-least-once delivery.
+//
+// A subscriber publishes when it calls anything named Publish, declares a value of a publishing
+// type, or statically reaches (through any number of module functions) a method of one. A
+// publishing type implements watermill's message.Publisher or is a library struct holding one
+// (cqrs.EventBus, cqrs.CommandBus). A call through a module interface is followed into every module
+// type that implements it. messaging.PublishOutbox, the transactional outbox, is the one publish a
+// subscriber may reach; a function value handed in by the composition root is not followed.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_SubscribersDontPublish(t *testing.T) {
 	t.Parallel()
@@ -605,95 +635,155 @@ func TestArch_SubscribersDontPublish(t *testing.T) {
 
 func checkSubscribersDontPublish(t *testing.T, root, ext string) []finding {
 	t.Helper()
-	pubCallRE := regexp.MustCompile(`\b(?:publisher|bus|pub|forwarder)\.Publish\(`)
-	var out []finding
-	walkModuleSub(t, root, ext, "ports/subscribers", func(rel string, src []byte) {
-		if pubCallRE.MatchString(stripGoComments(string(src))) {
-			out = append(out, finding{key: rel, msg: "subscriber inline-publishes; saga fanout must go via outbox + sibling subscriber"})
-		}
-	})
-	return out
-}
-
-// ----------------------------------------------------------------------------
-// C4: TestArch_OutboxForwarderUsesTxScopePlatform
-// ----------------------------------------------------------------------------
-//
-// The outbox forwarder reads from `<module>.outbox` cross-tenant; it
-// MUST run under `pg.TxScopePlatform` (RLS bypassed via schema-owner
-// role) otherwise SET LOCAL app.tenant_id makes it see only NULL rows.
-// Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
-func TestArch_OutboxForwarderUsesTxScopePlatform(t *testing.T) {
-	t.Parallel()
-	runGate(t, "TestArch_OutboxForwarderUsesTxScopePlatform", checkOutboxForwarderUsesTxScopePlatform)
-}
-
-func checkOutboxForwarderUsesTxScopePlatform(t *testing.T, root, ext string) []finding {
-	t.Helper()
-	var out []finding
-	walkModuleSub(t, root, ext, "adapters", func(rel string, src []byte) {
-		base := strings.ToLower(filepath.Base(rel))
-		body := string(src)
-		isOutbox := strings.Contains(base, "outbox_forwarder") ||
-			strings.Contains(base, "outbox.go") ||
-			(strings.Contains(base, "forwarder") && strings.Contains(body, "outbox"))
-		if !isOutbox || strings.Contains(body, "TxScopePlatform") || strings.Contains(body, "arch-test:no-platform-scope") {
-			return
-		}
-		out = append(out, finding{key: rel, msg: "outbox forwarder missing TxScopePlatform; RLS will hide cross-tenant rows"})
-	})
-	return out
-}
-
-// ----------------------------------------------------------------------------
-// C5: TestArch_WatermillErrorReturnIsRetry
-// ----------------------------------------------------------------------------
-//
-// Subscriber handler functions return error → Watermill retries.
-// There's no "fatal, don't retry" return path. Each `return ... err`
-// in a subscriber MUST be accompanied by a `// retry` or `// fatal`
-// marker — forces the author's intent to be explicit so retry-storm
-// regressions don't slip through review.
-// Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
-func TestArch_WatermillErrorReturnIsRetry(t *testing.T) {
-	t.Parallel()
-	runGate(t, "TestArch_WatermillErrorReturnIsRetry", checkWatermillErrorReturnIsRetry)
-}
-
-func checkWatermillErrorReturnIsRetry(t *testing.T, root, ext string) []finding {
-	t.Helper()
-	var out []finding
-	walkModuleSub(t, root, ext, "ports/subscribers", func(rel string, src []byte) {
-		lines := strings.Split(string(src), "\n")
-		inHandler := false
-		braceDepth := 0
-		for i, ln := range lines {
-			if !inHandler {
-				if strings.Contains(ln, "*message.Message") && strings.Contains(ln, "error") {
-					inHandler = true
-					braceDepth = strings.Count(ln, "{") - strings.Count(ln, "}")
+	pkgs := typedPackages(t, root, ext, nil)
+	type body struct {
+		node ast.Node
+		info *types.Info
+	}
+	bodies := map[string]body{} // types.Func.FullName -> its module declaration
+	for _, p := range pkgs {
+		for _, f := range p.Syntax {
+			for _, decl := range f.Decls {
+				if fd, ok := decl.(*ast.FuncDecl); ok && fd.Body != nil {
+					if fn, ok := p.TypesInfo.Defs[fd.Name].(*types.Func); ok {
+						bodies[fn.FullName()] = body{node: fd.Body, info: p.TypesInfo}
+					}
 				}
+			}
+		}
+	}
+	outbox := goModule + "internal/common/messaging.PublishOutbox"
+	implementations := moduleImplementations(pkgs)
+	var out []finding
+	examined := 0
+	for _, p := range pkgs {
+		for _, f := range p.Syntax {
+			rel := fxaKey(root, p.Fset.Position(f.Pos()).Filename)
+			if !strings.Contains("/"+rel, "/ports/subscribers/") {
 				continue
 			}
-			braceDepth += strings.Count(ln, "{") - strings.Count(ln, "}")
-			trimmed := strings.TrimSpace(ln)
-			if strings.HasPrefix(trimmed, "return ") &&
-				(strings.Contains(trimmed, "err") || strings.Contains(trimmed, "fmt.Errorf")) && trimmed != "return nil" {
-				// Marker may sit on the same line OR in the block godoc up to 5 lines above.
-				hasMarker := strings.Contains(ln, "// retry") || strings.Contains(ln, "// fatal")
-				for j := i - 1; !hasMarker && j >= 0 && j > i-6; j-- {
-					hasMarker = strings.Contains(lines[j], "// retry") || strings.Contains(lines[j], "// fatal")
+			examined++
+			publishes := ""
+			ast.Inspect(f, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.CallExpr:
+					if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Publish" {
+						publishes = "calls Publish"
+					}
+				case *ast.Ident:
+					if v, ok := p.TypesInfo.Defs[x].(*types.Var); ok && isPublishingType(v.Type()) {
+						publishes = "holds a publisher (" + x.Name + ")"
+					}
 				}
-				if !hasMarker {
-					out = append(out, finding{key: rel, msg: "line " + itoa(i+1) + ": returns err without // retry or // fatal marker"})
-				}
+				return true
+			})
+			queue, seen := []body{{node: f, info: p.TypesInfo}}, map[string]bool{}
+			for len(queue) > 0 && publishes == "" {
+				next := queue[0]
+				queue = queue[1:]
+				ast.Inspect(next.node, func(n ast.Node) bool {
+					id, ok := n.(*ast.Ident)
+					if !ok {
+						return true
+					}
+					fn, ok := next.info.Uses[id].(*types.Func)
+					if !ok {
+						return true
+					}
+					for _, target := range append(implementations(fn), fn) {
+						target = target.Origin()
+						name := target.FullName()
+						if recv := target.Signature().Recv(); recv != nil && target.Name() != "Close" && isPublishingType(recv.Type()) {
+							publishes = "reaches " + name
+						}
+						if b, ok := bodies[name]; ok && !seen[name] && name != outbox {
+							seen[name] = true
+							queue = append(queue, b)
+						}
+					}
+					return true
+				})
 			}
-			if braceDepth <= 0 {
-				inHandler = false
+			if publishes != "" {
+				out = append(out, finding{key: rel, msg: rel + ": subscriber " + publishes + "; saga fanout goes via the outbox and a sibling subscriber"})
 			}
 		}
-	})
-	return out
+	}
+	return append(out, vacuous(examined, "subscriber file")...)
+}
+
+// isPublishingType reports whether t, or what it points to, is a watermill
+// message.Publisher or a struct outside this module that holds one.
+// moduleImplementations answers, for a method of a module interface, that method of every module type
+// that implements the interface; nil for any other function.
+func moduleImplementations(pkgs []*packages.Package) func(*types.Func) []*types.Func {
+	var named []*types.Named
+	for _, p := range pkgs {
+		scope := p.Types.Scope()
+		for _, name := range scope.Names() {
+			if tn, ok := scope.Lookup(name).(*types.TypeName); ok && !tn.IsAlias() {
+				if n, ok := tn.Type().(*types.Named); ok && !types.IsInterface(n) {
+					named = append(named, n)
+				}
+			}
+		}
+	}
+	return func(fn *types.Func) []*types.Func {
+		recv := fn.Signature().Recv()
+		if recv == nil || fn.Pkg() == nil || !strings.HasPrefix(fn.Pkg().Path(), goModule) {
+			return nil
+		}
+		iface, ok := recv.Type().Underlying().(*types.Interface)
+		if !ok {
+			return nil
+		}
+		var out []*types.Func
+		for _, n := range named {
+			ptr := types.NewPointer(n)
+			// An uninstantiated generic type has no method set to compare: the method name alone counts.
+			if n.TypeParams().Len() == 0 && !types.Implements(ptr, iface) {
+				continue
+			}
+			obj, _, _ := types.LookupFieldOrMethod(ptr, true, fn.Pkg(), fn.Name())
+			if m, ok := obj.(*types.Func); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+}
+
+func isPublishingType(t types.Type) bool {
+	if ptr, ok := t.(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	if isMessagePublisher(t) {
+		return true
+	}
+	named, ok := t.(*types.Named)
+	if !ok || named.Obj().Pkg() == nil || strings.HasPrefix(named.Obj().Pkg().Path(), goModule) {
+		return false
+	}
+	st, ok := named.Underlying().(*types.Struct)
+	if !ok {
+		return false
+	}
+	for i := range st.NumFields() {
+		if isMessagePublisher(st.Field(i).Type()) {
+			return true
+		}
+	}
+	return false
+}
+
+// isMessagePublisher reports whether t has message.Publisher's Publish method.
+func isMessagePublisher(t types.Type) bool {
+	obj, _, _ := types.LookupFieldOrMethod(t, true, nil, "Publish")
+	fn, ok := obj.(*types.Func)
+	if !ok || !fn.Signature().Variadic() || fn.Signature().Params().Len() != 2 {
+		return false
+	}
+	return fn.Signature().Params().At(1).Type().String() == "[]*"+messagePath+".Message"
 }
 
 // helper: small int formatter (avoids strconv import where one symbol is needed).

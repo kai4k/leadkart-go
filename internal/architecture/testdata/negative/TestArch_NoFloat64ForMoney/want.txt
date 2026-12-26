@@ -1,1 +1,6 @@
 internal/demo/domain/bad.go:Amount
+internal/demo/domain/names.go:UnitPrice
+internal/demo/domain/names.go:amountPaisa
+internal/demo/domain/inferred.go:Price
+internal/demo/domain/inferred.go:discountFee
+internal/demo/domain/inferred.go:balance

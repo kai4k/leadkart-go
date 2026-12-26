@@ -35,7 +35,7 @@ const (
 	HandlerReserveStockOnRetry = "inventory.subscribers.ReserveStockOnRetry"
 )
 
-// arch-test:idempotency-via-dedup-ledger — the reserve is decided once per reservation
+// Idempotent by dedup-ledger: the reserve is decided once per reservation
 // request id in inventory.stock_requests (written in the reserve's transaction), so a
 // redelivered order_confirmed.v1, or one the order's return to quotation voided first,
 // reserves nothing (router IdempotencyMiddleware is primary).

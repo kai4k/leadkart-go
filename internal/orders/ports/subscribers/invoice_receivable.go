@@ -18,7 +18,7 @@ import (
 // HandlerOpenInvoiceReceivable is the CI-stable handler name of the invoice's money step. DO NOT rename.
 const HandlerOpenInvoiceReceivable = "orders.subscribers.OpenInvoiceReceivable"
 
-// arch-test:idempotency-via-state-machine — the receivable row is an upsert from the source rows under the customer's
+// Idempotent by state-machine: the receivable row is an upsert from the source rows under the customer's
 // money lock (a redelivery writes the same row), and the held token's application is guarded by the receipt's earmark,
 // moved held → applied under its row lock, so a redelivery finds nothing held and applies nothing.
 

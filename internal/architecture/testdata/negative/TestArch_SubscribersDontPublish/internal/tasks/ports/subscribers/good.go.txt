@@ -1,5 +1,5 @@
 package subscribers
 
-func handle() {
-	cmd.Handle(ctx, e)
-}
+import "github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_SubscribersDontPublish/internal/tasks/wrapper"
+
+func good(s wrapper.Store) error { return s.Save() }

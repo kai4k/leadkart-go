@@ -41,7 +41,7 @@ type ReleaseOrderStockResult struct {
 // ReleaseOrderStockHandler releases an order's reservation across all holding
 // batches in one tx.
 //
-// arch-test:idempotency-via-outstanding-ledger — a re-delivered cancel sees an
+// Idempotent by outstanding-ledger: a re-delivered cancel sees an
 // empty outstanding set (the prior release zeroed it) and no-ops.
 type ReleaseOrderStockHandler struct {
 	uow           pg.UnitOfWork
@@ -170,7 +170,7 @@ type ReleaseReopenedOrderStockCommand struct {
 // (the two events reach different handlers with no order between them), finds it decided and moves nothing. A release is
 // never refused: nothing held is answered with batch_count 0.
 //
-// arch-test:idempotency-via-dedup-ledger — the release request id is kept in inventory.stock_requests in the same
+// Idempotent by dedup-ledger: the release request id is kept in inventory.stock_requests in the same
 // transaction as the release, the void and the reply; a redelivery is answered again from the row.
 type ReleaseReopenedOrderStockHandler struct {
 	host requestHost

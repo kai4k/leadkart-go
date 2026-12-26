@@ -191,7 +191,7 @@ type ShipOrderForDispatchCommand struct {
 // an operator. Neither is reachable through a reservation (FEFO never holds such a batch), so the closed list
 // of three refusals stays as it is.
 //
-// arch-test:idempotency-via-dedup-ledger — the request id is the dispatch attempt id, kept in
+// Idempotent by dedup-ledger: the request id is the dispatch attempt id, kept in
 // inventory.stock_requests in the same transaction as the shipment and its reply.
 type ShipOrderForDispatchHandler struct {
 	host requestHost
@@ -277,7 +277,7 @@ type ReceiveGoodsReceiptCommand struct {
 // the first refused line (nothing moved). A batch another path made at the same moment
 // ([batch.ErrBatchNumberTaken]) is returned: the retry finds it.
 //
-// arch-test:idempotency-via-dedup-ledger — the request id is the receipt id, kept in
+// Idempotent by dedup-ledger: the request id is the receipt id, kept in
 // inventory.stock_requests in the same transaction as the stock and its reply.
 type ReceiveGoodsReceiptHandler struct {
 	host requestHost
@@ -436,7 +436,7 @@ type ReturnDebitNoteGoodsCommand struct {
 // by event: [integrationevents.StockReturnedToMakerV1], or [integrationevents.StockReturnRefusedV1] with
 // batch_not_found or not_quarantined (nothing moved).
 //
-// arch-test:idempotency-via-dedup-ledger — the request id is the debit note id, kept in
+// Idempotent by dedup-ledger: the request id is the debit note id, kept in
 // inventory.stock_requests in the same transaction as the return and its reply.
 type ReturnDebitNoteGoodsHandler struct {
 	host requestHost

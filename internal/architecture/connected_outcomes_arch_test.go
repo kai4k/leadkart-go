@@ -14,10 +14,7 @@ import (
 // arch-test:no-negative-fixture (compares two functions' results; there is no source tree to plant)
 func TestArch_ConnectedCallOutcomesAgree(t *testing.T) {
 	t.Parallel()
-	for _, o := range []calllog.Outcome{
-		calllog.OutcomeConnected, calllog.OutcomeNoAnswer, calllog.OutcomeBusy, calllog.OutcomeWrongNumber, calllog.OutcomeNotInterested,
-		calllog.OutcomeInterested, calllog.OutcomeCallbackRequested, calllog.OutcomeConverted, calllog.OutcomeOther,
-	} {
+	for _, o := range calllog.Outcomes() {
 		require.Equal(t, activity.IsConnected(o.String()), o.Connected(), o)
 	}
 }

@@ -83,8 +83,8 @@ func unauditedExports(t *testing.T, h http.Handler, rows func() []audit.Entry, r
 		var p struct {
 			Route string `json:"route"`
 		}
-		if json.Unmarshal(got[0].Payload, &p) != nil || p.Route != route || got[0].Action != audit.ActionAPIExport {
-			bad = append(bad, route+": row "+got[0].Action+" "+string(got[0].Payload))
+		if json.Unmarshal(got[0].Payload.JSON(), &p) != nil || p.Route != route || got[0].Action != audit.ActionAPIExport {
+			bad = append(bad, route+": row "+got[0].Action+" "+got[0].Payload.String())
 		}
 	}
 	return bad

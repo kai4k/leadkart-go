@@ -1,1 +1,1 @@
-internal/demo/ports/subscribers/b.go
+internal/demo/ports/subscribers/c.go:HandlerWidget

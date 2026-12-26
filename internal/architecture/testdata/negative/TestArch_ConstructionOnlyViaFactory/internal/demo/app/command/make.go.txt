@@ -2,4 +2,4 @@ package command
 
 import "github.com/leadkart/leadkart-go/internal/demo/domain/widget"
 
-var _ = widget.Widget{}
+var _ = widget.Gizmo{}

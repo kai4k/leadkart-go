@@ -15,7 +15,7 @@ const (
 	HandlerMembershipReactivatedCustody = "crm.subscribers.MembershipReactivatedCustody"
 )
 
-// arch-test:idempotency-via-natural-key-precheck — the refresh reads the member's CURRENT status and manager from the directory and writes that answer, so a redelivered or reordered event writes the same value and changes nothing.
+// Idempotent by natural-key-precheck: the refresh reads the member's CURRENT status and manager from the directory and writes that answer, so a redelivered or reordered event writes the same value and changes nothing.
 
 // MembershipCustodySubscriber keeps the reminder custody projection current when a member leaves or
 // returns (ADR 0076 L4, review G4 final I-4): the reminders a leaver holds reach their manager at

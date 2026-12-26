@@ -59,7 +59,7 @@ func newFixture(t *testing.T, factory func(ctx context.Context, key string) (per
 		return factory(ctx, key)
 	}
 
-	keyer := func(key string) string { return "test:facade:" + key }
+	keyer := func(key string) cache.Key { return cache.PlatformKey("test", "facade", key) }
 	f := cache.NewFacade(hc, "test", keyer, wrapped)
 	return &fixture{cache: hc, facade: f, calls: calls, store: store, redisCli: cli}
 }
@@ -305,7 +305,7 @@ func TestFacade_TTL_L1ExpiryFallsThroughToL2(t *testing.T) {
 		calls.Add(1)
 		return factory(ctx, key)
 	}
-	f := cache.NewFacade(hc, "ttl-test", func(s string) string { return "k:" + s }, wrapped,
+	f := cache.NewFacade(hc, "ttl-test", func(s string) cache.Key { return cache.PlatformKey("t", "k", s) }, wrapped,
 		cache.WithTTL(cache.TTL{L1: 50 * time.Millisecond, L2: 5 * time.Minute}))
 
 	if _, err := f.Get(t.Context(), "p1"); err != nil {
@@ -372,7 +372,7 @@ func TestFacade_Invalidate_DuringFactory_DoesNotRePoisonCache(t *testing.T) {
 		})
 		return v, nil
 	}
-	keyer := func(s string) string { return "race:" + s }
+	keyer := func(s string) cache.Key { return cache.PlatformKey("t", "race", s) }
 	f := cache.NewFacade(hc, "race-facade", keyer, factory)
 
 	// Background Get — captures genBefore + source view, then blocks
@@ -452,7 +452,7 @@ func TestFacade_Invalidate_AfterMutation_NextGetSeesFreshValue(t *testing.T) {
 	factory := func(_ context.Context, _ string) (person, error) {
 		return *source.Load(), nil
 	}
-	keyer := func(s string) string { return "seq:" + s }
+	keyer := func(s string) cache.Key { return cache.PlatformKey("t", "seq", s) }
 	f := cache.NewFacade(hc, "seq-facade", keyer, factory)
 
 	// Warm.
@@ -505,7 +505,7 @@ func TestFacade_Set_FencesInFlightFactory(t *testing.T) {
 		})
 		return person{ID: "p1", Email: "factory-stale@source.test"}, nil
 	}
-	keyer := func(s string) string { return "set-race:" + s }
+	keyer := func(s string) cache.Key { return cache.PlatformKey("t", "set-race", s) }
 	f := cache.NewFacade(hc, "set-race-facade", keyer, factory)
 
 	type getResult struct {
@@ -568,7 +568,7 @@ func TestRedisOptions_HungRedisFallsBackQuickly(t *testing.T) {
 		t.Fatalf("cache.New: %v", err)
 	}
 	t.Cleanup(hc.Close)
-	f := cache.NewFacade(hc, "test", func(k string) string { return "test:down:" + k }, okFactory(person{ID: "p1"}))
+	f := cache.NewFacade(hc, "test", func(k string) cache.Key { return cache.PlatformKey("test", "down", k) }, okFactory(person{ID: "p1"}))
 
 	start := time.Now() // arch-test:wall-clock — real socket timeouts are what is measured
 	got, err := f.Get(t.Context(), "p1")

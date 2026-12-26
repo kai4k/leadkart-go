@@ -1,0 +1,9 @@
+package subscribers
+
+import "github.com/ThreeDotsLabs/watermill/components/cqrs"
+
+const HandlerWidget = "demo.subscribers.Widget"
+
+func wireGood(s *S) {
+	_ = cqrs.NewEventHandler(HandlerWidget, s.X)
+}

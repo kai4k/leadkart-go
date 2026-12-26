@@ -15,7 +15,7 @@ const HandlerMembersImported = "imports.subscribers.MembersImported"
 // HandlerMemberImportRefused is the CI-stable handler name. DO NOT rename.
 const HandlerMemberImportRefused = "imports.subscribers.MemberImportRefused"
 
-// arch-test:idempotency-via-dedup-ledger — apply and record share one tenant transaction and the chunk ledger (imports.import_chunks): ChunkIngest does nothing for a chunk already in it (command.ApplyChunkHandler.Handle, command.RecordChunkHandler.Handle); a refused chunk retried under the same X-Command-Id carries the same chunk id (bulkimport.RefusalChunkID).
+// Idempotent by dedup-ledger: apply and record share one tenant transaction and the chunk ledger (imports.import_chunks): ChunkIngest does nothing for a chunk already in it (command.ApplyChunkHandler.Handle, command.RecordChunkHandler.Handle); a refused chunk retried under the same X-Command-Id carries the same chunk id (bulkimport.RefusalChunkID).
 
 // IdentityChunksSubscriber records Identity's team-import chunks on the import log:
 // identity.members_imported.v1 (a committed chunk) and identity.member_import_refused.v1 (a chunk

@@ -147,7 +147,7 @@ func TestTargetPlans_UpdateByID(t *testing.T) {
 	now := nowUTC()
 	v := func(n int64) *int64 { return &n }
 
-	var planID string
+	var planID targetplan.ID
 	require.NoError(t, repo.UpdateByPeriod(t.Context(), tid, period, []memberid.ID{rep}, func(plans map[memberid.ID]*targetplan.Plan) (bool, error) {
 		planID = plans[rep].ID()
 		_, err := plans[rep].Set(targetplan.SetInput{ValuePaise: v(100), Change: targetplan.Change{Actor: manager}, Now: now})
@@ -168,7 +168,7 @@ func TestTargetPlans_UpdateByID(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, foreign, "another company reads no trail")
 
-	require.ErrorIs(t, repo.UpdateByID(t.Context(), tid, uuid.NewString(), func(*targetplan.Plan) (bool, error) { return true, nil }), targetplan.ErrNotFound)
+	require.ErrorIs(t, repo.UpdateByID(t.Context(), tid, targetplan.ID(uuid.NewString()), func(*targetplan.Plan) (bool, error) { return true, nil }), targetplan.ErrNotFound)
 	require.ErrorIs(t, repo.UpdateByID(t.Context(), tenancy.ID(uuid.NewString()), planID, func(*targetplan.Plan) (bool, error) { return true, nil }),
 		targetplan.ErrNotFound, "another company's plan is not found")
 }

@@ -1,0 +1,6 @@
+jobs:
+  integration:
+    strategy:
+      matrix:
+        include:
+          - { name: tasks, pkg: ./internal/tasks/... }

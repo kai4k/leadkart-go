@@ -22,7 +22,7 @@ const (
 	HandlerPurchaseReversalRefused = "purchase.subscribers.PurchaseReversalRefused"
 )
 
-// arch-test:idempotency-via-state-machine — every handler here moves a receipt only while it waits for that
+// Idempotent by state-machine: every handler here moves a receipt only while it waits for that
 // step of that attempt, so a redelivered or late message changes nothing.
 
 // ReceiptCancelSubscriber runs the packing-material step and applies Inventory's answers.

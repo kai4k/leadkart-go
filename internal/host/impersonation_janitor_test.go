@@ -28,7 +28,7 @@ type endLog struct {
 }
 
 func (l *endLog) End(ctx context.Context, id string, why impersonation.EndReason) (bool, error) {
-	if _, err := l.store.Remove(ctx, id, why); err != nil {
+	if _, err := l.store.Remove(ctx, impersonation.ID(id), why); err != nil {
 		return false, nil
 	}
 	l.mu.Lock()
@@ -45,7 +45,7 @@ func (l *endLog) got() []string {
 
 func janitorSession(t *testing.T, store impersonation.Store, d time.Duration, now time.Time) impersonation.Session {
 	t.Helper()
-	sess, err := impersonation.NewSession(ids.NewV7().String(), "0190a000-0000-7000-8000-0000000000e7", "0190a000-0000-7000-8000-0000000000e8",
+	sess, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "0190a000-0000-7000-8000-0000000000e7", "0190a000-0000-7000-8000-0000000000e8",
 		"janitor test ticket 9100", d, now)
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
@@ -72,8 +72,8 @@ func TestImpersonationJanitor_ATickEndsEachExpiredSessionOnce(t *testing.T) {
 	host.TickJanitor(t.Context(), j)
 	host.TickJanitor(t.Context(), j)
 	got := ends.got()
-	if len(got) != 2 || !strings.Contains(strings.Join(got, ","), expired[0].ID()+" expired") ||
-		!strings.Contains(strings.Join(got, ","), expired[1].ID()+" expired") {
+	if len(got) != 2 || !strings.Contains(strings.Join(got, ","), string(expired[0].ID())+" expired") ||
+		!strings.Contains(strings.Join(got, ","), string(expired[1].ID())+" expired") {
 		t.Fatalf("ends = %v, want each expired session once, reason expired", got)
 	}
 	if _, err := store.GetByID(t.Context(), live.ID()); err != nil {
@@ -98,7 +98,7 @@ func TestImpersonationJanitor_RunStopsWithTheServer(t *testing.T) {
 		}()
 		time.Sleep(time.Minute + host.ImpersonationJanitorInterval) // arch-test:wait-justified — fake time inside the synctest bubble: passes one interval at once
 		synctest.Wait()
-		if got := ends.got(); len(got) != 1 || got[0] != expiring.ID()+" expired" {
+		if got := ends.got(); len(got) != 1 || got[0] != string(expiring.ID())+" expired" {
 			t.Fatalf("ends = %v, want the expired session's end after an interval", got)
 		}
 		cancel()

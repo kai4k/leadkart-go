@@ -276,7 +276,7 @@ func TestCreateImpersonationSession_RequiresTheOperatorsSession(t *testing.T) {
 // into the in-memory store + returns the session ID.
 func seedSession(t *testing.T, store impersonation.Store, operatorID string) string {
 	t.Helper()
-	sess, err := impersonation.NewSession(ids.NewV7().String(),
+	sess, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()),
 		operatorID,
 		"22222222-2222-2222-2222-222222222222", // target tenant
 		"investigate-customer-issue-ticket-1234",
@@ -289,7 +289,7 @@ func seedSession(t *testing.T, store impersonation.Store, operatorID string) str
 	if err := store.Add(t.Context(), sess); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	return sess.ID()
+	return string(sess.ID())
 }
 
 // TestEndImpersonationSession_RejectsMissingInputs is the input
@@ -353,7 +353,7 @@ func TestEndImpersonationSession_DifferentOperator_IdempotentNil(t *testing.T) {
 		t.Fatalf("Handle: got %v, want nil (cross-operator collapses to idempotent)", err)
 	}
 	// State assertion: session still present — the delete was NOT executed.
-	if _, getErr := store.GetByID(t.Context(), sessionID); getErr != nil {
+	if _, getErr := store.GetByID(t.Context(), impersonation.ID(sessionID)); getErr != nil {
 		t.Fatalf("Get post-attempted-cross-delete: got %v, want session still present", getErr)
 	}
 }
@@ -414,7 +414,7 @@ func TestCreateImpersonationSession_WritesTheStartEvent(t *testing.T) {
 		t.Fatalf("token: is_super_user %v act %+v, want the downgraded token carrying act.su", claims.IsSuperUser, claims.Act)
 	}
 	// review AUD N-2: the session keeps the flag for an end no request carries (expiry, stamp, sign-in)
-	if stored, err := store.GetByID(t.Context(), res.SessionID); err != nil || !stored.OperatorIsSuperUser() {
+	if stored, err := store.GetByID(t.Context(), impersonation.ID(res.SessionID)); err != nil || !stored.OperatorIsSuperUser() {
 		t.Fatalf("stored session %+v %v, want it to keep the operator's Super Admin flag", stored, err)
 	}
 }
@@ -459,7 +459,7 @@ func TestEndImpersonationSession_WritesTheEndEventOrFails(t *testing.T) {
 	if !res.Ended || res.TargetTenantID != "22222222-2222-2222-2222-222222222222" {
 		t.Fatalf("result = %+v, want ended in the seeded company", res)
 	}
-	if _, err := store.GetByID(t.Context(), sessionID); !errors.Is(err, impersonation.ErrSessionNotFound) {
+	if _, err := store.GetByID(t.Context(), impersonation.ID(sessionID)); !errors.Is(err, impersonation.ErrSessionNotFound) {
 		t.Fatalf("the session is still open: %v", err)
 	}
 	if len(events.got) != 1 {
@@ -501,7 +501,7 @@ func TestEndImpersonationSession_AnAmbiguousCommitLeavesTheSessionEnded(t *testi
 	if _, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{OperatorID: eventsOperator, SessionID: sessionID}); err == nil {
 		t.Fatal("an unknown commit outcome answered success")
 	}
-	if _, err := store.GetByID(t.Context(), sessionID); !errors.Is(err, impersonation.ErrSessionNotFound) {
+	if _, err := store.GetByID(t.Context(), impersonation.ID(sessionID)); !errors.Is(err, impersonation.ErrSessionNotFound) {
 		t.Fatalf("the session was put back after its end event may have committed: %v", err)
 	}
 }
@@ -514,7 +514,7 @@ func TestImpersonationEnder_EndsTheSessionAndWritesItsEndEvent(t *testing.T) {
 	t.Parallel()
 	for _, why := range []impersonation.EndReason{impersonation.EndExpired, impersonation.EndStampRotated, impersonation.EndSignedInElsewhere} {
 		store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
-		sess, err := impersonation.NewSession(ids.NewV7().String(), eventsOperator, "22222222-2222-2222-2222-222222222222", "investigate-customer-issue-ticket-1234",
+		sess, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), eventsOperator, "22222222-2222-2222-2222-222222222222", "investigate-customer-issue-ticket-1234",
 			30*time.Minute, testNow)
 		if err != nil {
 			t.Fatalf("NewSession: %v", err)
@@ -525,24 +525,24 @@ func TestImpersonationEnder_EndsTheSessionAndWritesItsEndEvent(t *testing.T) {
 		}
 		events := &sentEvents{}
 		ender := command.NewImpersonationEnder(fakeUoW{}, store, events, func() time.Time { return testNow.Add(time.Hour) })
-		ended, err := ender.End(t.Context(), sess.ID(), why)
+		ended, err := ender.End(t.Context(), string(sess.ID()), why)
 		if err != nil || !ended {
 			t.Fatalf("End(%s) = %v, %v", why, ended, err)
 		}
 		got, ok := events.got[0].(integrationevents.ImpersonationEndedV1)
-		if len(events.got) != 1 || !ok || got.SessionID.String() != sess.ID() || got.EndReason != string(why) || !got.OperatorIsSuperUser ||
+		if len(events.got) != 1 || !ok || got.SessionID.String() != string(sess.ID()) || got.EndReason != string(why) || !got.OperatorIsSuperUser ||
 			got.Reason != sess.Reason() || !got.OccurredAtUTC.Equal(testNow.Add(time.Hour)) {
 			t.Fatalf("%s: events = %+v", why, events.got)
 		}
 		if _, err := store.GetByID(t.Context(), sess.ID()); !errors.Is(err, impersonation.ErrSessionNotFound) {
 			t.Fatalf("%s: the session is still live: %v", why, err)
 		}
-		if again, err := ender.End(t.Context(), sess.ID(), why); err != nil || again || len(events.got) != 1 {
+		if again, err := ender.End(t.Context(), string(sess.ID()), why); err != nil || again || len(events.got) != 1 {
 			t.Fatalf("%s: a second end = %v, %v, events %d; want nothing", why, again, err, len(events.got))
 		}
 	}
 	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
-	sess, err := impersonation.NewSession(ids.NewV7().String(), eventsOperator, "22222222-2222-2222-2222-222222222222", "investigate-customer-issue-ticket-1234",
+	sess, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), eventsOperator, "22222222-2222-2222-2222-222222222222", "investigate-customer-issue-ticket-1234",
 		30*time.Minute, testNow)
 	if err != nil {
 		t.Fatal(err)
@@ -550,7 +550,7 @@ func TestImpersonationEnder_EndsTheSessionAndWritesItsEndEvent(t *testing.T) {
 	if err := store.Add(t.Context(), sess); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := command.NewImpersonationEnder(fakeUoW{}, store, failingEvents{}, func() time.Time { return testNow }).End(t.Context(), sess.ID(), impersonation.EndExpired); err == nil {
+	if _, err := command.NewImpersonationEnder(fakeUoW{}, store, failingEvents{}, func() time.Time { return testNow }).End(t.Context(), string(sess.ID()), impersonation.EndExpired); err == nil {
 		t.Fatal("an end event that could not be written answered success")
 	}
 }
@@ -587,14 +587,14 @@ type brokenImpersonationStore struct {
 	getErr, removeErr error
 }
 
-func (s brokenImpersonationStore) GetByID(ctx context.Context, id string) (impersonation.Session, error) {
+func (s brokenImpersonationStore) GetByID(ctx context.Context, id impersonation.ID) (impersonation.Session, error) {
 	if s.getErr != nil {
 		return impersonation.Session{}, s.getErr
 	}
 	return s.ImpersonationMemoryStore.GetByID(ctx, id)
 }
 
-func (s brokenImpersonationStore) Remove(ctx context.Context, id string, why impersonation.EndReason) (impersonation.Session, error) {
+func (s brokenImpersonationStore) Remove(ctx context.Context, id impersonation.ID, why impersonation.EndReason) (impersonation.Session, error) {
 	if s.removeErr != nil {
 		return impersonation.Session{}, s.removeErr
 	}

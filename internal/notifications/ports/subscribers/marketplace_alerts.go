@@ -14,7 +14,7 @@ import (
 	platformevents "github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 )
 
-// arch-test:idempotency-via-dedup-window — every notification routes through CreateNotification → repository.Add, whose
+// Idempotent by dedup-window: every notification routes through CreateNotification → repository.Add, whose
 // time-windowed dedup probe suppresses a re-delivered alert (ErrDuplicateInDedupWindow → success); each alert's source id names the
 // line it crossed, so the purchase that crossed it is the only one that says it.
 

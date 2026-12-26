@@ -1,1 +1,4 @@
 internal/tasks/app/wire.go
+cmd/worker/main.go
+internal/tasks/app/aliased.go
+internal/tasks/app/dotted.go

@@ -14,7 +14,7 @@ import (
 // HandlerMembersRegistered is the CI-stable handler name. DO NOT rename.
 const HandlerMembersRegistered = "people.subscribers.MembersRegistered"
 
-// arch-test:idempotency-via-natural-key — a leave type is granted once per member and year.
+// Idempotent by natural-key: a leave type is granted once per member and year.
 
 // MembersRegisteredSubscriber grants new members their leave from identity.members_registered.v1.
 type MembersRegisteredSubscriber struct{ grant command.GrantLeaveHandler }

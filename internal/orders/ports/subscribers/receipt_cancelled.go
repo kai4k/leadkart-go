@@ -19,7 +19,7 @@ import (
 // HandlerApplyReceiptCancel is the CI-stable handler name. DO NOT rename.
 const HandlerApplyReceiptCancel = "orders.subscribers.ApplyReceiptCancel"
 
-// arch-test:idempotency-via-dedup-ledger — the order's step writes its outcome to orders.receipt_order_effects (keyed by
+// Idempotent by dedup-ledger: the order's step writes its outcome to orders.receipt_order_effects (keyed by
 // the receipt) in the transaction that changes the order; a redelivery reads it under the order's lock and does nothing.
 
 // ReceiptCancelledSubscriber is the order's side of a token receipt's cancel (the receipt-cancel saga): the person's

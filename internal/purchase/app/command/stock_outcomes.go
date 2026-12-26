@@ -17,7 +17,7 @@ import (
 
 // Inventory's answers to the two requests Purchase sends it (design X4E §3, §4), and the resend of a request that
 // stalled. Each answer settles a Pending document in ONE tenant transaction, guarded by the document's own state
-// (arch-test:idempotency-via-state-machine at the subscribers): a document that is no longer pending is left as it is,
+// (Idempotent by state: machine at the subscribers): a document that is no longer pending is left as it is,
 // so a redelivered or late answer changes nothing.
 
 // ----- goods receipt: received ---------------------------------------------------

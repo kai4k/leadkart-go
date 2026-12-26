@@ -42,7 +42,7 @@ type ReceiveCustomerReturnCommand struct {
 // damaged ones (and any past their printed expiry) into quarantine. Orders has judged the lines, so nothing is
 // refused and nothing is answered.
 //
-// arch-test:idempotency-via-dedup-ledger — the credit note id is the request id, kept in inventory.stock_requests in
+// Idempotent by dedup-ledger: the credit note id is the request id, kept in inventory.stock_requests in
 // the same transaction as the movements.
 type ReceiveCustomerReturnHandler struct {
 	uow           pg.TenantUnitOfWork

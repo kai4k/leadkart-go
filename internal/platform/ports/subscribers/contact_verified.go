@@ -14,7 +14,7 @@ import (
 // HandlerPublishLeadOnContactVerified is the stable cqrs name of [PublishLeadOnContactVerified]; the router keys dead letters by it.
 const HandlerPublishLeadOnContactVerified = "platform.subscribers.PublishLeadOnContactVerified"
 
-// arch-test:idempotency-via-natural-key-precheck — [command.PublishLeadHandler] stores the lead under the id the verify minted and
+// Idempotent by natural-key-precheck: [command.PublishLeadHandler] stores the lead under the id the verify minted and
 // the contact it is published from (uq_pl_source_contact): a lead that exists answers platformlead.ErrExists, which is a no-op.
 
 // PublishLeadOnContactVerified writes the marketplace lead of a verified contact. Verify writes the contact only (design call 27); this

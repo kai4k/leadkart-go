@@ -1,0 +1,6 @@
+version: "3"
+tasks:
+  sqlc:check:
+    cmds:
+      - go tool sqlc generate
+      - git diff --exit-code -- 'internal/*/adapters/db/*.go'

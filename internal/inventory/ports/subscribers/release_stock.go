@@ -21,7 +21,7 @@ const (
 	HandlerReleaseOnOrderReopened = "inventory.subscribers.ReleaseOnOrderReopened"
 )
 
-// arch-test:idempotency-via-outstanding-ledger — release no-ops when the order's
+// Idempotent by outstanding-ledger: release no-ops when the order's
 // outstanding hold is already zero (a prior release drained it, or it was
 // shipped at dispatch), so a redelivered order_cancelled.v1 releases nothing twice.
 // The reopen's release (HandleReopened) is decided once per release request id in

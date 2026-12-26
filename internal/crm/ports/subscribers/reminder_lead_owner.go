@@ -16,7 +16,7 @@ import (
 // HandlerReminderLeadOwner is the CI-stable handler name of the reminders' lead-owner projection. DO NOT rename.
 const HandlerReminderLeadOwner = "crm.subscribers.ReminderLeadOwner"
 
-// arch-test:idempotency-via-natural-key-precheck — the projection writes the lead's CURRENT owner, read from the lead in the same statement, and only where it differs: a redelivered, late or reordered event writes the same value.
+// Idempotent by natural-key-precheck: the projection writes the lead's CURRENT owner, read from the lead in the same statement, and only where it differs: a redelivered, late or reordered event writes the same value.
 
 // ReminderLeadOwnerSubscriber keeps the owner of a lead on its pending reminders (the follow-ups worklist's read
 // model, migration 20261221010009). A lead's owner changes by one event only, `crm.lead_assigned.v1`: a single

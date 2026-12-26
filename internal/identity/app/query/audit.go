@@ -366,7 +366,7 @@ func (h ListPlatformAccessHandler) Handle(ctx context.Context, q ListPlatformAcc
 			Status  int               `json:"status"`
 			Reason  string            `json:"reason"`
 		}
-		if json.Unmarshal(e.Payload, &p) == nil {
+		if json.Unmarshal(e.Stored, &p) == nil {
 			v.Method, v.Route, v.PathIDs, v.Status, v.Reason = p.Method, p.Route, p.PathIDs, p.Status, p.Reason
 		}
 		views = append(views, v)
@@ -461,7 +461,7 @@ func entriesToViews(entries []audit.Entry) []AuditEventView {
 			DurationMs:    e.Duration.Milliseconds(),
 			Succeeded:     e.Succeeded,
 			FailureReason: e.FailureReason,
-			PayloadRaw:    e.Payload,
+			PayloadRaw:    e.Stored,
 			BySupport:     e.ActOperatorID != uuid.Nil,
 		}
 		out = append(out, v)

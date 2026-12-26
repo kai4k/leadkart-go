@@ -56,7 +56,7 @@ func TestImpersonationStorePG_ExpiredSessionEndsOnceAcrossTwoJanitors(t *testing
 		wg.Wait()
 	}
 
-	ended := hosttest.ImpersonationEndEvents(t, pool, sess.ID())
+	ended := hosttest.ImpersonationEndEvents(t, pool, string(sess.ID()))
 	if len(ended) != 1 || ended[0]["end_reason"] != string(impersonation.EndExpired) || ended[0]["operator_is_super_user"] != true {
 		t.Fatalf("end events = %+v, want one, reason expired, flagged Super Admin", ended)
 	}

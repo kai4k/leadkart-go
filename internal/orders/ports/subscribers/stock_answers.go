@@ -22,7 +22,7 @@ const (
 	HandlerStockReservationFailed = "orders.subscribers.StockReservationFailed"
 )
 
-// arch-test:idempotency-via-state-machine — the order takes an answer only while it awaits the request the answer names;
+// Idempotent by state-machine: the order takes an answer only while it awaits the request the answer names;
 // a redelivered or stale answer finds another request, or an answered one, and changes nothing.
 
 // StockAnswersSubscriber is the order's side of its stock reservation: Inventory answers held or short.
