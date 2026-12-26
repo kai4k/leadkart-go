@@ -38,6 +38,7 @@ import (
 //	POST /api/v1/dispatch/consignment-notes/{id}/in-transit    dispatched → in_transit
 //	POST /api/v1/dispatch/consignment-notes/{id}/delivered     → delivered (terminal)
 //	POST /api/v1/dispatch/consignment-notes/{id}/failed        → failed (terminal)
+//	POST /api/v1/dispatch/consignment-notes/{id}/redispatch    failed → dispatched, same invoice
 //	PUT  /api/v1/dispatch/consignment-notes/{id}/eway-bills     record or replace the e-way bill
 //
 // Per-handler permission gates (ADR 0036 closed-set catalog):
@@ -61,6 +62,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/in-transit", manage(handleMarkInTransit(log, a)))
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/delivered", manage(handleMarkDelivered(log, a)))
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/failed", manage(handleMarkFailed(log, a)))
+	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/redispatch", manage(handleRedispatch(log, a)))
 	mux.Handle("PUT /api/v1/dispatch/consignment-notes/{consignmentNoteId}/eway-bills", manage(handleRecordEwayBill(log, a)))
 }
 
@@ -108,6 +110,17 @@ func handleCreate(log *slog.Logger, a app.Application) http.Handler {
 		}
 		if !visible {
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
+			return
+		}
+		// by hand, a note is opened only for packed goods that have not left
+		shipment, err := a.Shipments.OrderShipment(r.Context(), tid, orderID)
+		if err != nil {
+			log.ErrorContext(r.Context(), "dispatch: create consignment note: order state", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
+			return
+		}
+		if !shipment.AwaitsNote {
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderNotPacked, "a consignment note is for a packed order that has not left")
 			return
 		}
 		out, err := a.Commands.CreateConsignmentNote.Handle(r.Context(), command.CreateConsignmentNoteCommand{
@@ -335,6 +348,31 @@ func handleMarkFailed(log *slog.Logger, a app.Application) http.Handler {
 			TransitionedByMembership: actor,
 		})
 		writeNoteResult(w, log, r, a, tid, id, "mark failed", err)
+	})
+}
+
+func handleRedispatch(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor, tid, id, ok := actorTenantID(w, r)
+		if !ok {
+			return
+		}
+		var req MarkDispatchedRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			return
+		}
+		if strings.TrimSpace(req.DocketNumber) == "" {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeDocketRequired, "docket_number is required")
+			return
+		}
+		if !requireNoteInScope(w, log, r, a, tid, id, "redispatch") {
+			return
+		}
+		err := a.Commands.Redispatch.Handle(r.Context(), command.RedispatchCommand{
+			TenantID: tid, ConsignmentNoteID: id, DocketNumber: req.DocketNumber, RequestedBy: actor,
+		})
+		writeNoteResult(w, log, r, a, tid, id, "redispatch", err)
 	})
 }
 

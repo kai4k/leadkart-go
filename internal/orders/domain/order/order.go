@@ -825,8 +825,9 @@ func (o *Order) PullEvents() []Event {
 func (o *Order) recordEvent(e Event) { o.events = append(o.events, e) }
 
 // CheckCancel is the order's own refusal of a cancel, known before anything else is read: a dispatching order is
-// [ErrDispatchInProgress] (the dispatch must settle first), a complete one [ErrInvalidTransition]; any other state may
-// be cancelled (a cancelled one again is [Order.Cancel]'s no-op). It changes nothing.
+// [ErrDispatchInProgress] (the dispatch must settle first), a dispatched, delivered or complete one
+// [ErrInvalidTransition] (the goods left: they come back on a return, with its credit note); any other state may be
+// cancelled (a cancelled one again is [Order.Cancel]'s no-op). It changes nothing.
 func (o *Order) CheckCancel() error { return o.state.CheckCancel() }
 
 // CheckCancel is the refusal of a cancel from state s (see [Order.CheckCancel]), for a reader that has the state only.
@@ -834,8 +835,8 @@ func (s State) CheckCancel() error {
 	switch s {
 	case StateDispatching:
 		return ErrDispatchInProgress
-	case StateComplete:
-		return fmt.Errorf("%w: cannot cancel completed order", ErrInvalidTransition)
+	case StateDispatched, StateDelivered, StateComplete:
+		return fmt.Errorf("%w: cannot cancel a %s order: take the goods back with a credit note", ErrInvalidTransition, s)
 	}
 	return nil
 }

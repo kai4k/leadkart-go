@@ -119,7 +119,7 @@ func StartFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts FulfilmentO
 	attach := orderscommand.NewAttachConsignmentHandler(orderRepo)
 
 	release := inventorysubscribers.NewReleaseStockSubscriber(
-		inventorycommand.NewReleaseOrderStockHandler(tx, batches, movements, movements, time.Now, newMID),
+		inventorycommand.NewReleaseOrderStockHandler(tx, batches, movements, movements, inventoryRequests, time.Now, newMID),
 		inventorycommand.NewReleaseReopenedOrderStockHandler(tx, inventoryRequests, batches, movements, movements, inventoryOutbox, time.Now, newMID), log)
 	dispatchCancelled := dispatchsubscribers.NewOrderCancelledSubscriber(
 		dispatchcommand.NewCancelForOrderHandler(tx, dispatchRepo, dispatchLock, dispatchCancellations, time.Now), log)

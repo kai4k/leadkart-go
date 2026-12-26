@@ -23,10 +23,12 @@ import (
 // releases the hold while a cancel AFTER consumption (ledger already zero)
 // no-ops cleanly.
 type ReleaseOrderStockCommand struct {
-	TenantID          tenancy.ID
-	OrderID           string
-	ActorMembershipID memberid.ID
-	Reason            string
+	TenantID tenancy.ID
+	OrderID  string
+	// ReservationRequestID is the confirm's reserve, voided if it has not run yet (uuid.Nil for none).
+	ReservationRequestID uuid.UUID
+	ActorMembershipID    memberid.ID
+	Reason               string
 }
 
 // ReleaseOrderStockResult reports whether anything was released and across how
@@ -46,22 +48,26 @@ type ReleaseOrderStockHandler struct {
 	batches       batch.Repository
 	movements     stockmovement.Repository
 	ledger        ReservationLedger
+	requests      stockrequest.Repository
 	now           func() time.Time
 	newMovementID func() stockmovement.ID
 }
 
 // NewReleaseOrderStockHandler wires the handler. newMovementID required;
 // .
-func NewReleaseOrderStockHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, ledger ReservationLedger, now func() time.Time, newMovementID func() stockmovement.ID) ReleaseOrderStockHandler {
+func NewReleaseOrderStockHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, ledger ReservationLedger, requests stockrequest.Repository, now func() time.Time, newMovementID func() stockmovement.ID) ReleaseOrderStockHandler {
 	if newMovementID == nil {
 		panic("command: NewReleaseOrderStockHandler newMovementID required")
 	}
 	if now == nil {
 		panic("command: NewReleaseOrderStockHandler now required")
 	}
+	if requests == nil {
+		panic("command: NewReleaseOrderStockHandler requests required")
+	}
 	return ReleaseOrderStockHandler{
 		uow: uow, batches: batches, movements: movements, ledger: ledger,
-		now: now, newMovementID: newMovementID,
+		requests: requests, now: now, newMovementID: newMovementID,
 	}
 }
 
@@ -76,6 +82,9 @@ func (h ReleaseOrderStockHandler) Handle(ctx context.Context, cmd ReleaseOrderSt
 	step := releaseStep{batches: h.batches, movements: h.movements, ledger: h.ledger, now: h.now, newMovementID: h.newMovementID}
 	var released int
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := voidReservation(ctx, h.requests, cmd.TenantID, cmd.ReservationRequestID, cmd.OrderID, cmd.ActorMembershipID, h.now()); err != nil {
+			return fmt.Errorf("release order stock: %w", err)
+		}
 		var rerr error
 		released, rerr = step.release(ctx, cmd.TenantID, cmd.OrderID, cmd.ActorMembershipID, cmd.Reason)
 		return rerr
@@ -187,8 +196,8 @@ func (h ReleaseReopenedOrderStockHandler) Handle(ctx context.Context, cmd Releas
 	orderID := cmd.OrderID.String()
 	req := requestOf{tenantID: cmd.TenantID, id: cmd.ReleaseRequestID, kind: stockrequest.KindOrderRelease, sourceID: orderID, actor: cmd.Actor}
 	return h.host.run(ctx, req, func(ctx context.Context) (decision, error) {
-		if err := h.voidReservation(ctx, cmd); err != nil {
-			return decision{}, err
+		if err := voidReservation(ctx, h.host.requests, cmd.TenantID, cmd.ReservationRequestID, orderID, cmd.Actor, h.host.now()); err != nil {
+			return decision{}, fmt.Errorf("release reopened order stock: %w", err)
 		}
 		released, err := h.step.release(ctx, cmd.TenantID, orderID, cmd.Actor, "the order went back to quotation")
 		if err != nil {
@@ -200,28 +209,28 @@ func (h ReleaseReopenedOrderStockHandler) Handle(ctx context.Context, cmd Releas
 	})
 }
 
-// voidReservation decides the confirm's reservation request as refused order_reopened when nothing has decided it. Its
-// key is the request id: a reserve committing meanwhile conflicts with it, and the delivery retries, finds the reserve
-// done and releases its hold.
-func (h ReleaseReopenedOrderStockHandler) voidReservation(ctx context.Context, cmd ReleaseReopenedOrderStockCommand) error {
-	if cmd.ReservationRequestID == uuid.Nil {
+// voidReservation decides the confirm's reservation request as refused order_reopened (the order left confirmed: a
+// reopen or a cancel) when nothing has decided it. Its key is the request id: a reserve committing meanwhile conflicts
+// with it, and the delivery retries, finds the reserve done and releases its hold.
+func voidReservation(ctx context.Context, requests stockrequest.Repository, tenantID tenancy.ID, requestID uuid.UUID, orderID string, actor memberid.ID, now time.Time) error {
+	if requestID == uuid.Nil {
 		return nil
 	}
-	id := stockrequest.ID(cmd.ReservationRequestID.String())
-	_, err := h.host.requests.GetByID(ctx, cmd.TenantID, id)
+	id := stockrequest.ID(requestID.String())
+	_, err := requests.GetByID(ctx, tenantID, id)
 	switch {
 	case err == nil:
-		return nil // the reserve ran (or was voided by an earlier delivery): its hold, if any, is released below
+		return nil // the reserve ran (or was voided by an earlier delivery): its hold, if any, is released after this
 	case !errors.Is(err, stockrequest.ErrNotFound):
-		return fmt.Errorf("release reopened order stock: read the reservation: %w", err)
+		return fmt.Errorf("read the reservation: %w", err)
 	}
-	void, err := stockrequest.NewRefused(id, cmd.TenantID, stockrequest.KindOrderReservation, cmd.OrderID.String(), stockrequest.ReasonOrderReopened,
-		emptyAnswer, cmd.Actor, h.host.now())
+	void, err := stockrequest.NewRefused(id, tenantID, stockrequest.KindOrderReservation, orderID, stockrequest.ReasonOrderReopened,
+		emptyAnswer, actor, now)
 	if err != nil {
-		return fmt.Errorf("release reopened order stock: %w", err)
+		return err
 	}
-	if err := h.host.requests.Add(ctx, void); err != nil {
-		return fmt.Errorf("release reopened order stock: void the reservation: %w", err)
+	if err := requests.Add(ctx, void); err != nil {
+		return fmt.Errorf("void the reservation: %w", err)
 	}
 	return nil
 }

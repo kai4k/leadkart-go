@@ -1889,6 +1889,7 @@ orders.order_cancelled.v1 refund object? optional
 orders.order_cancelled.v1 refund.method string required
 orders.order_cancelled.v1 refund.reference string optional
 orders.order_cancelled.v1 refund.refunded_on string required
+orders.order_cancelled.v1 reservation_request_id string optional
 orders.order_cancelled.v1 tenant_id string required
 orders.order_confirmed.v1 $ object required
 orders.order_confirmed.v1 confirmed_at_utc string required

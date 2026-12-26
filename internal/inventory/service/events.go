@@ -45,7 +45,7 @@ func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours, resca
 	// is decided there too, by the confirm's reservation request (apply credit plan 2 T8).
 	inventoryRequests := adapters.NewStockRequestRepository(pool, tx)
 	inventoryReserve := command.NewReserveOrderStockHandler(tx, inventoryBatchRepo, inventoryMovementRepo, inventoryMovementRepo, inventoryRequests, inventoryOutbox, inventoryPolicyReplica, now, newStockMovementID)
-	inventoryRelease := command.NewReleaseOrderStockHandler(tx, inventoryBatchRepo, inventoryMovementRepo, inventoryMovementRepo, now, newStockMovementID)
+	inventoryRelease := command.NewReleaseOrderStockHandler(tx, inventoryBatchRepo, inventoryMovementRepo, inventoryMovementRepo, inventoryRequests, now, newStockMovementID)
 	// An order sent back to quotation: its hold released once per request, the confirm's reserve voided when it has not run.
 	inventoryReleaseReopened := command.NewReleaseReopenedOrderStockHandler(tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo,
 		inventoryMovementRepo, inventoryOutbox, now, newStockMovementID)

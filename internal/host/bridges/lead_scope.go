@@ -9,7 +9,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	dispatchcommand "github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
 // LeadAssignments answers each consumer's LeadSource port from CRM's LeadAssignmentsHandler.
@@ -37,4 +39,17 @@ type OrderLeads struct {
 func (b OrderLeads) LeadOfOrder(ctx context.Context, tenantID tenancy.ID, orderID string) (string, bool, error) {
 	r, err := b.Query.Handle(ctx, ordersquery.LeadOfOrderQuery{TenantID: tenancy.ID(tenantID), OrderID: orderID})
 	return r.LeadID, r.Found, err
+}
+
+// OrderShipment satisfies dispatch's command.ShipmentReader.
+func (b OrderLeads) OrderShipment(ctx context.Context, tenantID tenancy.ID, orderID string) (dispatchcommand.Shipment, error) {
+	r, err := b.Query.Handle(ctx, ordersquery.LeadOfOrderQuery{TenantID: tenancy.ID(tenantID), OrderID: orderID})
+	if err != nil {
+		return dispatchcommand.Shipment{}, err
+	}
+	state := order.State(r.State)
+	return dispatchcommand.Shipment{
+		AwaitsNote:       state == order.StatePacked || state == order.StateInvoiced,
+		OutAndUnreturned: state == order.StateDispatched && !r.GoodsReturned,
+	}, nil
 }

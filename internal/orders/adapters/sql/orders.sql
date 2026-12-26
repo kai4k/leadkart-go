@@ -291,9 +291,15 @@ ORDER  BY grand_total_paise ASC, id ASC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: OrderLeadByID :many
--- The customer lead of one order, for the lead scope another module applies to the order's documents.
-SELECT customer_lead_id
-FROM   orders.orders
-WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    id        = sqlc.arg('id')
+-- The customer lead of one order, for the lead scope another module applies to the order's documents, with
+-- what Dispatch asks of its goods: the state, and whether a credit note took any of them back.
+SELECT o.customer_lead_id, o.state,
+       EXISTS (SELECT 1
+               FROM   orders.invoices i
+               JOIN   orders.credit_notes c ON c.tenant_id = i.tenant_id AND c.invoice_id = i.id
+               WHERE  i.tenant_id = o.tenant_id AND i.order_id = o.id
+               AND    jsonb_path_exists(c.lines, '$[*].returns[*]')) AS goods_returned
+FROM   orders.orders o
+WHERE  o.tenant_id = sqlc.arg('tenant_id')
+AND    o.id        = sqlc.arg('id')
 LIMIT  1;

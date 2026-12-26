@@ -1050,10 +1050,15 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 }
 
 const orderLeadByID = `-- name: OrderLeadByID :many
-SELECT customer_lead_id
-FROM   orders.orders
-WHERE  tenant_id = $1
-AND    id        = $2
+SELECT o.customer_lead_id, o.state,
+       EXISTS (SELECT 1
+               FROM   orders.invoices i
+               JOIN   orders.credit_notes c ON c.tenant_id = i.tenant_id AND c.invoice_id = i.id
+               WHERE  i.tenant_id = o.tenant_id AND i.order_id = o.id
+               AND    jsonb_path_exists(c.lines, '$[*].returns[*]')) AS goods_returned
+FROM   orders.orders o
+WHERE  o.tenant_id = $1
+AND    o.id        = $2
 LIMIT  1
 `
 
@@ -1062,20 +1067,27 @@ type OrderLeadByIDParams struct {
 	ID       pgtype.UUID
 }
 
-// The customer lead of one order, for the lead scope another module applies to the order's documents.
-func (q *Queries) OrderLeadByID(ctx context.Context, arg OrderLeadByIDParams) ([]pgtype.UUID, error) {
+type OrderLeadByIDRow struct {
+	CustomerLeadID pgtype.UUID
+	State          string
+	GoodsReturned  bool
+}
+
+// The customer lead of one order, for the lead scope another module applies to the order's documents, with
+// what Dispatch asks of its goods: the state, and whether a credit note took any of them back.
+func (q *Queries) OrderLeadByID(ctx context.Context, arg OrderLeadByIDParams) ([]OrderLeadByIDRow, error) {
 	rows, err := q.db.Query(ctx, orderLeadByID, arg.TenantID, arg.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []pgtype.UUID
+	var items []OrderLeadByIDRow
 	for rows.Next() {
-		var customer_lead_id pgtype.UUID
-		if err := rows.Scan(&customer_lead_id); err != nil {
+		var i OrderLeadByIDRow
+		if err := rows.Scan(&i.CustomerLeadID, &i.State, &i.GoodsReturned); err != nil {
 			return nil, err
 		}
-		items = append(items, customer_lead_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

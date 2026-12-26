@@ -101,24 +101,25 @@ func TestConsignmentNote_New_RejectsInvalid(t *testing.T) {
 	}
 }
 
-func TestConsignmentNote_MarkFailed_FromAnyNonTerminal(t *testing.T) {
+func TestConsignmentNote_MarkFailed_OnlyAfterTheGoodsLeft(t *testing.T) {
 	t.Parallel()
 	actor := memberid.ID(ids.NewV7().String())
 
-	// From pending.
+	// Nothing left yet: a delivery cannot fail.
 	{
 		cn, _ := consignmentnote.New(sampleNewInput(t))
-		cn.PullEvents()
-		require.ErrorIs(t, cn.MarkFailed("  ", actor, fixedNow().Add(time.Hour)), consignmentnote.ErrInvalid, "a failure names its reason")
-		if err := cn.MarkFailed("address not found", actor, fixedNow().Add(time.Hour)); err != nil {
-			t.Fatalf("fail from pending: %v", err)
-		}
-		if cn.Status() != consignmentnote.StatusFailed {
-			t.Errorf("status=%s want failed", cn.Status())
-		}
-		if cn.FailureReason() != "address not found" {
-			t.Errorf("reason=%s", cn.FailureReason())
-		}
+		require.ErrorIs(t, cn.MarkFailed("address not found", actor, fixedNow().Add(time.Hour)), consignmentnote.ErrInvalidTransition)
+		require.Equal(t, consignmentnote.StatusPending, cn.Status())
+	}
+
+	// From dispatched.
+	{
+		cn, _ := consignmentnote.New(sampleNewInput(t))
+		require.NoError(t, sendOff(cn, "BDX-76", actor, fixedNow().Add(time.Hour)))
+		require.ErrorIs(t, cn.MarkFailed("  ", actor, fixedNow().Add(2*time.Hour)), consignmentnote.ErrInvalid, "a failure names its reason")
+		require.NoError(t, cn.MarkFailed("address not found", actor, fixedNow().Add(2*time.Hour)))
+		require.Equal(t, consignmentnote.StatusFailed, cn.Status())
+		require.Equal(t, "address not found", cn.FailureReason())
 	}
 
 	// From in_transit.
@@ -158,6 +159,7 @@ func TestConsignmentNote_TerminalGuards(t *testing.T) {
 	// Failed → cannot deliver.
 	{
 		cn, _ := consignmentnote.New(sampleNewInput(t))
+		require.NoError(t, sendOff(cn, "BDX-3", actor, fixedNow()))
 		require.NoError(t, cn.MarkFailed("address bad", actor, fixedNow().Add(time.Hour)))
 		if err := cn.MarkDelivered(actor, fixedNow().Add(2*time.Hour)); !errors.Is(err, consignmentnote.ErrInvalidTransition) {
 			t.Errorf("deliver after failed: got %v want ErrInvalidTransition", err)
@@ -213,8 +215,9 @@ func TestConsignmentNote_TextLimits(t *testing.T) {
 
 	cn2, err := consignmentnote.New(sampleNewInput(t))
 	require.NoError(t, err)
+	require.NoError(t, sendOff(cn2, "BDX-9", actor, fixedNow()))
 	wantCode(t, cn2.MarkFailed(strings.Repeat("é", 1001), actor, fixedNow()), "reason_too_long")
-	require.Equal(t, consignmentnote.StatusPending, cn2.Status())
+	require.Equal(t, consignmentnote.StatusDispatched, cn2.Status())
 	require.NoError(t, cn2.MarkFailed(strings.Repeat("é", 1000), actor, fixedNow()))
 
 	in := sampleNewInput(t)
@@ -247,12 +250,7 @@ func noteIn(t *testing.T, status consignmentnote.Status) (*consignmentnote.Consi
 	cn := pendingNote(t)
 	at := fixedNow().Add(time.Hour)
 	attempt := newAttempt()
-	switch status {
-	case consignmentnote.StatusPending:
-		return cn, ""
-	case consignmentnote.StatusFailed:
-		require.NoError(t, cn.MarkFailed("carrier lost it", newActor(), at))
-		cn.PullEvents()
+	if status == consignmentnote.StatusPending {
 		return cn, ""
 	}
 	require.NoError(t, cn.RequestDispatch(attempt, "BDX-1", newActor(), at))
@@ -261,9 +259,11 @@ func noteIn(t *testing.T, status consignmentnote.Status) (*consignmentnote.Consi
 	case consignmentnote.StatusDispatchFailed:
 		_, err := cn.FailDispatch(attempt, consignmentnote.FailureOrderNotInvoiced, at)
 		require.NoError(t, err)
-	case consignmentnote.StatusDispatched, consignmentnote.StatusInTransit, consignmentnote.StatusDelivered:
+	case consignmentnote.StatusDispatched, consignmentnote.StatusInTransit, consignmentnote.StatusDelivered, consignmentnote.StatusFailed:
 		require.True(t, cn.CompleteDispatch(attempt, at))
-		if status != consignmentnote.StatusDispatched {
+		if status == consignmentnote.StatusFailed {
+			require.NoError(t, cn.MarkFailed("carrier lost it", newActor(), at))
+		} else if status != consignmentnote.StatusDispatched {
 			require.NoError(t, cn.MarkInTransit(newActor(), at))
 		}
 		if status == consignmentnote.StatusDelivered {
@@ -518,10 +518,10 @@ func TestNote_PersonEdges(t *testing.T) {
 	}{
 		{consignmentnote.StatusPending, "in_transit", consignmentnote.ErrInvalidTransition},
 		{consignmentnote.StatusPending, "delivered", consignmentnote.ErrInvalidTransition},
-		{consignmentnote.StatusPending, "failed", nil},
+		{consignmentnote.StatusPending, "failed", consignmentnote.ErrInvalidTransition},
 		{consignmentnote.StatusDispatchFailed, "in_transit", consignmentnote.ErrInvalidTransition},
 		{consignmentnote.StatusDispatchFailed, "delivered", consignmentnote.ErrInvalidTransition},
-		{consignmentnote.StatusDispatchFailed, "failed", nil},
+		{consignmentnote.StatusDispatchFailed, "failed", consignmentnote.ErrInvalidTransition},
 		{consignmentnote.StatusDispatched, "in_transit", nil},
 		{consignmentnote.StatusDispatched, "delivered", nil},
 		{consignmentnote.StatusDispatched, "failed", nil},
@@ -783,4 +783,35 @@ func TestConsignmentNote_ANewerPackOfADispatchingNoteIsRecordedAndAppliedWhenThe
 	require.False(t, applied, "a dispatched note is history")
 	require.Equal(t, consignmentnote.StatusDispatched, sent.Status())
 	require.Equal(t, t2, sent.PendingRepack().PackedAt, "the recorded pack stays readable")
+}
+
+// A failed delivery goes out again on the same note: same invoice, a new docket. A note that never left cannot.
+func TestConsignmentNote_Redispatch(t *testing.T) {
+	t.Parallel()
+	actor := memberid.ID(ids.NewV7().String())
+	at := fixedNow()
+
+	cn, _ := consignmentnote.New(sampleNewInput(t))
+	require.ErrorIs(t, cn.Redispatch("D-2", actor, at), consignmentnote.ErrInvalidTransition, "pending")
+	require.NoError(t, sendOff(cn, "D-1", actor, at))
+	require.ErrorIs(t, cn.Redispatch("D-2", actor, at), consignmentnote.ErrInvalidTransition, "still out")
+	require.NoError(t, cn.MarkFailed("door locked", actor, at.Add(time.Hour)))
+	require.ErrorIs(t, cn.Redispatch(" ", actor, at), consignmentnote.ErrInvalid, "a docket is required")
+	cn.PullEvents()
+
+	require.NoError(t, cn.Redispatch(" D-2 ", actor, at.Add(2*time.Hour)))
+	require.Equal(t, consignmentnote.StatusDispatched, cn.Status())
+	require.Equal(t, "D-2", cn.DocketNumber())
+	require.Empty(t, cn.FailureReason())
+	require.Nil(t, cn.FailedAt())
+	require.Equal(t, at.Add(2*time.Hour), *cn.DispatchedAt())
+	require.Len(t, cn.PullEvents(), 1)
+
+	require.NoError(t, cn.Redispatch("D-2", actor, at.Add(3*time.Hour)), "a repeated request")
+	require.Empty(t, cn.PullEvents())
+
+	// Cancelled before it left: failed, but never dispatched.
+	never, _ := consignmentnote.New(sampleNewInput(t))
+	require.NoError(t, never.CancelForOrder("changed their mind", actor, at))
+	require.ErrorIs(t, never.Redispatch("D-9", actor, at), consignmentnote.ErrInvalidTransition)
 }

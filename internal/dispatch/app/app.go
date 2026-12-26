@@ -41,6 +41,9 @@ type Application struct {
 	LeadAssignments query.LeadSource
 	OrderLeads      OrderLeadResolver
 
+	// Shipments tells the manual create whether the order's goods wait for a note.
+	Shipments command.ShipmentReader
+
 	// EwayRule tells the note's read how its company treats a missing e-way bill.
 	EwayRule command.EwayRuleReader
 
@@ -57,6 +60,7 @@ type Commands struct {
 	MarkDelivered         command.MarkDeliveredHandler
 	MarkFailed            command.MarkFailedHandler
 	RecordEwayBill        command.RecordEwayBillHandler
+	Redispatch            command.RedispatchHandler
 }
 
 // Queries aggregates all Dispatch query handlers.

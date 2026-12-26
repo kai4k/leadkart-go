@@ -184,18 +184,17 @@ func TestLeadOfOrderReader_UnderRLS(t *testing.T) {
 	lead := uuid.NewString()
 	o := seedOrderAt(t, repo, mine, lead, nowUTC())
 
-	got, found, err := reader.LeadOfOrder(t.Context(), tenancy.ID(mine), o.ID().String())
+	got, err := reader.LeadOfOrder(t.Context(), tenancy.ID(mine), o.ID().String())
 	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, lead, got)
+	require.Equal(t, query.LeadOfOrderResult{LeadID: lead, Found: true, State: o.State().String()}, got)
 
-	_, found, err = reader.LeadOfOrder(t.Context(), tenancy.ID(theirs), o.ID().String())
+	got, err = reader.LeadOfOrder(t.Context(), tenancy.ID(theirs), o.ID().String())
 	require.NoError(t, err)
-	require.False(t, found, "another company's order is not found")
+	require.False(t, got.Found, "another company's order is not found")
 
-	_, found, err = reader.LeadOfOrder(t.Context(), tenancy.ID(mine), uuid.NewString())
+	got, err = reader.LeadOfOrder(t.Context(), tenancy.ID(mine), uuid.NewString())
 	require.NoError(t, err)
-	require.False(t, found)
+	require.False(t, got.Found)
 }
 
 // The two filters that read beside the document: a quotation waiting for an approval, an order Inventory answered short.

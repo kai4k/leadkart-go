@@ -9533,7 +9533,8 @@ paths:
         (`orders.orders.read_team` / `read_all`; dispatch and accounts roles hold `read_all`)
         decides which notes they read and work. An order outside it answers 404 `order_not_found`,
         as an unknown order, on this create, and 404 `consignment_note_not_found` on the reads
-        and the four transitions; nothing is written.
+        and the transitions; nothing is written. Only an order that is packed or invoiced takes a
+        note; any other (cancelled, not yet packed, already dispatched) is 409 `order_not_packed`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -9558,7 +9559,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/TenantNotActive' }
+        '409': { description: "`order_not_packed` — the order is not packed or invoiced; or the company is not active", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`carrier_name_required`, `carrier_name_too_long` (over 200 characters), `box_count_invalid`, `weight_grams_invalid`, `expected_delivery_not_in_future`; otherwise `invalid_body`; `carrier_name_invalid_characters` — a control (NUL, CR, LF, TAB), direction-override or invisible character in the carrier name", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -9818,10 +9819,48 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
         '422': { $ref: '#/components/responses/Unprocessable' }
 
+  /api/v1/dispatch/consignment-notes/{consignmentNoteId}/redispatch:
+    post:
+      tags: [dispatch]
+      summary: Send a failed note's goods again on the same invoice
+      description: |
+        `failed` → `dispatched` with a new docket number. Only for goods that did leave: the note was
+        dispatched, its order is still `dispatched` and no credit note has taken any goods back.
+        Only the note changes (no stock, invoice or order change). To end the sale instead, record a
+        credit note with returns (goods received back).
+      parameters:
+        - { $ref: '#/components/parameters/ConsignmentNoteId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarkDispatchedRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The updated consignment note, as `GET /dispatch/consignment-notes/{consignmentNoteId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`invalid_status_transition` — the note is not failed, never left, or its goods are not out any more; `eway_bill_required`, `invoice_pending`."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { description: "`missing_field` — the customer has no address or pincode; `docket_number_invalid` and the other docket rules of dispatch", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/dispatch/consignment-notes/{consignmentNoteId}/failed:
     post:
       tags: [dispatch]
-      summary: Mark failed (terminal-failure, with required reason)
+      summary: Mark the delivery failed (dispatched or in_transit only, with required reason)
       parameters:
         - { $ref: '#/components/parameters/ConsignmentNoteId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -14122,7 +14161,7 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`order_has_cheques_in_hand` — cheques allocated to the order are still in hand or deposited: hand them back or allocate them elsewhere, then cancel; the body then also carries `cheques`: `[{id, number, amount_paise, status}]` (`status` `in_hand` or `deposited`). `order_dispatch_in_progress` — a dispatch attempt holds the order (state `dispatching`): the goods are being shipped, so it is cancelled once the attempt has settled (dispatched, or back to `invoiced` when Inventory refused). Otherwise the order is already terminal (`invalid_state_transition`). `payment_duplicate_reference` — `refund.reference` is another payment's reference already (a company's payment references are unique; read before any lock): give another. `receivable_opening` — the order is invoiced and its invoice's receivable has not opened yet (a moment after the invoice), so the money on it is not known: try again in a few seconds."
+          description: "`order_has_cheques_in_hand` — cheques allocated to the order are still in hand or deposited: hand them back or allocate them elsewhere, then cancel; the body then also carries `cheques`: `[{id, number, amount_paise, status}]` (`status` `in_hand` or `deposited`). `order_dispatch_in_progress` — a dispatch attempt holds the order (state `dispatching`): the goods are being shipped, so it is cancelled once the attempt has settled (dispatched, or back to `invoiced` when Inventory refused). Otherwise the order is already terminal, or its goods have left (`dispatched` or `delivered`: take them back with a credit note instead) (`invalid_state_transition`). `payment_duplicate_reference` — `refund.reference` is another payment's reference already (a company's payment references are unique; read before any lock): give another. `receivable_opening` — the order is invoiced and its invoice's receivable has not opened yet (a moment after the invoice), so the money on it is not known: try again in a few seconds."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ChequesInHandProblem' }

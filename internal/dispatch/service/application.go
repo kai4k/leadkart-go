@@ -28,6 +28,7 @@ type Neighbours struct {
 	LeadTeam        query.TeamReader // a consignment note follows its order's lead scope (ADR 0076 N-9)
 	LeadAssignments query.LeadSource
 	OrderLeads      app.OrderLeadResolver
+	Shipments       command.ShipmentReader
 }
 
 // NewApplication wires the Dispatch application over one pool and its transactor. The dispatch is a
@@ -44,6 +45,7 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 		LeadTeam:        n.LeadTeam,
 		LeadAssignments: n.LeadAssignments,
 		OrderLeads:      n.OrderLeads,
+		Shipments:       n.Shipments,
 		EwayRule:        n.EwayRule,
 		BusinessDay:     n.BusinessDay,
 		Commands: app.Commands{
@@ -54,6 +56,7 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 			MarkDelivered:         command.NewMarkDeliveredHandler(repo, now),
 			MarkFailed:            command.NewMarkFailedHandler(repo, now),
 			RecordEwayBill:        command.NewRecordEwayBillHandler(repo, now),
+			Redispatch:            command.NewRedispatchHandler(repo, n.Addresses, n.EwayRule, n.Shipments, now),
 		},
 		Queries: app.Queries{
 			GetConsignmentNote:        query.NewGetConsignmentNoteHandler(repo, noteReads...),

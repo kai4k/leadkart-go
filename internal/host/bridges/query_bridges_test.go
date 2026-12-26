@@ -99,9 +99,36 @@ func (l leadReads) IDsAssignedTo(_ context.Context, _ tenancy.ID, members []stri
 
 type orderLeads map[string]string
 
-func (o orderLeads) LeadOfOrder(_ context.Context, _ tenancy.ID, id string) (string, bool, error) {
+func (o orderLeads) LeadOfOrder(_ context.Context, _ tenancy.ID, id string) (ordersquery.LeadOfOrderResult, error) {
 	l, ok := o[id]
-	return l, ok, nil
+	return ordersquery.LeadOfOrderResult{LeadID: l, Found: ok}, nil
+}
+
+type oneOrder ordersquery.LeadOfOrderResult
+
+func (o oneOrder) LeadOfOrder(context.Context, tenancy.ID, string) (ordersquery.LeadOfOrderResult, error) {
+	return ordersquery.LeadOfOrderResult(o), nil
+}
+
+// A note is opened by hand only for packed goods; goods are sent again only while all of them are out.
+func TestOrderShipmentBridge(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		state            string
+		returned         bool
+		awaits, stillOut bool
+	}{
+		{state: "quotation"}, {state: "confirmed"}, {state: "cancelled"},
+		{state: "packed", awaits: true}, {state: "invoiced", awaits: true},
+		{state: "dispatched", stillOut: true}, {state: "dispatched", returned: true},
+		{state: "delivered"},
+	} {
+		o := bridges.OrderLeads{Query: ordersquery.NewLeadOfOrderHandler(oneOrder{Found: true, State: c.state, GoodsReturned: c.returned})}
+		got, err := o.OrderShipment(t.Context(), "t", "o1")
+		require.NoError(t, err)
+		require.Equal(t, c.awaits, got.AwaitsNote, c.state)
+		require.Equal(t, c.stillOut, got.OutAndUnreturned, c.state)
+	}
 }
 
 // The lead scope's data is CRM's and Orders' answers, converted; the bridge holds no SQL.

@@ -81,7 +81,11 @@ const (
 )
 
 // fakeNeighbours answers for every other module: one customer, with an address, and no e-way block.
-type fakeNeighbours struct{}
+type fakeNeighbours struct{ shipment *command.Shipment }
+
+func (f fakeNeighbours) OrderShipment(context.Context, tenancy.ID, string) (command.Shipment, error) {
+	return *f.shipment, nil
+}
 
 func (fakeNeighbours) NumberDisplays(_ context.Context, _ tenancy.ID, orderIDs []string) (map[string]string, error) {
 	out := map[string]string{}
@@ -138,6 +142,8 @@ func (fakeNeighbours) LeadOfOrder(context.Context, tenancy.ID, string) (string, 
 type component struct {
 	url      string
 	tenantID uuid.UUID
+	// shipment is Orders' answer about every order; a new component's orders are packed.
+	shipment *command.Shipment
 	// packer is a member of the company holding the dispatch permissions and every order.
 	packer string
 	on     func(t *testing.T, handler string, event any)
@@ -149,10 +155,10 @@ func newComponent(t *testing.T) component {
 	t.Helper()
 	pool := sharedPG.Pool(t)
 	tx := pg.NewTransactor(pool)
-	f := fakeNeighbours{}
+	f := fakeNeighbours{shipment: &command.Shipment{AwaitsNote: true}}
 	n := service.Neighbours{
 		Numbers: f, Contacts: f, Customers: f, Addresses: f, EwayRule: f, BusinessDay: f,
-		LeadTeam: f, LeadAssignments: f, OrderLeads: f,
+		LeadTeam: f, LeadAssignments: f, OrderLeads: f, Shipments: f,
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -188,7 +194,7 @@ func newComponent(t *testing.T) component {
 	t.Cleanup(srv.Close)
 
 	handlers := service.NewEventHandlers(pool, tx, log)
-	c := component{url: srv.URL, tenantID: tenantID, packer: packer}
+	c := component{url: srv.URL, tenantID: tenantID, packer: packer, shipment: f.shipment}
 	c.on = func(t *testing.T, name string, event any) {
 		t.Helper()
 		for _, h := range handlers {
@@ -296,5 +302,33 @@ func TestComponent_APackedOrdersNoteFailsWhenTheOrderIsCancelled(t *testing.T) {
 	})
 	if got := c.call(t, http.MethodGet, "?order_id="+orderID, nil, http.StatusOK); got["status"] != "failed" {
 		t.Fatalf("cancelled order's note = %v, want failed", got)
+	}
+}
+
+func TestComponent_AFailedDeliveryIsSentAgainUnlessGoodsCameBack(t *testing.T) {
+	t.Parallel()
+	c := newComponent(t)
+	orderID := ids.NewV7()
+	body := map[string]any{"order_id": orderID.String(), "carrier_name": "BlueDart", "box_count": 2, "weight_grams": 1500}
+
+	*c.shipment = command.Shipment{} // cancelled or unpacked: no note
+	c.call(t, http.MethodPost, "", body, http.StatusConflict)
+	*c.shipment = command.Shipment{AwaitsNote: true}
+	id, _ := c.call(t, http.MethodPost, "", body, http.StatusCreated)["consignment_note_id"].(string)
+
+	c.call(t, http.MethodPost, "/"+id+"/failed", map[string]any{"reason": "shop shut"}, http.StatusConflict) // not sent yet
+	c.call(t, http.MethodPost, "/"+id+"/dispatch", map[string]any{"docket_number": "BDX-1"}, http.StatusOK)
+	c.on(t, subscribers.HandlerOrderDispatched, &ordersevents.OrderDispatchedV1{
+		OrderID: orderID, ConsignmentNoteID: uuid.MustParse(id), AttemptID: c.attemptOf(t, id),
+		TenantIDClaim: c.tenantID, OccurredAtUTC: time.Now(),
+	})
+	c.call(t, http.MethodPost, "/"+id+"/failed", map[string]any{"reason": "shop shut"}, http.StatusOK)
+
+	*c.shipment = command.Shipment{} // a credit note took goods back
+	c.call(t, http.MethodPost, "/"+id+"/redispatch", map[string]any{"docket_number": "BDX-2"}, http.StatusConflict)
+	*c.shipment = command.Shipment{OutAndUnreturned: true}
+	got := c.call(t, http.MethodPost, "/"+id+"/redispatch", map[string]any{"docket_number": "BDX-2"}, http.StatusOK)
+	if got["status"] != "dispatched" || got["docket_number"] != "BDX-2" {
+		t.Fatalf("redispatched note = %v, want dispatched on BDX-2", got)
 	}
 }

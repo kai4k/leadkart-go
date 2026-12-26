@@ -247,6 +247,6 @@ func (o *Order) ResendCancellation(now time.Time) error {
 // cancelledEvent is the [CancelledEvent] of the stored cancel.
 func (o *Order) cancelledEvent() CancelledEvent {
 	r := o.cancelRequest
-	return CancelledEvent{OrderID: o.id, TenantID: o.tenantID, PriorState: r.PriorState, Reason: o.cancellationReason, Money: o.cancelMoney,
+	return CancelledEvent{OrderID: o.id, ReservationRequestID: o.reservationRequestID, TenantID: o.tenantID, PriorState: r.PriorState, Reason: o.cancellationReason, Money: o.cancelMoney,
 		Refund: r.Refund, CancelledAt: *o.cancelledAt, CancelledByMembership: r.By, CancelledByOperatorPersonID: r.OperatorPersonID}
 }

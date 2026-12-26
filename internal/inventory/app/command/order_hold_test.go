@@ -83,7 +83,7 @@ func TestReleaseOrderStock_LocksBatchesInIDOrderThenReadsTheHold(t *testing.T) {
 	}
 	ledger := &sequencedLedger{log: log, answers: [][]stockmovement.OutstandingReservation{listed, listed}}
 
-	h := command.NewReleaseOrderStockHandler(&fakeUoW{}, lockingBatchRepo{Repository: batches, log: log}, movements, ledger, fixedClock, testNewMovementID)
+	h := command.NewReleaseOrderStockHandler(&fakeUoW{}, lockingBatchRepo{Repository: batches, log: log}, movements, ledger, stockrequesttest.NewFakeRepository(), fixedClock, testNewMovementID)
 	res, err := h.Handle(t.Context(), command.ReleaseOrderStockCommand{
 		TenantID: p.TenantID(), OrderID: uuid.NewString(), ActorMembershipID: actor, Reason: "order cancelled",
 	})
@@ -113,7 +113,7 @@ func TestReleaseOrderStock_AHoldDrainedWhileWaitingForTheLocksIsNotDrainedTwice(
 		nil, // under the locks: the other worker drained it
 	}}
 
-	h := command.NewReleaseOrderStockHandler(&fakeUoW{}, lockingBatchRepo{Repository: batches, log: log}, movements, ledger, fixedClock, testNewMovementID)
+	h := command.NewReleaseOrderStockHandler(&fakeUoW{}, lockingBatchRepo{Repository: batches, log: log}, movements, ledger, stockrequesttest.NewFakeRepository(), fixedClock, testNewMovementID)
 	res, err := h.Handle(t.Context(), command.ReleaseOrderStockCommand{
 		TenantID: p.TenantID(), OrderID: uuid.NewString(), ActorMembershipID: actor, Reason: "order cancelled",
 	})

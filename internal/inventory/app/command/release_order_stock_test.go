@@ -65,6 +65,7 @@ type orderStock struct {
 	outbox    *fakeEnqueuer
 	reserve   command.ReserveOrderStockHandler
 	release   command.ReleaseReopenedOrderStockHandler
+	cancel    command.ReleaseOrderStockHandler
 }
 
 func newOrderStock(t *testing.T) *orderStock {
@@ -77,6 +78,7 @@ func newOrderStock(t *testing.T) *orderStock {
 	ledger := movementLedger{movements: s.movements}
 	s.reserve = command.NewReserveOrderStockHandler(&fakeUoW{}, batches, s.movements, ledger, s.requests, s.outbox, policytest.Default(), fixedClock, testNewMovementID)
 	s.release = command.NewReleaseReopenedOrderStockHandler(&inlineTenantUoW{}, s.requests, batches, s.movements, ledger, s.outbox, fixedClock, testNewMovementID)
+	s.cancel = command.NewReleaseOrderStockHandler(&fakeUoW{}, batches, s.movements, ledger, s.requests, fixedClock, testNewMovementID)
 	return s
 }
 
@@ -206,4 +208,19 @@ func TestReleaseOnReopen_WithoutAReservationOnlyReleases(t *testing.T) {
 	s.reopen(t, uuid.New(), uuid.Nil)
 	require.Zero(t, s.batch.QuantityReserved())
 	require.Len(t, s.requests.Requests, 2, "the reservation and the release")
+}
+
+// A cancel handled before the confirm's reserve voids it, so the late reserve holds nothing.
+func TestReleaseOnCancel_BeforeTheReserveVoidsIt(t *testing.T) {
+	t.Parallel()
+	s := newOrderStock(t)
+	r1 := uuid.New()
+
+	_, err := s.cancel.Handle(t.Context(), command.ReleaseOrderStockCommand{TenantID: s.tid, OrderID: s.orderID.String(),
+		ReservationRequestID: r1, ActorMembershipID: s.actor, Reason: "changed their mind"})
+	require.NoError(t, err)
+
+	late := s.reserveUnder(t, r1)
+	require.True(t, late.Voided)
+	require.Zero(t, s.batch.QuantityReserved())
 }

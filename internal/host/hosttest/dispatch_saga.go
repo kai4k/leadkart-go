@@ -320,7 +320,7 @@ func (r TxRig) ReleaseHandler() inventorycommand.ReleaseOrderStockHandler {
 	tx := pg.NewTransactor(r.F.Pool)
 	movements := inventoryadapters.NewStockMovementRepository(r.F.Pool, tx)
 	return inventorycommand.NewReleaseOrderStockHandler(tx, inventoryadapters.NewBatchRepository(r.F.Pool, tx), movements, movements,
-		time.Now, func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) })
+		inventoryadapters.NewStockRequestRepository(r.F.Pool, tx), time.Now, func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) })
 }
 
 // release drains an order's hold the way a cancelled order does.
