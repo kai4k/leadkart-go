@@ -67,7 +67,7 @@ type RequestPermissionElevationCommand struct {
 	Reason                string
 	// Actor is the requester's own actor, built once by the port via
 	// query.AuthorityFrom; the zero value denies and an impersonation session
-	// cannot submit (ErrImpersonationNotAllowed).
+	// cannot submit (impersonationrefusal.Err).
 	Actor authority.Actor
 }
 

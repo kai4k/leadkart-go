@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,56 +54,68 @@ var impersonationRefusersAsValues = map[string]string{
 	"github.com/leadkart/leadkart-go/internal/host.NewServer uses github.com/leadkart/leadkart-go/internal/host.homeCallerAuthority":                                                   "answers two bools: it cannot refuse",
 }
 
-// pinnedReads is a function that reads the impersonation fact without refusing: how many
-// times it reads it, and why that is no refusal. A new read in it fails.
+// pinnedReads is a function that reads the impersonation fact: how many times it reads it,
+// and what for. A new read in it fails, so a second refusal under another code does too.
 type pinnedReads struct {
 	n   int
 	why string
 }
 
-// impersonationReadsThatDoNotAnswer: each function either narrows what the session sees or
-// does, or carries the fact on. A new reader is decided here: a refusal of a whole route
-// belongs in authn.impersonationRefusedRoutes as well.
-var impersonationReadsThatDoNotAnswer = map[string]pinnedReads{
-	"(*github.com/leadkart/leadkart-go/internal/common/tokenclaims.Claims).IsImpersonation":                   {1, "the accessor"},
-	"(github.com/leadkart/leadkart-go/internal/common/authn.ActorFacts).EffectiveRank":                        {1, "the rank an impersonation session ranks as"},
-	"github.com/leadkart/leadkart-go/internal/common/authn.ActorMembershipID":                                 {1, "attributes the act to no member"},
-	"github.com/leadkart/leadkart-go/internal/common/authn.FactsFrom":                                         {3, "carries the fact into the actor facts"},
-	"github.com/leadkart/leadkart-go/internal/common/authn.IdempotencyCallerKeyer":                            {2, "keys replays by the session"},
-	"github.com/leadkart/leadkart-go/internal/common/authn.IsPlatformOperator":                                {1, "a session is not a platform operator"},
-	"github.com/leadkart/leadkart-go/internal/common/authn.RequireAuth":                                       {5, "puts the actor claim on the context"},
-	"github.com/leadkart/leadkart-go/internal/common/authn.RequireFreshStamp":                                 {2, "the route policy, and the suspended-company gate on writes"},
-	"github.com/leadkart/leadkart-go/internal/common/authn.callerFreshness":                                   {3, "checks the session is still alive"},
-	"github.com/leadkart/leadkart-go/internal/common/authn.endDeadSession":                                    {3, "ends a dead session"},
-	"github.com/leadkart/leadkart-go/internal/common/authn.operatorPerson":                                    {3, "names the operator"},
-	"github.com/leadkart/leadkart-go/internal/common/authn.tenantPlaneMayHold":                                {2, "widens: the session holds the company's permissions"},
-	"github.com/leadkart/leadkart-go/internal/common/authn.verifiedRefusal":                                   {5, "records the operator on a refused write"},
-	"(*github.com/leadkart/leadkart-go/internal/identity/app/jwt.Issuer).Issue":                               {1, "writes the actor claim"},
-	"(*github.com/leadkart/leadkart-go/internal/identity/app/jwt.Issuer).Verify":                              {4, "reads the actor claim back"},
-	"github.com/leadkart/leadkart-go/internal/identity/app/query.AuthorityFrom":                               {2, "carries the fact into the actor"},
-	"github.com/leadkart/leadkart-go/internal/identity/domain/authority.NewActor":                             {4, "refuses an impersonation actor claiming platform authority, not a request"},
-	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).IsImpersonation":              {1, "the accessor"},
-	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).ActsAsMemberOf":               {1, "attributes the act to the operator instead of a member"},
-	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).NeedsFreshFacts":              {1, "the session has no membership to re-read"},
-	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).DecidesWholeTenant":           {1, "narrows the approver queue"},
-	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).MayDecideAny":                 {1, "says whether approval queues are shown"},
-	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).MayDecideEmailChangesAsStaff": {1, "the platform queue, whose routes are all refused"},
-	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).mayManageRolesIn":             {1, "widens: the session manages the impersonated company's roles"},
-	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).mayConferManaged":             {1, "refuses the platform's managed role names only, a value in an otherwise open request"},
-	"github.com/leadkart/leadkart-go/internal/identity/ports.handleGetCapabilities":                           {2, "describes the session"},
-	"github.com/leadkart/leadkart-go/internal/identity/ports.signedInSession":                                 {1, "the signed-in MFA routes, all refused"},
-	"github.com/leadkart/leadkart-go/internal/companysettings/ports.handleCreateGSTRate":                      {2, "records the operator"},
-	"github.com/leadkart/leadkart-go/internal/companysettings/ports.handlePatchGSTRate":                       {2, "records the operator"},
-	"github.com/leadkart/leadkart-go/internal/companysettings/ports.handlePatchSettings":                      {2, "records the operator"},
-	"github.com/leadkart/leadkart-go/internal/companysettings/ports.scheduleActor":                            {2, "records the operator"},
-	"github.com/leadkart/leadkart-go/internal/home/ports.callerOf":                                            {2, "carries the fact into the query"},
-	"github.com/leadkart/leadkart-go/internal/home/ports.handleSummary":                                       {1, "no stored layout for the session"},
-	"(github.com/leadkart/leadkart-go/internal/home/app/query.Caller).DecidesOrders":                          {1, "an empty order queue"},
-	"github.com/leadkart/leadkart-go/internal/host/bridges.approvalCaller":                                    {2, "carries the fact into the orders caller"},
-	"github.com/leadkart/leadkart-go/internal/orders/ports.CallerOf":                                          {2, "carries the fact into the orders caller"},
-	"github.com/leadkart/leadkart-go/internal/orders/ports.setTargetsCommand":                                 {2, "records the operator"},
-	"(github.com/leadkart/leadkart-go/internal/orders/domain/approval.DecisionFacts).Decider":                 {2, "carries the fact into the decision, which refuses"},
-	"(github.com/leadkart/leadkart-go/internal/orders/domain/approval.DecisionFacts).DecideBox":               {1, "an empty decide box"},
+// impersonationReads: each function refuses with impersonationrefusal.Err, narrows what the
+// session sees or does, or carries the fact on. A new reader is decided here: a refusal of a
+// whole route belongs in authn.impersonationRefusedRoutes as well.
+var impersonationReads = map[string]pinnedReads{
+	"(*github.com/leadkart/leadkart-go/internal/common/tokenclaims.Claims).IsImpersonation":                    {1, "the accessor"},
+	"(github.com/leadkart/leadkart-go/internal/common/authn.ActorFacts).EffectiveRank":                         {1, "the rank an impersonation session ranks as"},
+	"github.com/leadkart/leadkart-go/internal/common/authn.ActorMembershipID":                                  {1, "attributes the act to no member"},
+	"github.com/leadkart/leadkart-go/internal/common/authn.FactsFrom":                                          {3, "carries the fact into the actor facts"},
+	"github.com/leadkart/leadkart-go/internal/common/authn.IdempotencyCallerKeyer":                             {2, "keys replays by the session"},
+	"github.com/leadkart/leadkart-go/internal/common/authn.IsPlatformOperator":                                 {1, "a session is not a platform operator"},
+	"github.com/leadkart/leadkart-go/internal/common/authn.RequireAuth":                                        {5, "puts the actor claim on the context"},
+	"github.com/leadkart/leadkart-go/internal/common/authn.RequireFreshStamp":                                  {2, "the route policy, and the suspended-company gate on writes"},
+	"github.com/leadkart/leadkart-go/internal/common/authn.callerFreshness":                                    {3, "checks the session is still alive"},
+	"github.com/leadkart/leadkart-go/internal/common/authn.endDeadSession":                                     {3, "ends a dead session"},
+	"github.com/leadkart/leadkart-go/internal/common/authn.operatorPerson":                                     {3, "names the operator"},
+	"github.com/leadkart/leadkart-go/internal/common/authn.tenantPlaneMayHold":                                 {2, "widens: the session holds the company's permissions"},
+	"github.com/leadkart/leadkart-go/internal/common/authn.verifiedRefusal":                                    {5, "records the operator on a refused write"},
+	"(*github.com/leadkart/leadkart-go/internal/identity/app/jwt.Issuer).Issue":                                {1, "writes the actor claim"},
+	"(*github.com/leadkart/leadkart-go/internal/identity/app/jwt.Issuer).Verify":                               {4, "reads the actor claim back"},
+	"github.com/leadkart/leadkart-go/internal/identity/app/query.AuthorityFrom":                                {2, "carries the fact into the actor"},
+	"github.com/leadkart/leadkart-go/internal/identity/domain/authority.NewActor":                              {4, "refuses an impersonation actor claiming platform authority, not a request"},
+	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).IsImpersonation":               {1, "the accessor"},
+	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).ActsAsMemberOf":                {1, "attributes the act to the operator instead of a member"},
+	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).NeedsFreshFacts":               {1, "the session has no membership to re-read"},
+	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).DecidesWholeTenant":            {1, "narrows the approver queue"},
+	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).MayDecideAny":                  {1, "says whether approval queues are shown"},
+	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).MayDecideEmailChangesAsStaff":  {1, "the platform queue, whose routes are all refused"},
+	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).mayManageRolesIn":              {1, "widens: the session manages the impersonated company's roles"},
+	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).mayConferManaged":              {1, "refuses the platform's managed role names only, a value in an otherwise open request"},
+	"github.com/leadkart/leadkart-go/internal/identity/ports.handleGetCapabilities":                            {2, "describes the session"},
+	"github.com/leadkart/leadkart-go/internal/identity/ports.signedInSession":                                  {1, "the signed-in MFA routes, all refused"},
+	"github.com/leadkart/leadkart-go/internal/companysettings/ports.handleCreateGSTRate":                       {2, "records the operator"},
+	"github.com/leadkart/leadkart-go/internal/companysettings/ports.handlePatchGSTRate":                        {2, "records the operator"},
+	"github.com/leadkart/leadkart-go/internal/companysettings/ports.handlePatchSettings":                       {2, "records the operator"},
+	"github.com/leadkart/leadkart-go/internal/companysettings/ports.scheduleActor":                             {2, "records the operator"},
+	"github.com/leadkart/leadkart-go/internal/home/ports.callerOf":                                             {2, "carries the fact into the query"},
+	"github.com/leadkart/leadkart-go/internal/home/ports.handleSummary":                                        {1, "no stored layout for the session"},
+	"(github.com/leadkart/leadkart-go/internal/home/app/query.Caller).DecidesOrders":                           {1, "an empty order queue"},
+	"github.com/leadkart/leadkart-go/internal/host/bridges.approvalCaller":                                     {2, "carries the fact into the orders caller"},
+	"github.com/leadkart/leadkart-go/internal/orders/ports.CallerOf":                                           {2, "carries the fact into the orders caller"},
+	"github.com/leadkart/leadkart-go/internal/orders/ports.setTargetsCommand":                                  {2, "records the operator"},
+	"(github.com/leadkart/leadkart-go/internal/orders/domain/approval.DecisionFacts).Decider":                  {2, "carries the fact into the decision, which refuses"},
+	"(github.com/leadkart/leadkart-go/internal/orders/domain/approval.DecisionFacts).DecideBox":                {1, "an empty decide box"},
+	"(*github.com/leadkart/leadkart-go/internal/orders/domain/approval.Request).MayDecide":                     {1, "the guard of its refusal"},
+	"(github.com/leadkart/leadkart-go/internal/identity/app/command.ApprovePermissionRequestHandler).Handle":   {1, "the guard of its refusal"},
+	"(github.com/leadkart/leadkart-go/internal/identity/app/command.CreateEmailChangeRequestHandler).Handle":   {1, "the guard of its refusal"},
+	"(github.com/leadkart/leadkart-go/internal/identity/app/command.DenyPermissionRequestHandler).Handle":      {1, "the guard of its refusal"},
+	"(github.com/leadkart/leadkart-go/internal/identity/app/command.RequestPermissionElevationHandler).Handle": {1, "the guard of its refusal"},
+	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).MayManageCredentialsAsStaff":   {1, "the guard of its refusal"},
+	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).MayManageCredentialsIn":        {1, "the guard of its refusal"},
+	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).MayReturnMembersIn":            {1, "the guard of its refusal"},
+	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).mayDecide":                     {1, "the guard of its refusal"},
+	"(github.com/leadkart/leadkart-go/internal/orders/app/command.PostWriteOffHandler).Handle":                 {1, "the guard of its refusal"},
+	"(github.com/leadkart/leadkart-go/internal/orders/app/command.RequestDiscountApprovalHandler).Handle":      {1, "the guard of its refusal"},
+	"github.com/leadkart/leadkart-go/internal/identity/ports.handleSwitchCompany":                              {1, "the guard of its refusal"},
 }
 
 // impersonationFacts is what the gate learns from the typed packages.
@@ -112,7 +125,7 @@ type impersonationFacts struct {
 	// refuses counts, per function, the uses of impersonationrefusal.Err (errors.Is aside)
 	// and of httpanswer.WriteImpersonationRefused (where it does not answer that error).
 	refuses map[string]int
-	// reads counts the reads of the impersonation fact in functions that do not refuse.
+	// reads counts, per function, the reads of the impersonation fact.
 	reads map[string]int
 	// routes maps a registered /api/v1 pattern to the functions its registration names.
 	routes map[string][]string
@@ -395,6 +408,35 @@ func (s *impersonationScan) scanDecl(p *packages.Package, fd *ast.FuncDecl) {
 	s.takeValues(p.TypesInfo, key, fd.Body, slices.Collect(maps.Keys(registered)))
 }
 
+// scanPackageVars records what a package variable's value does: the functions it names, as no
+// body is traced to it and where they run cannot be followed, and the reads of the
+// impersonation fact, a func literal's included.
+func (s *impersonationScan) scanPackageVars(p *packages.Package, d *ast.GenDecl) {
+	for _, spec := range d.Specs {
+		v, ok := spec.(*ast.ValueSpec)
+		if !ok || d.Tok != token.VAR {
+			continue
+		}
+		for i, value := range v.Values {
+			key := p.PkgPath + "." + v.Names[i].Name
+			// Any number of variables are called _: each takes its own pin.
+			if v.Names[i].Name == "_" {
+				at := p.Fset.Position(v.Names[i].Pos())
+				key += fmt.Sprintf(" at %s:%d:%d", filepath.Base(at.Filename), at.Line, at.Column)
+			}
+			ast.Inspect(value, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && isImpersonationFact(p.TypesInfo.Uses[id]) {
+					s.reads[key]++
+				}
+				return true
+			})
+			for _, fn := range s.scanFuncs(p.TypesInfo, value, nil, nil) {
+				s.values[[2]string{key, fn}] = true
+			}
+		}
+	}
+}
+
 // scanForbidden records the refusals written outside the one way: the problem code spelled
 // anywhere but its writer, and the sentinel or writer held by a package variable.
 func (s *impersonationScan) scanForbidden(p *packages.Package, d ast.Decl) {
@@ -448,8 +490,11 @@ func scanImpersonation(pkgs []*packages.Package) impersonationFacts {
 		for _, f := range p.Syntax {
 			for _, d := range f.Decls {
 				s.scanForbidden(p, d)
-				if fd, ok := d.(*ast.FuncDecl); ok {
-					s.scanDecl(p, fd)
+				switch x := d.(type) {
+				case *ast.FuncDecl:
+					s.scanDecl(p, x)
+				case *ast.GenDecl:
+					s.scanPackageVars(p, x)
 				}
 			}
 		}
@@ -484,12 +529,6 @@ func scanImpersonation(pkgs []*packages.Package) impersonationFacts {
 			s.passed = append(s.passed, use[0]+" uses "+use[1])
 		}
 	}
-	for key := range s.refuses {
-		// The policy's reads stay pinned: it is not a rule its routes are traced to.
-		if _, policy := impersonationPolicy[key]; !policy {
-			delete(s.reads, key)
-		}
-	}
 	return s.impersonationFacts
 }
 
@@ -519,8 +558,8 @@ func (f impersonationFacts) refusalsFrom(roots []string) []string {
 //
 // There is one way to refuse: impersonationrefusal.Err, answered by
 // httpanswer.WriteImpersonationRefused. Spelling the problem code elsewhere, or holding
-// either in a package variable, fails. A function that reads the impersonation fact without
-// refusing is pinned with its number of reads. A refusal no route reaches fails: it is dead,
+// either in a package variable, fails. Every function that reads the impersonation fact is
+// pinned with its number of reads. A refusal no route reaches fails: it is dead,
 // or the trace lost it. So does passing a function that reaches a refusal as a value
 // outside a registration, unless that use is pinned.
 //
@@ -572,8 +611,8 @@ func TestArch_ImpersonationRefusalsAreOnTheRoutePolicy(t *testing.T) {
 		}
 		for fn, n := range facts.reads {
 			readers[fn] = true
-			if pin := impersonationReadsThatDoNotAnswer[fn]; pin.n != n {
-				out = append(out, finding{key: fn, msg: fmt.Sprintf("reads the impersonation fact %d times, pinned %d, without refusing: decide it in impersonationReadsThatDoNotAnswer", n, pin.n)})
+			if pin := impersonationReads[fn]; pin.n != n {
+				out = append(out, finding{key: fn, msg: fmt.Sprintf("reads the impersonation fact %d times, pinned %d: decide it in impersonationReads", n, pin.n)})
 			}
 		}
 		if repo {
@@ -595,7 +634,7 @@ func TestArch_ImpersonationRefusalsAreOnTheRoutePolicy(t *testing.T) {
 			}
 			requireEntriesExamined(t, "impersonationRefusersAsValues", slices.Collect(maps.Keys(impersonationRefusersAsValues)), passers)
 			requireEntriesExamined(t, "impersonationRefusedInSomeCases", slices.Collect(maps.Keys(impersonationRefusedInSomeCases)), reached)
-			requireEntriesExamined(t, "impersonationReadsThatDoNotAnswer", slices.Collect(maps.Keys(impersonationReadsThatDoNotAnswer)), readers)
+			requireEntriesExamined(t, "impersonationReads", slices.Collect(maps.Keys(impersonationReads)), readers)
 		}
 		return out
 	})

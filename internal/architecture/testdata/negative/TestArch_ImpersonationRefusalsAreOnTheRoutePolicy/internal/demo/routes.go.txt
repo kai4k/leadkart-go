@@ -27,6 +27,32 @@ func refuseThroughALocal() error {
 // wrapped hides the refusal behind another name.
 var wrapped = fmt.Errorf("demo: %w", impersonationrefusal.Err)
 
+// held keeps a refusing function where no body names it.
+var held = map[string]func() error{"x": refuseThroughALocal}
+
+// Refusals under another code inside literals that no function body holds.
+var check, second = func(a actor) error {
+	if a.Impersonating {
+		return errors.New("demo: other")
+	}
+	return nil
+}, func(a actor) bool { return a.Impersonating }
+
+var _ = func(a actor) bool { return a.Impersonating }
+
+var _ = func(a actor) bool { return a.Impersonating }
+
+// twice refuses once the one way, and a second time under another code.
+func twice(a actor) error {
+	if a.Impersonating {
+		return impersonationrefusal.Err
+	}
+	if a.Impersonating {
+		return errors.New("demo: another code")
+	}
+	return nil
+}
+
 type decider interface{ Decide(actor) error }
 
 type rule struct{}
@@ -65,6 +91,7 @@ func routes(mux *http.ServeMux, d decider, f behindAField) {
 	mux.HandleFunc("POST /api/v1/planted-through-a-local", func(http.ResponseWriter, *http.Request) { _ = refuseThroughALocal() })
 	mux.HandleFunc("POST /api/v1/planted-through-a-field", func(http.ResponseWriter, *http.Request) { _ = f.may() })
 	mux.HandleFunc("POST /api/v1/planted-written", func(w http.ResponseWriter, _ *http.Request) { httpanswer.WriteImpersonationRefused(w) })
+	mux.HandleFunc("POST /api/v1/planted-twice", func(http.ResponseWriter, *http.Request) { _ = twice(actor{}) })
 	mux.HandleFunc("GET /api/v1/orders/approvals", direct)
 	mux.HandleFunc("POST /api/v1/auth/step-up", direct)
 	mux.HandleFunc("GET /api/v1/planted-open", func(w http.ResponseWriter, _ *http.Request) { answer(w, nil) })

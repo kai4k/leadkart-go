@@ -344,7 +344,7 @@ func TestActivateUsers_RefusedInImpersonation(t *testing.T) {
 		"all inactive": {TenantID: awTenant, AllInactive: true, Actor: impersonating},
 	} {
 		if _, err := w.activatorWithin(limiter).Handle(t.Context(), cmd); !errors.Is(err, impersonationrefusal.Err) {
-			t.Errorf("%s: %v, want ErrImpersonationNotAllowed", name, err)
+			t.Errorf("%s: %v, want impersonationrefusal.Err", name, err)
 		}
 	}
 	if len(limiter.keys) != 0 {
