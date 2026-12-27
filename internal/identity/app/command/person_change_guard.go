@@ -78,10 +78,13 @@ func NewPersonChangeGuard(uow pg.UnitOfWork, lock AuthorityLocker, m membership.
 
 // guardPlan is what one guarded change decides with: admit (refuses on the person's CURRENT
 // memberships, Active and Inactive, before any lock; nil admits any) and platform (no tenant
-// lock and no last-owner check: the change is decided by admit alone).
+// lock and no last-owner check: the change is decided by admit alone); operator (the staff
+// person deciding, whom the change may reference by a foreign key) is locked in order with the
+// target.
 type guardPlan struct {
 	admit    func(current []*membership.Membership) error
 	platform bool
+	operator person.ID
 }
 
 // Run applies change after guarding every tenant the person actively belongs
@@ -195,7 +198,7 @@ func (g PersonChangeGuard) RunCredentialChange(ctx context.Context, tenantID ten
 // decides again (re-review OOS-2: a target made staff since the read is never changed by a
 // non-super operator). change is given the memberships admit last decided on, so it acts on no
 // other read of the person's companies; a nil admit admits any. No tenant authority lock: no company's member decides.
-func (g PersonChangeGuard) RunStaffCredentialChange(ctx context.Context, personID person.ID, admit func(current []*membership.Membership) error,
+func (g PersonChangeGuard) RunStaffCredentialChange(ctx context.Context, personID, operator person.ID, admit func(current []*membership.Membership) error,
 	change func(ctx context.Context, held []*membership.Membership) error,
 ) error {
 	var held []*membership.Membership
@@ -206,7 +209,7 @@ func (g PersonChangeGuard) RunStaffCredentialChange(ctx context.Context, personI
 		}
 		return admit(current)
 	}
-	return g.run(ctx, personID, guardPlan{admit: decide, platform: true}, func(ctx context.Context) error {
+	return g.run(ctx, personID, guardPlan{admit: decide, platform: true, operator: operator}, func(ctx context.Context) error {
 		return change(ctx, held)
 	})
 }
@@ -272,16 +275,24 @@ func (g PersonChangeGuard) runOnce(ctx context.Context, personID person.ID, plan
 				return err
 			}
 		}
-		return g.lockVerifyAndChange(ctx, personID, current, change)
+		return g.lockVerifyAndChange(ctx, personID, plan.operator, current, change)
 	})
 }
 
-// lockVerifyAndChange runs inside the change transaction: it takes the person
+// lockVerifyAndChange runs inside the change transaction. Two persons are locked in ascending
+// id order: an operator below the target is locked for reference first (one above is locked by
+// the change's own foreign key), so two staff deciding on each other cannot deadlock. Ids are
+// canonical lowercase uuids, whose string order is PostgreSQL's. Then it takes the person
 // row, against person writers and against a new membership of theirs
 // ([person.Repository.GetByIDExclusive]), re-reads the person's current memberships ON THAT TRANSACTION and applies
 // the change only when they are the ones the guard decided on (the same ids, each
 // in the same status).
-func (g PersonChangeGuard) lockVerifyAndChange(ctx context.Context, personID person.ID, guarded []*membership.Membership, change func(ctx context.Context) error) error {
+func (g PersonChangeGuard) lockVerifyAndChange(ctx context.Context, personID, operator person.ID, guarded []*membership.Membership, change func(ctx context.Context) error) error {
+	if !operator.IsZero() && operator < personID {
+		if _, err := g.w.facts.persons.GetByIDForKeyShare(ctx, operator); err != nil {
+			return fmt.Errorf("lock operator %s: %w", operator, err)
+		}
+	}
 	if _, err := g.w.facts.persons.GetByIDExclusive(ctx, personID); err != nil {
 		return fmt.Errorf("lock person %s: %w", personID, err)
 	}

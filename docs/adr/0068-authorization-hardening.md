@@ -131,11 +131,11 @@ No cycle: edges only go (A) to (B) to (C) to (D) to (E), and (D) to (F); nothing
 | person preferences (`person_id`) | a one-row upsert |
 | membership (`person_id`), hired or imported person (`created_by_person_id`) | the writer holds its company's tenant lock, which that company's guard takes BEFORE the person, and no row of the person |
 | reporting history, hand-over, hand-over retry (`act_operator_id`) | the referenced person is the platform operator, who is no member of the customer company whose lock and rows the writer holds; a guard of the operator needs none of them |
-| decided email-change request (`decided_by_operator_id`) | holds the target person and the request row, then references the operator |
+| decided email-change request (`decided_by_operator_id`) | holds the target person and the request row, then references the operator; the two persons are taken in ascending id order (below) |
 
 CRM and task assignment histories carry `act_operator_id` without a foreign key, and the audit log has none.
 
-One wait in the last row can close a cycle: two super users deciding EACH OTHER's email-change requests at the same instant each hold the other as target. PostgreSQL aborts one, which answers the retryable write conflict (409); nothing is half written.
+Two persons are locked in ascending id order. A staff change locks its target `FOR UPDATE` and may reference the deciding operator: an operator with the lower id is locked `FOR KEY SHARE` before the target (`GetByIDForKeyShare`), one with the higher id by the foreign key afterwards. So two super users deciding each other's email-change requests queue instead of deadlocking.
 
 *Round 13 added no edge.* The login's new membership/tenant read (`CheckSessionTarget`) is a plain SELECT after the person SHARE (no lock, so no (C)-after-(D) edge); the reset confirm's two new writes (clear an expired token, count a refused password) are single-row (D) transactions that hold nothing else; the replay counter is written under the (E) lock rotation already takes; the absolute-lifetime revocation is a (E) write. Every path above therefore still only moves from a lower to a higher letter.
 

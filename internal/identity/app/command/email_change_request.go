@@ -381,7 +381,7 @@ func (h StaffDecideEmailChangeRequestHandler) Handle(ctx context.Context, cmd De
 	}
 	now := c.w.now()
 	by := emailchange.Decider{Person: cmd.Actor.OperatorPersonID()}
-	err = c.staff.run(ctx, cmd.Actor, req.PersonID(), func(ctx context.Context, _ []*membership.Membership) error {
+	err = c.staff.runReferencing(ctx, cmd.Actor, cmd.Actor.OperatorPersonID(), req.PersonID(), func(ctx context.Context, _ []*membership.Membership) error {
 		return c.apply(ctx, "", cmd.RequestID, cmd.Approve, cmd.DecisionReason, by, cmd.Actor.OperatorPersonID(), staffTenantOf(cmd.Actor), now)
 	})
 	return translateRequestWrite("decide_email_change_request", err)

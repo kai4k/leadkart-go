@@ -58,6 +58,18 @@ FROM   identity.persons
 WHERE  id = $1
 FOR NO KEY UPDATE;
 
+-- name: GetPersonByIDForKeyShare :one
+-- The lock a foreign key to the person takes, taken early by a writer that must hold it before
+-- it locks another person (the guard's ascending order). Same columns as GetPersonByID.
+SELECT id, email, first_name, last_name,
+       is_active, created_at,
+       is_globally_suspended, global_suspension_reason, globally_suspended_at,
+       created_by_person_id,
+       current_sessions
+FROM   identity.persons
+WHERE  id = $1
+FOR KEY SHARE;
+
 -- name: GetPersonByIDExclusive :one
 -- The person change guard's lock: FOR UPDATE, the one row lock that conflicts with the KEY
 -- SHARE every new membership of the person takes (the foreign key, and the bulk import's
@@ -121,8 +133,9 @@ WHERE  email = $1;
 -- writers, and an activation of several of its people in another company cannot deadlock with
 -- it. It does conflict with the FOR UPDATE of the person change guard (GetPersonByIDExclusive),
 -- as it must: a chunk waits for a guard changing one of its people, and that guard waits for a
--- chunk joining them. No deadlock: the guard holds one person and takes its tenant locks before
--- it, and the import takes its own tenant lock before this read. Same columns as GetPersonByID.
+-- chunk joining them. No deadlock: the guard takes its tenant locks before any person, holds
+-- FOR UPDATE on one (a staff change may hold KEY SHARE on the deciding operator, which the
+-- import never waits for), and the import takes its own tenant lock before this read. Same columns as GetPersonByID.
 SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,

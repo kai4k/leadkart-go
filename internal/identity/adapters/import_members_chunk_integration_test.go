@@ -546,6 +546,106 @@ func TestCreateEmailChangeRequest_AndAStaffEditOfThePersonBothComplete(t *testin
 	}
 }
 
+// pausedDecision holds one decision where it holds its target and its request row, before it
+// writes the decider's id (a foreign key to the operator's person).
+type pausedDecision struct {
+	emailchange.Repository
+	id      emailchange.ID
+	at      chan uint32
+	release chan struct{}
+}
+
+func (p pausedDecision) UpdateByID(ctx context.Context, scope tenancy.ID, id emailchange.ID, fn func(*emailchange.Request) (bool, error)) error {
+	return p.Repository.UpdateByID(ctx, scope, id, func(r *emailchange.Request) (bool, error) {
+		if tx, ok := pg.TxFromContext(ctx); ok && id == p.id {
+			p.at <- tx.Conn().PgConn().PID()
+			<-p.release
+		}
+		return fn(r)
+	})
+}
+
+// Two super users deciding each other's requests both complete: each decision locks the two
+// persons in ascending order (the decider's by reference, then or before the target's).
+func TestStaffDecideEmailChangeRequest_TwoOpposingDecisionsBothComplete(t *testing.T) {
+	t.Parallel()
+	for name, approve := range map[string]bool{"approve": true, "deny": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newImportIntegrationRig(t, func(*pgxpool.Config) {})
+			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+			defer cancel()
+			requests := adapters.NewEmailChangeRequestRepository(r.pool, r.tx)
+			logins := adapters.NewLoginRepository(r.pool, r.tx)
+			handlers := func(requests emailchange.Repository) command.EmailChangeRequestHandlers {
+				return command.NewEmailChangeRequestHandlers(
+					command.NewPersonChangeGuard(r.tx, adapters.NewAuthorityLockPG(), r.members, r.roles, r.persons, logins, testNewStamp, r.now),
+					r.tx, adapters.NewAuthorityLockPG(), r.members, r.roles, r.persons, logins, testNewStamp,
+					adapters.NewRefreshTokenFamilyRepository(r.pool, r.tx), requests, r.now,
+					func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) }, newV7PersonID)
+			}
+			// pending files a company owner's own request and answers it with their person.
+			pending := func(company command.RegisterTenantResult, local string) (person.ID, emailchange.ID) {
+				to, err := email.New(r.addr(local))
+				if err != nil {
+					t.Fatalf("email: %v", err)
+				}
+				id, err := handlers(requests).NewCreate(noAttemptLimit{}).Handle(ctx, command.CreateEmailChangeRequestCommand{
+					TenantID: company.TenantID, MembershipID: company.MembershipID, NewEmail: to, Reason: "my address changed", Actor: ownerOf(t, company)})
+				if err != nil {
+					t.Fatalf("request: %v", err)
+				}
+				m, err := r.members.GetByID(ctx, company.TenantID, company.MembershipID)
+				if err != nil {
+					t.Fatalf("member: %v", err)
+				}
+				return m.PersonID(), id
+			}
+			lower, lowerReq := pending(r.home, "lower-new")
+			higher, higherReq := pending(r.register(t, "other"), "higher-new")
+			if higher < lower {
+				lower, lowerReq, higher, higherReq = higher, higherReq, lower, lowerReq
+			}
+			staffTenant := tenancy.ID(ids.NewV7().String())
+			decide := func(h command.EmailChangeRequestHandlers, operator person.ID, req emailchange.ID) error {
+				actor, err := authority.NewActor(authority.ActorInput{MembershipID: memberid.ID(ids.NewV7().String()), TenantID: staffTenant,
+					IsSuperUser: true, OperatorPersonID: operator})
+				if err != nil {
+					return err
+				}
+				return h.DecideAsStaff.Handle(ctx, command.DecideAsStaffCommand{RequestID: req, Approve: approve, DecisionReason: "checked with them", Actor: actor})
+			}
+
+			paused := pausedDecision{Repository: requests, id: higherReq, at: make(chan uint32, 1), release: make(chan struct{})}
+			release := sync.OnceFunc(func() { close(paused.release) })
+			defer release()
+			first := make(chan error, 1)
+			go func() { first <- decide(handlers(paused), lower, higherReq) }()
+			var holder uint32
+			select {
+			case holder = <-paused.at:
+			case err := <-first:
+				t.Fatalf("the first decision ended before it could pause: %v", err)
+			}
+			var secondErr error
+			second := make(chan struct{})
+			go func() {
+				defer close(second)
+				secondErr = decide(handlers(requests), higher, lowerReq)
+			}()
+			if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), "%", holder, second); err != nil {
+				t.Fatalf("the second decision must wait for the first: %v", err)
+			}
+			release()
+			firstErr := <-first
+			<-second
+			if firstErr != nil || secondErr != nil {
+				t.Fatalf("first: %v; second: %v, want both decisions made", firstErr, secondErr)
+			}
+		})
+	}
+}
+
 // Outside a transaction the exclusive read would release its lock as it returns: it is refused.
 func TestPersonRepository_TheExclusiveReadNeedsATransaction(t *testing.T) {
 	t.Parallel()

@@ -293,6 +293,25 @@ func (r *PersonRepository) GetByIDForShare(ctx context.Context, id person.ID) (*
 	return rowToPerson(row)
 }
 
+// GetByIDForKeyShare satisfies [person.Repository].
+func (r *PersonRepository) GetByIDForKeyShare(ctx context.Context, id person.ID) (*person.Person, error) {
+	uid, err := parsePersonID(id)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := pg.TxFromContext(ctx); !ok {
+		return nil, errors.New("person repo: get by id for key share: requires an ambient UnitOfWork transaction")
+	}
+	row, err := r.reader(ctx).GetPersonByIDForKeyShare(ctx, pgconv.PgUUID(uid))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, person.ErrNotFound
+		}
+		return nil, fmt.Errorf("person repo: get by id for key share: %w", err)
+	}
+	return rowToPerson(row)
+}
+
 // GetByIDExclusive satisfies [person.Repository].
 func (r *PersonRepository) GetByIDExclusive(ctx context.Context, id person.ID) (*person.Person, error) {
 	uid, err := parsePersonID(id)

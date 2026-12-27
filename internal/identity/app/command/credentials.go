@@ -373,7 +373,13 @@ func (s staffScope) decide(ctx context.Context, actor authority.Actor, id person
 // current memberships the guard holds, which change receives: what it writes to them never
 // comes from decide's earlier read.
 func (s staffScope) run(ctx context.Context, actor authority.Actor, id person.ID, change func(ctx context.Context, held []*membership.Membership) error) error {
-	err := s.guard.RunStaffCredentialChange(ctx, id, staffRule(actor, id), change)
+	return s.runReferencing(ctx, actor, "", id, change)
+}
+
+// runReferencing is run for a change that writes operator's id beside the target's row (a foreign
+// key to their person): the guard locks the two in order.
+func (s staffScope) runReferencing(ctx context.Context, actor authority.Actor, operator, id person.ID, change func(ctx context.Context, held []*membership.Membership) error) error {
+	err := s.guard.RunStaffCredentialChange(ctx, id, operator, staffRule(actor, id), change)
 	if errors.Is(err, person.ErrNotFound) {
 		return ErrPersonNotFound
 	}
