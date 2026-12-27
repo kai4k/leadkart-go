@@ -424,17 +424,20 @@ func (r *MembershipRepository) ListActiveForPerson(
 	return out, nil
 }
 
-// ListForTenant satisfies [membership.Repository]. RLS isolates rows to
-// the bound tenant; mismatches return empty rather than error.
+// ListForTenant satisfies [membership.Repository]. The query filters on tenantID
+// itself, so it answers the same inside a platform-scope transaction.
 func (r *MembershipRepository) ListForTenant(
 	ctx context.Context,
 	tenantID tenancy.ID,
 ) ([]*membership.Membership, error) {
-	// ListMembershipsInCurrentTenant is the correct scope here.
+	tid, err := parseTenantIDForMembership(tenantID)
+	if err != nil {
+		return nil, err
+	}
 	var out []*membership.Membership
-	err := r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		hydrated, err := q.ListMembershipsInCurrentTenant(ctx)
+		hydrated, err := q.ListMembershipsInCurrentTenant(ctx, pgconv.PgUUID(tid))
 		if err != nil {
 			return fmt.Errorf("membership repo: list for tenant: %w", err)
 		}

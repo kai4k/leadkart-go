@@ -176,14 +176,6 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 	// the gate that anonymous load cannot take.
 	ctx = argon2.WithAuthenticated(ctx)
 
-	// 0. Per-person attempt budget. The current password is checked here on a
-	// route any signed-in session can reach, so a hijacked session could guess it
-	// at the rate the global limiter allows (and burn an Argon2id verify per
-	// guess). The check runs before any password work.
-	if err := h.spendAttempt(cmd.PersonID); err != nil {
-		return err
-	}
-
 	// 1-2. Load the person (a read, so the current password is verified BEFORE
 	// the UpdateByID transaction) and refuse the states that mirror login.
 	p, err := h.loadChangeable(ctx, cmd.PersonID)
@@ -210,11 +202,17 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 		return ErrIncorrectCurrentPassword
 	}
 	verifiedHash := l.PasswordHash() // by value: the stored one may change before the write
+	if err := argon2.CheckFormat(verifiedHash.String()); err != nil {
+		reportUnreadableHash(ctx, h.log, cmd.MembershipID)
+		return ErrIncorrectCurrentPassword
+	}
+	// Per-person attempt budget, before any password work: a hijacked session could otherwise
+	// guess the current password at the global limiter's rate. A hash that cannot be read checks
+	// no guess, so it spends none.
+	if err := h.spendAttempt(cmd.PersonID); err != nil {
+		return err
+	}
 	if err := h.verifyPassword(ctx, cmd.CurrentPassword, verifiedHash.String()); err != nil {
-		if errors.Is(err, argon2.ErrFormat) {
-			reportUnreadableHash(ctx, h.log, cmd.MembershipID)
-			return ErrIncorrectCurrentPassword
-		}
 		if errors.Is(err, argon2.ErrMismatch) {
 			return ErrIncorrectCurrentPassword
 		}

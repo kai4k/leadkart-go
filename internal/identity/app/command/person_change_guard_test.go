@@ -5,7 +5,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
@@ -254,6 +256,50 @@ func TestStaffEmailChange_ACompanyJoinedMeanwhileIsSignedOut(t *testing.T) {
 	}
 }
 
+// leftAfterFirstList is the membership store whose first read still holds a company the person has
+// left by the time the guard reads them.
+type leftAfterFirstList struct {
+	membership.Repository
+	left *membership.Membership
+	done *bool
+}
+
+func (l leftAfterFirstList) ListAllForPerson(ctx context.Context, id person.ID) ([]*membership.Membership, error) {
+	all, err := l.Repository.ListAllForPerson(ctx, id)
+	if err == nil && !*l.done {
+		*l.done = true
+		all = append(all, l.left)
+	}
+	return all, err
+}
+
+func TestStaffEmailChange_TellsACompanyTheGuardHolds(t *testing.T) {
+	t.Parallel()
+	r := newServerResetRig(t)
+	left := membership.UnmarshalFromDB(membership.Snapshot{ID: memberid.ID(awID(501)), PersonID: r.who,
+		TenantID: "00000000-0000-0000-0000-000000000001", Status: membership.StatusActive, JoinedAt: testNow})
+	store := leftAfterFirstList{Repository: r.members, left: left, done: new(bool)}
+	h := command.NewChangePersonEmailHandler(r.guard, store, r.personsRepo(), r.logins, testNewStamp, r.families, r.requestsRepo(), unlimitedAttempts{}, awClock)
+	err := h.Handle(t.Context(), command.ChangePersonEmailCommand{PersonID: r.who,
+		Email: mustAddr(t, "moved@example.test"), Actor: staffActor(t, true, person.ID(awID(9010)))})
+	if err != nil {
+		t.Fatalf("change: %v", err)
+	}
+	p, err := r.persons.GetByID(t.Context(), r.who)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range p.PullEvents() {
+		if changed, ok := e.(person.EmailChangedEvent); ok {
+			if changed.NotifyTenantID == left.TenantID().String() {
+				t.Fatal("the company the person left was told")
+			}
+			return
+		}
+	}
+	t.Fatal("no EmailChangedEvent")
+}
+
 // The password was made for the companies first read: a reset of "every company" that would now
 // miss one changes nothing and asks for a retry.
 func TestStaffPasswordReset_ACompanyJoinedMeanwhileRefusesTheReset(t *testing.T) {
@@ -266,5 +312,49 @@ func TestStaffPasswordReset_ACompanyJoinedMeanwhileRefusesTheReset(t *testing.T)
 	}
 	if before, after := joined(); after != before {
 		t.Fatal("a refused reset changed a login")
+	}
+}
+
+// heldLocks is a unit of work and the authority lock taken in it: a lock is released when the
+// transaction that took it ends, as pg_advisory_xact_lock is.
+type heldLocks struct{ held map[tenancy.ID]bool }
+
+func (h *heldLocks) LockTenantAuthority(_ context.Context, id tenancy.ID) error {
+	h.held[id] = true
+	return nil
+}
+
+func (h *heldLocks) WithinTx(ctx context.Context, _ pg.TxScope, fn func(context.Context) error) error {
+	defer clear(h.held)
+	return fn(ctx)
+}
+
+// Every guarded company's lock must be held until the change commits: released after its check, an
+// owner of that company could remove the other owner before the suspension lands.
+func TestPersonChangeGuard_HoldsEveryCompanysLockWhileItChanges(t *testing.T) {
+	t.Parallel()
+	w := newAuthzWorld(t)
+	persons := persontest.NewFakeRepository()
+	inA := w.member(t, w.exec)
+	p := personFor(t, persons, inA.PersonID())
+	other := tenancy.ID("44444444-4444-4444-4444-444444444444")
+	inB := membership.UnmarshalFromDB(membership.Snapshot{
+		ID: memberid.ID(awID(500)), PersonID: inA.PersonID(), TenantID: other,
+		Status: membership.StatusActive, JoinedAt: testNow,
+	})
+	if err := w.members.Add(t.Context(), inB); err != nil {
+		t.Fatalf("memberships.Add: %v", err)
+	}
+	locks := &heldLocks{held: map[tenancy.ID]bool{}}
+	guard := command.NewPersonChangeGuard(locks, locks, w.members, w.roles, persons, logintest.NewFakeRepository(), testNewStamp, awClock)
+
+	err := guard.Run(t.Context(), p.ID(), func(context.Context) error {
+		if !locks.held[awTenant] || !locks.held[other] {
+			t.Errorf("locks held at the change: %v, want both companies", locks.held)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
 	}
 }

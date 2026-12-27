@@ -11,7 +11,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 )
@@ -157,11 +156,8 @@ func (h LoginHandler) verifyRegistered(ctx context.Context, cmd LoginCommand, v 
 		o, ok := v.attempts[c.Company.MembershipID]
 		return ok && (!o.LockedAt(v.at) || o.JustLocked)
 	}
-	matched, unreadable, err := h.matching(ctx, password, oversize, tried, open)
+	matched, err := h.matching(ctx, password, oversize, tried, open)
 	if err != nil {
-		return verifiedLogin{}, err
-	}
-	if err := h.uncount(ctx, v, unreadable); err != nil {
 		return verifiedLogin{}, err
 	}
 	if len(matched) == 0 {
@@ -190,45 +186,31 @@ func (h LoginHandler) verifyRegistered(ctx context.Context, cmd LoginCommand, v 
 	return v, nil
 }
 
-// uncount takes this attempt's count back off the logins whose stored hash could not be read: no
-// guess was checked against them. They leave v.attempts, so no lock of theirs is announced.
-func (h LoginHandler) uncount(ctx context.Context, v verifiedLogin, unreadable []signin.Candidate) error {
-	for _, c := range unreadable {
-		id := c.Company.MembershipID
-		if err := v.counter.UpdateByIDOnAcceptedElsewhere(ctx, id, v.attempts[id], v.at); err != nil && !errors.Is(err, login.ErrNotFound) {
-			return fmt.Errorf("login: revert attempt: %w", err)
-		}
-		delete(v.attempts, id)
-	}
-	return nil
-}
-
 // matching verifies password against the login of each candidate that open admits and answers
 // those it matched; a candidate open refuses, and every candidate of an over-long password (it
 // cannot be a stored one), costs a dummy verify instead. It then pads with dummy verifies up to
 // [signInVerifyFloor] (ADR 0079, owner ruling 2026-12-14), so every branch costs
 // max(K, candidates) verifies. A candidate whose stored hash cannot be read matches nothing: it is
-// reported, answered in unreadable and costs a dummy verify, so it looks like a wrong password from
-// outside. The caller holds the attempt's gate slot.
-func (h LoginHandler) matching(ctx context.Context, password string, oversize bool, candidates []signin.Candidate, open func(signin.Candidate) bool) (matched, unreadable []signin.Candidate, err error) {
+// reported, costs a dummy verify and stays counted like a wrong password, so it locks as an unknown
+// email does and the answers do not tell the two apart. The caller holds the attempt's gate slot.
+func (h LoginHandler) matching(ctx context.Context, password string, oversize bool, candidates []signin.Candidate, open func(signin.Candidate) bool) (matched []signin.Candidate, err error) {
 	for _, c := range candidates {
 		if oversize || !open(c) {
 			if err := h.dummyVerify(ctx, password); err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			continue
 		}
 		ok, err := h.passwordMatches(ctx, password, c.Hash.String())
 		if errors.Is(err, argon2.ErrFormat) {
 			reportUnreadableHash(ctx, h.log, c.Company.MembershipID)
-			unreadable = append(unreadable, c)
 			if err := h.dummyVerify(ctx, password); err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			continue
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if ok {
 			matched = append(matched, c)
@@ -236,10 +218,10 @@ func (h LoginHandler) matching(ctx context.Context, password string, oversize bo
 	}
 	for range signInVerifyFloor - len(candidates) {
 		if err := h.dummyVerify(ctx, password); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
-	return matched, unreadable, nil
+	return matched, nil
 }
 
 // switchedOff answers a right password that matched only the logins of switched-off memberships
@@ -373,8 +355,7 @@ func (h LoginHandler) failWithoutAccount(ctx context.Context, cmd LoginCommand, 
 	locked := out.LockedAt(now)
 	// A locked row checks no real password: each of the terminal person's logins costs a dummy
 	// verify instead, so the work matches a real account's locked logins.
-	// The phantom counter counted, not a login's, so an unreadable hash has no count to take back.
-	matched, _, err := h.matching(ctx, password, oversize, terminal, func(signin.Candidate) bool { return !locked })
+	matched, err := h.matching(ctx, password, oversize, terminal, func(signin.Candidate) bool { return !locked })
 	if err != nil {
 		return err
 	}

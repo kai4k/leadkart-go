@@ -11,6 +11,8 @@
 package adapters_test
 
 import (
+	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -155,5 +157,64 @@ func TestActiveSuperUsers_OnlyActiveMembersWithALiveSuperAdminRole(t *testing.T)
 	}
 	if slices.Contains(holding, leaver.ID()) || !slices.Contains(holding, super.ID()) {
 		t.Fatalf("holders %v, want %s and not the leaver %s", holding, super.ID(), leaver.ID())
+	}
+}
+
+// The person guard and refresh read one company's roles and members inside a platform-scope
+// transaction, where RLS filters nothing: each of these reads must filter on the tenant itself.
+func TestTenantReads_StayInTheTenantInsideAPlatformTransaction(t *testing.T) {
+	t.Parallel()
+	pool := repoFixture(t)
+	tx := pg.NewTransactor(pool)
+	tenants := adapters.NewTenantRepository(pool, tx)
+	persons := adapters.NewPersonRepository(pool, tx)
+	roles := adapters.NewRoleRepository(pool, tx)
+	memberships := adapters.NewMembershipRepository(pool, tx)
+
+	mine, other := seedTenant(t, tenants), seedTenant(t, tenants)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(other.ID().String()))
+	r, err := role.NewWithPermissions(role.ID(ids.NewV7().String()), other.ID(), "Other Company Role", false, 40, false, nil, testNow)
+	if err != nil {
+		t.Fatalf("role: %v", err)
+	}
+	if err := roles.Add(ctx, r); err != nil {
+		t.Fatalf("Add role: %v", err)
+	}
+	p := seedPerson(t, persons, faketest.New(t).Email("other-company-member"))
+	m, err := membership.New(memberid.ID(ids.NewV7().String()), p.ID(), other.ID(), memberid.ID(""), testNow)
+	if err != nil {
+		t.Fatalf("membership: %v", err)
+	}
+	if err := memberships.Add(ctx, m); err != nil {
+		t.Fatalf("Add membership: %v", err)
+	}
+
+	err = tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+		for name, read := range map[string]func() (int, error){
+			"roles.GetByIDs": func() (int, error) {
+				got, err := roles.GetByIDs(ctx, mine.ID(), []role.ID{r.ID()})
+				return len(got), err
+			},
+			"roles.GetByIDsIncludingInactive": func() (int, error) {
+				got, err := roles.GetByIDsIncludingInactive(ctx, mine.ID(), []role.ID{r.ID()})
+				return len(got), err
+			},
+			"memberships.ListForTenant": func() (int, error) {
+				got, err := memberships.ListForTenant(ctx, mine.ID())
+				return len(got), err
+			},
+		} {
+			n, err := read()
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			if n != 0 {
+				t.Errorf("%s of one company answered %d rows of another", name, n)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

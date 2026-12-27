@@ -429,6 +429,30 @@ func (w twoCompanies) fingerprint(t *testing.T, ms ...*membership.Membership) st
 	return signin.Fingerprint(proofs)
 }
 
+// One company's corrupted hash stops that company only: the password still signs the person in
+// to the other one.
+func TestLogin_AnUnreadableHashInOneCompanyLeavesTheOtherSigningIn(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	broken, err := person.NewPasswordHash("$argon2id$broken$$$but-long-enough-to-pass-length-floor-checks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.rig.logins.Seed(login.UnmarshalFromDB(login.Snapshot{Owner: login.OwnerOf(w.mB), PasswordHash: broken, SecurityStamp: person.NewSecurityStamp(ids.NewV7())}))
+
+	res, err := w.rig.handler.Handle(t.Context(), command.LoginCommand{Email: w.person.Email(), Password: choicePassword, DeviceLabel: "t"})
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if res.MembershipID != w.mA.ID() {
+		t.Fatalf("signed in to %q, want the readable company %q", res.MembershipID, w.mA.ID())
+	}
+	// It counts as a wrong password does: the accepting password here is not settled, so nothing is undone.
+	if got := loginOf(t, w.rig.logins, w.mB.ID()).FailedLoginCount(); got != 1 {
+		t.Fatalf("the unreadable login counts %d failures, want 1", got)
+	}
+}
+
 // join makes the person a member of one more company, named name, with password as its login's.
 func (w twoCompanies) join(t *testing.T, slug, name, password string) (*tenant.Tenant, *membership.Membership) {
 	t.Helper()

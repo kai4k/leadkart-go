@@ -162,7 +162,8 @@ func (r *RoleRepository) GetByIDs(ctx context.Context, tenantID tenancy.ID, ids 
 }
 
 // GetByIDsIncludingInactive satisfies [role.Repository]. Like GetByIDs but
-// inactive rows are returned too (authority facts only, ADR 0069).
+// inactive rows are returned too (authority facts only, ADR 0069); other tenants' IDs
+// are dropped here as well.
 func (r *RoleRepository) GetByIDsIncludingInactive(ctx context.Context, tenantID tenancy.ID, ids []role.ID) ([]*role.Role, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -186,6 +187,9 @@ func (r *RoleRepository) GetByIDsIncludingInactive(ctx context.Context, tenantID
 			got, perr := rowToRole(row)
 			if perr != nil {
 				return perr
+			}
+			if got.TenantID() != tenantID {
+				continue
 			}
 			out = append(out, got)
 		}

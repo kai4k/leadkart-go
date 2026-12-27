@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -66,6 +67,9 @@ type rtErrFamilies struct {
 	*refreshtokentest.FakeRepository
 	getByHashErr  error
 	updateByIDErr error
+	// revokeErr fails every UpdateByID after the first, which is the rotation.
+	revokeErr error
+	updates   int
 }
 
 func (r *rtErrFamilies) GetByTokenHash(ctx context.Context, hash refreshtoken.TokenHash) (*refreshtoken.Family, error) {
@@ -79,7 +83,21 @@ func (r *rtErrFamilies) UpdateByID(ctx context.Context, id refreshtoken.FamilyID
 	if r.updateByIDErr != nil {
 		return r.updateByIDErr
 	}
+	if r.updates++; r.updates > 1 && r.revokeErr != nil {
+		return r.revokeErr
+	}
 	return r.FakeRepository.UpdateByID(ctx, id, fn)
+}
+
+// shareRecordingLogins records the logins read under a share lock.
+type shareRecordingLogins struct {
+	*logintest.FakeRepository
+	shared *[]memberid.ID
+}
+
+func (r shareRecordingLogins) GetByIDForShare(ctx context.Context, id memberid.ID) (*login.Login, error) {
+	*r.shared = append(*r.shared, id)
+	return r.FakeRepository.GetByIDForShare(ctx, id)
 }
 
 type personErrRepo struct {
@@ -137,6 +155,7 @@ type refreshRig struct {
 	roles       *roletest.FakeRepository
 	logins      *logintest.FakeRepository
 	issuer      *jwt.Issuer
+	shared      *[]memberid.ID // logins read under a share lock
 }
 
 func newRefreshRig(t *testing.T) *refreshRig {
@@ -171,17 +190,18 @@ func newRefreshRigIdleGrace(t *testing.T, idle, grace time.Duration, clock *time
 	tenants := &tenantErrRepo{FakeRepository: tenanttest.NewFakeRepository()}
 	roles := roletest.NewFakeRepository()
 	logins := logintest.NewFakeRepository()
+	shared := &[]memberid.ID{}
 	resolver := permissions.NewResolver(memberships, roles, now)
 
 	build := func(attempts command.AttemptLimiter) command.RefreshHandler {
 		return command.NewRefreshHandler(
-			families, persons, logins, memberships, tenants, resolver, issuer, attempts,
+			families, persons, shareRecordingLogins{logins, shared}, memberships, tenants, resolver, issuer, attempts,
 			now, 14*24*time.Hour, idle, grace, refreshTestSuccessorKey, func() refreshtoken.TokenID { return refreshtoken.TokenID(ids.NewV7().String()) }, fakeUoW{},
 		)
 	}
 	return &refreshRig{
 		handler: build(unlimitedAttempts{}), within: build, families: families, persons: persons,
-		memberships: memberships, tenants: tenants, roles: roles, logins: logins, issuer: issuer,
+		memberships: memberships, tenants: tenants, roles: roles, logins: logins, shared: shared, issuer: issuer,
 	}
 }
 
@@ -263,6 +283,21 @@ func seedFullRefreshFixtureTTL(t *testing.T, rig *refreshRig, ttl time.Duration)
 }
 
 // ----- happy path ----------------------------------------------------------
+
+// The stamp and the permissions of the new token are one state only while the login is
+// share-locked: an authority change rotates the stamp on that row.
+func TestRefresh_ReadsTheLoginUnderAShareLock(t *testing.T) {
+	t.Parallel()
+	rig := newRefreshRig(t)
+	fx := seedFullRefreshFixture(t, rig)
+
+	if _, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext}); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if !slices.Contains(*rig.shared, fx.mem.ID()) {
+		t.Fatalf("share-locked logins = %v, want %s", *rig.shared, fx.mem.ID())
+	}
+}
 
 // TestRefresh_HappyPath_RotatesTokensAndReissuesJWT covers the full
 // success branch: hash lookup, rotation closure runs without error,
@@ -592,6 +627,48 @@ func TestRefresh_UpdateByIDError_Wrapped(t *testing.T) {
 }
 
 // ----- post-rotate aggregate-state branches -------------------------------
+
+// A session that must end but cannot be revoked is a server fault: answering "rejected" would
+// report an ended session whose family is still alive.
+func TestRefresh_RevocationFailure_IsNotARefusal(t *testing.T) {
+	t.Parallel()
+	for name, refuse := range map[string]func(*testing.T, *refreshRig, refreshFixture){
+		"no active membership": func(_ *testing.T, rig *refreshRig, _ refreshFixture) {
+			rig.memberships.getActiveForPersonErr = membership.ErrNotFound
+		},
+		"person may not sign in": func(t *testing.T, rig *refreshRig, fx refreshFixture) {
+			if err := rig.persons.UpdateByID(t.Context(), fx.person.ID(), func(p *person.Person) (bool, error) {
+				return true, p.GloballySuspend("fraud review", testNow)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"session replaced": func(t *testing.T, rig *refreshRig, fx refreshFixture) {
+			startSessionIn(t, rig, fx.person.ID(), person.SessionCompany{TenantID: fx.tenant.ID().String(), MembershipID: fx.mem.ID().String()})
+		},
+		"company suspended": func(t *testing.T, rig *refreshRig, fx refreshFixture) {
+			if err := rig.tenants.UpdateByID(t.Context(), fx.tenant.ID(), func(tn *tenant.Tenant) (bool, error) {
+				return true, tn.Suspend("unpaid", testNow)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newRefreshRig(t)
+			fx := seedFullRefreshFixture(t, rig)
+			refuse(t, rig, fx)
+			sentinel := errors.New("pgx: connection reset")
+			rig.families.revokeErr = sentinel
+
+			_, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext})
+			if !errors.Is(err, sentinel) || errors.Is(err, command.ErrRefreshRejected) {
+				t.Fatalf("got %v, want the revocation failure and not a refusal", err)
+			}
+		})
+	}
+}
 
 // TestRefresh_PersonDeactivated_RevokesFamilyAndRejects covers the
 // post-rotate !IsActive() branch — operator deactivated the Person

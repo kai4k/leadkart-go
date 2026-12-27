@@ -1182,9 +1182,9 @@ func TestLogin_TenantLookupError_Wrapped(t *testing.T) {
 	}
 }
 
-// TestLogin_CorruptedPasswordHash_IsAServerFaultNotAGuess — a corrupted PHC string answers
-// like a wrong password (no oracle), is reported to the operator, and is not counted.
-func TestLogin_CorruptedPasswordHash_IsAServerFaultNotAGuess(t *testing.T) {
+// TestLogin_CorruptedPasswordHash_CountsAndLocksLikeAWrongPassword — a corrupted PHC string answers
+// like a wrong password (no oracle), lock included, and is reported to the operator.
+func TestLogin_CorruptedPasswordHash_CountsAndLocksLikeAWrongPassword(t *testing.T) {
 	t.Parallel()
 	addr, _ := email.New("corrupt@flow.test")
 	// Broken PHC string → argon2.Verify returns ErrFormat.
@@ -1212,18 +1212,21 @@ func TestLogin_CorruptedPasswordHash_IsAServerFaultNotAGuess(t *testing.T) {
 	var logged bytes.Buffer
 	h := loginHandlerForFailurePaths(t, router, persons).WithLogger(slog.New(slog.NewTextHandler(&logged, nil)))
 
-	_, err = h.Handle(t.Context(), command.LoginCommand{
-		Email:    p.Email(),
-		Password: "any",
-	})
-	if !errors.Is(err, command.ErrInvalidCredentials) {
-		t.Fatalf("got %v, want ErrInvalidCredentials", err)
+	// The same ten attempts on an address with no account answer the same, or the difference
+	// would tell that this one exists.
+	unknown, _ := email.New("nobody@flow.test")
+	for i := range 11 {
+		_, err = h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "any"})
+		_, want := h.Handle(t.Context(), command.LoginCommand{Email: unknown, Password: "any"})
+		if err == nil || want == nil || err.Error() != want.Error() {
+			t.Fatalf("attempt %d: %v, an unknown email answers %v", i+1, err, want)
+		}
+	}
+	if !errors.Is(err, command.ErrAccountLocked) {
+		t.Fatalf("got %v, want ErrAccountLocked", err)
 	}
 	if out := logged.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, m.ID().String()) || strings.Contains(out, broken.String()) {
 		t.Fatalf("log = %q, want an error naming the login and never the hash", out)
-	}
-	if loginOf(t, router.credentials(), m.ID()).FailedLoginCount() != 0 {
-		t.Errorf("FailedLoginCount: an unreadable hash was counted as a failed attempt")
 	}
 }
 

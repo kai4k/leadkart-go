@@ -329,12 +329,11 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 			fmt.Errorf("%w (%w)", ErrRefreshRejected, ErrTemporaryPasswordExpired))
 	}
 
-	// 7. Re-read the family AFTER the person was read. A password change revokes
-	//    every family in the transaction that rotates the stamp; if the person
-	//    read above already saw the new stamp, the revocation is visible here too,
-	//    and a family that was rotated a moment before the change must not turn
-	//    into an unflagged token for the new stamp. If the person read saw the old
-	//    stamp, the token carries it and is stale on arrival.
+	// 7. Re-read the family AFTER the login and its stamp were read. A password change revokes
+	//    every family in the transaction that rotates the stamp; if the login read above already
+	//    saw the new stamp, the revocation is visible here too, and a family that was rotated a
+	//    moment before the change must not turn into an unflagged token for the new stamp. If the
+	//    login read saw the old stamp, the token carries it and is stale on arrival.
 	current, err := h.families.GetByID(ctx, family.ID())
 	if err != nil {
 		return RefreshResult{}, fmt.Errorf("refresh: re-read family: %w", err)
@@ -408,11 +407,14 @@ func (h RefreshHandler) sessionAuthority(ctx context.Context, tenantID tenancy.I
 	return m, l, claims, err
 }
 
-// revokeRefused revokes the refused session's family, best effort, and answers refusal.
+// revokeRefused revokes the refused session's family and answers refusal. A revocation that fails
+// is answered as the fault it is: a refusal would report an ended session whose family is still alive.
 func (h RefreshHandler) revokeRefused(ctx context.Context, family *refreshtoken.Family, reason string, now time.Time, refusal error) error {
-	_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
+	if err := h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
 		return true, f.Revoke(reason, now)
-	})
+	}); err != nil {
+		return fmt.Errorf("refresh: revoke the refused session (%s): %w", reason, err)
+	}
 	return refusal
 }
 
@@ -441,16 +443,10 @@ func (h RefreshHandler) personForSession(ctx context.Context, family *refreshtok
 		// Person was deactivated or globally suspended AFTER family
 		// creation (a suspension's cascade may lag the next refresh): kill the
 		// family + reject, so the silent refresh never mints a token for them.
-		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
-			return true, f.Revoke("person-no-longer-active", now)
-		})
-		return nil, ErrRefreshRejected
+		return nil, h.revokeRefused(ctx, family, "person-no-longer-active", now, ErrRefreshRejected)
 	}
 	if p.SessionIn(family.TenantID()) != person.SessionID(family.ID()) {
-		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
-			return true, f.Revoke(refreshtoken.RevokeReasonSessionReplaced, now)
-		})
-		return nil, refreshReplaced()
+		return nil, h.revokeRefused(ctx, family, refreshtoken.RevokeReasonSessionReplaced, now, refreshReplaced())
 	}
 	return p, nil
 }
@@ -507,10 +503,7 @@ func (h RefreshHandler) usableTenant(ctx context.Context, family *refreshtoken.F
 		reason = "tenant_not_active"
 		rejected = fmt.Errorf("%w (%w)", ErrRefreshRejected, ErrTenantNotActive)
 	}
-	_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
-		return true, f.Revoke(reason, now)
-	})
-	return nil, rejected
+	return nil, h.revokeRefused(ctx, family, reason, now, rejected)
 }
 
 // recordGrace counts and logs a presentation of a just-rotated token (the three
