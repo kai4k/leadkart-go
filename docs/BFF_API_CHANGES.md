@@ -2,6 +2,12 @@ Asks Inventory again for a `short` order, or sends an unanswered (`awaiting`) re
 
 Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority.md); it is the one list of every API change on branch `fix/identity-authz-and-bff-security` that the BFF or the web UI has to act on. Status: as built at the end of the final fix round (after fix round 13). The contract itself is `api/openapi.yaml` (regenerate the web types from it); local setup is [docs/LOCAL_BACKEND.md](LOCAL_BACKEND.md). Codes in the `status / code` column are the `error` field of the JSON body; switch on it, never on the message (messages are fixed strings and may change).
 
+## Two bulk routes refused to impersonation (PBI-100)
+
+- `POST /api/v1/orders/approvals/bulk-approve` under impersonation answers 403 `impersonation_not_allowed` (was 200 with every request skipped as `not_decider`).
+- `POST /api/v1/users/activations` answers 403 `impersonation_not_allowed` as before.
+- Both now carry `x-impersonation-refused: true` in `api/openapi.yaml`: hide the two actions in a support session.
+
 ## Home widgets (PBI-37)
 
 - `GET /api/v1/home/summary` takes `period` (default `this_month`; `invalid_period` when unknown, values in `api/openapi.yaml`) and returns `period`, `addable` (opt-in widgets the caller may place), `layout` (absent under impersonation) and a `drill` on the figures. An opt-in widget is computed only when the layout places it; an owner who never arranged the board gets `pipeline` and `leaderboard`.

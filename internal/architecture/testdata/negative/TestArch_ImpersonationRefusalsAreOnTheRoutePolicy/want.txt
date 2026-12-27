@@ -1,0 +1,3 @@
+POST /api/v1/planted
+POST /api/v1/planted-through-an-interface
+github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.hidden

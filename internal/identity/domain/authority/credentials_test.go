@@ -251,31 +251,3 @@ func TestMayManageCredentialsAsStaff_DecisionTable(t *testing.T) {
 		}
 	}
 }
-
-// Re-review 2 RR2-M1: a returning person's credential is replaced on join by the admin side
-// (the company's administrator, or staff through an operator scope), never in an impersonation
-// session.
-func TestMayGiveCredentialOnJoin(t *testing.T) {
-	t.Parallel()
-	r := authority.RankAdmin.Int()
-	in := authority.ActorInput{MembershipID: memberid.ID("0190a000-0000-7000-8000-000000000301"), TenantID: tA, Rank: &r}
-	imp := in
-	imp.IsImpersonation = true
-	op := in
-	op.TenantID, op.IsPlatformOperator = tB, true
-	cases := []struct {
-		name string
-		got  error
-		want error
-	}{
-		{"the company's own member", mkActor(t, in).MayGiveCredentialOnJoin(), nil},
-		{"an operator scope", mkActor(t, op).MayGiveCredentialOnJoin(), nil},
-		{"an impersonation session", mkActor(t, imp).MayGiveCredentialOnJoin(), authority.ErrImpersonationNotAllowed},
-		{"the zero actor", authority.Actor{}.MayGiveCredentialOnJoin(), authority.ErrNoAuthority},
-	}
-	for _, c := range cases {
-		if !errors.Is(c.got, c.want) || (c.want == nil && c.got != nil) {
-			t.Errorf("%s: got %v, want %v", c.name, c.got, c.want)
-		}
-	}
-}

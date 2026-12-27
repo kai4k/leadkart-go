@@ -67,9 +67,9 @@ const impersonationRefusedPrefix = "/api/v1/platform/"
 //     carries, and the permission-request and email-change-request commands (an
 //     impersonation session cannot submit, approve, deny or cancel; the command
 //     refuses it too), an admin's reset of a member's password, a member's
-//     reactivation (it issues a fresh temporary password, re-review 2 RR2-C1) and
+//     reactivation, one or in bulk (it issues a fresh temporary password, re-review 2 RR2-C1) and
 //     edit of a member's sign-in email (ADR 0078: a person's sign-in is global), and the
-//     discount and write-off approval decisions likewise; a saved list view is a
+//     discount and write-off approval decisions likewise, one or in bulk; a saved list view is a
 //     member's, so a session saves, changes, archives and defaults none; a member's Home
 //     widget layout likewise; and the money requests:
 //     asking for a discount approval and posting a write-off (APR-M8). A session
@@ -110,6 +110,7 @@ var impersonationRefusedRoutes = []string{
 	"POST /api/v1/marketplace/checkouts",
 	"POST /api/v1/marketplace/purchases",
 	"POST /api/v1/marketplace/purchases/{purchaseId}/retry",
+	"POST /api/v1/orders/approvals/bulk-approve",
 	"POST /api/v1/orders/approvals/{approvalId}/approve",
 	"POST /api/v1/orders/approvals/{approvalId}/cancel",
 	"POST /api/v1/orders/approvals/{approvalId}/reject",
@@ -124,6 +125,7 @@ var impersonationRefusedRoutes = []string{
 	"POST /api/v1/tenants",
 	"POST /api/v1/tenants/{tenantId}/activate",
 	"POST /api/v1/tenants/{tenantId}/suspend",
+	"POST /api/v1/users/activations",
 	"POST /api/v1/users/{userId}/password-resets",
 	"POST /api/v1/users/{userId}/reactivate",
 	"PUT /api/v1/auth/me/preferences",

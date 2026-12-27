@@ -1,0 +1,39 @@
+// Package demo plants refusals the route policy does not list.
+package demo
+
+import (
+	"net/http"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+)
+
+type actor struct{ Impersonating bool }
+
+func refuse(a actor) error {
+	if a.Impersonating {
+		return authority.ErrImpersonationNotAllowed
+	}
+	return nil
+}
+
+type decider interface{ Decide(actor) error }
+
+type rule struct{}
+
+func (rule) Decide(a actor) error { return refuse(a) }
+
+// hidden refuses without saying so.
+func hidden(a actor) int {
+	if a.Impersonating {
+		return http.StatusOK
+	}
+	return http.StatusAccepted
+}
+
+func routes(mux *http.ServeMux, d decider) {
+	direct := func(http.ResponseWriter, *http.Request) { _ = refuse(actor{}) }
+	mux.HandleFunc("POST /api/v1/planted", direct)
+	mux.HandleFunc("POST /api/v1/planted-through-an-interface", func(http.ResponseWriter, *http.Request) { _ = d.Decide(actor{}) })
+	mux.HandleFunc("POST /api/v1/auth/step-up", direct)
+	mux.HandleFunc("GET /api/v1/planted-open", func(http.ResponseWriter, *http.Request) {})
+}

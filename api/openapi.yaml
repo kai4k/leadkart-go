@@ -2517,6 +2517,7 @@ paths:
 
   /api/v1/users/activations:
     post:
+      x-impersonation-refused: true
       tags: [users]
       summary: Activate switched-off members in bulk (each temporary password shown once)
       description: |
@@ -10553,6 +10554,7 @@ paths:
 
   /api/v1/orders/approvals/bulk-approve:
     post:
+      x-impersonation-refused: true
       tags: [orders]
       summary: Approve a selection of discount and write-off requests
       description: |
@@ -10560,9 +10562,10 @@ paths:
         `decision_reason`. Each request goes through the single approve route's rules in its own transaction. A
         refused one is skipped with a code: `not_pending` (already decided or withdrawn), `approval_not_found`
         (outside the caller's chain), `not_decider` (self decision, not senior, over the caller's limit, no decide
-        permission for that kind, or an impersonation session), otherwise the code that route answers
+        permission for that kind), otherwise the code that route answers
         (`write_off_outlived`, `exceeds_outstanding`, `receivable_opening`, ...). A fault answers 500; what was
-        approved before it stays approved, and a retry skips it as `not_pending`.
+        approved before it stays approved, and a retry skips it as `not_pending`. An impersonation session is
+        refused as a whole (403 `impersonation_not_allowed`).
         The answer is its own envelope, not a request; `approved` is a count.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
@@ -10579,7 +10582,7 @@ paths:
               schema: { $ref: '#/components/schemas/BulkApproveResponse' }
         '400': { description: "`invalid_body`, `invalid_selection` (no ids), `invalid_approval_id`, `too_many_approvals`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { description: "`permission_required`, `tenant_scope_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: "`permission_required`, `tenant_scope_not_supported`, `impersonation_not_allowed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "A `note` over 1000 bytes or holding U+0000; nothing is approved", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
