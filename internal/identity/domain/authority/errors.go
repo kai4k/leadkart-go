@@ -14,9 +14,6 @@ var ErrGrantExceedsAuthority = errs.New(errs.KindPermissionDenied, "authority", 
 // ErrSelfTarget is returned when the actor targets its own roles, permissions, status or manager.
 var ErrSelfTarget = errs.New(errs.KindPermissionDenied, "authority", "callers cannot change their own roles, permissions, status or manager")
 
-// ErrImpersonationNotAllowed is returned when the action is refused during an impersonation session.
-var ErrImpersonationNotAllowed = errs.New(errs.KindPermissionDenied, "authority", "not available during an impersonation session")
-
 // ErrNotApprover is returned when the actor is not an eligible approver for the request.
 var ErrNotApprover = errs.New(errs.KindPermissionDenied, "authority", "caller is not an eligible approver for this request")
 

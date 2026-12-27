@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -31,7 +32,7 @@ func (a Actor) MayManageCredentialsIn(tenantID tenancy.ID) error {
 	case !a.valid:
 		return ErrNoAuthority
 	case a.impersonation:
-		return ErrImpersonationNotAllowed
+		return impersonationrefusal.Err
 	case !sameTenant(tenantID, a.tenantID):
 		return ErrNoAuthority
 	case !a.holds(permission.IdentityPermissions.Users.Update, tenantID):
@@ -93,7 +94,7 @@ func (a Actor) MayReturnMembersIn(tenantID tenancy.ID) error {
 	case !a.valid:
 		return ErrNoAuthority
 	case a.impersonation:
-		return ErrImpersonationNotAllowed
+		return impersonationrefusal.Err
 	case !a.platformOperator && !a.superUser, a.personID.IsZero():
 		return ErrNoAuthority
 	case !a.superUser && !a.hasOwn(usersManage):
@@ -130,22 +131,6 @@ func (a Actor) MayReturnMember(t Member, personID person.ID) error {
 	return a.MayReactivate(t)
 }
 
-// MayGiveCredentialOnJoin — ADR 0078, re-review 2 RR2-M1: may a, adding an EXISTING person to
-// a company, replace that person's credential with the company's initial password? Never in an
-// impersonation session ([ErrImpersonationNotAllowed]), as every other credential change; the
-// company's administrator and LeadKart staff through an operator scope may (the admin side
-// issues it). Whether a may add members at all is [Actor.MayCreateMembers]; a brand-new person
-// needs no more than that.
-func (a Actor) MayGiveCredentialOnJoin() error {
-	switch {
-	case !a.valid:
-		return ErrNoAuthority
-	case a.impersonation:
-		return ErrImpersonationNotAllowed
-	}
-	return nil
-}
-
 // MayDecideEmailChangesAsStaff reports whether a may work the platform queue of
 // email-change requests at all (the Home's pre-check): a super user, or a slug-anchored
 // platform operator holding platform.users.manage, not impersonating, with the person
@@ -167,7 +152,7 @@ func (a Actor) MayManageCredentialsAsStaff(target person.ID, targetIsStaff bool)
 	case !a.valid || target.IsZero() || a.personID.IsZero():
 		return ErrNoAuthority // fail closed: the self rule needs the person behind the call
 	case a.impersonation:
-		return ErrImpersonationNotAllowed
+		return impersonationrefusal.Err
 	case !a.platformOperator && !a.superUser:
 		return ErrNoAuthority
 	case target == a.personID:

@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -388,9 +389,9 @@ func TestImpersonation_MayNotAskOrPost(t *testing.T) {
 	q := w.quote(800)
 	_, err := command.NewRequestDiscountApprovalHandler(fakeUoW{}, w.quotes, w.approvals, w.policy, now, func() approval.ID { return approval.ID(uuid.NewString()) }).
 		Handle(t.Context(), command.RequestDiscountApprovalCommand{TenantID: w.tid, QuotationID: q, Requester: session, Reason: "matching the distributor's rate"})
-	require.ErrorIs(t, err, approval.ErrImpersonation)
+	require.ErrorIs(t, err, impersonationrefusal.Err)
 	_, err = w.writeOff(w.order(), 500, session)
-	require.ErrorIs(t, err, approval.ErrImpersonation)
+	require.ErrorIs(t, err, impersonationrefusal.Err)
 	require.Empty(t, w.approvals.Store)
 	require.Empty(t, w.writeOffs.Rows)
 }

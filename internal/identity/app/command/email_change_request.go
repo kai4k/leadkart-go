@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -185,7 +186,7 @@ func (h EmailChangeRequestHandlers) NewCreate(attempts AttemptLimiter) CreateEma
 func (h CreateEmailChangeRequestHandler) Handle(ctx context.Context, cmd CreateEmailChangeRequestCommand) (emailchange.ID, error) {
 	c := h.c
 	if cmd.Actor.IsImpersonation() {
-		return "", authority.ErrImpersonationNotAllowed
+		return "", impersonationrefusal.Err
 	}
 	if cmd.TenantID.IsZero() || cmd.MembershipID.IsZero() {
 		return "", ErrUserNotFound

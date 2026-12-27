@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/faketest"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -342,7 +343,7 @@ func TestActivateUsers_RefusedInImpersonation(t *testing.T) {
 		"named":        {TenantID: awTenant, MembershipIDs: []memberid.ID{m.ID()}, Actor: impersonating},
 		"all inactive": {TenantID: awTenant, AllInactive: true, Actor: impersonating},
 	} {
-		if _, err := w.activatorWithin(limiter).Handle(t.Context(), cmd); !errors.Is(err, authority.ErrImpersonationNotAllowed) {
+		if _, err := w.activatorWithin(limiter).Handle(t.Context(), cmd); !errors.Is(err, impersonationrefusal.Err) {
 			t.Errorf("%s: %v, want ErrImpersonationNotAllowed", name, err)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -82,7 +83,7 @@ func NewRequestDiscountApprovalHandler(uow pg.UnitOfWork, quotations quotation.R
 // request is [approval.ErrAlreadyPending]; a closed quotation is [quotation.ErrInvalidTransition].
 func (h RequestDiscountApprovalHandler) Handle(ctx context.Context, cmd RequestDiscountApprovalCommand) (approval.ID, error) {
 	if cmd.Requester.Impersonating {
-		return "", fmt.Errorf("orders request_discount_approval: %w", approval.ErrImpersonation)
+		return "", fmt.Errorf("orders request_discount_approval: %w", impersonationrefusal.Err)
 	}
 	id := h.newID()
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
@@ -197,7 +198,7 @@ func NewPostWriteOffHandler(
 // when the caller's limit covers it, else raises a request the approver's transaction will post.
 func (h PostWriteOffHandler) Handle(ctx context.Context, cmd PostWriteOffCommand) (PostWriteOffResult, error) {
 	if cmd.PostedBy.Impersonating {
-		return PostWriteOffResult{}, fmt.Errorf("orders post_write_off: %w", approval.ErrImpersonation)
+		return PostWriteOffResult{}, fmt.Errorf("orders post_write_off: %w", impersonationrefusal.Err)
 	}
 	if _, err := writeoff.CleanReason(cmd.Reason); err != nil {
 		return PostWriteOffResult{}, fmt.Errorf("orders post_write_off: %w", err)

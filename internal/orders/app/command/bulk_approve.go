@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
@@ -50,7 +51,7 @@ func NewBulkApproveHandler(decide DecideApprovalHandler) BulkApproveHandler {
 // ends the run.
 var approvalRefusals = []error{
 	approval.ErrNotFound, approval.ErrInvalidTransition, approval.ErrSelfDecision, approval.ErrNotSenior,
-	approval.ErrNotAbove, approval.ErrNotPermitted, approval.ErrOverDeciderLimit, approval.ErrImpersonation,
+	approval.ErrNotAbove, approval.ErrNotPermitted, approval.ErrOverDeciderLimit,
 	approval.ErrInvalid, quotation.ErrNotFound, quotation.ErrInvalidTransition, receivable.ErrOpening,
 	writeoff.ErrExceedsOutstanding, writeoff.ErrTooMany, writeoff.ErrInvalid, ErrInvoiceNotFound, ErrWriteOffOutlived,
 }
@@ -87,6 +88,9 @@ func (h BulkApproveHandler) Handle(ctx context.Context, cmd BulkApproveCommand) 
 }
 
 func isApprovalRefusal(err error) bool {
+	if errors.Is(err, impersonationrefusal.Err) {
+		return true
+	}
 	for _, target := range approvalRefusals {
 		if errors.Is(err, target) {
 			return true

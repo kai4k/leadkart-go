@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -72,7 +73,7 @@ func TestMayManageCredentials_DecisionTable(t *testing.T) {
 		{"cross tenant", aAdmin.MayManageCredentials(foreign), authority.ErrNoAuthority},
 		{"operator: no exemption here", aOp.MayManageCredentials(user), authority.ErrNoAuthority},
 		{"super user: no exemption here", aSuper.MayManageCredentials(user), authority.ErrNoAuthority},
-		{"impersonation", aImp.MayManageCredentials(user), authority.ErrImpersonationNotAllowed},
+		{"impersonation", aImp.MayManageCredentials(user), impersonationrefusal.Err},
 	}
 	for _, c := range cases {
 		if !errors.Is(c.got, c.want) || (c.want == nil && c.got != nil) {
@@ -93,7 +94,7 @@ func TestMayManageCredentials_DecisionTable(t *testing.T) {
 		{"admin in another company", aAdmin.MayManageCredentialsIn(tB), authority.ErrNoAuthority},
 		{"manager holding users.update", aMgr.MayManageCredentialsIn(tA), authority.ErrAdminTierOnly},
 		{"user", aUser.MayManageCredentialsIn(tA), authority.ErrNoAuthority},
-		{"impersonation", aImp.MayManageCredentialsIn(tA), authority.ErrImpersonationNotAllowed},
+		{"impersonation", aImp.MayManageCredentialsIn(tA), impersonationrefusal.Err},
 		{"operator", aOp.MayManageCredentialsIn(tA), authority.ErrNoAuthority},
 		{"zero", zero.MayManageCredentialsIn(tA), authority.ErrNoAuthority},
 	}
@@ -156,7 +157,7 @@ func TestMayReturnMember_DecidedLikeAReset(t *testing.T) {
 		{"admin on admin (lateral)", aAdmin.MayReturnMember(admin2, target), authority.ErrInsufficientRank},
 		{"self", aAdmin.MayReturnMember(admin, target), authority.ErrSelfTarget},
 		{"owner on another owner: staff only", aOwner.MayReturnMember(owner2, target), authority.ErrCredentialsStaffOnly},
-		{"impersonation", aImp.MayReturnMember(user, target), authority.ErrImpersonationNotAllowed},
+		{"impersonation", aImp.MayReturnMember(user, target), impersonationrefusal.Err},
 		{"company admin on another company's member", aAdmin.MayReturnMember(foreign, target), authority.ErrNoAuthority},
 		{"operator scope (users.manage) on a member", aOp.MayReturnMember(user, target), nil},
 		{"operator scope on an owner without tenants.ownership", aOp.MayReturnMember(owner2, target), authority.ErrOwnershipAuthorityRequired},
@@ -181,7 +182,7 @@ func TestMayReturnMember_DecidedLikeAReset(t *testing.T) {
 	}{
 		{"admin in own company", aAdmin.MayReturnMembersIn(tA), nil},
 		{"manager holding users.update", aMgr.MayReturnMembersIn(tA), authority.ErrAdminTierOnly},
-		{"impersonation", aImp.MayReturnMembersIn(tA), authority.ErrImpersonationNotAllowed},
+		{"impersonation", aImp.MayReturnMembersIn(tA), impersonationrefusal.Err},
 		{"operator scope with users.manage", aOp.MayReturnMembersIn(tA), nil},
 		{"operator scope without users.manage", aOpRoles.MayReturnMembersIn(tA), authority.ErrNoAuthority},
 		{"company admin into another company", aAdmin.MayReturnMembersIn(tB), authority.ErrNoAuthority},
@@ -242,36 +243,8 @@ func TestMayManageCredentialsAsStaff_DecisionTable(t *testing.T) {
 		{"operator on staff", aOp.MayManageCredentialsAsStaff(target, true), authority.ErrInsufficientRank},
 		{"operator on their own person", aOp.MayManageCredentialsAsStaff(opPerson, false), authority.ErrSelfTarget},
 		{"super user on staff", aSuper.MayManageCredentialsAsStaff(target, true), nil},
-		{"impersonation", aImp.MayManageCredentialsAsStaff(target, false), authority.ErrImpersonationNotAllowed},
+		{"impersonation", aImp.MayManageCredentialsAsStaff(target, false), impersonationrefusal.Err},
 		{"company admin", aAdmin.MayManageCredentialsAsStaff(target, false), authority.ErrNoAuthority},
-	}
-	for _, c := range cases {
-		if !errors.Is(c.got, c.want) || (c.want == nil && c.got != nil) {
-			t.Errorf("%s: got %v, want %v", c.name, c.got, c.want)
-		}
-	}
-}
-
-// Re-review 2 RR2-M1: a returning person's credential is replaced on join by the admin side
-// (the company's administrator, or staff through an operator scope), never in an impersonation
-// session.
-func TestMayGiveCredentialOnJoin(t *testing.T) {
-	t.Parallel()
-	r := authority.RankAdmin.Int()
-	in := authority.ActorInput{MembershipID: memberid.ID("0190a000-0000-7000-8000-000000000301"), TenantID: tA, Rank: &r}
-	imp := in
-	imp.IsImpersonation = true
-	op := in
-	op.TenantID, op.IsPlatformOperator = tB, true
-	cases := []struct {
-		name string
-		got  error
-		want error
-	}{
-		{"the company's own member", mkActor(t, in).MayGiveCredentialOnJoin(), nil},
-		{"an operator scope", mkActor(t, op).MayGiveCredentialOnJoin(), nil},
-		{"an impersonation session", mkActor(t, imp).MayGiveCredentialOnJoin(), authority.ErrImpersonationNotAllowed},
-		{"the zero actor", authority.Actor{}.MayGiveCredentialOnJoin(), authority.ErrNoAuthority},
 	}
 	for _, c := range cases {
 		if !errors.Is(c.got, c.want) || (c.want == nil && c.got != nil) {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -76,7 +77,7 @@ func bulkApproveSkipCode(err error) string {
 		return errCodeApprovalNotFound
 	case errors.Is(err, approval.ErrSelfDecision), errors.Is(err, approval.ErrNotSenior),
 		errors.Is(err, approval.ErrNotPermitted), errors.Is(err, approval.ErrOverDeciderLimit),
-		errors.Is(err, approval.ErrImpersonation):
+		errors.Is(err, impersonationrefusal.Err):
 		return errCodeNotDecider
 	}
 	if a, ok := approvalRefusalOf(err); ok {

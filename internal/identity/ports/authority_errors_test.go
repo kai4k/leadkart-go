@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -56,7 +57,7 @@ func TestAuthorityRefusals_StatusAndCode(t *testing.T) {
 		{users, authority.ErrGrantExceedsAuthority, 403, "grant_exceeds_authority"},
 		{users, authority.ErrAdminTierOnly, 403, "admin_tier_required"},
 		{users, authority.ErrOwnershipAuthorityRequired, 403, "ownership_authority_required"},
-		{users, authority.ErrImpersonationNotAllowed, 403, "impersonation_not_allowed"},
+		{users, impersonationrefusal.Err, 403, "impersonation_not_allowed"},
 		{users, authority.ErrNoAuthority, 403, "forbidden"},
 		{users, authority.ErrNotApprover, 403, "forbidden"},
 		{users, authority.ErrLastOwnerProtected, 409, "last_owner_protected"},
