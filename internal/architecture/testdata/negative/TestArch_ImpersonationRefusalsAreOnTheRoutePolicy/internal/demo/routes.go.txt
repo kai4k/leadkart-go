@@ -2,25 +2,42 @@
 package demo
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 )
 
 type actor struct{ Impersonating bool }
 
 func refuse(a actor) error {
 	if a.Impersonating {
-		return authority.ErrImpersonationNotAllowed
+		return impersonationrefusal.Err
 	}
 	return nil
 }
+
+func refuseThroughALocal() error {
+	err := impersonationrefusal.Err
+	return err
+}
+
+// wrapped hides the refusal behind another name.
+var wrapped = fmt.Errorf("demo: %w", impersonationrefusal.Err)
 
 type decider interface{ Decide(actor) error }
 
 type rule struct{}
 
 func (rule) Decide(a actor) error { return refuse(a) }
+
+type behindAField struct{ may func() error }
+
+func wire() behindAField { return behindAField{may: refuseThroughAValue} }
+
+func refuseThroughAValue() error { return impersonationrefusal.Err }
 
 // hidden refuses without saying so.
 func hidden(a actor) int {
@@ -30,10 +47,25 @@ func hidden(a actor) int {
 	return http.StatusAccepted
 }
 
-func routes(mux *http.ServeMux, d decider) {
+func ownCode(w http.ResponseWriter) {
+	httpanswer.WriteProblem(w, http.StatusForbidden, "impersonation_"+"not_allowed", "")
+}
+
+// answer only answers the refusal another function made.
+func answer(w http.ResponseWriter, err error) {
+	if errors.Is(err, impersonationrefusal.Err) {
+		httpanswer.WriteImpersonationRefused(w)
+	}
+}
+
+func routes(mux *http.ServeMux, d decider, f behindAField) {
 	direct := func(http.ResponseWriter, *http.Request) { _ = refuse(actor{}) }
 	mux.HandleFunc("POST /api/v1/planted", direct)
 	mux.HandleFunc("POST /api/v1/planted-through-an-interface", func(http.ResponseWriter, *http.Request) { _ = d.Decide(actor{}) })
+	mux.HandleFunc("POST /api/v1/planted-through-a-local", func(http.ResponseWriter, *http.Request) { _ = refuseThroughALocal() })
+	mux.HandleFunc("POST /api/v1/planted-through-a-field", func(http.ResponseWriter, *http.Request) { _ = f.may() })
+	mux.HandleFunc("POST /api/v1/planted-written", func(w http.ResponseWriter, _ *http.Request) { httpanswer.WriteImpersonationRefused(w) })
+	mux.HandleFunc("GET /api/v1/orders/approvals", direct)
 	mux.HandleFunc("POST /api/v1/auth/step-up", direct)
-	mux.HandleFunc("GET /api/v1/planted-open", func(http.ResponseWriter, *http.Request) {})
+	mux.HandleFunc("GET /api/v1/planted-open", func(w http.ResponseWriter, _ *http.Request) { answer(w, nil) })
 }

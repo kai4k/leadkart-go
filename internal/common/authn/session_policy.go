@@ -40,10 +40,6 @@ func pendingPasswordChangeAllowed(r *http.Request) bool {
 	return r.Pattern != "" && slices.Contains(pendingPasswordChangeAllowlist, r.Pattern)
 }
 
-// errCodeImpersonationNotAllowed mirrors ports.ErrCodeImpersonationNotAllowed
-// (the authority commands answer the same code from inside the handler).
-const errCodeImpersonationNotAllowed = "impersonation_not_allowed"
-
 // impersonationRefusedPrefix: the platform plane. Every /api/v1/platform/ route is
 // platform-wide: impersonation sessions (no sub-impersonation, no listing, no ending),
 // person administration, tenant deletion, stats, the unverified-contact queue, the

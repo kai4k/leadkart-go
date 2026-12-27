@@ -22,6 +22,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -55,9 +56,6 @@ var (
 	ErrOverDeciderLimit = errors.New("approval: the value is above the decider's limit")
 	// ErrNotPermitted: the decider does not hold the kind's approving permission.
 	ErrNotPermitted = errors.New("approval: the decider does not hold the approving permission")
-	// ErrImpersonation: an impersonation session may not decide, ask for a discount approval or
-	// post a write-off.
-	ErrImpersonation = errors.New("approval: an impersonation session may not decide or ask")
 	// ErrNotRequester: only the requester may withdraw.
 	ErrNotRequester = errors.New("approval: only the requester may withdraw")
 )
@@ -246,7 +244,7 @@ func (r *Request) MayView(d Decider) bool {
 func (r *Request) MayDecide(d Decider) error {
 	switch {
 	case d.Impersonating:
-		return ErrImpersonation
+		return impersonationrefusal.Err
 	case d.MembershipID == r.requester:
 		return ErrSelfDecision
 	case !d.Above:

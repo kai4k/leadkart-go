@@ -10615,7 +10615,7 @@ paths:
       description: |
         The decide rule: 403 `self_decision`, `not_senior` (the caller does not strictly outrank the
         requester), `over_your_limit`, `permission_required` (`orders.discounts.approve` /
-        `orders.write_offs.approve`), `impersonation_cannot_decide`; 404 `approval_not_found` for a
+        `orders.write_offs.approve`), `impersonation_not_allowed`; 404 `approval_not_found` for a
         request outside the caller's chain. Approving a write-off posts it in the same transaction,
         under the customer's money lock, against the balance still outstanding; when a payment or a credit note
         settled that balance while the request waited, the decision closes the request (it reads
@@ -10633,7 +10633,7 @@ paths:
         '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { description: "`self_decision`, `not_senior`, `over_your_limit`, `permission_required`, `impersonation_cannot_decide`, `tenant_scope_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: "`self_decision`, `not_senior`, `over_your_limit`, `permission_required`, `impersonation_not_allowed`, `tenant_scope_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`invalid_state_transition` (no longer pending), `write_off_outlived` (the balance was settled while it waited; the request is now closed), `receivable_opening` (the invoice was just issued and its balance is still opening; try again in a few seconds)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`exceeds_outstanding`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }

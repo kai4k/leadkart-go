@@ -1,3 +1,9 @@
 POST /api/v1/planted
 POST /api/v1/planted-through-an-interface
+POST /api/v1/planted-through-a-local
+github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.wire uses github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.refuseThroughAValue
+POST /api/v1/planted-written
+GET /api/v1/orders/approvals
+github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.wrapped
+github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.ownCode
 github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.hidden

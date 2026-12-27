@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -31,7 +32,7 @@ func (a Actor) MayManageCredentialsIn(tenantID tenancy.ID) error {
 	case !a.valid:
 		return ErrNoAuthority
 	case a.impersonation:
-		return ErrImpersonationNotAllowed
+		return impersonationrefusal.Err
 	case !sameTenant(tenantID, a.tenantID):
 		return ErrNoAuthority
 	case !a.holds(permission.IdentityPermissions.Users.Update, tenantID):
@@ -93,7 +94,7 @@ func (a Actor) MayReturnMembersIn(tenantID tenancy.ID) error {
 	case !a.valid:
 		return ErrNoAuthority
 	case a.impersonation:
-		return ErrImpersonationNotAllowed
+		return impersonationrefusal.Err
 	case !a.platformOperator && !a.superUser, a.personID.IsZero():
 		return ErrNoAuthority
 	case !a.superUser && !a.hasOwn(usersManage):
@@ -151,7 +152,7 @@ func (a Actor) MayManageCredentialsAsStaff(target person.ID, targetIsStaff bool)
 	case !a.valid || target.IsZero() || a.personID.IsZero():
 		return ErrNoAuthority // fail closed: the self rule needs the person behind the call
 	case a.impersonation:
-		return ErrImpersonationNotAllowed
+		return impersonationrefusal.Err
 	case !a.platformOperator && !a.superUser:
 		return ErrNoAuthority
 	case target == a.personID:
