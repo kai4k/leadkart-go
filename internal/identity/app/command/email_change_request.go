@@ -220,14 +220,26 @@ func (h CreateEmailChangeRequestHandler) Handle(ctx context.Context, cmd CreateE
 		return "", err
 	}
 	err = c.w.locked(ctx, cmd.TenantID, authority.Actor{}, now, func(ctx context.Context, _ authority.Actor) error {
-		_, requester, err := c.w.facts.memberByID(ctx, cmd.TenantID, cmd.MembershipID, now)
+		m, requester, err := c.w.facts.memberByID(ctx, cmd.TenantID, cmd.MembershipID, now)
 		if err != nil {
 			return err
+		}
+		if m.PersonID() != p.ID() {
+			return ErrPersonMembershipsChanging // moved since it was read
 		}
 		if !requester.IsActive() {
 			return ErrCredentialsMemberInactive
 		}
-		req, err := emailchange.New(id, cmd.TenantID, cmd.MembershipID, p.ID(), p.Email(), cmd.NewEmail, cmd.Reason,
+		// The person before any request row, the order every writer takes: a staff edit holds
+		// the person and then cancels the pending request, and the new request references the person.
+		if err := c.w.lockPerson(ctx, p.ID()); err != nil {
+			return err
+		}
+		held, err := c.w.facts.persons.GetByID(ctx, p.ID())
+		if err != nil {
+			return fmt.Errorf("load person: %w", err)
+		}
+		req, err := emailchange.New(id, cmd.TenantID, cmd.MembershipID, held.ID(), held.Email(), cmd.NewEmail, cmd.Reason,
 			approverFor(requester), requester.Rank().Int(), now)
 		if err != nil {
 			return err
@@ -369,7 +381,7 @@ func (h StaffDecideEmailChangeRequestHandler) Handle(ctx context.Context, cmd De
 	}
 	now := c.w.now()
 	by := emailchange.Decider{Person: cmd.Actor.OperatorPersonID()}
-	err = c.staff.run(ctx, cmd.Actor, req.PersonID(), func(ctx context.Context, _ []*membership.Membership) error {
+	err = c.staff.runReferencing(ctx, cmd.Actor, cmd.Actor.OperatorPersonID(), req.PersonID(), func(ctx context.Context, _ []*membership.Membership) error {
 		return c.apply(ctx, "", cmd.RequestID, cmd.Approve, cmd.DecisionReason, by, cmd.Actor.OperatorPersonID(), staffTenantOf(cmd.Actor), now)
 	})
 	return translateRequestWrite("decide_email_change_request", err)

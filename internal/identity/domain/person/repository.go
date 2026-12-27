@@ -43,6 +43,18 @@ type Repository interface {
 	// (true, nil) to commit; (false, nil) for no-op; (_, err) to rollback.
 	UpdateByID(ctx context.Context, id ID, updateFn func(*Person) (bool, error)) error
 
+	// GetByIDExclusive returns the Person under a row lock held until the caller's
+	// transaction ends, against every other writer of the person and against a new
+	// membership of theirs (it waits for one that is being written). Must run inside a
+	// unit of work; returns [ErrNotFound] when missing.
+	GetByIDExclusive(ctx context.Context, id ID) (*Person, error)
+
+	// GetByIDForKeyShare returns the Person under the lock a foreign key to them takes,
+	// held until the caller's transaction ends: other writers go on,
+	// [Repository.GetByIDExclusive] waits. Must run inside a unit of work; returns
+	// [ErrNotFound] when missing.
+	GetByIDForKeyShare(ctx context.Context, id ID) (*Person, error)
+
 	// GetByIDForShare returns the Person read under a row SHARE lock (it waits for
 	// a password writer that is committing and blocks a writer that starts later
 	// until the caller's transaction ends). The login's session insert uses it to

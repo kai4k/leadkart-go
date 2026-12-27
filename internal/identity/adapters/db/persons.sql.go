@@ -181,6 +181,71 @@ func (q *Queries) GetPersonByID(ctx context.Context, id pgtype.UUID) (IdentityPe
 	return i, err
 }
 
+const getPersonByIDExclusive = `-- name: GetPersonByIDExclusive :one
+SELECT id, email, first_name, last_name,
+       is_active, created_at,
+       is_globally_suspended, global_suspension_reason, globally_suspended_at,
+       created_by_person_id,
+       current_sessions
+FROM   identity.persons
+WHERE  id = $1
+FOR UPDATE
+`
+
+// The person change guard's lock: FOR UPDATE, the one row lock that conflicts with the KEY
+// SHARE every new membership of the person takes (the foreign key, and the bulk import's
+// lookup), so no company is joined between the guard's re-read and its commit.
+func (q *Queries) GetPersonByIDExclusive(ctx context.Context, id pgtype.UUID) (IdentityPerson, error) {
+	row := q.db.QueryRow(ctx, getPersonByIDExclusive, id)
+	var i IdentityPerson
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.FirstName,
+		&i.LastName,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.IsGloballySuspended,
+		&i.GlobalSuspensionReason,
+		&i.GloballySuspendedAt,
+		&i.CreatedByPersonID,
+		&i.CurrentSessions,
+	)
+	return i, err
+}
+
+const getPersonByIDForKeyShare = `-- name: GetPersonByIDForKeyShare :one
+SELECT id, email, first_name, last_name,
+       is_active, created_at,
+       is_globally_suspended, global_suspension_reason, globally_suspended_at,
+       created_by_person_id,
+       current_sessions
+FROM   identity.persons
+WHERE  id = $1
+FOR KEY SHARE
+`
+
+// The lock a foreign key to the person takes, taken early by a writer that must hold it before
+// it locks another person (the guard's ascending order). Same columns as GetPersonByID.
+func (q *Queries) GetPersonByIDForKeyShare(ctx context.Context, id pgtype.UUID) (IdentityPerson, error) {
+	row := q.db.QueryRow(ctx, getPersonByIDForKeyShare, id)
+	var i IdentityPerson
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.FirstName,
+		&i.LastName,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.IsGloballySuspended,
+		&i.GlobalSuspensionReason,
+		&i.GloballySuspendedAt,
+		&i.CreatedByPersonID,
+		&i.CurrentSessions,
+	)
+	return i, err
+}
+
 const getPersonByIDForShare = `-- name: GetPersonByIDForShare :one
 SELECT id, email, first_name, last_name,
        is_active, created_at,
@@ -273,10 +338,13 @@ FOR KEY SHARE
 // unique email index per address, read FOR KEY SHARE, in id order, so a person the import
 // joins keeps their address (an email change is a key update) and stays until the import's
 // transaction ends. KEY SHARE, not SHARE: it does not conflict with the FOR NO KEY UPDATE
-// every other person writer takes (sign-in, activation, a credential issue, the person change
-// guard), so a chunk naming 500 people never waits for, or holds up, those writers, and an
-// activation of several of them in another company cannot deadlock with it. Same columns as
-// GetPersonByID.
+// of sign-in, activation or a credential issue, so a chunk never waits for, or holds up, those
+// writers, and an activation of several of its people in another company cannot deadlock with
+// it. It does conflict with the FOR UPDATE of the person change guard (GetPersonByIDExclusive),
+// as it must: a chunk waits for a guard changing one of its people, and that guard waits for a
+// chunk joining them. No deadlock: the guard takes its tenant locks before any person, holds
+// FOR UPDATE on one (a staff change may hold KEY SHARE on the deciding operator, which the
+// import never waits for), and the import takes its own tenant lock before this read. Same columns as GetPersonByID.
 func (q *Queries) GetPersonsByEmailsForKeyShare(ctx context.Context, emails []string) ([]IdentityPerson, error) {
 	rows, err := q.db.Query(ctx, getPersonsByEmailsForKeyShare, emails)
 	if err != nil {

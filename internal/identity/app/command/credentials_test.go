@@ -51,13 +51,18 @@ type credWorld struct {
 
 // orderedPersons records each person row write.
 type orderedPersons struct {
-	*persontest.FakeRepository
+	person.Repository
 	writes *[]string
+}
+
+func (o orderedPersons) GetByIDExclusive(ctx context.Context, id person.ID) (*person.Person, error) {
+	*o.writes = append(*o.writes, "person")
+	return o.Repository.GetByIDExclusive(ctx, id)
 }
 
 func (o orderedPersons) UpdateByID(ctx context.Context, id person.ID, fn func(*person.Person) (bool, error)) error {
 	*o.writes = append(*o.writes, "person")
-	return o.FakeRepository.UpdateByID(ctx, id, fn)
+	return o.Repository.UpdateByID(ctx, id, fn)
 }
 
 // orderedRequests records each request row write.
@@ -82,7 +87,7 @@ func newCredWorld(t *testing.T) *credWorld {
 }
 
 func (w *credWorld) personsRepo() person.Repository {
-	return orderedPersons{FakeRepository: w.persons, writes: w.writes}
+	return orderedPersons{Repository: w.persons, writes: w.writes}
 }
 
 func (w *credWorld) requestsRepo() emailchange.Repository {

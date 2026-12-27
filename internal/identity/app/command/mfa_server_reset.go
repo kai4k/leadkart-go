@@ -70,7 +70,7 @@ func (h MfaServerResetHandler) Handle(ctx context.Context, cmd MfaServerResetCom
 		return MfaServerReset{}, fmt.Errorf("mfa_server_reset: read the person: %w", err)
 	}
 	done := MfaServerReset{PersonID: p.ID(), Name: p.DisplayName()}
-	err = h.reset.staff.guard.RunStaffCredentialChange(ctx, p.ID(), nil, func(ctx context.Context, held []*membership.Membership) error {
+	err = h.reset.staff.guard.RunStaffCredentialChange(ctx, p.ID(), "", nil, func(ctx context.Context, held []*membership.Membership) error {
 		now := h.reset.now()
 		factorID, err := h.reset.reset(ctx, p.ID(), reason, "", held, now)
 		if err != nil {

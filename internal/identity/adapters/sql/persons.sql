@@ -58,6 +58,31 @@ FROM   identity.persons
 WHERE  id = $1
 FOR NO KEY UPDATE;
 
+-- name: GetPersonByIDForKeyShare :one
+-- The lock a foreign key to the person takes, taken early by a writer that must hold it before
+-- it locks another person (the guard's ascending order). Same columns as GetPersonByID.
+SELECT id, email, first_name, last_name,
+       is_active, created_at,
+       is_globally_suspended, global_suspension_reason, globally_suspended_at,
+       created_by_person_id,
+       current_sessions
+FROM   identity.persons
+WHERE  id = $1
+FOR KEY SHARE;
+
+-- name: GetPersonByIDExclusive :one
+-- The person change guard's lock: FOR UPDATE, the one row lock that conflicts with the KEY
+-- SHARE every new membership of the person takes (the foreign key, and the bulk import's
+-- lookup), so no company is joined between the guard's re-read and its commit.
+SELECT id, email, first_name, last_name,
+       is_active, created_at,
+       is_globally_suspended, global_suspension_reason, globally_suspended_at,
+       created_by_person_id,
+       current_sessions
+FROM   identity.persons
+WHERE  id = $1
+FOR UPDATE;
+
 -- name: GetPersonByIDForShare :one
 -- The login's session-insert check (fix round 12, item 1): reads the credential
 -- under a SHARE lock in the transaction that inserts the new refresh family.
@@ -104,10 +129,13 @@ WHERE  email = $1;
 -- unique email index per address, read FOR KEY SHARE, in id order, so a person the import
 -- joins keeps their address (an email change is a key update) and stays until the import's
 -- transaction ends. KEY SHARE, not SHARE: it does not conflict with the FOR NO KEY UPDATE
--- every other person writer takes (sign-in, activation, a credential issue, the person change
--- guard), so a chunk naming 500 people never waits for, or holds up, those writers, and an
--- activation of several of them in another company cannot deadlock with it. Same columns as
--- GetPersonByID.
+-- of sign-in, activation or a credential issue, so a chunk never waits for, or holds up, those
+-- writers, and an activation of several of its people in another company cannot deadlock with
+-- it. It does conflict with the FOR UPDATE of the person change guard (GetPersonByIDExclusive),
+-- as it must: a chunk waits for a guard changing one of its people, and that guard waits for a
+-- chunk joining them. No deadlock: the guard takes its tenant locks before any person, holds
+-- FOR UPDATE on one (a staff change may hold KEY SHARE on the deciding operator, which the
+-- import never waits for), and the import takes its own tenant lock before this read. Same columns as GetPersonByID.
 SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,

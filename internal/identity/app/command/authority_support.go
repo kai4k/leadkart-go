@@ -605,9 +605,9 @@ func translateAuthorityWrite(op string, err error) error {
 	return fmt.Errorf("%s: %w", op, err)
 }
 
-// lockPerson takes the person's row lock (FOR NO KEY UPDATE, the lock a person
-// write takes) for the rest of the transaction without changing anything. Order
-// everywhere: tenant authority lock, membership row, THEN person row.
+// lockPerson holds the person's row against person writers for the rest of the transaction. Order
+// everywhere: tenant authority lock, membership row, THEN person row, then the rows that hang off
+// the person (email-change request, MFA, session).
 func (w authorityWriter) lockPerson(ctx context.Context, id person.ID) error {
 	if err := w.facts.persons.UpdateByID(ctx, id, func(*person.Person) (bool, error) { return false, nil }); err != nil {
 		return fmt.Errorf("lock person %s: %w", id, err)

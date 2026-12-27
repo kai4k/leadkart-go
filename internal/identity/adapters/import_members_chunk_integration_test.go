@@ -43,6 +43,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
@@ -385,6 +386,276 @@ func TestImportMembers_AndAnActivationOfTheSamePeopleElsewhereBothComplete(t *te
 	}
 	if importErr != nil {
 		t.Errorf("import: %v", importErr)
+	}
+}
+
+// pausingLookup holds the import after it has read the persons its chunk names, and records the
+// backend of the import's transaction.
+type pausingLookup struct {
+	person.Repository
+	read, proceed chan struct{}
+	holder        *uint32
+}
+
+func (p pausingLookup) GetManyByEmail(ctx context.Context, es []email.Address) ([]*person.Person, error) {
+	out, err := p.Repository.GetManyByEmail(ctx, es)
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		*p.holder = tx.Conn().PgConn().PID()
+	}
+	close(p.read)
+	<-p.proceed
+	return out, err
+}
+
+// A person-level change waits for an import that is joining the person to a company, and then
+// decides on the new membership: the import's KEY SHARE must conflict with the guard's lock.
+func TestPersonChangeGuard_WaitsForAnImportJoiningThePerson(t *testing.T) {
+	t.Parallel()
+	r := newImportIntegrationRig(t, func(*pgxpool.Config) {})
+	elsewhere := r.register(t, "elsewhere")
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	addr := r.addr("joiner")
+	pid := newV7PersonID()
+	row := func(roleID string) []command.ImportMemberRow {
+		return []command.ImportMemberRow{{FirstName: "Joining", LastName: "Person", Email: addr, RoleIDs: []string{roleID}}}
+	}
+	roles, err := r.roles.ListByTenant(ctx, elsewhere.TenantID)
+	if err != nil {
+		t.Fatalf("roles elsewhere: %v", err)
+	}
+	var theirExec string
+	for _, rl := range roles {
+		if rl.Name() == role.SystemRoles.Tenant.SalesExecutive {
+			theirExec = rl.ID().String()
+		}
+	}
+	seed, err := importChunk(ctx, r.handler(func() person.ID { return pid }, newV7MembershipID), elsewhere.TenantID, ownerOf(t, elsewhere), false, row(theirExec))
+	if err != nil || !seed.Results[0].OK {
+		t.Fatalf("seed the other company: %+v (err %v)", seed, err)
+	}
+
+	paused := pausingLookup{Repository: r.persons, read: make(chan struct{}), proceed: make(chan struct{}), holder: new(uint32)}
+	joining := command.NewImportMembersHandler(r.tx, paused, r.members, r.roles, r.history, adapters.NewAuthorityLockPG(), adapters.NewOutboxEnqueuer(),
+		r.now, newV7PersonID, newV7MembershipID, func() uuid.UUID { return r.chunk })
+	imported := make(chan error, 1)
+	go func() {
+		res, err := importChunk(ctx, joining, r.home.TenantID, r.owner, false, row(r.exec))
+		if err == nil && !res.Results[0].OK {
+			err = fmt.Errorf("results %+v, want one ok row", res.Results)
+		}
+		imported <- err
+	}()
+	select {
+	case <-paused.read:
+	case err := <-imported:
+		t.Fatalf("the import ended before it read its persons: %v", err)
+	}
+
+	guard := command.NewPersonChangeGuard(r.tx, adapters.NewAuthorityLockPG(), r.members, r.roles, r.persons,
+		adapters.NewLoginRepository(r.pool, r.tx), testNewStamp, r.now)
+	seen := 0
+	var guardErr error
+	guarded := make(chan struct{})
+	go func() {
+		defer close(guarded)
+		guardErr = guard.Run(ctx, pid, func(ctx context.Context) error {
+			refs, err := r.members.ListCurrentRefsForPersonInTx(ctx, pid)
+			seen = len(refs)
+			return err
+		})
+	}()
+	if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), "%GetPersonByIDExclusive%", *paused.holder, guarded); err != nil {
+		t.Errorf("the guard never waited for the import joining the person: %v", err)
+	}
+	close(paused.proceed)
+	<-guarded
+	if err := <-imported; err != nil {
+		t.Errorf("import: %v", err)
+	}
+	if guardErr != nil || seen != 2 {
+		t.Errorf("the guard's change saw %d memberships (err %v), want 2", seen, guardErr)
+	}
+}
+
+// A new request supersedes the pending one while a staff edit of the same person, which locks the
+// person and then cancels that request, is under way: the request waits at the person, holding
+// nothing the edit needs. (It locked the old request first: the two deadlocked.)
+func TestCreateEmailChangeRequest_AndAStaffEditOfThePersonBothComplete(t *testing.T) {
+	t.Parallel()
+	r := newImportIntegrationRig(t, func(*pgxpool.Config) {})
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	m, err := r.members.GetByID(ctx, r.home.TenantID, r.home.MembershipID)
+	if err != nil {
+		t.Fatalf("member: %v", err)
+	}
+	requests := adapters.NewEmailChangeRequestRepository(r.pool, r.tx)
+	logins := adapters.NewLoginRepository(r.pool, r.tx)
+	create := command.NewEmailChangeRequestHandlers(
+		command.NewPersonChangeGuard(r.tx, adapters.NewAuthorityLockPG(), r.members, r.roles, r.persons, logins, testNewStamp, r.now),
+		r.tx, adapters.NewAuthorityLockPG(), r.members, r.roles, r.persons, logins, testNewStamp,
+		adapters.NewRefreshTokenFamilyRepository(r.pool, r.tx), requests, r.now,
+		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) }, newV7PersonID,
+	).NewCreate(noAttemptLimit{})
+	request := func(local string) error {
+		to, err := email.New(r.addr(local))
+		if err != nil {
+			return err
+		}
+		_, err = create.Handle(ctx, command.CreateEmailChangeRequestCommand{TenantID: r.home.TenantID, MembershipID: r.home.MembershipID,
+			NewEmail: to, Reason: "my address changed", Actor: r.owner})
+		return err
+	}
+	if err := request("older"); err != nil {
+		t.Fatalf("the pending request: %v", err)
+	}
+	pending, err := requests.GetPendingForPerson(ctx, r.home.TenantID, m.PersonID())
+	if err != nil {
+		t.Fatalf("pending: %v", err)
+	}
+
+	var createErr error
+	created := make(chan struct{})
+	started := false
+	editErr := r.tx.WithinTx(ctx, pg.TxScopePlatform, func(txCtx context.Context) error {
+		if _, err := r.persons.GetByIDExclusive(txCtx, m.PersonID()); err != nil {
+			return err
+		}
+		tx, ok := pg.TxFromContext(txCtx)
+		if !ok {
+			return errors.New("no transaction")
+		}
+		started = true
+		go func() {
+			defer close(created)
+			createErr = request("newer")
+		}()
+		if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), "%", tx.Conn().PgConn().PID(), created); err != nil {
+			return err
+		}
+		return requests.UpdateByID(txCtx, r.home.TenantID, pending.ID(), func(q *emailchange.Request) (bool, error) {
+			return true, q.Cancel(emailchange.CancelSuperseded, r.home.MembershipID, r.now())
+		})
+	})
+	if started {
+		<-created
+	}
+	if editErr != nil || createErr != nil {
+		t.Fatalf("staff edit: %v; new request: %v, want both to complete", editErr, createErr)
+	}
+}
+
+// pausedDecision holds one decision where it holds its target and its request row, before it
+// writes the decider's id (a foreign key to the operator's person).
+type pausedDecision struct {
+	emailchange.Repository
+	id      emailchange.ID
+	at      chan uint32
+	release chan struct{}
+}
+
+func (p pausedDecision) UpdateByID(ctx context.Context, scope tenancy.ID, id emailchange.ID, fn func(*emailchange.Request) (bool, error)) error {
+	return p.Repository.UpdateByID(ctx, scope, id, func(r *emailchange.Request) (bool, error) {
+		if tx, ok := pg.TxFromContext(ctx); ok && id == p.id {
+			p.at <- tx.Conn().PgConn().PID()
+			<-p.release
+		}
+		return fn(r)
+	})
+}
+
+// Two super users deciding each other's requests both complete: each decision locks the two
+// persons in ascending order (the decider's by reference, then or before the target's).
+func TestStaffDecideEmailChangeRequest_TwoOpposingDecisionsBothComplete(t *testing.T) {
+	t.Parallel()
+	for name, approve := range map[string]bool{"approve": true, "deny": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newImportIntegrationRig(t, func(*pgxpool.Config) {})
+			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+			defer cancel()
+			requests := adapters.NewEmailChangeRequestRepository(r.pool, r.tx)
+			logins := adapters.NewLoginRepository(r.pool, r.tx)
+			handlers := func(requests emailchange.Repository) command.EmailChangeRequestHandlers {
+				return command.NewEmailChangeRequestHandlers(
+					command.NewPersonChangeGuard(r.tx, adapters.NewAuthorityLockPG(), r.members, r.roles, r.persons, logins, testNewStamp, r.now),
+					r.tx, adapters.NewAuthorityLockPG(), r.members, r.roles, r.persons, logins, testNewStamp,
+					adapters.NewRefreshTokenFamilyRepository(r.pool, r.tx), requests, r.now,
+					func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) }, newV7PersonID)
+			}
+			// pending files a company owner's own request and answers it with their person.
+			pending := func(company command.RegisterTenantResult, local string) (person.ID, emailchange.ID) {
+				to, err := email.New(r.addr(local))
+				if err != nil {
+					t.Fatalf("email: %v", err)
+				}
+				id, err := handlers(requests).NewCreate(noAttemptLimit{}).Handle(ctx, command.CreateEmailChangeRequestCommand{
+					TenantID: company.TenantID, MembershipID: company.MembershipID, NewEmail: to, Reason: "my address changed", Actor: ownerOf(t, company)})
+				if err != nil {
+					t.Fatalf("request: %v", err)
+				}
+				m, err := r.members.GetByID(ctx, company.TenantID, company.MembershipID)
+				if err != nil {
+					t.Fatalf("member: %v", err)
+				}
+				return m.PersonID(), id
+			}
+			lower, lowerReq := pending(r.home, "lower-new")
+			higher, higherReq := pending(r.register(t, "other"), "higher-new")
+			if higher < lower {
+				lower, lowerReq, higher, higherReq = higher, higherReq, lower, lowerReq
+			}
+			staffTenant := tenancy.ID(ids.NewV7().String())
+			decide := func(h command.EmailChangeRequestHandlers, operator person.ID, req emailchange.ID) error {
+				actor, err := authority.NewActor(authority.ActorInput{MembershipID: memberid.ID(ids.NewV7().String()), TenantID: staffTenant,
+					IsSuperUser: true, OperatorPersonID: operator})
+				if err != nil {
+					return err
+				}
+				return h.DecideAsStaff.Handle(ctx, command.DecideAsStaffCommand{RequestID: req, Approve: approve, DecisionReason: "checked with them", Actor: actor})
+			}
+
+			paused := pausedDecision{Repository: requests, id: higherReq, at: make(chan uint32, 1), release: make(chan struct{})}
+			release := sync.OnceFunc(func() { close(paused.release) })
+			defer release()
+			first := make(chan error, 1)
+			go func() { first <- decide(handlers(paused), lower, higherReq) }()
+			var holder uint32
+			select {
+			case holder = <-paused.at:
+			case err := <-first:
+				t.Fatalf("the first decision ended before it could pause: %v", err)
+			}
+			var secondErr error
+			second := make(chan struct{})
+			go func() {
+				defer close(second)
+				secondErr = decide(handlers(requests), higher, lowerReq)
+			}()
+			if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), "%", holder, second); err != nil {
+				t.Fatalf("the second decision must wait for the first: %v", err)
+			}
+			release()
+			firstErr := <-first
+			<-second
+			if firstErr != nil || secondErr != nil {
+				t.Fatalf("first: %v; second: %v, want both decisions made", firstErr, secondErr)
+			}
+		})
+	}
+}
+
+// Outside a transaction the exclusive read would release its lock as it returns: it is refused.
+func TestPersonRepository_TheExclusiveReadNeedsATransaction(t *testing.T) {
+	t.Parallel()
+	r := newImportIntegrationRig(t, func(*pgxpool.Config) {})
+	m, err := r.members.GetByID(t.Context(), r.home.TenantID, r.home.MembershipID)
+	if err != nil {
+		t.Fatalf("member: %v", err)
+	}
+	if _, err := r.persons.GetByIDExclusive(t.Context(), m.PersonID()); err == nil {
+		t.Fatal("GetByIDExclusive outside a transaction succeeded, its lock already released")
 	}
 }
 
