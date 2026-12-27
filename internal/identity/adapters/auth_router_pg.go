@@ -302,7 +302,7 @@ func (r *AuthRouterPG) LoadMembership(ctx context.Context, id memberid.ID) (*mem
 		return nil, fmt.Errorf("auth router: parse membership id %q: %w", id, err)
 	}
 	var m *membership.Membership
-	err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+	run := func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		row, err := q.GetMembershipByID(ctx, pgconv.PgUUID(uid))
 		if err != nil {
@@ -325,7 +325,13 @@ func (r *AuthRouterPG) LoadMembership(ctx context.Context, id memberid.ID) (*mem
 		}
 		m = hm
 		return nil
-	})
+	}
+	// In the session transaction the read is part of it, after the login's lock.
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		err = run(ctx, tx)
+	} else {
+		err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, run)
+	}
 	if err != nil {
 		return nil, err
 	}

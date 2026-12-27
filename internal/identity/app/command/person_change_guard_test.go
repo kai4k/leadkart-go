@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
 
 // personFor seeds the person behind a membership of the world.
@@ -180,5 +181,90 @@ func TestPersonChangeGuard_RestartsWhenTheActiveSetChangedAndNeverAppliesOnAStal
 		if repo.onTxReadOutsideTx != 0 {
 			t.Errorf("%s: %d on-transaction read(s) were made outside a transaction", name, repo.onTxReadOutsideTx)
 		}
+	}
+}
+
+// joinsAfterFirstList is the membership store in which the person joins another company right after
+// the operator's first read of their companies.
+type joinsAfterFirstList struct {
+	membership.Repository
+	join func()
+	done *bool
+}
+
+func (j joinsAfterFirstList) ListAllForPerson(ctx context.Context, id person.ID) ([]*membership.Membership, error) {
+	all, err := j.Repository.ListAllForPerson(ctx, id)
+	if err == nil && !*j.done {
+		*j.done = true
+		j.join()
+	}
+	return all, err
+}
+
+// joiningRig is [newServerResetRig] with the store above, and the login of the company joined.
+func joiningRig(t *testing.T) (serverResetRig, membership.Repository, func() (loginState, loginState)) {
+	t.Helper()
+	r := newServerResetRig(t)
+	all, err := r.members.ListAllForPerson(t.Context(), r.who)
+	if err != nil || len(all) != 1 {
+		t.Fatalf("memberships: %d, %v", len(all), err)
+	}
+	var (
+		joined *membership.Membership
+		before loginState
+	)
+	store := joinsAfterFirstList{Repository: r.members, done: new(bool), join: func() {
+		joined = r.elsewhere(t, all[0], membership.StatusActive)
+		r.withPassword(t, joined)
+		before = r.loginOf(t, joined.ID())
+	}}
+	return r, store, func() (loginState, loginState) {
+		if joined == nil {
+			t.Fatal("the person never joined")
+		}
+		return before, r.loginOf(t, joined.ID())
+	}
+}
+
+func TestMfaReset_ACompanyJoinedMeanwhileIsReset(t *testing.T) {
+	t.Parallel()
+	r, store, joined := joiningRig(t)
+	h := command.NewMfaResetHandler(r.guard, store, r.logins, r.families, r.factors, r.codes, r.events, awClock, testNewStamp)
+	err := h.Handle(t.Context(), command.MfaResetCommand{PersonID: r.who, Reason: "lost phone, ticket 4412",
+		Actor: staffActor(t, true, person.ID(awID(9010)))})
+	if err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if before, after := joined(); after.stamp == before.stamp {
+		t.Fatal("the joined company's login kept its stamp: its access tokens go on")
+	}
+}
+
+func TestStaffEmailChange_ACompanyJoinedMeanwhileIsSignedOut(t *testing.T) {
+	t.Parallel()
+	r, store, joined := joiningRig(t)
+	h := command.NewChangePersonEmailHandler(r.guard, store, r.personsRepo(), r.logins, testNewStamp, r.families, r.requestsRepo(), unlimitedAttempts{}, awClock)
+	err := h.Handle(t.Context(), command.ChangePersonEmailCommand{PersonID: r.who,
+		Email: mustAddr(t, "moved@example.test"), Actor: staffActor(t, true, person.ID(awID(9010)))})
+	if err != nil {
+		t.Fatalf("change: %v", err)
+	}
+	if before, after := joined(); after.stamp == before.stamp {
+		t.Fatal("the joined company's login kept its stamp: its access tokens go on")
+	}
+}
+
+// The password was made for the companies first read: a reset of "every company" that would now
+// miss one changes nothing and asks for a retry.
+func TestStaffPasswordReset_ACompanyJoinedMeanwhileRefusesTheReset(t *testing.T) {
+	t.Parallel()
+	r, store, joined := joiningRig(t)
+	h := command.NewPlatformResetPasswordHandler(r.guard, store, r.personsRepo(), r.logins, testNewStamp, r.families, tenanttest.NewFakeRepository(), unlimitedAttempts{}, awClock)
+	_, err := h.Handle(t.Context(), command.PlatformResetPasswordCommand{PersonID: r.who, Actor: staffActor(t, true, person.ID(awID(9010)))})
+	if !errors.Is(err, command.ErrPersonMembershipsChanging) {
+		t.Fatalf("reset: %v, want ErrPersonMembershipsChanging", err)
+	}
+	if before, after := joined(); after != before {
+		t.Fatal("a refused reset changed a login")
 	}
 }

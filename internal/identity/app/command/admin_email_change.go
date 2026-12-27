@@ -146,8 +146,8 @@ func (h ChangePersonEmailHandler) Handle(ctx context.Context, cmd ChangePersonEm
 		how.NotifyTenantID, how.NotifyMembershipID = first.TenantID().String(), first.ID().String()
 	}
 	now := h.now()
-	err = h.staff.run(ctx, cmd.Actor, cmd.PersonID, func(ctx context.Context) error {
-		if err := h.store.renameEmail(ctx, cmd.PersonID, cmd.Email, how, current, now); err != nil {
+	err = h.staff.run(ctx, cmd.Actor, cmd.PersonID, func(ctx context.Context, held []*membership.Membership) error {
+		if err := h.store.renameEmail(ctx, cmd.PersonID, cmd.Email, how, held, now); err != nil {
 			return err
 		}
 		return h.store.cancelPending(ctx, "", cmd.PersonID, "", now)

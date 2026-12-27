@@ -1,29 +1,38 @@
 package command_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"github.com/leadkart/leadkart-go/internal/common/email"
-	"github.com/leadkart/leadkart-go/internal/common/faketest"
-	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/common/memberid"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
-	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
+	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
+	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
 
 // company_session_test.go — ADR 0079 and its amendment: a person Active in several companies
@@ -1412,4 +1421,168 @@ func TestRefresh_FamilyRevokedAfterThePersonRead_IsRejected(t *testing.T) {
 	if res.AccessToken != "" {
 		t.Fatal("a token was minted from a family revoked after the person read")
 	}
+}
+
+// A session token must be built from one state: never the permissions from before an authority
+// change together with the security stamp from after it (PBI-100).
+
+func rigNow() time.Time { return testNow }
+
+var staleProbe = permission.IdentityPermissions.Crm.Leads.Read
+
+func roleWithStaleProbe(t *testing.T, m *membership.Membership) *role.Role {
+	t.Helper()
+	r, err := role.New(role.ID(uuid.NewString()), m.TenantID(), "probe", false, role.HierarchyLevelDefault, false, testNow)
+	if err != nil {
+		t.Fatalf("role.New: %v", err)
+	}
+	if err := r.GrantPermission(permission.FromConstant(staleProbe), testNow); err != nil {
+		t.Fatalf("GrantPermission: %v", err)
+	}
+	if err := m.AssignRole(r.ID(), testNow); err != nil {
+		t.Fatalf("AssignRole: %v", err)
+	}
+	return r
+}
+
+// withoutRoles is the stored row after the role was taken away; the old object stays stale.
+func withoutRoles(m *membership.Membership) *membership.Membership {
+	return membership.UnmarshalFromDB(membership.Snapshot{
+		ID: m.ID(), PersonID: m.PersonID(), TenantID: m.TenantID(), Status: m.Status(), JoinedAt: m.JoinedAt(),
+	})
+}
+
+// authorityChange commits what a role revocation commits: the role gone and the login's stamp rotated.
+type authorityChange struct {
+	stamp person.SecurityStamp
+	apply func()
+}
+
+func newAuthorityChange(t *testing.T, logins interface {
+	UpdateByID(context.Context, login.Owner, func(*login.Login) (bool, error)) error
+}, m *membership.Membership, replace func(*membership.Membership)) *authorityChange {
+	t.Helper()
+	c := &authorityChange{stamp: person.NewSecurityStamp(uuid.New())}
+	done := false
+	c.apply = func() {
+		if done {
+			return
+		}
+		done = true
+		replace(withoutRoles(m))
+		if err := logins.UpdateByID(t.Context(), login.OwnerOf(m), func(l *login.Login) (bool, error) {
+			return true, l.RotateSecurityStamp("role revoked", c.stamp, testNow)
+		}); err != nil {
+			t.Fatalf("rotate stamp: %v", err)
+		}
+	}
+	return c
+}
+
+func (c *authorityChange) assertConsistent(t *testing.T, stamp string, perms []string) {
+	t.Helper()
+	if stamp == c.stamp.String() && slices.Contains(perms, staleProbe) {
+		t.Fatalf("token carries the rotated stamp with the revoked permission %s", staleProbe)
+	}
+}
+
+// changeBeforeTx commits the change as the session transaction opens: after everything the handler
+// read outside it, before anything it reads (and locks) inside.
+type changeBeforeTx struct{ change **authorityChange }
+
+func (u changeBeforeTx) WithinTx(ctx context.Context, _ pg.TxScope, fn func(context.Context) error) error {
+	if c := *u.change; c != nil {
+		c.apply()
+	}
+	return fn(ctx)
+}
+
+func TestLogin_AuthorityChangedDuringSignIn_TokenIsFromOneState(t *testing.T) {
+	t.Parallel()
+	var change *authorityChange
+	rig := newLoginRigOver(t, changeBeforeTx{&change})
+	p, tn := newTestPerson(t), newTenantWithSlug(t, "split-read")
+	m := activeMembership(t, p, tn)
+	r := roleWithStaleProbe(t, m)
+	if err := rig.roles.Add(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	seedLoginCandidate(t, rig, p, m, "split-read-password")
+	if err := rig.tenants.Add(t.Context(), tn); err != nil {
+		t.Fatal(err)
+	}
+	change = newAuthorityChange(t, rig.logins, m, func(next *membership.Membership) {
+		rig.router.byEmail[p.Email()] = struct {
+			p *person.Person
+			m *membership.Membership
+		}{p: p, m: next}
+	})
+
+	res, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "split-read-password", DeviceLabel: "web"})
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	claims, err := rig.issuer.Verify(res.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change.assertConsistent(t, claims.SecurityStamp, claims.Permissions)
+}
+
+// changeAfterFirstRead commits the change once the membership has been read for the first time.
+type changeAfterFirstRead struct {
+	*membershiptest.FakeRepository
+	change **authorityChange
+}
+
+func (r changeAfterFirstRead) GetActiveForPersonInTenant(ctx context.Context, tenantID tenancy.ID, id person.ID) (*membership.Membership, error) {
+	stored, err := r.FakeRepository.GetActiveForPersonInTenant(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	// A copy, as the database hands out: a later change does not reach it.
+	m := membership.UnmarshalFromDB(membership.Snapshot{
+		ID: stored.ID(), PersonID: stored.PersonID(), TenantID: stored.TenantID(), Status: stored.Status(),
+		JoinedAt: stored.JoinedAt(), RoleAssignments: stored.RoleAssignments(),
+	})
+	if c := *r.change; c != nil {
+		c.apply()
+	}
+	return m, nil
+}
+
+func TestRefresh_AuthorityChangedDuringRefresh_TokenIsFromOneState(t *testing.T) {
+	t.Parallel()
+	rig := newRefreshRig(t)
+	fx := seedFullRefreshFixture(t, rig)
+	r := roleWithStaleProbe(t, fx.mem)
+	if err := rig.roles.Add(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	// Seeded a second time: the first read hands out a copy that the change leaves stale.
+	change := newAuthorityChange(t, rig.logins, fx.mem, func(*membership.Membership) {
+		if err := rig.memberships.UpdateByID(t.Context(), fx.tenant.ID(), fx.mem.ID(), func(m *membership.Membership) (bool, error) {
+			return true, m.RevokeRole(r.ID(), testNow)
+		}); err != nil {
+			t.Fatalf("revoke role: %v", err)
+		}
+	})
+	memberships := changeAfterFirstRead{rig.memberships.FakeRepository, &change}
+	handler := command.NewRefreshHandler(
+		rig.families, rig.persons, rig.logins, memberships, rig.tenants,
+		permissions.NewResolver(memberships, rig.roles, rigNow), rig.issuer, unlimitedAttempts{},
+		rigNow, 14*24*time.Hour, 14*24*time.Hour, 0, refreshTestSuccessorKey,
+		func() refreshtoken.TokenID { return refreshtoken.TokenID(uuid.NewString()) },
+		fakeUoW{},
+	)
+
+	res, err := handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext})
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	claims, err := rig.issuer.Verify(res.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change.assertConsistent(t, claims.SecurityStamp, claims.Permissions)
 }

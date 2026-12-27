@@ -283,6 +283,12 @@ func (m *Membership) TenantID() tenancy.ID { return m.tenantID }
 // Status returns the current Active/Inactive state.
 func (m *Membership) Status() Status { return m.status }
 
+// MayAct is THE rule for "this member can act in their company now": the membership is Active and p,
+// its person, may sign in ([person.Person.MaySignIn]: active and not globally suspended).
+func (m *Membership) MayAct(p *person.Person) bool {
+	return m.status == StatusActive && p.ID() == m.personID && p.MaySignIn()
+}
+
 // JoinedAt returns the timestamp when the Membership was created.
 func (m *Membership) JoinedAt() time.Time { return m.joinedAt }
 

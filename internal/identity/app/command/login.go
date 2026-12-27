@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
@@ -157,6 +158,7 @@ type LoginHandler struct {
 	// an attacker enumerate registered emails.
 	dummyHash string
 
+	log *slog.Logger
 	// phantom is the lockout counter for attempts with no usable account.
 	phantom PhantomFailureCounter
 
@@ -201,23 +203,6 @@ func (h LoginHandler) acquireSlot(ctx context.Context) (func(), error) {
 		return h.acquire(ctx)
 	}
 	return h.gate.Acquire(ctx)
-}
-
-// verifyPassword is the one place the handler checks a password; the caller holds
-// the attempt's gate slot.
-func (h LoginHandler) verifyPassword(ctx context.Context, password, encoded string) error {
-	if h.verify != nil {
-		return h.verify(ctx, password, encoded)
-	}
-	return h.gate.VerifyHeld(password, encoded)
-}
-
-// dummyVerify spends one password verification against the throwaway hash so a
-// branch with no real hash costs what a wrong password costs. Only a refusal to
-// run it at all (the gate is saturated, the request is gone) is an error: every
-// branch must answer that the same way, or the branch would be visible.
-func (h LoginHandler) dummyVerify(ctx context.Context, password string) error {
-	return verifyRefusal(ctx, h.verifyPassword(ctx, password, h.dummyHash))
 }
 
 // NewLoginHandler wires the handler. dummyHash MUST be a valid

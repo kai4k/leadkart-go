@@ -121,7 +121,8 @@ func (r *RoleRepository) GetByTenantAndName(
 }
 
 // GetByIDs satisfies [role.Repository]. Bulk-load scoped to tenantID;
-// RLS silently drops cross-tenant IDs from the result.
+// other tenants' IDs are dropped from the result, also inside a platform transaction, where
+// RLS does not.
 func (r *RoleRepository) GetByIDs(ctx context.Context, tenantID tenancy.ID, ids []role.ID) ([]*role.Role, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -146,6 +147,9 @@ func (r *RoleRepository) GetByIDs(ctx context.Context, tenantID tenancy.ID, ids 
 			got, perr := rowToRole(row)
 			if perr != nil {
 				return perr
+			}
+			if got.TenantID() != tenantID {
+				continue
 			}
 			out = append(out, got)
 		}

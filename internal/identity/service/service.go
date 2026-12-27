@@ -233,7 +233,7 @@ func New(deps Deps) (Wiring, error) {
 	issuer.UseDeviceDigestKey(deps.LockoutKey)
 	phantomLockout := adapters.NewPhantomLockoutRepository(pool, tx, deps.LockoutKey)
 	tokenAttempts := newTokenAttemptLimiters(cfg.RateLimit)
-	login := command.NewLoginHandler(authRouter, logins, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, newTokenID, phantomLockout, tx).WithArgonGate(argonGate).
+	login := command.NewLoginHandler(authRouter, logins, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, newTokenID, phantomLockout, tx).WithArgonGate(argonGate).WithLogger(deps.Log).
 		WithDeviceCounts(adapters.NewDeviceCountRepository(pool, tx))
 	mfaBox := deps.MfaBox
 	// every writer of the second factor goes through the repository wrapped with the guard eviction (round 3, M-F)
@@ -291,10 +291,10 @@ func New(deps Deps) (Wiring, error) {
 				MfaRecoveryCodes:      login.NewMfaRecoveryCodes(),
 				MfaReset:              command.NewMfaResetHandler(personChangeGuard, memberships, logins, families, mfaFactors, mfaCodes, adapters.NewOutboxEnqueuer(), now, newStamp).WithStepUp(command.StepUpGate{Factors: mfaFactors, Required: mfaRequired}),
 				Refresh: command.NewRefreshHandler(families, persons, logins, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey,
-					newTokenID),
+					newTokenID, tx),
 				Logout:            command.NewLogoutHandler(families, persons, tx, now),
 				SavePreferences:   command.NewSavePreferencesHandler(preferences, now),
-				ChangePassword:    command.NewChangePasswordHandler(persons, logins, families, tenants, tx, breachChecker, changePasswordAttempts, now, newStamp).WithArgonGate(argonGate),
+				ChangePassword:    command.NewChangePasswordHandler(persons, logins, families, tenants, tx, breachChecker, changePasswordAttempts, now, newStamp).WithArgonGate(argonGate).WithLogger(deps.Log),
 				RevokeSession:     command.NewRevokeSessionHandler(families, persons, tx, now),
 				RevokeAllSessions: command.NewRevokeAllSessionsHandler(families, persons, tx, now),
 
@@ -446,7 +446,7 @@ func New(deps Deps) (Wiring, error) {
 				Ancestors:                   query.NewAncestorsHandler(reportingTree),
 				RankedHolders:               query.NewRankedHoldersHandler(permissionHolders),
 				ActiveHoldersOf:             query.NewActiveHoldersOfHandler(permissionHolders),
-				MayWork:                     query.NewMayWorkHandler(adapters.NewWorkMembers(memberships, permResolver)),
+				MayWork:                     query.NewMayWorkHandler(adapters.NewWorkMembers(memberships, persons, permResolver)),
 				TargetPeople:                query.NewTargetPeopleHandler(adapters.NewMemberRolesPG(pool, tx)),
 				EmailChangeApprovers:        query.NewEmailChangeApproversHandler(adapters.NewEmailChangeApproverFacts(permissionHolders, tenants)),
 				SignedInElsewhereRecipients: query.NewSignedInElsewhereRecipientsHandler(adapters.NewSignedInElsewhereFacts(permissionHolders, memberships, persons)),

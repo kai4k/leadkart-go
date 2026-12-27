@@ -182,11 +182,22 @@ func (g PersonChangeGuard) RunCredentialChange(ctx context.Context, tenantID ten
 // change runs in ONE platform-scope transaction once the person row is held and the current
 // set re-read on it is the one admit decided on; otherwise the guard starts over and admit
 // decides again (re-review OOS-2: a target made staff since the read is never changed by a
-// non-super operator). No tenant authority lock: no company's member decides.
+// non-super operator). change is given the memberships admit last decided on, so it acts on no
+// other read of the person's companies; a nil admit admits any. No tenant authority lock: no company's member decides.
 func (g PersonChangeGuard) RunStaffCredentialChange(ctx context.Context, personID person.ID, admit func(current []*membership.Membership) error,
-	change func(ctx context.Context) error,
+	change func(ctx context.Context, held []*membership.Membership) error,
 ) error {
-	return g.run(ctx, personID, guardPlan{admit: admit, platform: true}, change)
+	var held []*membership.Membership
+	decide := func(current []*membership.Membership) error {
+		held = current
+		if admit == nil {
+			return nil
+		}
+		return admit(current)
+	}
+	return g.run(ctx, personID, guardPlan{admit: decide, platform: true}, func(ctx context.Context) error {
+		return change(ctx, held)
+	})
 }
 
 func (g PersonChangeGuard) run(ctx context.Context, personID person.ID, plan guardPlan, change func(ctx context.Context) error) error {

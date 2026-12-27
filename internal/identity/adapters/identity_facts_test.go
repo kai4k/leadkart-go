@@ -8,14 +8,16 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
 )
 
-// A member whose person is globally suspended, or switched off, cannot be told anything, though the membership in
-// the company is Active.
+// A member whose person is globally suspended, or switched off, cannot be told anything and may work nothing,
+// though the membership in the company is Active.
 func TestMemberStatuses_APersonWhoCannotSignInIsNotAnActiveMember(t *testing.T) {
 	t.Parallel()
 	persons, members := persontest.NewFakeRepository(), membershiptest.NewFakeRepository()
@@ -47,6 +49,11 @@ func TestMemberStatuses_APersonWhoCannotSignInIsNotAnActiveMember(t *testing.T) 
 		got, err := adapters.NewMemberStatuses(members, persons).MemberStatus(t.Context(), tid, m.ID())
 		if err != nil || got != tc.want {
 			t.Errorf("%s: status %v (%v), want %v", name, got, err, tc.want)
+		}
+		resolver := permissions.NewResolver(members, roletest.NewFakeRepository(), time.Now)
+		work, err := adapters.NewWorkMembers(members, persons, resolver).GetWorkMember(t.Context(), tid, m.ID())
+		if err != nil || work.Active != (tc.want == membership.StatusActive) {
+			t.Errorf("%s: may act %v (%v), want %v", name, work.Active, err, tc.want == membership.StatusActive)
 		}
 	}
 }

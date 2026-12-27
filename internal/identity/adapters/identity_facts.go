@@ -20,15 +20,16 @@ import (
 // WorkMembers implements [query.WorkMemberReader]: a member and the permissions they effectively hold.
 type WorkMembers struct {
 	memberships membership.Repository
+	persons     person.Repository
 	resolver    *permissions.Resolver
 }
 
 // NewWorkMembers wires the adapter.
-func NewWorkMembers(m membership.Repository, r *permissions.Resolver) *WorkMembers {
-	if m == nil || r == nil {
-		panic("adapters: NewWorkMembers memberships and resolver required")
+func NewWorkMembers(m membership.Repository, p person.Repository, r *permissions.Resolver) *WorkMembers {
+	if m == nil || p == nil || r == nil {
+		panic("adapters: NewWorkMembers memberships, persons and resolver required")
 	}
-	return &WorkMembers{memberships: m, resolver: r}
+	return &WorkMembers{memberships: m, persons: p, resolver: r}
 }
 
 var _ query.WorkMemberReader = (*WorkMembers)(nil)
@@ -40,7 +41,11 @@ func (w *WorkMembers) GetWorkMember(ctx context.Context, tenantID tenancy.ID, id
 	if err != nil {
 		return query.WorkMember{}, err
 	}
-	if m.Status() != membership.StatusActive {
+	p, err := w.persons.GetByID(ctx, m.PersonID())
+	if err != nil {
+		return query.WorkMember{}, fmt.Errorf("read the person: %w", err)
+	}
+	if !m.MayAct(p) {
 		return query.WorkMember{}, nil
 	}
 	held, err := w.resolver.ResolveForLoaded(ctx, m)
@@ -155,7 +160,7 @@ func (s *MemberStatuses) MemberStatus(ctx context.Context, tenantID tenancy.ID, 
 	if err != nil {
 		return membership.StatusUnknown, err
 	}
-	if p.IsGloballySuspended() || !p.IsActive() {
+	if !m.MayAct(p) {
 		return membership.StatusInactive, nil
 	}
 	return m.Status(), nil
