@@ -27,7 +27,6 @@ var repositoryGrammarAllowlist = map[string]bool{
 	"internal/identity/domain/login.Repository.UpdateByIDsOnFailedLogins":     true,
 	"internal/identity/domain/login.Repository.UpdateByIDOnSuccessfulLogin":   true,
 	"internal/identity/domain/login.Repository.UpdateByIDOnAcceptedElsewhere": true,
-	"internal/identity/domain/login.Repository.AddLockEvents":                 true,
 	// An impersonation session is a time-boxed grant, not a business record: ending one must
 	// revoke it at once rather than at its TTL (ADR 0045; RFC 7009 token revocation). The
 	// never-delete rule covers business records; the audit trail keeps the session's history.

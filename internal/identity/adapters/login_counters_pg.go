@@ -266,12 +266,6 @@ func (c deviceCounter) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id mem
 	})
 }
 
-// AddLockEvents satisfies [login.AttemptCounter]: a known browser's lock is its own, announced to no
-// one (the login's lock notice is about the address), so it writes nothing.
-func (deviceCounter) AddLockEvents(context.Context, map[memberid.ID]person.LockoutOutcome, time.Time) error {
-	return nil
-}
-
 // parseMembershipIDs is the ids that are UUIDs, as the statements take them.
 func parseMembershipIDs(ids []memberid.ID) []pgtype.UUID {
 	out := make([]pgtype.UUID, 0, len(ids))

@@ -807,10 +807,9 @@ func TestLogin_CyclingOneCompanysPasswordThroughGuessesLocksAnother(t *testing.T
 	}
 }
 
-// Fix round 3, N4: an attempt's events are its net effect. Nine wrong guesses leave B at nine; A's
-// settled password then signs in: the attempt locked B on registration and undid it, so B's
-// company gets no lock event and no unlock event from it.
-func TestLogin_AnUndoneLockIsNeverAnnounced(t *testing.T) {
+// The registration that locks records the lock with it, so an attempt that locks B and then undoes
+// that lock (nine wrong guesses, then A's settled password) tells B's company of both, in order.
+func TestLogin_AnUndoneLockIsAnnouncedThenUnlocked(t *testing.T) {
 	t.Parallel()
 	w := newTwoCompanies(t)
 	w.setPasswordAt(t, w.mA, choicePassword, settled)
@@ -824,17 +823,21 @@ func TestLogin_AnUndoneLockIsNeverAnnounced(t *testing.T) {
 	if _, err := w.login(t, choicePassword); err != nil {
 		t.Fatal(err)
 	}
+	var got []string
 	for _, e := range w.rig.logins.Events[before:] {
 		switch ev := e.(type) {
 		case login.AccountLockedEvent:
 			if ev.Owner.MembershipID == w.mB.ID() {
-				t.Fatal("B's company was told of a lock the attempt undid")
+				got = append(got, "locked")
 			}
 		case login.AccountUnlockedEvent:
 			if ev.Owner.MembershipID == w.mB.ID() {
-				t.Fatal("B's company was told of an unlock of a lock it was never told of")
+				got = append(got, "unlocked")
 			}
 		}
+	}
+	if !slices.Equal(got, []string{"locked", "unlocked"}) {
+		t.Fatalf("B's events %v, want locked then unlocked", got)
 	}
 }
 

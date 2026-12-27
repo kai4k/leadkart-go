@@ -67,7 +67,7 @@ type AccountLockedEvent struct {
 func (AccountLockedEvent) isLoginEvent() {}
 
 // AccountUnlockedEvent fires when this login's counter or lock is cleared after failures: its own
-// successful sign-in, or an admin-issued password. Closes the SIEM correlation window.
+// successful sign-in, an admin-issued password, or the undo of the attempt that locked it. Closes the SIEM correlation window.
 type AccountUnlockedEvent struct {
 	Owner Owner
 	At    time.Time

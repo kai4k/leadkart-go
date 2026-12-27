@@ -48,8 +48,7 @@ type AttemptCounter interface {
 	// the new count and lock computed from the locked rows, no read-modify-write in Go), so
 	// concurrent attempts neither lose updates nor guess past a lock (ADR 0068 D12; per login
 	// since fix round 1, C1). It implements exactly [Login.RegisterFailedLoginUnder]'s rule for p and
-	// records nothing: a lock is announced once the attempt's outcome is known
-	// ([Repository.AddLockEvents]; fix round 3, N4). The answer has one outcome per id that has
+	// records each lock it sets ([AccountLockedEvent]) in the statement's own transaction. The answer has one outcome per id that has
 	// a login row, with the row it found (Before); a membership with none is absent.
 	UpdateByIDsOnFailedLogins(ctx context.Context, ids []memberid.ID, p LockoutPolicy, now time.Time) (map[memberid.ID]person.LockoutOutcome, error)
 
@@ -66,16 +65,7 @@ type AttemptCounter interface {
 	// login of the person accepted the password (ADR 0079 amendment fix round 2), in ONE atomic
 	// statement implementing exactly [Login.RevertFailedLogin]: the row back to registered.Before
 	// when it is still what the attempt wrote, else this attempt's one count off; a lock this
-	// attempt set lifted (never announced, so nothing is recorded), anyone else's kept.
+	// attempt set lifted (recording [AccountUnlockedEvent]), anyone else's kept.
 	// [ErrNotFound] (nothing changed) when the membership has no login.
 	UpdateByIDOnAcceptedElsewhere(ctx context.Context, id memberid.ID, registered person.LockoutOutcome, at time.Time) error
-
-	// AddLockEvents records [AccountLockedEvent] for each login outs says the attempt at at locked
-	// (JustLocked) and whose lock stands (the login's lock is still that outcome's LockedUntil):
-	// the attempt's net effect, written once its outcome is known (fix round 3, N4). It is
-	// idempotent: each lock is announced once, so a second call for the same lock (a retry after
-	// a commit whose outcome was unknown) records nothing (fix round 4, R3-3). The check and the
-	// record are one atomic step that holds the login rows until it commits, so a concurrent clear
-	// is ordered after the announcement. A membership with no login is skipped.
-	AddLockEvents(ctx context.Context, outs map[memberid.ID]person.LockoutOutcome, at time.Time) error
 }

@@ -65,7 +65,7 @@ type codeAttempt struct {
 // own transaction, proves the code and clears the attempt in it ([LoginHandler.clearCodes]).
 //
 // A code given while the codes are locked is refused first and counts nowhere; one for a login an earlier
-// attempt locked is refused before it is counted as a code. The login locks this attempt set are announced last.
+// attempt locked is refused before it is counted as a code.
 func (h LoginHandler) attemptCode(ctx context.Context, who person.ID, ids []memberid.ID, counter login.AttemptCounter, g guess, check func(ctx context.Context, a codeAttempt) error) error {
 	a := codeAttempt{who: who, now: h.now(), notify: ids[0], held: g != nil}
 	if a.held {
@@ -92,9 +92,6 @@ func (h LoginHandler) attemptCode(ctx context.Context, who person.ID, ids []memb
 	}
 	if err != nil {
 		h.tellStandingLock(ctx, a)
-	}
-	if aerr := h.announceLocks(ctx, counter, a.logins, a.now); aerr != nil {
-		return aerr
 	}
 	if errors.Is(err, errMfaWrongCode) {
 		return a.wrong()
@@ -256,6 +253,9 @@ func (h LoginHandler) tellLock(ctx context.Context, f *mfa.Factor, a codeAttempt
 	}
 	return nil
 }
+
+// announceTimeout bounds [LoginHandler.tellStandingLock], which outlives the request.
+const announceTimeout = 10 * time.Second
 
 // tellStandingLock tells the lock a refused attempt set when the lock's own transaction did not: the notice
 // could not be written then, or the code was right but opened nothing (its challenge went stale, the person

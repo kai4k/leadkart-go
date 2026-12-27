@@ -103,12 +103,6 @@ func withPassword(candidates []signin.Candidate) []signin.Candidate {
 // password, verify those an earlier attempt did not lock, the success clear. See
 // [LoginHandler.resolveAndVerify]. A person none of whose logins has a password is the
 // unknown-email attempt (the phantom counter): no login to count against.
-//
-// Once the registration committed, the attempt either goes on to the session step (Handle
-// announces its locks after it) or ends here, refused or failed (a wrong password, an expired
-// temporary password, the switched-off answer, a verify that could not run because the request
-// is gone or the hashing pool is busy), and then its locks that stand are announced here, on
-// every such exit (fix round 4, R3-1).
 func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, p *person.Person, candidates []signin.Candidate) (verifiedLogin, error) {
 	tried := withPassword(candidates)
 	if len(tried) == 0 {
@@ -133,14 +127,7 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	if err != nil {
 		return verifiedLogin{}, fmt.Errorf("login: register attempt: %w", err)
 	}
-	v, err := h.verifyRegistered(ctx, cmd, verifiedLogin{person: p, attempts: outs, at: now, refused: attemptRefusal(outs, now), platform: activePlatformMember(candidates), counter: counter, device: dev}, tried)
-	if err != nil {
-		if aerr := h.announceLocks(ctx, counter, outs, now); aerr != nil {
-			return verifiedLogin{}, aerr
-		}
-		return verifiedLogin{}, err
-	}
-	return v, nil
+	return h.verifyRegistered(ctx, cmd, verifiedLogin{person: p, attempts: outs, at: now, refused: attemptRefusal(outs, now), platform: activePlatformMember(candidates), counter: counter, device: dev}, tried)
 }
 
 // verifyRegistered verifies the password of an attempt registered as v says against the logins

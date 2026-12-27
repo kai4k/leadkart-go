@@ -146,9 +146,8 @@ func (h LoginHandler) clearAttempt(ctx context.Context, v verifiedLogin, refused
 //     set inside the window may be a guess its company's admin set to test another company's
 //     login, so the attempt stays counted there, and a lock it set stands.
 //
-// It announces nothing: once the attempt is over, the caller announces each lock it set that
-// still stands ([LoginHandler.announceLocks]), so a lock an undo lifted is never announced and a
-// lock a rollback left standing always is. See [LoginHandler.clearAttempt].
+// An undo that lifts a lock records its unlock event in the same transaction, so a rollback keeps
+// the lock and no unlock. See [LoginHandler.clearAttempt].
 func (h LoginHandler) clearLogins(ctx context.Context, v verifiedLogin, cs []signin.Candidate) error {
 	accepted := make(map[memberid.ID]bool, len(cs))
 	undo := false
@@ -191,8 +190,7 @@ type verifiedLogin struct {
 	proven []signin.Candidate
 	// attempts is what the attempt's registration wrote on each login it was tried on, at at. The
 	// session transaction clears the proven logins' (only the lock it set itself, never
-	// another's) and may undo it on the rest; Handle then announces the locks that stand
-	// ([LoginHandler.announceLocks]).
+	// another's) and may undo it on the rest.
 	attempts map[memberid.ID]person.LockoutOutcome
 	at       time.Time
 	// refused is the attempt's answer as a wrong password ([attemptRefusal]): a refusal after
