@@ -7,3 +7,11 @@ GET /api/v1/orders/approvals
 github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.wrapped
 github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.ownCode
 github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.hidden
+github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.held uses github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.refuseThroughALocal
+POST /api/v1/planted-twice
+github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.twice
+github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.refuse
+github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.check
+github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo.second
+github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo._ at routes.go:41:5
+github.com/leadkart/leadkart-go/internal/architecture/testdata/negative/TestArch_ImpersonationRefusalsAreOnTheRoutePolicy/internal/demo._ at routes.go:43:5

@@ -1907,7 +1907,7 @@ func TestSubmit_ImpersonationSessionCannotSubmit(t *testing.T) {
 	h := command.NewRequestPermissionElevationHandler(w.reqs, w.members, awClock, func() permissionrequest.ID { return permissionrequest.ID(awID(3998)) })
 	_, err = h.Handle(t.Context(), command.RequestPermissionElevationCommand{TenantID: awTenant, RequesterMembershipID: c.exec.ID(), Permission: permission.FromConstant(permission.IdentityPermissions.Crm.Leads.Read), Reason: "needed for the quarterly close", Actor: imp})
 	if !errors.Is(err, impersonationrefusal.Err) {
-		t.Fatalf("submit during impersonation: %v, want ErrImpersonationNotAllowed", err)
+		t.Fatalf("submit during impersonation: %v, want impersonationrefusal.Err", err)
 	}
 }
 
@@ -1976,10 +1976,10 @@ func TestApprove_WhoMay(t *testing.T) {
 	rank := authority.RankOwner.Int()
 	imp, _ := authority.NewActor(authority.ActorInput{MembershipID: c.mgr.ID(), TenantID: awTenant, Rank: &rank, IsImpersonation: true, EffectivePermissions: tenantAdminEffective()})
 	if err := w.approveAs(imp, r); !errors.Is(err, impersonationrefusal.Err) {
-		t.Errorf("approve during impersonation: %v, want ErrImpersonationNotAllowed (about the session, answered before any read)", err)
+		t.Errorf("approve during impersonation: %v, want impersonationrefusal.Err (about the session, answered before any read)", err)
 	}
 	if err := w.denyAs(imp, r); !errors.Is(err, impersonationrefusal.Err) {
-		t.Errorf("deny during impersonation: %v, want ErrImpersonationNotAllowed", err)
+		t.Errorf("deny during impersonation: %v, want impersonationrefusal.Err", err)
 	}
 	// an Administrator without tenant.admin approves day-to-day work, never the authority-and-money set
 	admin := actorAs(t, c.admin.ID(), authority.RankAdmin, p.Crm.Leads.Read)
