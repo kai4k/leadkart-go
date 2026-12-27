@@ -327,11 +327,12 @@ type sessionStart struct {
 }
 
 // sessionRead is what the session transaction read under its locks: the new family and the
-// target login's stamp and must-change flag, which the access token carries.
+// target login's authority, stamp and must-change flag, which the access token carries.
 type sessionRead struct {
 	family     *refreshtoken.Family
 	stamp      string
 	mustChange bool
+	claims     permissions.AuthClaims
 	// email is the person's address as the session step read it, the one a device token is bound to.
 	email email.Address
 	// deviceID is the browser a full sign-in answers a token for (set when the start carries a device grant).
@@ -365,12 +366,12 @@ type sessionOpener struct {
 
 // open opens the session s asks for. See [sessionOpener] and [LoginHandler.Handle] steps 5-8.
 func (o sessionOpener) open(ctx context.Context, s sessionStart) (LoginResult, error) {
-	// Hydrate the membership (roles + overrides) and resolve the tenant.
-	m, err := o.authRouter.LoadMembership(ctx, s.membership)
+	// Only the company here: the membership's authority is read in the session transaction.
+	target, err := o.authRouter.CheckSessionTarget(ctx, s.membership)
 	if err != nil {
 		return LoginResult{}, fmt.Errorf("%s: load membership: %w", o.op, err)
 	}
-	tn, err := o.tenants.GetByID(ctx, m.TenantID())
+	tn, err := o.tenants.GetByID(ctx, target.TenantID)
 	if err != nil {
 		return LoginResult{}, fmt.Errorf("%s: resolve tenant: %w", o.op, err)
 	}
@@ -381,35 +382,26 @@ func (o sessionOpener) open(ctx context.Context, s sessionStart) (LoginResult, e
 	if err != nil {
 		return LoginResult{}, fmt.Errorf("%s: mint refresh: %w", o.op, err)
 	}
-	read, err := o.insertSession(ctx, s, m.ID(), tn.ID(), mintPair.Hash)
+	read, err := o.insertSession(ctx, s, tn.ID(), mintPair.Hash)
 	if err != nil {
 		return LoginResult{}, err
 	}
 	family, stamp, mustChange := read.family, read.stamp, read.mustChange
 
-	// Resolve effective permissions + SuperUser flag for the Membership. The resolver's
-	// role-by-IDs query runs under TxScopeTenant, so the tenant is bound here: the session
-	// step is the entry point, no upstream middleware has bound it.
-	ctx = tenancy.WithID(ctx, tenancy.ID(tn.ID().String()))
-	authClaims, err := o.resolver.ResolveAuth(ctx, m)
-	if err != nil {
-		return LoginResult{}, fmt.Errorf("%s: resolve permissions: %w", o.op, err)
-	}
-
 	// Issue the JWT: PersonId as `sub`, per-Membership claims. IsPlatform is anchored to the
 	// tenant slug (authn.PlatformTenantSlug), so a tenant named otherwise never gets it. The
-	// stamp and the must-change flag are the ones read under the session insert's SHARE lock,
-	// so the token matches the credential the family belongs to.
+	// permissions, the stamp and the must-change flag are the ones read under the session
+	// insert's SHARE lock, so the token matches one state of the login.
 	access, err := o.jwt.Issue(jwt.IssueArgs{
 		PersonID:      s.check.person.String(),
 		TenantID:      tn.ID().String(),
 		TenantSlug:    tn.Slug().String(),
-		MembershipID:  m.ID().String(),
+		MembershipID:  s.membership.String(),
 		SecurityStamp: stamp,
 		IsPlatform:    tn.Slug().String() == tenancy.PlatformSlug,
-		IsSuperUser:   authClaims.IsSuperUser,
-		Permissions:   permission.ClaimNames(authClaims.Permissions, tn.Slug().String()),
-		Rank:          rankClaim(authClaims.Rank),
+		IsSuperUser:   read.claims.IsSuperUser,
+		Permissions:   permission.ClaimNames(read.claims.Permissions, tn.Slug().String()),
+		Rank:          rankClaim(read.claims.Rank),
 		// The flag rides in the token (plan D8): authn answers 403
 		// password_change_required on every non-allowlisted route until it clears.
 		MustChangePassword: mustChange,
@@ -434,7 +426,7 @@ func (o sessionOpener) open(ctx context.Context, s sessionStart) (LoginResult, e
 		AccessTokenExpiresAt: o.now().Add(jwt.AccessTokenTTL),
 		PersonID:             s.check.person,
 		TenantID:             tn.ID(),
-		MembershipID:         m.ID(),
+		MembershipID:         s.membership,
 		MustChangePassword:   mustChange,
 		DeviceToken:          deviceToken,
 	}, nil
@@ -460,16 +452,23 @@ func (o sessionOpener) open(ctx context.Context, s sessionStart) (LoginResult, e
 // latest, by the next refresh, which re-checks the membership.
 //
 // Lock order here: person (no key update, then share) → logins (share) → the NEW family row. See
-// sql/persons.sql. Returns the family and the target login's stamp and must-change flag read under
-// that lock.
-func (o sessionOpener) insertSession(ctx context.Context, s sessionStart, membershipID memberid.ID, tenantID tenancy.ID, firstHash refreshtoken.TokenHash) (sessionRead, error) {
+// sql/persons.sql. Returns the family and the target login's authority, stamp and must-change flag read
+// under that lock.
+func (o sessionOpener) insertSession(ctx context.Context, s sessionStart, tenantID tenancy.ID, firstHash refreshtoken.TokenHash) (sessionRead, error) {
 	var read sessionRead
+	membershipID := s.membership
 	err := o.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		cur, l, proven, err := o.recheck(ctx, s.check, membershipID)
 		if err != nil {
 			return err
 		}
 		if err := o.checkSessionTarget(ctx, s.check.person, membershipID, tenantID, s.check.refused); err != nil {
+			return err
+		}
+		// After the login's SHARE lock: an authority change either committed before it and is read
+		// here with its new stamp, or waits to rotate the stamp until this transaction commits.
+		claims, err := o.authorityOf(ctx, membershipID, tenantID)
+		if err != nil {
 			return err
 		}
 		family, err := refreshtoken.NewFamilyWithProof(
@@ -492,7 +491,7 @@ func (o sessionOpener) insertSession(ctx context.Context, s sessionStart, member
 		if err := o.replaceSession(ctx, s.check.person, family.ID(), in, s.from); err != nil {
 			return err
 		}
-		read = sessionRead{family: family, stamp: l.SecurityStamp().String(), mustChange: l.MustChangePassword(), email: cur.Email()}
+		read = sessionRead{family: family, stamp: l.SecurityStamp().String(), mustChange: l.MustChangePassword(), email: cur.Email(), claims: claims}
 		if s.device != nil {
 			id, err := o.trustBrowser(ctx, cur.Email(), s.check.person, *s.device, s.check.refused)
 			if err != nil {
@@ -546,6 +545,21 @@ func (o sessionOpener) recheck(ctx context.Context, c credentialCheck, target me
 		return nil, nil, nil, ErrTemporaryPasswordExpired
 	}
 	return cur, l, proven, nil
+}
+
+// authorityOf hydrates the membership (roles and overrides) and resolves what it permits, in the
+// session transaction.
+func (o sessionOpener) authorityOf(ctx context.Context, id memberid.ID, tenantID tenancy.ID) (permissions.AuthClaims, error) {
+	m, err := o.authRouter.LoadMembership(ctx, id)
+	if err != nil {
+		return permissions.AuthClaims{}, fmt.Errorf("%s: load membership: %w", o.op, err)
+	}
+	// The session step is the entry point: no upstream middleware has bound the tenant.
+	claims, err := o.resolver.ResolveAuth(tenancy.WithID(ctx, tenantID), m)
+	if err != nil {
+		return permissions.AuthClaims{}, fmt.Errorf("%s: resolve permissions: %w", o.op, err)
+	}
+	return claims, nil
 }
 
 // loginRead is one of the two reads of a login: plain ([login.Repository] GetByID) or under a SHARE lock.

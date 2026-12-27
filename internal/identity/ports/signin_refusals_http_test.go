@@ -121,7 +121,7 @@ func TestRefreshRefusals(t *testing.T) {
 			t.Parallel()
 			a := app.Application{Commands: app.Commands{Refresh: command.NewRefreshHandler(
 				refusingFamilies{err: tc.err}, nil, unusedLogins{}, nil, nil, nil, nil, allowAll{}, time.Now, time.Hour, time.Hour, 0,
-				make([]byte, refreshmint.SuccessorKeyLen), func() refreshtoken.TokenID { return "" },
+				make([]byte, refreshmint.SuccessorKeyLen), func() refreshtoken.TokenID { return "" }, inlineUoW{},
 			)}}
 			w := postRefused(t, a, "/api/v1/auth/refresh", `{"refresh_token":"abc"}`)
 			requireRefusal(t, w, 401, ports.ErrCodeRefreshRejected)

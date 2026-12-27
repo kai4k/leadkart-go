@@ -91,8 +91,7 @@ func (h MfaResetHandler) Handle(ctx context.Context, cmd MfaResetCommand) error 
 	if !cmd.Actor.IsPlatformOperator() && !cmd.Actor.IsSuperUser() {
 		return authority.ErrNoAuthority
 	}
-	current, err := h.staff.decide(ctx, cmd.Actor, cmd.PersonID)
-	if err != nil {
+	if _, err := h.staff.decide(ctx, cmd.Actor, cmd.PersonID); err != nil {
 		return fmt.Errorf("mfa_reset: %w", err)
 	}
 	by := cmd.Actor.OperatorPersonID()
@@ -102,8 +101,8 @@ func (h MfaResetHandler) Handle(ctx context.Context, cmd MfaResetCommand) error 
 	if err := h.stepUp.refuses(ctx, by.String(), cmd.StepUpAt, now); err != nil {
 		return err
 	}
-	err = h.staff.run(ctx, cmd.Actor, cmd.PersonID, func(ctx context.Context) error {
-		_, err := h.reset(ctx, cmd.PersonID, reason, by, current, now)
+	err = h.staff.run(ctx, cmd.Actor, cmd.PersonID, func(ctx context.Context, held []*membership.Membership) error {
+		_, err := h.reset(ctx, cmd.PersonID, reason, by, held, now)
 		return err
 	})
 	if err != nil {

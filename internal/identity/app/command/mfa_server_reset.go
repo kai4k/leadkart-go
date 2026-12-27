@@ -69,20 +69,14 @@ func (h MfaServerResetHandler) Handle(ctx context.Context, cmd MfaServerResetCom
 	if err != nil {
 		return MfaServerReset{}, fmt.Errorf("mfa_server_reset: read the person: %w", err)
 	}
-	var (
-		done    = MfaServerReset{PersonID: p.ID(), Name: p.DisplayName()}
-		current []*membership.Membership // the ones the guard holds (it reads them again when they changed)
-	)
-	err = h.reset.staff.guard.RunStaffCredentialChange(ctx, p.ID(), func(held []*membership.Membership) error {
-		current = held
-		return nil
-	}, func(ctx context.Context) error {
+	done := MfaServerReset{PersonID: p.ID(), Name: p.DisplayName()}
+	err = h.reset.staff.guard.RunStaffCredentialChange(ctx, p.ID(), nil, func(ctx context.Context, held []*membership.Membership) error {
 		now := h.reset.now()
-		factorID, err := h.reset.reset(ctx, p.ID(), reason, "", current, now)
+		factorID, err := h.reset.reset(ctx, p.ID(), reason, "", held, now)
 		if err != nil {
 			return err
 		}
-		done.FactorID, done.Logins = string(factorID), len(current)
+		done.FactorID, done.Logins = string(factorID), len(held)
 		return h.audit.RecordMfaServerReset(ctx, MfaServerResetRecord{PersonID: p.ID().String(), FactorID: string(factorID), Reason: reason, At: now})
 	})
 	if err != nil {

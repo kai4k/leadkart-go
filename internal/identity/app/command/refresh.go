@@ -13,6 +13,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
@@ -96,6 +97,7 @@ type RefreshHandler struct {
 	memberships membership.Repository
 	tenants     tenant.Repository
 	resolver    *permissions.Resolver
+	uow         pg.UnitOfWork
 	jwt         *jwt.Issuer
 	now         func() time.Time
 	newTokenID  func() refreshtoken.TokenID
@@ -165,6 +167,7 @@ func NewRefreshHandler(
 	graceWindow time.Duration,
 	successorKey []byte,
 	newTokenID func() refreshtoken.TokenID,
+	uow pg.UnitOfWork,
 ) RefreshHandler {
 	if len(successorKey) < refreshmint.SuccessorKeyLen {
 		panic("command: NewRefreshHandler requires a successor key of at least 32 bytes")
@@ -175,8 +178,8 @@ func NewRefreshHandler(
 	if logins == nil {
 		panic("command: NewRefreshHandler requires the logins")
 	}
-	if now == nil || newTokenID == nil {
-		panic("command: NewRefreshHandler now and newTokenID required")
+	if now == nil || newTokenID == nil || uow == nil {
+		panic("command: NewRefreshHandler now, newTokenID and uow required")
 	}
 	bindingKey, err := refreshmint.DeriveClientBindingKey(successorKey)
 	if err != nil {
@@ -195,6 +198,7 @@ func NewRefreshHandler(
 		logins:       logins,
 		memberships:  memberships,
 		tenants:      tenants,
+		uow:          uow,
 		resolver:     resolver,
 		jwt:          jwtIssuer,
 		attempts:     attempts,
@@ -306,37 +310,23 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 		return RefreshResult{}, err
 	}
 
-	// The session stays in its family's company (ADR 0079: a person may be Active in
-	// several). No Active membership there any more (switched off, left) → reject and
-	// revoke; the person signs in again and chooses among the companies they still have.
-	m, err := h.memberships.GetActiveForPersonInTenant(ctx, tn.ID(), p.ID())
+	// 6. The membership's permissions and its login's stamp, read as one state. A claim change
+	//    since the previous JWT propagates within AccessTokenTTL of the next refresh.
+	m, l, authClaims, err := h.sessionAuthority(ctx, tn.ID(), p.ID())
 	switch {
-	case errors.Is(err, membership.ErrNotFound):
-		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
-			return true, f.Revoke(revokeReasonMembershipNotActive, now)
-		})
-		return RefreshResult{}, ErrRefreshRejected
+	// No Active membership in the family's company any more (switched off, left), or no login:
+	// reject and revoke; the person signs in again and chooses among the companies they still have
+	// (ADR 0079).
+	case errors.Is(err, membership.ErrNotFound), errors.Is(err, login.ErrNotFound):
+		return RefreshResult{}, h.revokeRefused(ctx, family, revokeReasonMembershipNotActive, now, ErrRefreshRejected)
 	case err != nil:
-		return RefreshResult{}, fmt.Errorf("refresh: resolve membership: %w", err)
-	}
-	l, err := h.loginForSession(ctx, family, m, now)
-	if err != nil {
 		return RefreshResult{}, err
 	}
-
-	// 6. Resolve effective permissions + SuperUser flag — same shape
-	//    as Login. Refresh re-emits the latest claims so a permission
-	//    grant/revoke since the previous JWT propagates within
-	//    AccessTokenTTL of the next refresh.
-	//
-	//    Tenant ctx binding is required: the resolver's downstream
-	//    role-by-IDs query runs under TxScopeTenant, which expects
-	//    `app.tenant_id` GUC set. Refresh is the entry point — no
-	//    upstream middleware has bound it yet.
-	ctx = tenancy.WithID(ctx, tenancy.ID(tn.ID().String()))
-	authClaims, err := h.resolver.ResolveAuth(ctx, m)
-	if err != nil {
-		return RefreshResult{}, fmt.Errorf("refresh: resolve permissions: %w", err)
+	// A must-change session cannot outlive the temporary password it signed in with (re-review 2
+	// RR2-M7); the person signs in again with a new one.
+	if l.TemporaryPasswordExpired(now) {
+		return RefreshResult{}, h.revokeRefused(ctx, family, revokeReasonTemporaryPasswordExpired, now,
+			fmt.Errorf("%w (%w)", ErrRefreshRejected, ErrTemporaryPasswordExpired))
 	}
 
 	// 7. Re-read the family AFTER the person was read. A password change revokes
@@ -390,28 +380,40 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 	}, nil
 }
 
-// loginForSession reads the login of the session's membership (ADR 0079 amendment: the stamp and
-// the must-change flag are the login's) and refuses, revoking the family, one that is gone or
-// whose temporary password's lifetime ended (re-review 2 RR2-M7: a must-change session cannot
-// outlive the temporary password it signed in with; the person signs in again with a new one).
-func (h RefreshHandler) loginForSession(ctx context.Context, family *refreshtoken.Family, m *membership.Membership, now time.Time) (*login.Login, error) {
-	l, err := h.logins.GetByID(ctx, m.ID())
-	switch {
-	case errors.Is(err, login.ErrNotFound):
-		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
-			return true, f.Revoke(revokeReasonMembershipNotActive, now)
-		})
-		return nil, ErrRefreshRejected
-	case err != nil:
-		return nil, fmt.Errorf("refresh: resolve login: %w", err)
-	}
-	if l.TemporaryPasswordExpired(now) {
-		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
-			return true, f.Revoke(revokeReasonTemporaryPasswordExpired, now)
-		})
-		return nil, fmt.Errorf("%w (%w)", ErrRefreshRejected, ErrTemporaryPasswordExpired)
-	}
-	return l, nil
+// sessionAuthority reads the person's Active membership in tenantID, its login and what it permits
+// in one transaction. The login is SHARE-locked first: an authority change rotates the stamp in its
+// own transaction, so it is either read here whole or waits until this read commits. The
+// permissions can never be older than the stamp the token carries.
+func (h RefreshHandler) sessionAuthority(ctx context.Context, tenantID tenancy.ID, personID person.ID) (m *membership.Membership, l *login.Login, claims permissions.AuthClaims, err error) {
+	// The resolver's role query is tenant-bound; refresh is the entry point, no upstream
+	// middleware has bound it.
+	ctx = tenancy.WithID(ctx, tenantID)
+	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		found, err := h.memberships.GetActiveForPersonInTenant(ctx, tenantID, personID)
+		if err != nil {
+			return fmt.Errorf("refresh: resolve membership: %w", err)
+		}
+		if l, err = h.logins.GetByIDForShare(ctx, found.ID()); err != nil {
+			return fmt.Errorf("refresh: resolve login: %w", err)
+		}
+		// Read again under the lock: the first read only named the login.
+		if m, err = h.memberships.GetActiveForPersonInTenant(ctx, tenantID, personID); err != nil {
+			return fmt.Errorf("refresh: resolve membership: %w", err)
+		}
+		if claims, err = h.resolver.ResolveAuth(ctx, m); err != nil {
+			return fmt.Errorf("refresh: resolve permissions: %w", err)
+		}
+		return nil
+	})
+	return m, l, claims, err
+}
+
+// revokeRefused revokes the refused session's family, best effort, and answers refusal.
+func (h RefreshHandler) revokeRefused(ctx context.Context, family *refreshtoken.Family, reason string, now time.Time, refusal error) error {
+	_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
+		return true, f.Revoke(reason, now)
+	})
+	return refusal
 }
 
 // revokeReasonTemporaryPasswordExpired is the revocation reason of a must-change session

@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -86,8 +88,8 @@ type fakeAuthRouter struct {
 	// logins are the memberships' logins (ADR 0079 amendment: a login is (company, email)); the
 	// rig's login handler reads the same fake.
 	logins *logintest.FakeRepository
-	// onLoad, when set, runs as the session step loads the membership: after the verify, before the
-	// session transaction.
+	// onLoad, when set, runs as the session step first reads the membership: after the verify, before
+	// the session transaction.
 	onLoad func()
 }
 
@@ -222,6 +224,9 @@ func (f *fakeAuthRouter) all() []*membership.Membership {
 // CheckSessionTarget is the in-transaction re-read of the facts a session depends
 // on: the seeded membership's CURRENT status, owner and tenant, and its tenant's status.
 func (f *fakeAuthRouter) CheckSessionTarget(_ context.Context, id memberid.ID) (command.SessionTarget, error) {
+	if f.onLoad != nil {
+		f.onLoad()
+	}
 	for _, m := range f.all() {
 		if m.ID() == id {
 			return command.SessionTarget{
@@ -275,9 +280,6 @@ func (f *fakeAuthRouter) ResolveByEmail(ctx context.Context, e email.Address) (*
 // roles and overrides here; the fake rows are hydrated already).
 func (f *fakeAuthRouter) LoadMembership(_ context.Context, id memberid.ID) (*membership.Membership, error) {
 	f.loads.Add(1)
-	if f.onLoad != nil {
-		f.onLoad()
-	}
 	for _, m := range f.all() {
 		if m.ID() == id {
 			return m, nil
@@ -1180,10 +1182,9 @@ func TestLogin_TenantLookupError_Wrapped(t *testing.T) {
 	}
 }
 
-// TestLogin_CorruptedPasswordHash_WrappedVerifyError — a corrupted PHC string
-// yields argon2.ErrFormat, which folds into the failed-attempt branch
-// (ErrInvalidCredentials + counter bump).
-func TestLogin_CorruptedPasswordHash_WrappedVerifyError(t *testing.T) {
+// TestLogin_CorruptedPasswordHash_IsAServerFaultNotAGuess — a corrupted PHC string answers
+// like a wrong password (no oracle), is reported to the operator, and is not counted.
+func TestLogin_CorruptedPasswordHash_IsAServerFaultNotAGuess(t *testing.T) {
 	t.Parallel()
 	addr, _ := email.New("corrupt@flow.test")
 	// Broken PHC string → argon2.Verify returns ErrFormat.
@@ -1208,17 +1209,21 @@ func TestLogin_CorruptedPasswordHash_WrappedVerifyError(t *testing.T) {
 	}
 	router := routerFor(p, m)
 	router.credentials().Seed(login.UnmarshalFromDB(login.Snapshot{Owner: login.OwnerOf(m), PasswordHash: broken, SecurityStamp: person.NewSecurityStamp(ids.NewV7())}))
-	h := loginHandlerForFailurePaths(t, router, persons)
+	var logged bytes.Buffer
+	h := loginHandlerForFailurePaths(t, router, persons).WithLogger(slog.New(slog.NewTextHandler(&logged, nil)))
 
 	_, err = h.Handle(t.Context(), command.LoginCommand{
 		Email:    p.Email(),
 		Password: "any",
 	})
 	if !errors.Is(err, command.ErrInvalidCredentials) {
-		t.Fatalf("got %v, want ErrInvalidCredentials (ErrFormat folds into failed-attempt branch)", err)
+		t.Fatalf("got %v, want ErrInvalidCredentials", err)
 	}
-	if loginOf(t, router.credentials(), m.ID()).FailedLoginCount() != 1 {
-		t.Errorf("FailedLoginCount: ErrFormat branch did not bump counter")
+	if out := logged.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, m.ID().String()) || strings.Contains(out, broken.String()) {
+		t.Fatalf("log = %q, want an error naming the login and never the hash", out)
+	}
+	if loginOf(t, router.credentials(), m.ID()).FailedLoginCount() != 0 {
+		t.Errorf("FailedLoginCount: an unreadable hash was counted as a failed attempt")
 	}
 }
 

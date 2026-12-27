@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -109,6 +110,7 @@ type ChangePasswordHandler struct {
 	// verify overrides the gate's verify; nil in production. Tests swap it
 	// (export_test.go) to run something between the verify and the write.
 	verify func(ctx context.Context, password, encoded string) error
+	log    *slog.Logger
 }
 
 // NewChangePasswordHandler wires the handler. breachChecker MUST be
@@ -209,7 +211,11 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 	}
 	verifiedHash := l.PasswordHash() // by value: the stored one may change before the write
 	if err := h.verifyPassword(ctx, cmd.CurrentPassword, verifiedHash.String()); err != nil {
-		if errors.Is(err, argon2.ErrMismatch) || errors.Is(err, argon2.ErrFormat) {
+		if errors.Is(err, argon2.ErrFormat) {
+			reportUnreadableHash(ctx, h.log, cmd.MembershipID)
+			return ErrIncorrectCurrentPassword
+		}
+		if errors.Is(err, argon2.ErrMismatch) {
 			return ErrIncorrectCurrentPassword
 		}
 		return fmt.Errorf("change_password: verify current: %w", err)

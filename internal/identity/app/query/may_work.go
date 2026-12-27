@@ -22,7 +22,8 @@ const (
 	WorkTasks WorkKind = "tasks"
 )
 
-// WorkMember is a member of a company as the work rule needs them: whether they are Active and the
+// WorkMember is a member of a company as the work rule needs them: whether they can act now
+// ([membership.Membership.MayAct]) and the
 // permission names they effectively hold (roles and overrides).
 type WorkMember struct {
 	Active      bool
@@ -43,7 +44,7 @@ type MayWorkQuery struct {
 }
 
 // MayWorkHandler answers, for a leaver's hand-over (ADR 0077), whether a member may work leads or
-// tasks now: an Active member of the company whose effective permissions include the one the kind
+// tasks now: a member of the company who can act whose effective permissions include the one the kind
 // needs ([permission.Holds]: tenant.admin implies what it implies). Identity owns both facts; CRM
 // and Tasks ask through their own ports.
 type MayWorkHandler struct{ members WorkMemberReader }

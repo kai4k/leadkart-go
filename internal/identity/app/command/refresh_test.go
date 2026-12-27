@@ -176,7 +176,7 @@ func newRefreshRigIdleGrace(t *testing.T, idle, grace time.Duration, clock *time
 	build := func(attempts command.AttemptLimiter) command.RefreshHandler {
 		return command.NewRefreshHandler(
 			families, persons, logins, memberships, tenants, resolver, issuer, attempts,
-			now, 14*24*time.Hour, idle, grace, refreshTestSuccessorKey, func() refreshtoken.TokenID { return refreshtoken.TokenID(ids.NewV7().String()) },
+			now, 14*24*time.Hour, idle, grace, refreshTestSuccessorKey, func() refreshtoken.TokenID { return refreshtoken.TokenID(ids.NewV7().String()) }, fakeUoW{},
 		)
 	}
 	return &refreshRig{
@@ -729,7 +729,7 @@ func TestRefresh_ResolverError_Wrapped(t *testing.T) {
 	h := command.NewRefreshHandler(
 		rig.families, rig.persons, rig.logins, rig.memberships, rig.tenants,
 		resolver, rig.issuer, unlimitedAttempts{}, func() time.Time { return testNow }, 14*24*time.Hour, 14*24*time.Hour,
-		0, refreshTestSuccessorKey, func() refreshtoken.TokenID { return refreshtoken.TokenID(ids.NewV7().String()) },
+		0, refreshTestSuccessorKey, func() refreshtoken.TokenID { return refreshtoken.TokenID(ids.NewV7().String()) }, fakeUoW{},
 	)
 	// Sanity — silence unused.
 	_ = roleID
@@ -960,7 +960,7 @@ func TestNewRefreshHandler_ShortSuccessorKeyPanics(t *testing.T) {
 			t.Fatal("a successor key under 32 bytes must panic at construction")
 		}
 	}()
-	_ = command.NewRefreshHandler(nil, nil, logintest.NewFakeRepository(), nil, nil, nil, nil, unlimitedAttempts{}, nil, time.Hour, time.Hour, time.Second, []byte("short"), nil) // arch-test:ignore-err - test fixture setup
+	_ = command.NewRefreshHandler(nil, nil, logintest.NewFakeRepository(), nil, nil, nil, nil, unlimitedAttempts{}, nil, time.Hour, time.Hour, time.Second, []byte("short"), nil, nil) // arch-test:ignore-err - test fixture setup
 }
 
 // ----- absolute lifetime (fix round 13, item 12) -------------------------------

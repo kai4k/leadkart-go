@@ -34,7 +34,8 @@ func NewHandoverSubscribers(tx *pg.Transactor, tree *identityadapters.ReportingT
 	pool := tx.Pool()
 	memberships := identityadapters.NewMembershipRepository(pool, tx)
 	perms := WorkPermissions{Query: identityquery.NewMayWorkHandler(
-		identityadapters.NewWorkMembers(memberships, permissions.NewResolver(memberships, identityadapters.NewRoleRepository(pool, tx), time.Now)))}
+		identityadapters.NewWorkMembers(memberships, identityadapters.NewPersonRepository(pool, tx),
+			permissions.NewResolver(memberships, identityadapters.NewRoleRepository(pool, tx), time.Now)))}
 	newBatch := func() string { return ids.NewV7().String() }
 
 	crmLeads := crmadapters.NewCrmLeadRepository(pool, tx)

@@ -370,8 +370,9 @@ func (s staffScope) decide(ctx context.Context, actor authority.Actor, id person
 }
 
 // run applies change to person id under the guard, the staff rule deciding again on the
-// current memberships the guard holds.
-func (s staffScope) run(ctx context.Context, actor authority.Actor, id person.ID, change func(ctx context.Context) error) error {
+// current memberships the guard holds, which change receives: what it writes to them never
+// comes from decide's earlier read.
+func (s staffScope) run(ctx context.Context, actor authority.Actor, id person.ID, change func(ctx context.Context, held []*membership.Membership) error) error {
 	err := s.guard.RunStaffCredentialChange(ctx, id, staffRule(actor, id), change)
 	if errors.Is(err, person.ErrNotFound) {
 		return ErrPersonNotFound

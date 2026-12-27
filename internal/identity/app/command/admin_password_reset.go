@@ -241,8 +241,16 @@ func (h PlatformResetPasswordHandler) Handle(ctx context.Context, cmd PlatformRe
 		return "", err
 	}
 	now := h.now()
-	err = h.staff.run(ctx, cmd.Actor, cmd.PersonID, func(ctx context.Context) error {
-		for _, m := range chosen {
+	err = h.staff.run(ctx, cmd.Actor, cmd.PersonID, func(ctx context.Context, held []*membership.Membership) error {
+		reset, err := chosenMemberships(held, cmd.MembershipIDs)
+		if err != nil {
+			return err
+		}
+		// The password was made under the policies of the companies chosen from the first read.
+		if !sameMemberships(chosen, reset) {
+			return ErrPersonMembershipsChanging
+		}
+		for _, m := range reset {
 			if err := h.store.applyPassword(ctx, m, hash, cmd.Actor.OperatorPersonID(), h.temp.expiresAt(now), now); err != nil {
 				return err
 			}
@@ -253,6 +261,13 @@ func (h PlatformResetPasswordHandler) Handle(ctx context.Context, cmd PlatformRe
 		return "", fmt.Errorf("admin_password_reset: %w", err)
 	}
 	return temp, nil
+}
+
+// sameMemberships reports whether a and b (no repeats) name the same memberships.
+func sameMemberships(a, b []*membership.Membership) bool {
+	return len(a) == len(b) && !slices.ContainsFunc(a, func(x *membership.Membership) bool {
+		return !slices.ContainsFunc(b, func(y *membership.Membership) bool { return x.ID() == y.ID() })
+	})
 }
 
 // chosenMemberships is the memberships of current named by ids, in current's order; every one of
