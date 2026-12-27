@@ -247,8 +247,8 @@ var (
 if v then return v end
 redis.call('set', KEYS[1], ARGV[1], 'px', ARGV[2])
 return ARGV[1]`)
-	// fillLeased stores the value ARGV[2] only while the key still holds the lease ARGV[1].
-	fillLeased = redis.NewScript(`if redis.call('get', KEYS[1]) == ARGV[1] then
+	// replaceIfSame stores ARGV[2] only while the key still holds exactly ARGV[1].
+	replaceIfSame = redis.NewScript(`if redis.call('get', KEYS[1]) == ARGV[1] then
 redis.call('set', KEYS[1], ARGV[2], 'px', ARGV[3])
 end
 return 0`)
@@ -260,7 +260,8 @@ return 0`)
 // never joins the older read.
 func (f *Facade[K, V]) getLeased(ctx context.Context, key K, keyStr string) (V, error) {
 	ttl := f.ttl.L2WithJitter()
-	held, err := getOrLease.Run(ctx, f.cache.L2, []string{keyStr}, leasePrefix+rand.Text(), ttl.Milliseconds()).Text()
+	lease := leasePrefix + rand.Text()
+	held, err := getOrLease.Run(ctx, f.cache.L2, []string{keyStr}, lease, ttl.Milliseconds()).Text()
 	if err != nil {
 		f.cache.Logger.Warn("cache: L2 read failed", "facade", f.name, "key", keyStr, "err", err)
 		held = ""
@@ -273,9 +274,14 @@ func (f *Facade[K, V]) getLeased(ctx context.Context, key K, keyStr string) (V, 
 			return v, nil
 		}
 		f.cache.Logger.Warn("cache: L2 decode failed", "facade", f.name, "key", keyStr, "err", decodeErr)
+		// Lease the key in place of the unreadable bytes, and only those, so this read repairs it.
+		if err := replaceIfSame.Run(ctx, f.cache.L2, []string{keyStr}, held, lease, ttl.Milliseconds()).Err(); err != nil {
+			f.cache.Logger.Warn("cache: L2 write failed", "facade", f.name, "key", keyStr, "err", err)
+		}
+		held, leased = lease, true
 	}
 	if !leased {
-		// No lease (Redis unreachable, or an unreadable entry): answer from the source.
+		// Redis is unreachable: answer from the source.
 		return f.factory(ctx, key)
 	}
 	val, err, _ := f.flight.Do(keyStr+held, func() (any, error) {
@@ -288,7 +294,7 @@ func (f *Facade[K, V]) getLeased(ctx context.Context, key K, keyStr string) (V, 
 			f.cache.Logger.Warn("cache: encode failed", "facade", f.name, "key", keyStr, "err", err)
 			return v, nil
 		}
-		if err := fillLeased.Run(ctx, f.cache.L2, []string{keyStr}, held, raw, ttl.Milliseconds()).Err(); err != nil {
+		if err := replaceIfSame.Run(ctx, f.cache.L2, []string{keyStr}, held, raw, ttl.Milliseconds()).Err(); err != nil {
 			f.cache.Logger.Warn("cache: L2 write failed", "facade", f.name, "key", keyStr, "err", err)
 		}
 		return v, nil

@@ -77,3 +77,32 @@ func TestFacade_OmitL1_AReadOvertakenByAnEvictionIsNotCached(t *testing.T) {
 		})
 	}
 }
+
+func TestFacade_OmitL1_AnUnreadableEntryIsReplaced(t *testing.T) {
+	t.Parallel()
+	store := miniredis.RunT(t)
+	cli := redis.NewClient(&redis.Options{Addr: store.Addr()})
+	t.Cleanup(func() { _ = cli.Close() })
+	hc, err := cache.New(cache.Config{L2: cli, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hc.Close)
+	key := func(k string) cache.Key { return cache.PlatformKey("test", "lease", k) }
+	var reads atomic.Int64
+	f := cache.NewFacade(hc, "test", key, func(context.Context, string) (string, error) {
+		reads.Add(1)
+		return "new", nil
+	}, cache.WithOmitL1())
+	if err := store.Set(key("p").String(), "\xff not an entry"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if v, err := f.Get(t.Context(), "p"); err != nil || v != "new" {
+			t.Fatalf("Get = %q, %v, want new", v, err)
+		}
+	}
+	if n := reads.Load(); n != 1 {
+		t.Fatalf("the source was read %d times, want 1: the unreadable entry stayed", n)
+	}
+}

@@ -1182,9 +1182,9 @@ func TestLogin_TenantLookupError_Wrapped(t *testing.T) {
 	}
 }
 
-// TestLogin_CorruptedPasswordHash_IsAServerFaultNotAGuess — a corrupted PHC string answers
+// TestLogin_CorruptedPasswordHash_CountsAndLocksLikeAWrongPassword — a corrupted PHC string answers
 // like a wrong password (no oracle), lock included, and is reported to the operator.
-func TestLogin_CorruptedPasswordHash_IsAServerFaultNotAGuess(t *testing.T) {
+func TestLogin_CorruptedPasswordHash_CountsAndLocksLikeAWrongPassword(t *testing.T) {
 	t.Parallel()
 	addr, _ := email.New("corrupt@flow.test")
 	// Broken PHC string → argon2.Verify returns ErrFormat.
