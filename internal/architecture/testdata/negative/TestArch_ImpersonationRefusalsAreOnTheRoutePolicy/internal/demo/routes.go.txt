@@ -30,6 +30,18 @@ var wrapped = fmt.Errorf("demo: %w", impersonationrefusal.Err)
 // held keeps a refusing function where no body names it.
 var held = map[string]func() error{"x": refuseThroughALocal}
 
+// Refusals under another code inside literals that no function body holds.
+var check, second = func(a actor) error {
+	if a.Impersonating {
+		return errors.New("demo: other")
+	}
+	return nil
+}, func(a actor) bool { return a.Impersonating }
+
+var _ = func(a actor) bool { return a.Impersonating }
+
+var _ = func(a actor) bool { return a.Impersonating }
+
 // twice refuses once the one way, and a second time under another code.
 func twice(a actor) error {
 	if a.Impersonating {

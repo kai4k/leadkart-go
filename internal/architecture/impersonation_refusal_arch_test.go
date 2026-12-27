@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -407,17 +408,30 @@ func (s *impersonationScan) scanDecl(p *packages.Package, fd *ast.FuncDecl) {
 	s.takeValues(p.TypesInfo, key, fd.Body, slices.Collect(maps.Keys(registered)))
 }
 
-// scanPackageVars records the functions a package variable names: no body is traced to it,
-// so where they run cannot be followed.
+// scanPackageVars records what a package variable's value does: the functions it names, as no
+// body is traced to it and where they run cannot be followed, and the reads of the
+// impersonation fact, a func literal's included.
 func (s *impersonationScan) scanPackageVars(p *packages.Package, d *ast.GenDecl) {
 	for _, spec := range d.Specs {
 		v, ok := spec.(*ast.ValueSpec)
 		if !ok || d.Tok != token.VAR {
 			continue
 		}
-		for _, value := range v.Values {
+		for i, value := range v.Values {
+			key := p.PkgPath + "." + v.Names[i].Name
+			// Any number of variables are called _: each takes its own pin.
+			if v.Names[i].Name == "_" {
+				at := p.Fset.Position(v.Names[i].Pos())
+				key += fmt.Sprintf(" at %s:%d:%d", filepath.Base(at.Filename), at.Line, at.Column)
+			}
+			ast.Inspect(value, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && isImpersonationFact(p.TypesInfo.Uses[id]) {
+					s.reads[key]++
+				}
+				return true
+			})
 			for _, fn := range s.scanFuncs(p.TypesInfo, value, nil, nil) {
-				s.values[[2]string{p.PkgPath + "." + v.Names[0].Name, fn}] = true
+				s.values[[2]string{key, fn}] = true
 			}
 		}
 	}
