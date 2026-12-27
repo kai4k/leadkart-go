@@ -451,6 +451,10 @@ func seedBodyActor(t *testing.T, mems *membershiptest.FakeRepository, roles *rol
 
 // UpdateByID runs fn on a synthesised person; nothing is persisted (the stamp
 // rotation that follows an authority change needs a writable person).
+func (p bodyPersons) GetByIDExclusive(ctx context.Context, id person.ID) (*person.Person, error) {
+	return p.GetByID(ctx, id)
+}
+
 func (p bodyPersons) UpdateByID(ctx context.Context, id person.ID, fn func(*person.Person) (bool, error)) error {
 	got, err := p.GetByID(ctx, id)
 	if err != nil {

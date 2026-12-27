@@ -388,6 +388,92 @@ func TestImportMembers_AndAnActivationOfTheSamePeopleElsewhereBothComplete(t *te
 	}
 }
 
+// pausingLookup holds the import after it has read the persons its chunk names.
+type pausingLookup struct {
+	person.Repository
+	read, proceed chan struct{}
+}
+
+func (p pausingLookup) GetManyByEmail(ctx context.Context, es []email.Address) ([]*person.Person, error) {
+	out, err := p.Repository.GetManyByEmail(ctx, es)
+	close(p.read)
+	<-p.proceed
+	return out, err
+}
+
+// A person-level change waits for an import that is joining the person to a company, and then
+// decides on the new membership: the import's KEY SHARE must conflict with the guard's lock.
+func TestPersonChangeGuard_WaitsForAnImportJoiningThePerson(t *testing.T) {
+	t.Parallel()
+	r := newImportIntegrationRig(t, func(*pgxpool.Config) {})
+	elsewhere := r.register(t, "elsewhere")
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	addr := r.addr("joiner")
+	pid := newV7PersonID()
+	row := func(roleID string) []command.ImportMemberRow {
+		return []command.ImportMemberRow{{FirstName: "Joining", LastName: "Person", Email: addr, RoleIDs: []string{roleID}}}
+	}
+	roles, err := r.roles.ListByTenant(ctx, elsewhere.TenantID)
+	if err != nil {
+		t.Fatalf("roles elsewhere: %v", err)
+	}
+	var theirExec string
+	for _, rl := range roles {
+		if rl.Name() == role.SystemRoles.Tenant.SalesExecutive {
+			theirExec = rl.ID().String()
+		}
+	}
+	seed, err := importChunk(ctx, r.handler(func() person.ID { return pid }, newV7MembershipID), elsewhere.TenantID, ownerOf(t, elsewhere), false, row(theirExec))
+	if err != nil || !seed.Results[0].OK {
+		t.Fatalf("seed the other company: %+v (err %v)", seed, err)
+	}
+
+	paused := pausingLookup{Repository: r.persons, read: make(chan struct{}), proceed: make(chan struct{})}
+	joining := command.NewImportMembersHandler(r.tx, paused, r.members, r.roles, r.history, adapters.NewAuthorityLockPG(), adapters.NewOutboxEnqueuer(),
+		r.now, newV7PersonID, newV7MembershipID, func() uuid.UUID { return r.chunk })
+	imported := make(chan error, 1)
+	go func() {
+		res, err := importChunk(ctx, joining, r.home.TenantID, r.owner, false, row(r.exec))
+		if err == nil && !res.Results[0].OK {
+			err = fmt.Errorf("results %+v, want one ok row", res.Results)
+		}
+		imported <- err
+	}()
+	select {
+	case <-paused.read:
+	case err := <-imported:
+		t.Fatalf("the import ended before it read its persons: %v", err)
+	}
+
+	guard := command.NewPersonChangeGuard(r.tx, adapters.NewAuthorityLockPG(), r.members, r.roles, r.persons,
+		adapters.NewLoginRepository(r.pool, r.tx), testNewStamp, r.now)
+	seen := 0
+	guarded := make(chan error, 1)
+	go func() {
+		guarded <- guard.Run(ctx, pid, func(ctx context.Context) error {
+			refs, err := r.members.ListCurrentRefsForPersonInTx(ctx, pid)
+			seen = len(refs)
+			return err
+		})
+	}()
+	var guardErr error
+	select {
+	case guardErr = <-guarded:
+		t.Error("the guard applied its change while an import was joining the person")
+		close(paused.proceed)
+	case <-time.After(2 * time.Second):
+		close(paused.proceed)
+		guardErr = <-guarded
+	}
+	if err := <-imported; err != nil {
+		t.Errorf("import: %v", err)
+	}
+	if guardErr != nil || seen != 2 {
+		t.Errorf("the guard's change saw %d memberships (err %v), want 2", seen, guardErr)
+	}
+}
+
 const importOwnerPassword = "Correct-Horse-Battery-9!"
 
 type noAttemptLimit struct{}

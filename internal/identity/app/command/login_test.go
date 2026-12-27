@@ -1228,6 +1228,13 @@ func TestLogin_CorruptedPasswordHash_CountsAndLocksLikeAWrongPassword(t *testing
 	if out := logged.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, m.ID().String()) || strings.Contains(out, broken.String()) {
 		t.Fatalf("log = %q, want an error naming the login and never the hash", out)
 	}
+	logged.Reset()
+	if _, err = h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "any"}); !errors.Is(err, command.ErrAccountLocked) {
+		t.Fatalf("got %v, want ErrAccountLocked", err)
+	}
+	if out := logged.String(); !strings.Contains(out, m.ID().String()) {
+		t.Fatalf("log = %q, want the unreadable hash still reported while the login is locked", out)
+	}
 }
 
 // The access token names the session (refresh-token family) it was minted for, so

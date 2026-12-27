@@ -181,6 +181,39 @@ func (q *Queries) GetPersonByID(ctx context.Context, id pgtype.UUID) (IdentityPe
 	return i, err
 }
 
+const getPersonByIDExclusive = `-- name: GetPersonByIDExclusive :one
+SELECT id, email, first_name, last_name,
+       is_active, created_at,
+       is_globally_suspended, global_suspension_reason, globally_suspended_at,
+       created_by_person_id,
+       current_sessions
+FROM   identity.persons
+WHERE  id = $1
+FOR UPDATE
+`
+
+// The person change guard's lock: FOR UPDATE, the one row lock that conflicts with the KEY
+// SHARE every new membership of the person takes (the foreign key, and the bulk import's
+// lookup), so no company is joined between the guard's re-read and its commit.
+func (q *Queries) GetPersonByIDExclusive(ctx context.Context, id pgtype.UUID) (IdentityPerson, error) {
+	row := q.db.QueryRow(ctx, getPersonByIDExclusive, id)
+	var i IdentityPerson
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.FirstName,
+		&i.LastName,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.IsGloballySuspended,
+		&i.GlobalSuspensionReason,
+		&i.GloballySuspendedAt,
+		&i.CreatedByPersonID,
+		&i.CurrentSessions,
+	)
+	return i, err
+}
+
 const getPersonByIDForShare = `-- name: GetPersonByIDForShare :one
 SELECT id, email, first_name, last_name,
        is_active, created_at,

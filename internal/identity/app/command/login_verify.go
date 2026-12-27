@@ -195,20 +195,18 @@ func (h LoginHandler) verifyRegistered(ctx context.Context, cmd LoginCommand, v 
 // email does and the answers do not tell the two apart. The caller holds the attempt's gate slot.
 func (h LoginHandler) matching(ctx context.Context, password string, oversize bool, candidates []signin.Candidate, open func(signin.Candidate) bool) (matched []signin.Candidate, err error) {
 	for _, c := range candidates {
-		if oversize || !open(c) {
+		// Before open: a locked login's unreadable hash is still an operator's to fix.
+		unreadable := argon2.CheckFormat(c.Hash.String()) != nil
+		if unreadable {
+			reportUnreadableHash(ctx, h.log, c.Company.MembershipID)
+		}
+		if unreadable || oversize || !open(c) {
 			if err := h.dummyVerify(ctx, password); err != nil {
 				return nil, err
 			}
 			continue
 		}
 		ok, err := h.passwordMatches(ctx, password, c.Hash.String())
-		if errors.Is(err, argon2.ErrFormat) {
-			reportUnreadableHash(ctx, h.log, c.Company.MembershipID)
-			if err := h.dummyVerify(ctx, password); err != nil {
-				return nil, err
-			}
-			continue
-		}
 		if err != nil {
 			return nil, err
 		}

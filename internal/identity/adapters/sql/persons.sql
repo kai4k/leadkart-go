@@ -58,6 +58,19 @@ FROM   identity.persons
 WHERE  id = $1
 FOR NO KEY UPDATE;
 
+-- name: GetPersonByIDExclusive :one
+-- The person change guard's lock: FOR UPDATE, the one row lock that conflicts with the KEY
+-- SHARE every new membership of the person takes (the foreign key, and the bulk import's
+-- lookup), so no company is joined between the guard's re-read and its commit.
+SELECT id, email, first_name, last_name,
+       is_active, created_at,
+       is_globally_suspended, global_suspension_reason, globally_suspended_at,
+       created_by_person_id,
+       current_sessions
+FROM   identity.persons
+WHERE  id = $1
+FOR UPDATE;
+
 -- name: GetPersonByIDForShare :one
 -- The login's session-insert check (fix round 12, item 1): reads the credential
 -- under a SHARE lock in the transaction that inserts the new refresh family.

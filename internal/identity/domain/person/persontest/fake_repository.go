@@ -152,6 +152,11 @@ func (f *FakeRepository) GetByIDForShare(ctx context.Context, id person.ID) (*pe
 	return f.GetByID(ctx, id)
 }
 
+// GetByIDExclusive is GetByID: the fake has no row locks.
+func (f *FakeRepository) GetByIDExclusive(ctx context.Context, id person.ID) (*person.Person, error) {
+	return f.GetByID(ctx, id)
+}
+
 // GetByID returns the Person or [person.ErrNotFound].
 func (f *FakeRepository) GetByID(_ context.Context, id person.ID) (*person.Person, error) {
 

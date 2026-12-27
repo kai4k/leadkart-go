@@ -55,6 +55,11 @@ type orderedPersons struct {
 	writes *[]string
 }
 
+func (o orderedPersons) GetByIDExclusive(ctx context.Context, id person.ID) (*person.Person, error) {
+	*o.writes = append(*o.writes, "person")
+	return o.FakeRepository.GetByIDExclusive(ctx, id)
+}
+
 func (o orderedPersons) UpdateByID(ctx context.Context, id person.ID, fn func(*person.Person) (bool, error)) error {
 	*o.writes = append(*o.writes, "person")
 	return o.FakeRepository.UpdateByID(ctx, id, fn)
