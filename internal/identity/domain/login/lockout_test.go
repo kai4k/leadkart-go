@@ -383,8 +383,8 @@ func TestLogin_RevertFailedLogin_AfterALaterFailure_TakesOffOnlyItsOwn(t *testin
 	}
 }
 
-// The attempt that crossed the threshold lifts its own lock, recording nothing (fix round 3, N4:
-// that lock was never announced); a lock someone else set stays.
+// The attempt that crossed the threshold lifts its own lock and records the unlock; a lock someone
+// else set stays.
 func TestLogin_RevertFailedLogin_LiftsOnlyItsOwnLock(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
@@ -403,8 +403,12 @@ func TestLogin_RevertFailedLogin_LiftsOnlyItsOwnLock(t *testing.T) {
 	if l.IsLocked(at) || l.FailedLoginCount() != person.MaxFailedLogins-1 {
 		t.Fatalf("after reverting its own lock: locked %v count %d, want open at %d", l.IsLocked(at), l.FailedLoginCount(), person.MaxFailedLogins-1)
 	}
-	if evs := l.PullEvents(); len(evs) != 0 {
-		t.Fatalf("%d events, want none: the lock it lifted was never announced", len(evs))
+	evs := l.PullEvents()
+	if len(evs) != 1 {
+		t.Fatalf("%d events, want the unlock alone", len(evs))
+	}
+	if _, ok := evs[0].(login.AccountUnlockedEvent); !ok {
+		t.Fatalf("event %T, want AccountUnlockedEvent", evs[0])
 	}
 
 	other := fresh(t)

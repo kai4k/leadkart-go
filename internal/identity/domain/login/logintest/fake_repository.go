@@ -5,8 +5,6 @@ package logintest
 import (
 	"context"
 	"encoding/binary"
-	"maps"
-	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -19,9 +17,6 @@ type FakeRepository struct {
 	rows map[memberid.ID]*login.Login
 	// Events collects every drained event, in order, so tests can assert what reached the outbox.
 	Events []login.Event
-	// announced is the lock of each login whose AccountLockedEvent was recorded (the adapter's
-	// lock_announced_until).
-	announced map[memberid.ID]time.Time
 	// counterCalls counts the statements of the [login.AttemptCounter] methods, for a test that asserts every
 	// kind of attempt costs the same.
 	counterCalls int
@@ -34,7 +29,7 @@ func (f *FakeRepository) CounterCalls() int { return f.counterCalls }
 
 // NewFakeRepository returns an empty fake.
 func NewFakeRepository() *FakeRepository {
-	return &FakeRepository{rows: make(map[memberid.ID]*login.Login), announced: make(map[memberid.ID]time.Time)}
+	return &FakeRepository{rows: make(map[memberid.ID]*login.Login)}
 }
 
 // nextStamp is the stamp of the next login the fake creates: distinct, deterministic.
@@ -99,7 +94,7 @@ func (f *FakeRepository) UpdateByIDsOnFailedLogins(_ context.Context, ids []memb
 		was := l.IsLocked(now)
 		before := person.LockoutState{FailedCount: l.FailedLoginCount(), LastFailedAt: l.LastFailedLoginAt(), LockedUntil: l.LockedUntil()}
 		l.RegisterFailedLoginUnder(p, now)
-		_ = l.PullEvents() // a lock is announced once the attempt's outcome is known (AddLockEvents)
+		f.Events = append(f.Events, l.PullEvents()...)
 		out[id] = person.LockoutOutcome{FailedCount: l.FailedLoginCount(), LockedUntil: l.LockedUntil(), JustLocked: !was && l.IsLocked(now), Before: before}
 	}
 	return out, nil
@@ -131,25 +126,6 @@ func (f *FakeRepository) UpdateByIDOnAcceptedElsewhere(_ context.Context, id mem
 	}
 	l.RevertFailedLogin(registered, at)
 	f.Events = append(f.Events, l.PullEvents()...)
-	return nil
-}
-
-// AddLockEvents records the lock event of each login outs says the attempt locked whose lock still
-// stands and was not announced yet, as the adapter does. Like the adapter, which cannot open a
-// transaction on a cancelled context, it fails when ctx is done.
-func (f *FakeRepository) AddLockEvents(ctx context.Context, outs map[memberid.ID]person.LockoutOutcome, at time.Time) error {
-	f.counterCalls++
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	for _, id := range slices.Sorted(maps.Keys(outs)) {
-		o, l := outs[id], f.rows[id]
-		if !o.JustLocked || l == nil || !l.LockedUntil().Equal(o.LockedUntil) || f.announced[id].Equal(o.LockedUntil) {
-			continue
-		}
-		f.announced[id] = o.LockedUntil
-		f.Events = append(f.Events, login.AccountLockedEvent{Owner: l.Owner(), LockedUntil: o.LockedUntil, FailedCount: o.FailedCount, At: at})
-	}
 	return nil
 }
 

@@ -194,7 +194,7 @@ Every API change the web BFF must handle, in one table: [bff-consequences-0068-0
 ## Amendment 2026-12-12: D12's atomic lockout statement under a value object and canonical names (ADR 0085, M1, R4)
 
 D12 keeps its atomic failed-login counter in one SQL statement: a read-modify-write would let concurrent failures under-count, and the 423/401 enumeration argument above depends on the count being right. What changes is how the rule is held, so the repository gate (ADR 0085) can name it:
-- the three statements are renamed to the repository grammar, `UpdateByIDsOnFailedLogins`, `UpdateByIDOnSuccessfulLogin` and `UpdateByIDOnAcceptedElsewhere`, with `AddLockEvents` for the lock history, and are the only entries of `login.Repository` on the gate's allowlist (they are the `UpdateBy…` shape plus a named atomic condition);
+- the three statements are renamed to the repository grammar, `UpdateByIDsOnFailedLogins`, `UpdateByIDOnSuccessfulLogin` and `UpdateByIDOnAcceptedElsewhere`, and are the only entries of `login.Repository` on the gate's allowlist (they are the `UpdateBy…` shape plus a named atomic condition);
 - they take `login.LockoutPolicy{MaxFailures, Window, LockFor}`, a value object the domain builds from the settings, so the SQL carries no threshold, window or lock-duration of its own: the rule lives in the aggregate and the statement executes it. `TestLockout_SQLMatchesTheAggregatePolicy` proves the SQL and the aggregate agree.
 
 No D12 behaviour changes: the same counter, the same phantom counter for unknown addresses, the same 423. Gate: `TestArch_TDL_RepositoryGrammar`.

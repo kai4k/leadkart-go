@@ -403,7 +403,7 @@ func offeredIDs(c jwt.MfaChallengeClaims) []memberid.ID { return membershipIDsOf
 //     for several, nothing more: the company choice token is issued after the commit, carrying the
 //     second factor's time so the session it opens records it.
 //  5. A wrong code rolls the transaction back and answers the registration's countdown (or the lock
-//     it set); every lock the attempt set that still stands is announced.
+//     it set).
 func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims, counter login.AttemptCounter, g guess, device DeviceToken, prove func(ctx context.Context, now time.Time) error) (LoginResult, *CompanyChoice, error) {
 	// Plain reads: the locks of a check outside step 4 would hold nothing once it is over.
 	if err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {

@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -310,6 +309,8 @@ func (h LoginHandler) opener() sessionOpener {
 //     with the memberships the password proved. A refusal rolls the clears back with the rest.
 //  9. Issue JWT with per-Membership claims and the login's stamp read under that lock.
 //
+// An attempt that locks a login writes the lock event to the outbox in the counting transaction.
+//
 // Every branch takes the same steps in the same order and runs max([signInVerifyFloor], N)
 // Argon2id verifies, N the logins tried, padding with the dummy hash: a person in more than
 // [signInVerifyFloor] company costs more, as ADR 0079's owner ruling of 2026-12-14 records.
@@ -322,13 +323,7 @@ func (h LoginHandler) Handle(ctx context.Context, cmd LoginCommand) (LoginResult
 	if err != nil {
 		return LoginResult{}, err
 	}
-	res, err := h.session(ctx, cmd, v)
-	// Whatever the session step did (committed, refused, failed, the request gone), each lock the
-	// attempt set that still stands is announced (fix round 4, R3-1).
-	if aerr := h.announceLocks(ctx, v.counter, v.attempts, v.at); aerr != nil {
-		return LoginResult{}, aerr
-	}
-	return res, err
+	return h.session(ctx, cmd, v)
 }
 
 // session opens the verified login's session, or answers the company choice.
@@ -356,30 +351,4 @@ func (h LoginHandler) session(ctx context.Context, cmd LoginCommand, v verifiedL
 		deviceLabel: cmd.DeviceLabel,
 		device:      &deviceGrant{presented: cmd.DeviceToken, proven: provenIDs(v.proven)},
 	})
-}
-
-// announceTimeout bounds [LoginHandler.announceLocks], which outlives the request.
-const announceTimeout = 10 * time.Second
-
-// announceLocks records [login.AccountLockedEvent] for each login the attempt registered at at
-// locked (outs) whose lock still stands, once (fix round 4, R3-1; the event is the attempt's net
-// effect, fix round 3, N4): a lock the attempt's acceptance undid is gone and never announced; one
-// that stands because nothing accepted the password, or because what accepted it was refused and
-// rolled back, is. It runs once the attempt is over, on every exit after the registration
-// committed: [LoginHandler.attemptRealAccount] on each of its refusals and failures, Handle after
-// the session step. [login.Repository.AddLockEvents] marks what it announced, so a second call for
-// the same lock records nothing.
-//
-// The registration committed the lock, so its announcement must not depend on the request: it
-// runs detached from the request's cancellation (a caller who hangs up during the verifies, or a
-// saturated hashing pool, never suppresses it), bounded by [announceTimeout]. Only a crash between
-// the registration's commit and this call loses the event; the lock holds regardless (ADR 0079
-// amendment, fix round 4). The events reach the outbox in the repository's own transaction.
-func (h LoginHandler) announceLocks(ctx context.Context, counter login.AttemptCounter, outs map[memberid.ID]person.LockoutOutcome, at time.Time) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), announceTimeout)
-	defer cancel()
-	if err := counter.AddLockEvents(ctx, outs, at); err != nil {
-		return fmt.Errorf("login: announce locks: %w", err)
-	}
-	return nil
 }

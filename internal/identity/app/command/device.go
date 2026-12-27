@@ -179,20 +179,6 @@ func (r routedCounter) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id mem
 	return r.of(id).UpdateByIDOnAcceptedElsewhere(ctx, id, registered, at)
 }
 
-// AddLockEvents announces only the logins' own locks: a browser's lock is its own, announced to no one.
-func (r routedCounter) AddLockEvents(ctx context.Context, outs map[memberid.ID]person.LockoutOutcome, at time.Time) error {
-	mine := make(map[memberid.ID]person.LockoutOutcome, len(outs))
-	for id, o := range outs {
-		if !r.onDevice[id] {
-			mine[id] = o
-		}
-	}
-	if len(mine) == 0 {
-		return nil
-	}
-	return r.own.AddLockEvents(ctx, mine, at)
-}
-
 // digestOf is d's digest for a token that must carry it (the second step's challenge), nil for none.
 func (d *knownDevice) digestOf() *login.DeviceDigest {
 	if d == nil {

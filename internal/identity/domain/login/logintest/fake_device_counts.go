@@ -148,8 +148,3 @@ func (c *fakeDeviceCounter) UpdateByIDOnAcceptedElsewhere(_ context.Context, id 
 	}
 	return nil
 }
-
-func (c *fakeDeviceCounter) AddLockEvents(context.Context, map[memberid.ID]person.LockoutOutcome, time.Time) error {
-	c.f.calls++
-	return nil
-}

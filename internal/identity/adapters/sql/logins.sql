@@ -82,37 +82,6 @@ LEFT   JOIN identity.tenant_memberships m ON m.person_id = p.id AND m.tenant_id 
 LEFT   JOIN identity.membership_logins l ON l.membership_id = m.id
 WHERE  p.id = $1;
 
--- name: AnnounceLoginLocks :many
--- Records, in ONE statement, that the lock each login named was announced, and answers those this
--- call announces, with their owner (what the lock event is written under). A login is announced
--- only while its lock is still the one the attempt set (locked_until = the attempt's, so a lock
--- lifted since, by the attempt's own acceptance or an admin's reset, is never announced) and only
--- once (lock_announced_until differs from it, so a retry announces nothing more): ADR 0079
--- amendment fix round 4, R3-1 / R3-3. The rows are locked FOR NO KEY UPDATE in membership order,
--- as the registration locks them, so a concurrent clear waits for this announcement to commit and
--- the lock event always precedes its unlock event.
-WITH want AS (
-    SELECT unnest(sqlc.arg(membership_ids)::uuid[])        AS membership_id,
-           unnest(sqlc.arg(locked_untils)::timestamptz[]) AS locked_until
-), cur AS (
-    SELECT t.membership_id
-    FROM   identity.membership_logins AS t
-    JOIN   want ON want.membership_id = t.membership_id AND want.locked_until = t.locked_until
-    WHERE  (t.lock_announced_until IS NULL OR t.lock_announced_until <> t.locked_until)
-    ORDER  BY t.membership_id
-    FOR NO KEY UPDATE OF t
-), marked AS (
-    UPDATE identity.membership_logins l
-    SET    lock_announced_until = l.locked_until
-    FROM   cur
-    WHERE  l.membership_id = cur.membership_id
-    RETURNING l.membership_id
-)
-SELECT marked.membership_id, m.person_id, m.tenant_id
-FROM   marked
-JOIN   identity.tenant_memberships m ON m.id = marked.membership_id
-ORDER  BY marked.membership_id;
-
 -- name: RegisterLoginFailedLogins :many
 -- ONE atomic statement counts a failed attempt against each login named (ADR 0068 D12, per
 -- login since the ADR 0079 amendment fix round 1, C1: a wrong password counts against each
@@ -123,9 +92,9 @@ ORDER  BY marked.membership_id;
 -- Mirrors login.RegisterFailedLogin exactly (a parity test pins it): the window resets the
 -- count to 1 when the previous failure is OLDER than window_secs; a lock still in force is
 -- kept; otherwise reaching max_failed locks for lock_secs; an expired lock is cleared only when
--- the window has elapsed. prev_locked_until tells the login this attempt actually locked (its
--- lock event is written once the attempt's outcome is known, fix round 3, N4); person_id and
--- tenant_id are its owner.
+-- the window has elapsed. prev_locked_until tells the login this attempt actually locked, whose
+-- lock event the caller writes in this statement's transaction; person_id and tenant_id are its
+-- owner.
 -- Each named login is locked by one probe of its key (a LATERAL per id, the ids sorted and distinct,
 -- so the locks are taken in membership order): as `membership_id = ANY($ids) ORDER BY membership_id
 -- FOR NO KEY UPDATE` the plans read the key as a bitmap of the list and sorted it (lane ST).
@@ -168,8 +137,8 @@ RETURNING l.membership_id, m.person_id, m.tenant_id, l.failed_login_count, l.loc
 -- the row is still what the attempt wrote (its count, its time) it goes back to the row the attempt
 -- found; when a later failure counted since, only this attempt's one comes off (never below zero).
 -- A lock this attempt set itself (own_lock, NULL for every other attempt) is lifted back to the
--- lock before it, announcing nothing: the lock was never announced (fix round 3, N4: an attempt's
--- events are its net effect); anyone else's lock stays. No row: the membership has no login.
+-- lock before it and answered as lifted, with the owner, for the unlock event the caller writes in
+-- this statement's transaction; anyone else's lock stays. No row: the membership has no login.
 WITH cur AS (
     SELECT t.membership_id, t.failed_login_count, t.last_failed_login_at, t.locked_until
     FROM   identity.membership_logins AS t
@@ -190,8 +159,9 @@ WITH cur AS (
     WHERE  l.membership_id = cur.membership_id
     RETURNING l.membership_id
 )
-SELECT EXISTS (SELECT 1 FROM reverted) AS reverted
-FROM   unchanged u;
+SELECT u.own::boolean AS lifted, m.person_id, m.tenant_id
+FROM   unchanged u
+JOIN   identity.tenant_memberships m ON m.id = u.membership_id;
 
 -- name: RegisterLoginSuccessfulLogin :one
 -- The login's success clear (per login since fix round 1, C1): its attempt was registered
