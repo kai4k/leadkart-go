@@ -1290,14 +1290,14 @@ SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
        created_by_membership_id, import_id, mobile, mobile_set_by_admin, joined_on, employment_type
 FROM   identity.tenant_memberships
+WHERE  tenant_id = $1
 ORDER  BY joined_at
 `
 
-// Cross-membership query under tenant scope — RLS filters to the
-// current tenant via SET LOCAL app.tenant_id. Used by tenant-admin
-// "manage users" UIs.
-func (q *Queries) ListMembershipsInCurrentTenant(ctx context.Context) ([]IdentityTenantMembership, error) {
-	rows, err := q.db.Query(ctx, listMembershipsInCurrentTenant)
+// One company's members. The tenant is filtered here and not left to RLS: the
+// person guard reads it inside a platform-scope transaction.
+func (q *Queries) ListMembershipsInCurrentTenant(ctx context.Context, tenantID pgtype.UUID) ([]IdentityTenantMembership, error) {
+	rows, err := q.db.Query(ctx, listMembershipsInCurrentTenant, tenantID)
 	if err != nil {
 		return nil, err
 	}

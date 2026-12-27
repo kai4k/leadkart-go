@@ -157,13 +157,13 @@ WHERE  person_id = $1
 ORDER  BY tenant_id;
 
 -- name: ListMembershipsInCurrentTenant :many
--- Cross-membership query under tenant scope — RLS filters to the
--- current tenant via SET LOCAL app.tenant_id. Used by tenant-admin
--- "manage users" UIs.
+-- One company's members. The tenant is filtered here and not left to RLS: the
+-- person guard reads it inside a platform-scope transaction.
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
        created_by_membership_id, import_id, mobile, mobile_set_by_admin, joined_on, employment_type
 FROM   identity.tenant_memberships
+WHERE  tenant_id = $1
 ORDER  BY joined_at;
 
 -- name: ListActiveMembershipsInTenantPage :many

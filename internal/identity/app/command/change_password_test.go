@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"github.com/leadkart/leadkart-go/internal/common/email"
@@ -9,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
@@ -18,6 +20,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 )
@@ -337,6 +341,31 @@ func TestChangePassword_RefusesAnExpiredTemporaryPassword(t *testing.T) {
 	}
 	if got := loginOf(t, w.logins, w.m.ID()); got.PasswordHash() != hash || !got.MustChangePassword() {
 		t.Fatal("the expired temporary password was changed")
+	}
+}
+
+// A stored hash that cannot be read is our fault, not a guess: it is answered as a wrong password,
+// reported, and spends none of the person's budget.
+func TestChangePassword_AnUnreadableStoredHashSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
+	w := newPasswordMember(t, "real-current-pw")
+	broken, err := person.NewPasswordHash("$argon2id$broken$$$but-long-enough-to-pass-length-floor-checks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.logins.Seed(login.UnmarshalFromDB(login.Snapshot{Owner: login.OwnerOf(w.m), PasswordHash: broken, SecurityStamp: person.NewSecurityStamp(ids.NewV7())}))
+	budget := &spyAttempts{left: 5}
+	var logged bytes.Buffer
+	h := w.handler(tenanttest.NewFakeRepository(), passwordpolicy.Noop{}, budget, testNow).WithLogger(slog.New(slog.NewTextHandler(&logged, nil)))
+
+	if err := h.Handle(t.Context(), w.change("real-current-pw", "A-New-Strong-Passphrase-1")); !errors.Is(err, command.ErrIncorrectCurrentPassword) {
+		t.Fatalf("err = %v, want ErrIncorrectCurrentPassword", err)
+	}
+	if len(budget.keys) != 0 {
+		t.Fatalf("budget spent for a check that could not run: %v", budget.keys)
+	}
+	if out := logged.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, w.m.ID().String()) {
+		t.Fatalf("log = %q, want an error naming the login", out)
 	}
 }
 

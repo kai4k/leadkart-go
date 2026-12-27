@@ -133,20 +133,19 @@ func (h ChangePersonEmailHandler) Handle(ctx context.Context, cmd ChangePersonEm
 	if !cmd.Actor.IsPlatformOperator() && !cmd.Actor.IsSuperUser() {
 		return authority.ErrNoAuthority
 	}
-	current, err := h.staff.decide(ctx, cmd.Actor, cmd.PersonID)
-	if err != nil {
+	if _, err := h.staff.decide(ctx, cmd.Actor, cmd.PersonID); err != nil {
 		return fmt.Errorf("admin_email_change: %w", err)
 	}
 	if err := spendAttempt(h.attempts, actingKey(cmd.Actor)); err != nil {
 		return err
 	}
-	how := person.EmailChange{By: cmd.Actor.OperatorPersonID()}
-	if active := activeOf(current); len(active) > 0 {
-		first := firstByTenant(active)
-		how.NotifyTenantID, how.NotifyMembershipID = first.TenantID().String(), first.ID().String()
-	}
 	now := h.now()
-	err = h.staff.run(ctx, cmd.Actor, cmd.PersonID, func(ctx context.Context, held []*membership.Membership) error {
+	err := h.staff.run(ctx, cmd.Actor, cmd.PersonID, func(ctx context.Context, held []*membership.Membership) error {
+		how := person.EmailChange{By: cmd.Actor.OperatorPersonID()}
+		if active := activeOf(held); len(active) > 0 {
+			first := firstByTenant(active)
+			how.NotifyTenantID, how.NotifyMembershipID = first.TenantID().String(), first.ID().String()
+		}
 		if err := h.store.renameEmail(ctx, cmd.PersonID, cmd.Email, how, held, now); err != nil {
 			return err
 		}
