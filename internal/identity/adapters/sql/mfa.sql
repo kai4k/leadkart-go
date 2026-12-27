@@ -118,7 +118,8 @@ WHERE  GREATEST(b.tat + make_interval(secs => sqlc.arg(emission_secs)::float8), 
 SELECT tat FROM identity.mfa_attempt_budgets WHERE person_id = sqlc.arg(person_id);
 
 -- name: RegisterMfaCode :one
--- ONE atomic statement counts one code of the factor a person holds, before the code is checked (round 4).
+-- ONE atomic statement counts one code of the factor a person holds. The caller tries the code in the same
+-- transaction and rolls the count back when it is right, so only wrong codes stay counted (round 4).
 -- Mirrors mfa.CodeCount.Register (identitytest.MfaCodeCountsContract pins it): the row is locked, then a code
 -- given while a lock stands changes nothing (counted false: it must not be checked); any other adds one, and
 -- the one that makes a multiple of per_lock sets the lock, the nth for lock_secs[n], the last repeating. No
@@ -150,9 +151,8 @@ FROM   identity.mfa_attempt_budgets
 WHERE  person_id = sqlc.arg(person_id);
 
 -- name: ClearMfaCodes :one
--- A right code's clear: the count and the lock go, unless a lock stands at now that another attempt set
--- (own_lock: the one this attempt's own registration set, NULL for every other). Mirrors
--- mfa.CodeCount.ClearableBy. failed_codes and locked_until are the count and the lock that stood.
+-- A right code's clear: the count and the lock go, unless a lock stands at now. Mirrors
+-- mfa.CodeCount.LockedAt. failed_codes and locked_until are the count and the lock that stood.
 WITH cur AS (
     SELECT y.person_id, y.failed_codes, y.code_locked_until
     FROM   identity.mfa_attempt_budgets AS y
@@ -164,8 +164,7 @@ WITH cur AS (
     FROM   cur
     WHERE  b.person_id = cur.person_id
       AND  (cur.code_locked_until IS NULL
-            OR cur.code_locked_until <= sqlc.arg(now)::timestamptz
-            OR cur.code_locked_until = sqlc.narg(own_lock)::timestamptz)
+            OR cur.code_locked_until <= sqlc.arg(now)::timestamptz)
     RETURNING b.person_id
 )
 SELECT EXISTS (SELECT 1 FROM cleared) AS cleared, cur.failed_codes, cur.code_locked_until AS locked_until

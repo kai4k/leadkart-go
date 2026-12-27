@@ -1,11 +1,9 @@
 package command_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base32"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,8 +29,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
-	"io"
-	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -62,12 +58,11 @@ func newMfaRig(t *testing.T, required bool) mfaRig {
 func newMfaRigWithBudget(t *testing.T, required bool, attempts command.MfaAttemptSpender) mfaRig {
 	t.Helper()
 	events := &sentEvents{}
-	return newMfaRigWith(t, required, attempts, events, events, command.MfaSettings{}, nil)
+	return newMfaRigWith(t, required, attempts, events, events, nil)
 }
 
-// newMfaRigWith is the rig over the enqueuer given (which writes to events), with the optional settings of base
-// (the logger and the request id source) carried over.
-func newMfaRigWith(t *testing.T, required bool, attempts command.MfaAttemptSpender, enqueuer command.MfaEventEnqueuer, events *sentEvents, base command.MfaSettings, wrap func(mfa.Repository) mfa.Repository, persons ...func(person.Repository) person.Repository) mfaRig {
+// newMfaRigWith is the rig over the enqueuer given (which writes to events).
+func newMfaRigWith(t *testing.T, required bool, attempts command.MfaAttemptSpender, enqueuer command.MfaEventEnqueuer, events *sentEvents, wrap func(mfa.Repository) mfa.Repository, persons ...func(person.Repository) person.Repository) mfaRig {
 	t.Helper()
 	codes := mfatest.NewFakeCodeCounts()
 	strikes := newFakeStrikes()
@@ -78,7 +73,6 @@ func newMfaRigWith(t *testing.T, required bool, attempts command.MfaAttemptSpend
 		held = wrap(factors)
 	}
 	rig.handler = rig.handler.WithMfa(command.MfaSettings{
-		Log: logOr(base.Log), RequestID: base.RequestID,
 		Factors: held, Box: testBox, Required: required, Events: enqueuer,
 		Attempts: attempts, Codes: codes, Strikes: strikes,
 		NewFactorID: func() mfa.ID { return mfa.ID(ids.NewV7().String()) }, Rand: rand.Reader,
@@ -356,14 +350,6 @@ func (f *fakeStrikes) Spend(_ context.Context, jti string, _ time.Time) (bool, e
 	}
 	f.spent[jti] = true
 	return true, nil
-}
-
-// logOr is the logger given, or one that discards (the rigs that do not read the log).
-func logOr(l *slog.Logger) *slog.Logger {
-	if l != nil {
-		return l
-	}
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
 // The password-work gate bounds each sign-in per PERSON, never per address (owner rule
@@ -858,53 +844,6 @@ func jsonOf(t *testing.T, v any) string {
 	return string(b)
 }
 
-// The device token appears in no log line: the lines a known browser's sign-in and second-factor lock write
-// (a notice the outbox refused is logged with the request id and the error) hold neither the token nor the
-// digest the counters key it by.
-func TestKnownBrowser_TheTokenAppearsInNoLogLine(t *testing.T) {
-	t.Parallel()
-	var logs bytes.Buffer
-	events := &sentEvents{}
-	r := knownRigOver(t, newMfaRigWith(t, false, &mfaBudget{allow: 100}, failingLockNotices{events}, events, command.MfaSettings{
-		Log:       slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		RequestID: func(context.Context) string { return "req-known" },
-	}, nil))
-	token := r.firstDeviceToken(t)
-	res, err := r.signIn(t, token)
-	if err != nil {
-		t.Fatal(err)
-	}
-	claims, err := r.issuer.Verify(res.AccessToken)
-	if err != nil {
-		t.Fatal(err)
-	}
-	known := command.SignedInSession{
-		PersonID: r.p.ID(), LoginID: memberid.ID(claims.MembershipID), FamilyID: refreshtoken.FamilyID(claims.FamilyID), Device: res.DeviceToken,
-	}
-	var last error
-	for range person.MaxFailedLogins { // ten wrong codes: the lock, and its notice the outbox refuses
-		_, last = r.handler.NewStepUp().Handle(t.Context(), command.StepUpCommand{Session: known, Claims: *claims, Code: "000000"})
-	}
-	if !errors.Is(last, command.ErrAccountLocked) {
-		t.Fatalf("the tenth wrong code: %v, want the lock", last)
-	}
-	out := logs.String()
-	if !strings.Contains(out, "req-known") || !strings.Contains(out, "outbox down") {
-		t.Fatalf("the log %q does not hold the line this test exists to check", out)
-	}
-	id, _ := r.issuer.VerifyDeviceToken(r.p.Email(), res.DeviceToken.Reveal())
-	digest := r.issuer.DeviceDigest(id)
-	for name, secret := range map[string]string{
-		"the token": res.DeviceToken.Reveal(), "the signature": strings.Split(res.DeviceToken.Reveal(), ".")[3],
-		"the device id": base64.RawURLEncoding.EncodeToString(id[:]), "the digest": base64.RawURLEncoding.EncodeToString(digest[:]),
-		"the first token": token.Reveal(),
-	} {
-		if strings.Contains(out, secret) {
-			t.Errorf("a log line holds %s", name)
-		}
-	}
-}
-
 // fail is one wrong-password attempt whose refusal the caller does not look at (only the counts it leaves).
 func (r knownRig) fail(t *testing.T, token command.DeviceToken) {
 	t.Helper()
@@ -1103,7 +1042,7 @@ func hookedRig(t *testing.T, required bool) (mfaRig, *heard) {
 	t.Helper()
 	h := &heard{}
 	events := &sentEvents{}
-	rig := newMfaRigWith(t, required, &mfaBudget{allow: 100}, events, events, command.MfaSettings{},
+	rig := newMfaRigWith(t, required, &mfaBudget{allow: 100}, events, events,
 		func(r mfa.Repository) mfa.Repository { return mfa.WithLivenessHook(r, h.hook) })
 	return rig, h
 }
@@ -1332,7 +1271,7 @@ func TestMfaEnrolment_StartLocksThePersonBeforeItAddsTheFactor(t *testing.T) {
 	t.Parallel()
 	var order []string
 	events := &sentEvents{}
-	rig := newMfaRigWith(t, true, &mfaBudget{allow: 100}, events, events, command.MfaSettings{},
+	rig := newMfaRigWith(t, true, &mfaBudget{allow: 100}, events, events,
 		func(f mfa.Repository) mfa.Repository { return orderedFactors{f, &order} },
 		func(p person.Repository) person.Repository { return orderedPersons{p, &order} })
 	p := newUUIDPerson(t)
@@ -1696,7 +1635,7 @@ func TestMfaCodes_ADayOfTheBestAttackChecksFewCodes(t *testing.T) {
 			t.Parallel()
 			var checked int
 			events := &sentEvents{}
-			h := holderOf(t, newMfaRigWith(t, false, &mfaBudget{allow: 1 << 30}, events, events, command.MfaSettings{},
+			h := holderOf(t, newMfaRigWith(t, false, &mfaBudget{allow: 1 << 30}, events, events,
 				func(r mfa.Repository) mfa.Repository { return countedFactors{Repository: r, checked: &checked} }))
 			h.wait(time.Hour)
 			start, inARow := *h.clock, 0
@@ -1726,43 +1665,44 @@ func TestMfaCodes_ADayOfTheBestAttackChecksFewCodes(t *testing.T) {
 	}
 }
 
-// failingLockNotices is the outbox that refuses the second-factor lock notice (and only it).
-type failingLockNotices struct{ *sentEvents }
+// failingLockNotices is the outbox that refuses the second-factor lock notice (and only it) until it is up.
+type failingLockNotices struct {
+	*sentEvents
+	up bool
+}
 
-func (f failingLockNotices) EnqueueInTx(ctx context.Context, ev ...integrationevents.Event) error {
+func (f *failingLockNotices) EnqueueInTx(ctx context.Context, ev ...integrationevents.Event) error {
 	for _, e := range ev {
-		if _, ok := e.(integrationevents.MfaCodeLockoutV1); ok {
+		if _, ok := e.(integrationevents.MfaCodeLockoutV1); ok && !f.up {
 			return errors.New("outbox down")
 		}
 	}
 	return f.sentEvents.EnqueueInTx(ctx, ev...)
 }
 
-// Round 3, M-D: a lock notice that cannot be written never replaces the answer (the lock), never loses the lock
-// and never skips the login lock's own announcement; the failure is logged with the request id.
-func TestMfaCodes_AFailedLockNoticeNeitherReplacesTheAnswerNorLosesTheLock(t *testing.T) {
+// A code lock is never stored without its notice: a notice that cannot be written fails the code that would lock,
+// nothing of it is counted and it is answered neither right nor wrong.
+func TestMfaCodes_ALockIsStoredOnlyWithItsNotice(t *testing.T) {
 	t.Parallel()
-	var logs bytes.Buffer
 	events := &sentEvents{}
-	h := holderOf(t, newMfaRigWith(t, false, &mfaBudget{allow: 100}, failingLockNotices{events}, events, command.MfaSettings{
-		Log:       slog.New(slog.NewTextHandler(&logs, nil)),
-		RequestID: func(context.Context) string { return "req-1234" },
-	}, nil))
+	outbox := &failingLockNotices{sentEvents: events}
+	h := holderOf(t, newMfaRigWith(t, false, &mfaBudget{allow: 100}, outbox, events, nil))
 	for i := range 9 {
 		wantWrongCode(t, h.stepUp(t, wrongCode), "code %d", i+1)
 	}
-	wantLockedFor(t, h, h.stepUp(t, wrongCode), 15*time.Minute, "the locking code over a failing outbox")
-	if n := lockEventsOf(h.logins.Events, h.s.LoginID); n != 1 {
-		t.Fatalf("%d login lock announcements, want the one the lock is owed", n)
+	var bad *command.MfaCodeInvalidError
+	if err := h.stepUp(t, wrongCode); err == nil || errors.As(err, &bad) || errors.Is(err, command.ErrAccountLocked) {
+		t.Fatalf("the locking code over a failing outbox: %v, want the failure", err)
 	}
-	if got := logs.String(); !strings.Contains(got, "req-1234") || !strings.Contains(got, "outbox down") {
-		t.Fatalf("log %q, want the failure with the request id", got)
+	if got := h.codeCount(t); got != (mfa.CodeCount{Failed: 9}) {
+		t.Fatalf("after it: %+v, want nine and no lock", got)
 	}
-	h.wait(16 * time.Minute) // the count stood too: nine more, then the 30-minute lock
-	for i := range 9 {
-		wantWrongCode(t, h.stepUp(t, wrongCode), "code %d", i+11)
+	h.wait(16 * time.Minute) // the login's own lock, counted before the code
+	outbox.up = true
+	wantLockedFor(t, h, h.stepUp(t, wrongCode), 15*time.Minute, "the tenth wrong code")
+	if got := lockoutNotices(h.mfaRig); len(got) != 1 {
+		t.Fatalf("notices %+v, want the lock's", got)
 	}
-	wantLockedFor(t, h, h.stepUp(t, wrongCode), 30*time.Minute, "the twentieth")
 }
 
 // Owner ruling 2026-11-21: identity.users.create is held and conferred only at

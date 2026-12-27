@@ -245,7 +245,6 @@ func New(deps Deps) (Wiring, error) {
 		Factors: mfaFactors, Box: mfaBox, Required: mfaRequired,
 		Events: adapters.NewOutboxEnqueuer(), Attempts: adapters.NewMfaAttemptBudgetPG(pool, tx, mfaAttemptLimit(cfg.RateLimit)), Codes: mfaCodes, Strikes: adapters.NewMfaChallengeStrikesPG(pool, tx),
 		NewFactorID: func() mfa.ID { return mfa.ID(ids.NewV7().String()) }, Rand: crand.Reader,
-		Log: deps.Log, RequestID: httpmw.CorrelationIDFromContext,
 	})
 	// The sign-in captcha (ADR 0093): the challenge is served whenever a key is set, and a
 	// sign-in must solve one only in `required` mode.

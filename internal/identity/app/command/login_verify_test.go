@@ -75,7 +75,7 @@ func TestSessionSteps_LockLoginsInMembershipOrder(t *testing.T) {
 		w := newTwoCompanies(t)
 		factors, codes := mfatest.NewFakeRepository(), mfatest.NewFakeCodeCounts()
 		w.rig.handler = w.rig.handler.WithMfa(command.MfaSettings{
-			Log: logOr(nil), Factors: factors, Box: testBox, Events: &sentEvents{}, Attempts: &mfaBudget{allow: 100},
+			Factors: factors, Box: testBox, Events: &sentEvents{}, Attempts: &mfaBudget{allow: 100},
 			Codes: codes, Strikes: newFakeStrikes(), NewFactorID: func() mfa.ID { return mfa.ID(ids.NewV7().String()) }, Rand: rand.Reader,
 		})
 		secret := seedConfirmedFactor(t, factors, w.person.ID().String())

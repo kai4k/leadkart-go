@@ -118,13 +118,13 @@ func (f *FakeRepository) UpdateByIDOnSuccessfulLogin(_ context.Context, id membe
 
 // UpdateByIDOnAcceptedElsewhere applies the aggregate's own revert rule: the in-memory twin of the
 // adapter's atomic statement.
-func (f *FakeRepository) UpdateByIDOnAcceptedElsewhere(_ context.Context, id memberid.ID, registered person.LockoutOutcome, at time.Time) error {
+func (f *FakeRepository) UpdateByIDOnAcceptedElsewhere(_ context.Context, id memberid.ID, registered person.LockoutOutcome, at, now time.Time) error {
 	f.counterCalls++
 	l, ok := f.rows[id]
 	if !ok {
 		return login.ErrNotFound
 	}
-	l.RevertFailedLogin(registered, at)
+	l.RevertFailedLogin(registered, at, now)
 	f.Events = append(f.Events, l.PullEvents()...)
 	return nil
 }

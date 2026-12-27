@@ -208,13 +208,13 @@ func (c *MfaCodeCountsPG) Register(ctx context.Context, personID string, p mfa.C
 }
 
 // Clear satisfies [mfa.CodeCounts].
-func (c *MfaCodeCountsPG) Clear(ctx context.Context, personID string, own, now time.Time) (mfa.CodeCount, bool, error) {
+func (c *MfaCodeCountsPG) Clear(ctx context.Context, personID string, now time.Time) (mfa.CodeCount, bool, error) {
 	var (
 		was     mfa.CodeCount
 		cleared bool
 	)
 	err := c.run(ctx, "clear", personID, func(ctx context.Context, q *db.Queries, person pgtype.UUID) error {
-		row, err := q.ClearMfaCodes(ctx, db.ClearMfaCodesParams{PersonID: person, Now: pgconv.PgRequiredTimestamp(now), OwnLock: pgconv.PgTimestamp(own)})
+		row, err := q.ClearMfaCodes(ctx, db.ClearMfaCodesParams{PersonID: person, Now: pgconv.PgRequiredTimestamp(now)})
 		was, cleared = mfa.CodeCount{Failed: int(row.FailedCodes), LockedUntil: pgconv.TimeFromPg(row.LockedUntil)}, row.Cleared
 		return err
 	})

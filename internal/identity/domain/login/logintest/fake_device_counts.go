@@ -138,7 +138,7 @@ func (c *fakeDeviceCounter) UpdateByIDOnSuccessfulLogin(_ context.Context, id me
 }
 
 // UpdateByIDOnAcceptedElsewhere reverts the attempt's count, and deletes a row it leaves empty.
-func (c *fakeDeviceCounter) UpdateByIDOnAcceptedElsewhere(_ context.Context, id memberid.ID, registered person.LockoutOutcome, at time.Time) error {
+func (c *fakeDeviceCounter) UpdateByIDOnAcceptedElsewhere(_ context.Context, id memberid.ID, registered person.LockoutOutcome, at, _ time.Time) error {
 	c.f.calls++
 	if row := c.f.rows[deviceRow{id, c.d}]; row != nil {
 		row.Revert(registered, at)

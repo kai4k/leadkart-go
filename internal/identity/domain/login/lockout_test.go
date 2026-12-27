@@ -355,7 +355,7 @@ func TestLogin_RevertFailedLogin_RestoresTheRowTheAttemptFound(t *testing.T) {
 		register(l, base.Add(time.Duration(i)*time.Second))
 	}
 	at := base.Add(time.Minute)
-	l.RevertFailedLogin(register(l, at), at)
+	l.RevertFailedLogin(register(l, at), at, at)
 	if l.FailedLoginCount() != 3 || !l.LastFailedLoginAt().Equal(base.Add(2*time.Second)) || !l.LockedUntil().IsZero() {
 		t.Fatalf("after the revert: count %d last %v lock %v, want 3, the third failure's time, none",
 			l.FailedLoginCount(), l.LastFailedLoginAt(), l.LockedUntil())
@@ -363,7 +363,7 @@ func TestLogin_RevertFailedLogin_RestoresTheRowTheAttemptFound(t *testing.T) {
 	_ = l.PullEvents()
 
 	clean := fresh(t)
-	clean.RevertFailedLogin(register(clean, at), at)
+	clean.RevertFailedLogin(register(clean, at), at, at)
 	if clean.FailedLoginCount() != 0 || !clean.LastFailedLoginAt().IsZero() {
 		t.Fatalf("a clean login after the revert: count %d last %v, want untouched", clean.FailedLoginCount(), clean.LastFailedLoginAt())
 	}
@@ -377,7 +377,7 @@ func TestLogin_RevertFailedLogin_AfterALaterFailure_TakesOffOnlyItsOwn(t *testin
 	mine := register(l, at)
 	later := at.Add(time.Second)
 	register(l, later)
-	l.RevertFailedLogin(mine, at)
+	l.RevertFailedLogin(mine, at, at)
 	if l.FailedLoginCount() != 1 || !l.LastFailedLoginAt().Equal(later) {
 		t.Fatalf("count %d last %v, want the later failure alone", l.FailedLoginCount(), l.LastFailedLoginAt())
 	}
@@ -399,7 +399,8 @@ func TestLogin_RevertFailedLogin_LiftsOnlyItsOwnLock(t *testing.T) {
 		t.Fatal("the tenth attempt did not lock")
 	}
 	_ = l.PullEvents()
-	l.RevertFailedLogin(crossed, at)
+	lifted := at.Add(time.Second)
+	l.RevertFailedLogin(crossed, at, lifted)
 	if l.IsLocked(at) || l.FailedLoginCount() != person.MaxFailedLogins-1 {
 		t.Fatalf("after reverting its own lock: locked %v count %d, want open at %d", l.IsLocked(at), l.FailedLoginCount(), person.MaxFailedLogins-1)
 	}
@@ -407,8 +408,8 @@ func TestLogin_RevertFailedLogin_LiftsOnlyItsOwnLock(t *testing.T) {
 	if len(evs) != 1 {
 		t.Fatalf("%d events, want the unlock alone", len(evs))
 	}
-	if _, ok := evs[0].(login.AccountUnlockedEvent); !ok {
-		t.Fatalf("event %T, want AccountUnlockedEvent", evs[0])
+	if ev, ok := evs[0].(login.AccountUnlockedEvent); !ok || !ev.At.Equal(lifted) {
+		t.Fatalf("event %#v, want AccountUnlockedEvent at the time of the lift %v", evs[0], lifted)
 	}
 
 	other := fresh(t)
@@ -417,7 +418,7 @@ func TestLogin_RevertFailedLogin_LiftsOnlyItsOwnLock(t *testing.T) {
 	}
 	_ = other.PullEvents()
 	inside := register(other, at) // locked by an earlier attempt: not this one's lock
-	other.RevertFailedLogin(inside, at)
+	other.RevertFailedLogin(inside, at, at)
 	if !other.IsLocked(at) {
 		t.Fatal("a revert lifted a lock it did not set")
 	}

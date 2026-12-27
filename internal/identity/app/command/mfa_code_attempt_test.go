@@ -42,19 +42,9 @@ func newTriedHolder(t *testing.T) (holder, *func(ctx context.Context)) {
 	t.Helper()
 	onTry := new(func(ctx context.Context))
 	events := &sentEvents{}
-	rig := newMfaRigWith(t, false, &mfaBudget{allow: 1000}, whileRequested{events}, events, command.MfaSettings{},
+	rig := newMfaRigWith(t, false, &mfaBudget{allow: 1000}, events, events,
 		func(r mfa.Repository) mfa.Repository { return triedFactors{Repository: r, onTry: onTry} })
 	return holderOf(t, rig), onTry
-}
-
-// whileRequested is an outbox that, like Postgres, writes nothing once its context is cancelled.
-type whileRequested struct{ *sentEvents }
-
-func (w whileRequested) EnqueueInTx(ctx context.Context, ev ...integrationevents.Event) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return w.sentEvents.EnqueueInTx(ctx, ev...)
 }
 
 func (h holder) codeCount(t *testing.T) mfa.CodeCount {
@@ -201,35 +191,22 @@ func TestMfaCodes_AnOutdatedChallengeCountsAndTriesNothing(t *testing.T) {
 }
 
 // A right code that opens nothing (its login changed while the code was being tried, after the challenge was
-// found current) is not accepted: the lock its registration set stands, and is told even when the caller has
-// hung up meanwhile (F4).
-func TestMfaCodes_ARightCodeThatOpensNothingLeavesItsLockAndIsTold(t *testing.T) {
+// found current) is never counted: no lock and no notice are left behind it.
+func TestMfaCodes_ARightCodeThatOpensNothingLeavesNoLock(t *testing.T) {
 	t.Parallel()
-	for name, hangsUp := range map[string]bool{"the caller waits": false, "the caller hangs up": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			h, onTry := newTriedHolder(t)
-			h.wrongStepUps(t, 9)
-			h.wait(16 * time.Minute)
-			token := h.passwordStep(t, h.s.PersonID).Challenge.Token
-			ctx, hangUp := context.WithCancel(t.Context())
-			defer hangUp()
-			*onTry = func(context.Context) {
-				h.changeLogin(t)
-				if hangsUp {
-					hangUp()
-				}
-			}
-			_, err := h.handler.NewMfaLogin().Handle(ctx, command.MfaLoginCommand{Token: token, Code: h.rightCode(t)})
-			if err == nil || !hangsUp && !errors.Is(err, command.ErrMfaChallengeExpired) {
-				t.Fatalf("a challenge outdated meanwhile: %v, want it expired", err)
-			}
-			if got := lockoutNotices(h.mfaRig); len(got) != 1 {
-				t.Fatalf("notices %+v, want the standing lock's", got)
-			}
-			*onTry = nil
-			wantLockedFor(t, h, h.stepUp(t, wrongCode), 15*time.Minute, "the next code")
-		})
+	h, onTry := newTriedHolder(t)
+	h.wrongStepUps(t, 9)
+	h.wait(16 * time.Minute)
+	token := h.passwordStep(t, h.s.PersonID).Challenge.Token
+	*onTry = func(context.Context) { h.changeLogin(t) }
+	if err := h.giveCode(t, token, h.rightCode(t)); !errors.Is(err, command.ErrMfaChallengeExpired) {
+		t.Fatalf("a challenge outdated meanwhile: %v, want it expired", err)
+	}
+	if got := h.codeCount(t); got != (mfa.CodeCount{Failed: 9}) {
+		t.Fatalf("after it: %+v, want nine and no lock", got)
+	}
+	if got := lockoutNotices(h.mfaRig); len(got) != 0 {
+		t.Fatalf("notices %+v, want none", got)
 	}
 }
 
@@ -312,14 +289,14 @@ func TestMfaCodes_TheWrongCodesNoticeIsWrittenWithWhatTheCodeOpens(t *testing.T)
 	t.Run("an outbox that is down", func(t *testing.T) {
 		t.Parallel()
 		events := &sentEvents{}
-		h := holderOf(t, newMfaRigWith(t, false, &mfaBudget{allow: 100}, failingWrongCodes{events}, events, command.MfaSettings{}, nil))
+		h := holderOf(t, newMfaRigWith(t, false, &mfaBudget{allow: 100}, failingWrongCodes{events}, events, nil))
 		h.wait(time.Minute)
 		h.wrongCodesStored(t, 5)
 		if err := h.signIn(t, h.rightCode(t)); err == nil || errors.Is(err, command.ErrMfaChallengeExpired) {
 			t.Fatalf("a sign-in whose notice was not written: %v, want the failure", err)
 		}
-		if got := h.codeCount(t); got.Failed != 6 {
-			t.Fatalf("the count after it: %+v, want still six", got)
+		if got := h.codeCount(t); got.Failed != 5 {
+			t.Fatalf("the count after it: %+v, want still five", got)
 		}
 	})
 }

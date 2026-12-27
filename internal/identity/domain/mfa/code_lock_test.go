@@ -59,37 +59,14 @@ func TestCodeAttempt_LeftStreakAndLock(t *testing.T) {
 	}
 }
 
-// A lock is lifted by the attempt that set it, or once it is over; never by another attempt.
-func TestCodeCount_ClearableBy(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
-	lock := now.Add(time.Minute)
-	for _, tc := range []struct {
-		name string
-		c    mfa.CodeCount
-		own  time.Time
-		want bool
-	}{
-		{"no lock", mfa.CodeCount{Failed: 3}, time.Time{}, true},
-		{"a lock that is over", mfa.CodeCount{LockedUntil: now}, time.Time{}, true},
-		{"its own lock", mfa.CodeCount{LockedUntil: lock}, lock, true},
-		{"another attempt's lock", mfa.CodeCount{LockedUntil: lock}, time.Time{}, false},
-		{"another attempt's lock, with one of its own before", mfa.CodeCount{LockedUntil: lock}, now, false},
-	} {
-		if got := tc.c.ClearableBy(tc.own, now); got != tc.want {
-			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
-// Round 5, F1b: what a right code, itself the last one counted, ends: the wrong ones no lock told.
+// Round 5, F1b: what a right code ends: the wrong ones no lock told.
 func TestCodeCount_Untold(t *testing.T) {
 	t.Parallel()
 	p := mfa.StandardCodeLockPolicy()
 	for failed, want := range map[int]struct {
 		wrong     int
 		afterLock bool
-	}{0: {}, 1: {}, 5: {wrong: 4}, 6: {wrong: 5}, 10: {wrong: 9}, 11: {afterLock: true}, 16: {wrong: 5, afterLock: true}, 20: {wrong: 9, afterLock: true}} {
+	}{0: {}, 4: {wrong: 4}, 5: {wrong: 5}, 9: {wrong: 9}, 10: {afterLock: true}, 15: {wrong: 5, afterLock: true}, 19: {wrong: 9, afterLock: true}} {
 		if wrong, after := (mfa.CodeCount{Failed: failed}).Untold(p); wrong != want.wrong || after != want.afterLock {
 			t.Errorf("%d counted: %d untold, after a lock %v; want %+v", failed, wrong, after, want)
 		}
@@ -130,7 +107,7 @@ func TestCodeCount_WhatMayBeTriedBetweenTwoRightCodes(t *testing.T) {
 			}
 		}
 		right := c.Register(p, end)
-		untold, _ := mfa.CodeCount{Failed: right.Failed}.Untold(p)
+		untold, _ := c.Untold(p)
 		if !right.Counted || tried != tc.tried || untold != tc.untold || locks != tc.locks {
 			t.Errorf("%s: %d tried, %d after the last lock, %d locks; want %+v", tc.name, tried, untold, locks, tc)
 		}

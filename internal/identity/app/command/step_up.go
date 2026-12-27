@@ -136,14 +136,15 @@ func (h LoginHandler) codeInTx(ctx context.Context, s SignedInSession, counter l
 		if err := h.clearCodes(ctx, a); err != nil {
 			return err
 		}
-		cleared, err := counter.UpdateByIDOnSuccessfulLogin(ctx, s.LoginID, a.now, own)
+		at := h.now()
+		cleared, err := counter.UpdateByIDOnSuccessfulLogin(ctx, s.LoginID, at, own)
 		switch {
 		case errors.Is(err, login.ErrNotFound):
 			return ErrSessionNotCurrent
 		case err != nil:
 			return fmt.Errorf("mfa: clear attempt: %w", err)
 		case !cleared.Cleared:
-			return newLockedError(cleared.LockedUntil, a.now)
+			return newLockedError(cleared.LockedUntil, at)
 		}
 		return then(ctx, a.now)
 	})

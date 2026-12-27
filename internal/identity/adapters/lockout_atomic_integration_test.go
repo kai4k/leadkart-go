@@ -15,9 +15,9 @@ package adapters_test
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +30,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	tsdb "github.com/leadkart/leadkart-go/internal/common/testsupport/db"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -372,10 +373,10 @@ func TestLockoutStorage(t *testing.T) {
 						}
 						agg.RegisterFailedLogin(at.Add(time.Second))
 					}
-					if err := logins.UpdateByIDOnAcceptedElsewhere(t.Context(), m.ID(), mine, at); err != nil {
+					if err := logins.UpdateByIDOnAcceptedElsewhere(t.Context(), m.ID(), mine, at, at); err != nil {
 						t.Fatal(err)
 					}
-					agg.RevertFailedLogin(aggMine, at)
+					agg.RevertFailedLogin(aggMine, at, at)
 					got, err := logins.GetByID(t.Context(), m.ID())
 					if err != nil {
 						t.Fatal(err)
@@ -406,7 +407,7 @@ func TestLockoutStorage(t *testing.T) {
 		if err != nil || !tenth.JustLocked {
 			t.Fatalf("the tenth: %+v (%v), want it locked", tenth, err)
 		}
-		if err := logins.UpdateByIDOnAcceptedElsewhere(t.Context(), m.ID(), tenth, at); err != nil {
+		if err := logins.UpdateByIDOnAcceptedElsewhere(t.Context(), m.ID(), tenth, at, at.Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}
 		got, err := logins.GetByID(t.Context(), m.ID())
@@ -416,14 +417,7 @@ func TestLockoutStorage(t *testing.T) {
 		if got.IsLocked(at) || got.FailedLoginCount() != person.MaxFailedLogins-1 {
 			t.Fatalf("after the revert: locked %v count %d, want open at %d", got.IsLocked(at), got.FailedLoginCount(), person.MaxFailedLogins-1)
 		}
-		var got2 []string
-		for _, r := range drainOutboxRows(t, fix)[before:] {
-			got2 = append(got2, r.Message.Metadata.Get(messaging.HeaderEventType))
-		}
-		slices.Sort(got2)
-		if !slices.Equal(got2, []string{"identity.person_account_locked.v1", "identity.person_account_unlocked.v1"}) {
-			t.Fatalf("event types %v, want one locked and one unlocked", got2)
-		}
+		assertLockThenUnlock(t, drainOutboxRows(t, fix)[before:], at, at.Add(time.Second))
 	})
 	t.Run("UpdateByIDOnSuccessfulLogin_UnknownLoginIsNotFound", func(t *testing.T) { // arch-test:serial shares the parent's database
 		pool := repoFixture(t)
@@ -555,8 +549,32 @@ func policySequences(p login.LockoutPolicy) map[string][]time.Duration {
 	}
 }
 
-// The lock and its notice commit together: with an outbox that refuses the row, neither the
-// attempt that would lock the login nor the revert that would lift that lock takes effect.
+// assertLockThenUnlock is that rows are one lock's event, at lockedAt, then its unlock's, at unlockedAt.
+func assertLockThenUnlock(t *testing.T, rows []messagingtest.OutboxRow, lockedAt, unlockedAt time.Time) {
+	t.Helper()
+	want := []struct {
+		event string
+		at    time.Time
+	}{{"identity.person_account_locked.v1", lockedAt}, {"identity.person_account_unlocked.v1", unlockedAt}}
+	if len(rows) != len(want) {
+		t.Fatalf("%d events, want the lock then the unlock", len(rows))
+	}
+	for i, w := range want {
+		var got struct {
+			At time.Time `json:"occurred_at_utc"`
+		}
+		if err := json.Unmarshal(rows[i].Message.Payload, &got); err != nil {
+			t.Fatal(err)
+		}
+		if event := rows[i].Message.Metadata.Get(messaging.HeaderEventType); event != w.event || !got.At.Equal(w.at) {
+			t.Fatalf("event %d: %s at %v, want %s at %v", i, event, got.At, w.event, w.at)
+		}
+	}
+}
+
+// The lock and its notice commit together: with an outbox that refuses the row, none of the
+// attempt that would lock the login, the batch that would lock several, or either way of lifting the
+// attempt's own lock takes effect.
 func TestLockNotice_CommitsWithTheLockOrNotAtAll(t *testing.T) {
 	t.Parallel()
 	logins, m := seedLogin(t, faketest.New(t).Email("lock-atomic"))
@@ -609,8 +627,74 @@ func TestLockNotice_CommitsWithTheLockOrNotAtAll(t *testing.T) {
 	}
 
 	refuse()
-	err = logins.UpdateByIDOnAcceptedElsewhere(t.Context(), m.ID(), tenth, at)
+	err = logins.UpdateByIDOnAcceptedElsewhere(t.Context(), m.ID(), tenth, at, at)
 	if count, locked := stored(); err == nil || !locked || count != person.MaxFailedLogins {
 		t.Fatalf("lifting with a refusing outbox: err %v, locked %v, count %d; want an error and the lock kept", err, locked, count)
+	}
+	allow()
+
+	// The login's own success lifts the same lock: refused, then in order behind the lock's event.
+	fix := newOutboxFixture(t)
+	before := len(drainOutboxRows(t, fix)) - 1 // the tenth's lock event
+	liftAt := at.Add(time.Second)
+	refuse()
+	_, err = logins.UpdateByIDOnSuccessfulLogin(t.Context(), m.ID(), liftAt, tenth.LockedUntil)
+	if count, locked := stored(); err == nil || !locked || count != person.MaxFailedLogins {
+		t.Fatalf("lifting on success with a refusing outbox: err %v, locked %v, count %d; want an error and the lock kept", err, locked, count)
+	}
+	allow()
+	if cleared, err := logins.UpdateByIDOnSuccessfulLogin(t.Context(), m.ID(), liftAt, tenth.LockedUntil); err != nil || !cleared.Cleared {
+		t.Fatalf("lifting on success: %+v (%v)", cleared, err)
+	}
+	assertLockThenUnlock(t, drainOutboxRows(t, fix)[before:], at, liftAt)
+
+	// A batch: two logins one short of the lock and a fresh one. All of it, or none.
+	_, a := seedLogin(t, faketest.New(t).Email("lock-batch-a"))
+	_, b := seedLogin(t, faketest.New(t).Email("lock-batch-b"))
+	_, c := seedLogin(t, faketest.New(t).Email("lock-batch-c"))
+	batch := []memberid.ID{a.ID(), b.ID(), c.ID()}
+	for i := range person.MaxFailedLogins - 1 {
+		for _, id := range []memberid.ID{a.ID(), c.ID()} {
+			if _, err := registerOne(t, logins, id, lockoutBase.Add(time.Duration(i)*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	counts := func() (out [3]int) {
+		t.Helper()
+		for i, id := range batch {
+			got, err := logins.GetByID(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[i] = got.FailedLoginCount()
+		}
+		return out
+	}
+	before = len(drainOutboxRows(t, fix))
+	refuse()
+	_, err = logins.UpdateByIDsOnFailedLogins(t.Context(), batch, login.StandardLockoutPolicy(), at)
+	if got := counts(); err == nil || got != [3]int{person.MaxFailedLogins - 1, 0, person.MaxFailedLogins - 1} {
+		t.Fatalf("a batch with a refusing outbox: err %v, counts %v; want an error and nothing written", err, got)
+	}
+	allow()
+	if _, err := logins.UpdateByIDsOnFailedLogins(t.Context(), batch, login.StandardLockoutPolicy(), at); err != nil {
+		t.Fatal(err)
+	}
+	locked := map[string]bool{}
+	for _, r := range drainOutboxRows(t, fix)[before:] {
+		var got struct {
+			MembershipID string `json:"membership_id"`
+		}
+		if err := json.Unmarshal(r.Message.Payload, &got); err != nil {
+			t.Fatal(err)
+		}
+		if event := r.Message.Metadata.Get(messaging.HeaderEventType); event != "identity.person_account_locked.v1" || locked[got.MembershipID] {
+			t.Fatalf("event %s for %s, want one lock event for each login locked", event, got.MembershipID)
+		}
+		locked[got.MembershipID] = true
+	}
+	if len(locked) != 2 || !locked[a.ID().String()] || !locked[c.ID().String()] {
+		t.Fatalf("lock events for %v, want the two logins the batch locked", locked)
 	}
 }

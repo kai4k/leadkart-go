@@ -63,7 +63,7 @@ type CodeCount struct {
 // LockedAt reports whether the codes are locked at now.
 func (c CodeCount) LockedAt(now time.Time) bool { return now.Before(c.LockedUntil) }
 
-// Register counts one code given at now, before it is checked: one given while an earlier lock stands is
+// Register counts one code given at now: one given while an earlier lock stands is
 // refused and not counted; a counted one that makes the count a multiple of p.PerLock locks.
 func (c CodeCount) Register(p CodeLockPolicy, now time.Time) CodeAttempt {
 	if c.LockedAt(now) {
@@ -76,22 +76,15 @@ func (c CodeCount) Register(p CodeLockPolicy, now time.Time) CodeAttempt {
 	return a
 }
 
-// ClearableBy reports whether a right code may clear the count at now: no lock stands, or the one that does is
-// own, the lock its own attempt set. Another attempt's lock is never lifted.
-func (c CodeCount) ClearableBy(own, now time.Time) bool {
-	return !c.LockedAt(now) || c.LockedUntil.Equal(own)
-}
-
-// Untold is how many wrong codes the count holds that no lock told, when a right code, counted itself, ends it,
-// and whether a lock came before them (each lock tells the p.PerLock codes up to it).
+// Untold is how many wrong codes the count holds that no lock told, when a right code ends it, and whether a
+// lock came before them (each lock tells the p.PerLock codes up to it).
 func (c CodeCount) Untold(p CodeLockPolicy) (wrong int, afterLock bool) {
-	all := max(c.Failed-1, 0)
-	return all % p.PerLock, all >= p.PerLock
+	return c.Failed % p.PerLock, c.Failed >= p.PerLock
 }
 
 // CodeAttempt is what registering one code answered. Counted false: an earlier lock stands until LockedUntil
-// and the code must not be checked. Counted: the code may be checked, once; a LockedUntil is the lock this
-// very code set, lifted only if it is right.
+// and the code must not be checked. Counted: the code may be tried; it stays counted only if it is wrong, and
+// a LockedUntil is then the lock this very code set.
 type CodeAttempt struct {
 	Counted     bool
 	Failed      int

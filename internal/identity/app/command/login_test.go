@@ -2190,9 +2190,9 @@ func TestKnownBrowser_APasswordSetInsideTheWindowTrustsNothingYet(t *testing.T) 
 	}
 }
 
-// login_lock_announce_test.go — ADR 0079 amendment fix round 4, R3-1: a lock an attempt set that
-// stands is announced exactly once, whatever happens to the request after the registration
-// committed it (a cancelled request, a saturated hashing pool, a refused session).
+// A lock's event commits with the attempt's registration, so a lock an attempt set that stands is
+// announced exactly once, whatever happens to the request afterwards (a cancelled request, a
+// saturated hashing pool, a refused session).
 
 // lockEventsOf counts the AccountLockedEvent the fake recorded for the login of id.
 func lockEventsOf(events []login.Event, id memberid.ID) int {

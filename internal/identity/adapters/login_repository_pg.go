@@ -300,7 +300,7 @@ func (r *LoginRepository) UpdateByIDOnSuccessfulLogin(ctx context.Context, id me
 // UpdateByIDOnAcceptedElsewhere satisfies [login.Repository]: one atomic statement (see
 // sql/logins.sql) undoes the attempt's count on the login; a lock it lifts writes its
 // [login.AccountUnlockedEvent] in the same transaction.
-func (r *LoginRepository) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id memberid.ID, registered person.LockoutOutcome, at time.Time) error {
+func (r *LoginRepository) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id memberid.ID, registered person.LockoutOutcome, at, now time.Time) error {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return login.ErrNotFound
@@ -329,7 +329,7 @@ func (r *LoginRepository) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id 
 			return nil
 		}
 		owner := ownerFromPg(pgconv.PgUUID(uid), row.PersonID, row.TenantID)
-		return writeLoginEvent(ctx, tx, owner, login.AccountUnlockedEvent{Owner: owner, At: at.UTC()})
+		return writeLoginEvent(ctx, tx, owner, login.AccountUnlockedEvent{Owner: owner, At: now.UTC()})
 	})
 }
 

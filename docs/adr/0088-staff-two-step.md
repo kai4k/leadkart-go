@@ -5,6 +5,7 @@
 **Amended:** 2026-12-20 (owner): staging and production sign in with email and password only ("We will add captcha to
 filter bots. But nothing else is required."). `staff_mfa = optional` is the default and valid in every environment;
 `required` is an opt-in by config. Captcha is a separate task.
+**Amended:** 2026-12-27: a code lock is never stored without its notice, and only a wrong code is counted (2a).
 
 Number taken at merge (other slices add ADRs in parallel): "ADR staff-two-step" in the spec and plans.
 
@@ -37,14 +38,18 @@ session.
 **2a. Wrong codes have a count of their own** (`failed_codes` and `code_locked_until` on the person's row of
 `identity.mfa_attempt_budgets`), because the sign-in lockout's 15-minute window can be waited out: nine codes,
 a pause, nine more, all day. One count per person, for every company, for sign-in and step-up, for
-authenticator and recovery codes, with no window. Each code is registered in one atomic statement before it is
-checked, so parallel codes are never checked more often than the guesses left; every tenth wrong code in a row
-sets, in that statement, a lock of 15 minutes doubling per lock up to 24 hours. While it stands no code is
-checked, a right one included, and none is counted. Only a right code (in the transaction of the session or
-step-up it opens) or the staff reset of the factor takes the count back to zero (NIST 800-63B 5.2.2 counts
-consecutive failures); waiting, a password change, a password reset, new recovery codes and a replacement
-authenticator do not. The lock and its one security notice (`identity.mfa_code_lockout.v1`) commit
-together. The password step never reports this lock.
+authenticator and recovery codes, with no window. Each code is counted and tried in one transaction that holds the
+count's row until it commits, so parallel codes are never tried more often than the guesses left, and only a wrong
+code is committed: a right one is never counted, so one that then opens nothing (a challenge out of date, a
+suspended person) leaves no lock behind. Every tenth wrong code in a row sets a lock of 15 minutes doubling per
+lock up to 24 hours. While it stands no code is accepted, a right one included, and none is counted. Only a right code
+(in the transaction of the session or step-up it opens) or the staff reset of the factor takes the count back to
+zero (NIST 800-63B 5.2.2 counts consecutive failures); waiting, a password change, a password reset, new recovery
+codes and a replacement authenticator do not. The lock and its one security notice
+(`identity.mfa_code_lockout.v1`) commit in one transaction or not at all: when the notice cannot be written,
+nothing is counted and the request fails without saying whether the code was right. The login's own lockout,
+counted before, still counts the attempt. A right code over a count of five or more must write its notice too, so
+an outbox that is down refuses right and wrong tenth codes alike. The password step never reports this lock.
 
 A right code that ends five or more wrong ones no lock told writes one notice too
 (`identity.mfa_wrong_codes.v1`, how many), in its own transaction: guesses that stop short of the lock do not
@@ -127,11 +132,14 @@ answers hold secrets or tokens and a stored copy would be permanent); only `mfa-
   domain's.
 - `TestTenantScope_StepUpWindow` (`internal/identity/ports/authn/step_up_window_test.go`): the 8-hour scope gate,
   both doors, both modes.
-- The `TestMfaCodes_*` tests (`internal/identity/app/command/mfa_lock_escalation_test.go` and
+- The `TestMfaCodes_*` tests (`internal/identity/app/command/mfa_login_test.go` and
   `mfa_code_attempt_test.go`): the code lock's rules, the waited-out window, a simulated five days of the best
   attack, the order of one attempt and the notice of wrong codes; `TestCodeCount_WhatMayBeTriedBetweenTwoRightCodes`
   (`internal/identity/domain/mfa/code_lock_test.go`): the bound for a person who signs in; `MfaCodeCountsContract`
   (`internal/identity/identitytest`) holds the SQL statements to the domain's rule.
+- `TestCodeLock_CommitsWithItsNoticeOrNotAtAll` (`internal/identity/adapters/mfa_code_lock_atomic_integration_test.go`):
+  on Postgres, a right tenth code that opens nothing and a tenth wrong code over a refused outbox leave the count at
+  nine with no lock.
 - `TestMfaServerReset_*` (`internal/identity/app/command/mfa_server_reset_test.go`) and `cmd/mfa-reset`'s integration
   test: the server reset does what the staff reset does, is audited with no actor, and leaves the password alone.
 - `TestMfaChallenge_TheTokenTellsNothingThatChangesWithASignIn` (`internal/identity/app/jwt/mfa_challenge_test.go`).

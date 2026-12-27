@@ -175,8 +175,8 @@ func (r routedCounter) UpdateByIDOnSuccessfulLogin(ctx context.Context, id membe
 }
 
 // UpdateByIDOnAcceptedElsewhere undoes where the login counted.
-func (r routedCounter) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id memberid.ID, registered person.LockoutOutcome, at time.Time) error {
-	return r.of(id).UpdateByIDOnAcceptedElsewhere(ctx, id, registered, at)
+func (r routedCounter) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id memberid.ID, registered person.LockoutOutcome, at, now time.Time) error {
+	return r.of(id).UpdateByIDOnAcceptedElsewhere(ctx, id, registered, at, now)
 }
 
 // digestOf is d's digest for a token that must carry it (the second step's challenge), nil for none.
