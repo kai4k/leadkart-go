@@ -65,7 +65,7 @@ type AttemptCounter interface {
 	// login of the person accepted the password (ADR 0079 amendment fix round 2), in ONE atomic
 	// statement implementing exactly [Login.RevertFailedLogin]: the row back to registered.Before
 	// when it is still what the attempt wrote, else this attempt's one count off; a lock this
-	// attempt set lifted (recording [AccountUnlockedEvent]), anyone else's kept.
+	// attempt set lifted (recording [AccountUnlockedEvent] at now, the time of the lift), anyone else's kept.
 	// [ErrNotFound] (nothing changed) when the membership has no login.
-	UpdateByIDOnAcceptedElsewhere(ctx context.Context, id memberid.ID, registered person.LockoutOutcome, at time.Time) error
+	UpdateByIDOnAcceptedElsewhere(ctx context.Context, id memberid.ID, registered person.LockoutOutcome, at, now time.Time) error
 }

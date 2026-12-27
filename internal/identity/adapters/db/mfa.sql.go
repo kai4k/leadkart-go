@@ -92,8 +92,7 @@ WITH cur AS (
     FROM   cur
     WHERE  b.person_id = cur.person_id
       AND  (cur.code_locked_until IS NULL
-            OR cur.code_locked_until <= $2::timestamptz
-            OR cur.code_locked_until = $3::timestamptz)
+            OR cur.code_locked_until <= $2::timestamptz)
     RETURNING b.person_id
 )
 SELECT EXISTS (SELECT 1 FROM cleared) AS cleared, cur.failed_codes, cur.code_locked_until AS locked_until
@@ -103,7 +102,6 @@ FROM   cur
 type ClearMfaCodesParams struct {
 	PersonID pgtype.UUID
 	Now      pgtype.Timestamptz
-	OwnLock  pgtype.Timestamptz
 }
 
 type ClearMfaCodesRow struct {
@@ -112,11 +110,10 @@ type ClearMfaCodesRow struct {
 	LockedUntil pgtype.Timestamptz
 }
 
-// A right code's clear: the count and the lock go, unless a lock stands at now that another attempt set
-// (own_lock: the one this attempt's own registration set, NULL for every other). Mirrors
-// mfa.CodeCount.ClearableBy. failed_codes and locked_until are the count and the lock that stood.
+// A right code's clear: the count and the lock go, unless a lock stands at now. Mirrors
+// mfa.CodeCount.LockedAt. failed_codes and locked_until are the count and the lock that stood.
 func (q *Queries) ClearMfaCodes(ctx context.Context, arg ClearMfaCodesParams) (ClearMfaCodesRow, error) {
-	row := q.db.QueryRow(ctx, clearMfaCodes, arg.PersonID, arg.Now, arg.OwnLock)
+	row := q.db.QueryRow(ctx, clearMfaCodes, arg.PersonID, arg.Now)
 	var i ClearMfaCodesRow
 	err := row.Scan(&i.Cleared, &i.FailedCodes, &i.LockedUntil)
 	return i, err

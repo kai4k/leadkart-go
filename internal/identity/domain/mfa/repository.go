@@ -37,9 +37,9 @@ type CodeCounts interface {
 	// Register is [CodeCount.Register] on the stored count in one atomic statement, so of N codes at once no more
 	// are counted, and so checked, than the next lock leaves.
 	Register(ctx context.Context, personID string, p CodeLockPolicy, now time.Time) (CodeAttempt, error)
-	// Clear takes the count and the lock back to zero after a right code, if [CodeCount.ClearableBy] (own,
-	// now); else it changes nothing. It answers the count as it stood, under its row lock.
-	Clear(ctx context.Context, personID string, own, now time.Time) (was CodeCount, cleared bool, err error)
+	// Clear takes the count and the lock back to zero after a right code, unless a lock stands at now; then it
+	// changes nothing. It answers the count as it stood, under its row lock.
+	Clear(ctx context.Context, personID string, now time.Time) (was CodeCount, cleared bool, err error)
 	// Reset takes them back to zero whatever stands: the factor was reset.
 	Reset(ctx context.Context, personID string) error
 }

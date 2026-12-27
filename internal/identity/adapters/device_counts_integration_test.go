@@ -101,7 +101,7 @@ func TestDeviceCounts(t *testing.T) {
 						deviceRegister(t, counter, m.ID(), at.Add(time.Second))
 						model.Register(policy, at.Add(time.Second))
 					}
-					if err := counter.UpdateByIDOnAcceptedElsewhere(t.Context(), m.ID(), mine, at); err != nil {
+					if err := counter.UpdateByIDOnAcceptedElsewhere(t.Context(), m.ID(), mine, at, at); err != nil {
 						t.Fatal(err)
 					}
 					model.Revert(mine, at)

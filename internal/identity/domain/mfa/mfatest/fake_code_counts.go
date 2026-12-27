@@ -36,9 +36,9 @@ func (f *FakeCodeCounts) Register(_ context.Context, personID string, p mfa.Code
 }
 
 // Clear satisfies [mfa.CodeCounts].
-func (f *FakeCodeCounts) Clear(_ context.Context, personID string, own, now time.Time) (mfa.CodeCount, bool, error) {
+func (f *FakeCodeCounts) Clear(_ context.Context, personID string, now time.Time) (mfa.CodeCount, bool, error) {
 	c := f.counts[personID]
-	if !c.ClearableBy(own, now) {
+	if c.LockedAt(now) {
 		return c, false, nil
 	}
 	delete(f.counts, personID)

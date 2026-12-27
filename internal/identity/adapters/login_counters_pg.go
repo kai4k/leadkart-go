@@ -239,7 +239,7 @@ func (c deviceCounter) UpdateByIDOnSuccessfulLogin(ctx context.Context, id membe
 
 // UpdateByIDOnAcceptedElsewhere satisfies [login.AttemptCounter]: the attempt's count on the browser's
 // row is undone ([login.Counter.Revert]). No row: nothing to undo.
-func (c deviceCounter) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id memberid.ID, registered person.LockoutOutcome, at time.Time) error {
+func (c deviceCounter) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id memberid.ID, registered person.LockoutOutcome, at, _ time.Time) error {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return login.ErrNotFound

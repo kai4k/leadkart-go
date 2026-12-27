@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"maps"
 	"slices"
 	"time"
@@ -92,11 +91,8 @@ type MfaChallengeStrikes interface {
 // MfaSettings is the second factor's wiring, shared by the sign-in and the signed-in MFA routes.
 // The zero value (no Factors) asks nobody (unit tests of the password path).
 type MfaSettings struct {
-	// Log reports a lock notice that could not be written (round 3, M-D); RequestID names the request in that line (optional).
-	Log       *slog.Logger
-	RequestID func(context.Context) string
-	Factors   mfa.Repository
-	Box       mfa.SecretBox
+	Factors mfa.Repository
+	Box     mfa.SecretBox
 	// Required is the staff mode (config Identity.StaffMfa): true forces a platform member with no
 	// factor to enrol at sign-in; false (optional) asks only a person who holds a factor.
 	Required bool
@@ -133,8 +129,8 @@ func (s MfaSettings) asks(ctx context.Context, who person.ID, platform bool) (en
 
 // WithMfa returns the login with its second factor wired.
 func (h LoginHandler) WithMfa(s MfaSettings) LoginHandler {
-	if s.Factors == nil || s.Box == nil || s.Log == nil || s.Events == nil || s.Attempts == nil || s.Codes == nil || s.Strikes == nil || s.NewFactorID == nil || s.Rand == nil {
-		panic("command: WithMfa factors, box, logger, events, attempts, code counts, strikes, factor ids and randomness required")
+	if s.Factors == nil || s.Box == nil || s.Events == nil || s.Attempts == nil || s.Codes == nil || s.Strikes == nil || s.NewFactorID == nil || s.Rand == nil {
+		panic("command: WithMfa factors, box, events, attempts, code counts, strikes, factor ids and randomness required")
 	}
 	h.mfa = s
 	return h

@@ -216,8 +216,7 @@ func (h LoginHandler) matching(ctx context.Context, password string, oversize bo
 // Like the session step it runs in one transaction under the person lock (fix round 3, N3): the
 // clears and undos commit together or not at all, and a refusal (a concurrent failure locked a
 // matched login meanwhile, or a matched login's hash is no longer the verified one) leaves the
-// attempt counted everywhere; the caller announces its locks that stand
-// ([LoginHandler.attemptRealAccount]).
+// attempt counted everywhere, and a lock it set stands, its notice already committed with it.
 //
 // After the clears it re-reads each matched login under a SHARE lock, as the session step does
 // (fix round 4, R3-4): a login gone, moved to another person, or whose hash moved since the

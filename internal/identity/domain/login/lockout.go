@@ -61,13 +61,13 @@ func PasswordSettled(setAt, at time.Time) bool {
 // RevertFailedLogin undoes what the attempt registered at at (outcome registered) on this login,
 // because another login of the person accepted the password with a settled password
 // ([PasswordSettled]; ADR 0079 amendment fix rounds 2 and 3): [Counter.Revert]. A lock this attempt
-// set itself is lifted and [AccountUnlockedEvent] recorded, closing the lock's own event. The policy the repository's atomic statement implements (a
+// set itself is lifted and [AccountUnlockedEvent] recorded at now, closing the lock's own event. The policy the repository's atomic statement implements (a
 // parity test pins the two). NOT idempotent.
-func (l *Login) RevertFailedLogin(registered person.LockoutOutcome, at time.Time) {
+func (l *Login) RevertFailedLogin(registered person.LockoutOutcome, at, now time.Time) {
 	lifted := registered.JustLocked && l.count.LockedUntil().Equal(registered.LockedUntil)
 	l.count.Revert(registered, at)
 	if lifted {
-		l.recordEvent(AccountUnlockedEvent{Owner: l.Owner(), At: at})
+		l.recordEvent(AccountUnlockedEvent{Owner: l.Owner(), At: now.UTC()})
 	}
 }
 
