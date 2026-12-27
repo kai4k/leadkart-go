@@ -3,6 +3,7 @@ package authority_test
 import (
 	"errors"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -200,7 +201,7 @@ func TestPolicy_DecisionTable(t *testing.T) {
 		{"admin approves owner", aAdmin.MayApprove(owner1, p.Crm.Leads.Read), authority.ErrInsufficientRank},
 		{"tenant.admin not requestable", aOwner.MayApprove(user, p.Meta.TenantAdmin), authority.ErrGrantExceedsAuthority},
 		{"self approval", aUser.MayApprove(user, p.Crm.Leads.Read), authority.ErrSelfTarget},
-		{"impersonation approves", aImp.MayApprove(user, p.Crm.Leads.Read), authority.ErrImpersonationNotAllowed},
+		{"impersonation approves", aImp.MayApprove(user, p.Crm.Leads.Read), impersonationrefusal.Err},
 		{"operator approves", aOp.MayApprove(user, p.Crm.Leads.Assign), nil},
 		{"manager denies report", aMgr.MayDeny(tl), nil},
 		{"manager denies non-report", aMgr.MayDeny(user), authority.ErrNotApprover},
@@ -456,8 +457,8 @@ func TestPolicy_Boundaries(t *testing.T) {
 		{"super self-approval", aSuper.MayApprove(superSelf, p.Crm.Leads.Read), authority.ErrSelfTarget},
 		{"exempt operator on its own membership", aOp.MayActOn(opSelf), authority.ErrSelfTarget},
 		{"exempt operator approving itself", aOp.MayApprove(opSelf, p.Crm.Leads.Read), authority.ErrSelfTarget},
-		{"impersonation denies", aImp.MayDeny(unmanaged), authority.ErrImpersonationNotAllowed},
-		{"impersonation approves", aImp.MayApprove(unmanaged, p.Crm.Leads.Read), authority.ErrImpersonationNotAllowed},
+		{"impersonation denies", aImp.MayDeny(unmanaged), impersonationrefusal.Err},
+		{"impersonation approves", aImp.MayApprove(unmanaged, p.Crm.Leads.Read), impersonationrefusal.Err},
 		{"a super-admin role cannot be edited by an owner", aOwner.MayEditRole(customSuperR, authority.NoLevelChange, authority.RoleHolders{}), authority.ErrInsufficientRank},
 		{"a super user edits a super-admin role", aSuper.MayEditRole(customSuperR, authority.NoLevelChange, authority.RoleHolders{}), nil},
 		{"a system-default super-admin role is immutable even for a super user", aSuper.MayEditRole(superR, authority.NoLevelChange, authority.RoleHolders{}), role.ErrSystemDefault},
@@ -1027,7 +1028,7 @@ func TestApproval_AdminTierApprovesEverythingRequestable(t *testing.T) {
 		{"admin may not approve tenant.admin", aAdminNoTA.MayApprove(user, p.Meta.TenantAdmin), authority.ErrGrantExceedsAuthority},
 		{"admin may not approve a platform-reserved name", aAdminNoTA.MayApprove(user, p.Platform.TenantsManage), authority.ErrGrantExceedsAuthority},
 		{"admin may not approve an unknown name", aAdminNoTA.MayApprove(user, "nope"), authority.ErrGrantExceedsAuthority},
-		{"an impersonating admin never approves", aImpAdmin.MayApprove(user, p.Crm.Leads.Read), authority.ErrImpersonationNotAllowed},
+		{"an impersonating admin never approves", aImpAdmin.MayApprove(user, p.Crm.Leads.Read), impersonationrefusal.Err},
 		{"an admin never approves their own request", aAdminNoTA.MayApprove(admin, p.Crm.Leads.Read), authority.ErrSelfTarget},
 
 		// manager and team lead path unchanged

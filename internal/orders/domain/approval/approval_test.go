@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 )
@@ -99,7 +100,7 @@ func TestMayDecide(t *testing.T) {
 		{name: "a peer of the same rank", edit: func(d *approval.Decider) { d.Rank = rank(50) }, want: approval.ErrNotSenior},
 		{name: "no rank claim", edit: func(d *approval.Decider) { d.Rank = nil }, want: approval.ErrNotSenior},
 		{name: "a limit that does not cover the value", edit: func(d *approval.Decider) { d.LimitCovers = false }, want: approval.ErrOverDeciderLimit},
-		{name: "an impersonation session", edit: func(d *approval.Decider) { d.Impersonating = true }, want: approval.ErrImpersonation},
+		{name: "an impersonation session", edit: func(d *approval.Decider) { d.Impersonating = true }, want: impersonationrefusal.Err},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

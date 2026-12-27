@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
@@ -26,7 +27,7 @@ func TestBulkApproveSkipCode(t *testing.T) {
 		approval.ErrNotSenior:           "not_decider",
 		approval.ErrNotPermitted:        "not_decider",
 		approval.ErrOverDeciderLimit:    "not_decider",
-		approval.ErrImpersonation:       "not_decider",
+		impersonationrefusal.Err:        "not_decider",
 		command.ErrWriteOffOutlived:     "write_off_outlived",
 		command.ErrInvoiceNotFound:      "no_invoice",
 		receivable.ErrOpening:           errCodeReceivableOpening,

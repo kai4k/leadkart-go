@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -146,7 +147,7 @@ func (h RequestPermissionElevationHandler) Handle(
 		return RequestPermissionElevationResult{}, authority.ErrNoAuthority
 	}
 	if cmd.Actor.IsImpersonation() {
-		return RequestPermissionElevationResult{}, authority.ErrImpersonationNotAllowed
+		return RequestPermissionElevationResult{}, impersonationrefusal.Err
 	}
 	// Owner ruling 2026-11-21: an admin-tier-only name (identity.users.create) is
 	// asked for only at the Administrator tier or above; the approval re-checks the
@@ -338,7 +339,7 @@ func (h ApprovePermissionRequestHandler) Handle(ctx context.Context, cmd Approve
 	if cmd.Actor.IsImpersonation() {
 		// About the session, not the request, so it is answered before anything is
 		// read and tells a session nothing about which requests exist.
-		return authority.ErrImpersonationNotAllowed
+		return impersonationrefusal.Err
 	}
 	now := h.w.now()
 	err := h.w.locked(ctx, cmd.TenantID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor) error {
@@ -520,7 +521,7 @@ func (h DenyPermissionRequestHandler) Handle(ctx context.Context, cmd DenyPermis
 		return authority.ErrNoAuthority
 	}
 	if cmd.Actor.IsImpersonation() {
-		return authority.ErrImpersonationNotAllowed
+		return impersonationrefusal.Err
 	}
 	now := h.w.now()
 	err := h.w.locked(ctx, cmd.TenantID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor) error {

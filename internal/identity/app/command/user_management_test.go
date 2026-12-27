@@ -3,6 +3,7 @@ package command_test
 import (
 	"errors"
 	"github.com/leadkart/leadkart-go/internal/common/faketest"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -426,7 +427,7 @@ func TestReactivateUser_Refusals(t *testing.T) {
 		{"an HR Manager holding users.update and users.reactivate",
 			reactivate(exec.ID(), credActor(t, hr, authority.RankManager, p.Users.Update, p.Users.Reactivate)), authority.ErrAdminTierOnly},
 		{"without users.update", reactivate(exec.ID(), credActor(t, user, authority.RankAdmin, p.Users.Reactivate)), authority.ErrNoAuthority},
-		{"an impersonation session", reactivate(exec.ID(), impersonating), authority.ErrImpersonationNotAllowed},
+		{"an impersonation session", reactivate(exec.ID(), impersonating), impersonationrefusal.Err},
 		{"an active member", reactivate(active.ID(), adminActor), command.ErrMemberAlreadyActive},
 		{"no such member", reactivate(memberid.ID(awID(4444)), adminActor), command.ErrUserNotFound},
 	}

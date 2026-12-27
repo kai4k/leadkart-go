@@ -153,6 +153,7 @@ The conformance redesign (design §4.9, I1, I2) closes `internal/common`: every 
 - `listquery`: the list query grammar: sort (`key:dir` from a list's `ListSpec`), multi-value filters, date and amount ranges, flags, owners, prefix and phone search, and their RFC 9457 codes; stdlib and `pagination` only (amended 2026-12-17, ADR 0089 list sort and filter)
 - `reportperiod`: kernel leaf; report periods and caps (ADR 0092)
 - `amountwords`: rupees in Indian words for printed documents and the invoice read; Documents and Orders (amended 2026-12-19, ADR-DOCUMENTS)
+- `impersonationrefusal`: the one refusal of an impersonation session; Identity and Orders (PBI-100)
 
 **Kernel protocols** (a shared algorithm the kernel consumes through an interface it declares; Shared Kernel co-owned by the modules named, Vernon IDDD ch. 13):
 - `handover`: ADR 0077; identity, crm, tasks

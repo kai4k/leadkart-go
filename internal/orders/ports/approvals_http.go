@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -56,7 +57,6 @@ func approvalRefusalOf(err error) (approvalAnswer, bool) {
 		{approval.ErrNotAbove, approvalAnswer{http.StatusNotFound, errCodeApprovalNotFound}},
 		{approval.ErrNotPermitted, approvalAnswer{http.StatusForbidden, errCodeNotPermitted}},
 		{approval.ErrOverDeciderLimit, approvalAnswer{http.StatusForbidden, errCodeOverDeciderLimit}},
-		{approval.ErrImpersonation, approvalAnswer{http.StatusForbidden, errCodeImpersonationNoAct}},
 		{approval.ErrNotRequester, approvalAnswer{http.StatusForbidden, errCodeNotRequester}},
 		{writeoff.ErrExceedsOutstanding, approvalAnswer{http.StatusUnprocessableEntity, errCodeExceedsOutstanding}},
 		{writeoff.ErrTooMany, approvalAnswer{http.StatusUnprocessableEntity, errCodeWriteOffLimitReached}},
@@ -77,6 +77,10 @@ func approvalRefusalOf(err error) (approvalAnswer, bool) {
 
 // mapApproval answers a refusal of an approval write (err is never nil).
 func mapApproval(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
+	if errors.Is(err, impersonationrefusal.Err) {
+		httpanswer.WriteImpersonationRefused(w)
+		return
+	}
 	if a, ok := approvalRefusalOf(err); ok {
 		httpanswer.WriteProblem(w, a.status, a.code, err.Error())
 		return

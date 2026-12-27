@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -30,8 +31,8 @@ func writeAuthorityError(w http.ResponseWriter, err error) bool {
 		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeAdminTierRequired, "only the Company Owner and Administrator tier, and platform operators, may add users; this permission cannot be held, requested or conferred below that tier")
 	case errors.Is(err, authority.ErrOwnershipAuthorityRequired):
 		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeOwnershipAuthorityRequired, "changing a tenant's ownership from outside it needs platform.tenants.ownership")
-	case errors.Is(err, authority.ErrImpersonationNotAllowed):
-		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeImpersonationNotAllowed, "not available during an impersonation session")
+	case errors.Is(err, impersonationrefusal.Err):
+		httpanswer.WriteImpersonationRefused(w)
 	case errors.Is(err, authority.ErrNoAuthority), errors.Is(err, authority.ErrNotApprover):
 		// ErrNotApprover never reaches the wire from approve or deny (a caller who may
 		// not decide is answered 404 before the policy is asked about authority); if

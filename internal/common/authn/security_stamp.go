@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/tokenclaims"
 )
@@ -138,7 +139,7 @@ func RequireFreshStamp(verifier Verifier, validator StampValidator) func(http.Ha
 			// every route, after the session proved alive (a dead session is 401 first).
 			// ImpersonationRefused fails closed: no route pattern means refused.
 			if c.Act != nil && ImpersonationRefused(r.Pattern) {
-				writeForbidden(w, errCodeImpersonationNotAllowed, "not available during an impersonation session")
+				httpanswer.WriteImpersonationRefused(w)
 				return
 			}
 			// A session opened before the company was suspended must not keep writing

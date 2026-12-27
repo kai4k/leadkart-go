@@ -161,7 +161,7 @@ func handleSwitchCompany(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		if c.Act != nil {
-			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeImpersonationNotAllowed, "not available during an impersonation session")
+			httpanswer.WriteImpersonationRefused(w)
 			return
 		}
 		var req SwitchCompanyRequest

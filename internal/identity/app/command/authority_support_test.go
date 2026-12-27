@@ -8,6 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/faketest"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -1905,7 +1906,7 @@ func TestSubmit_ImpersonationSessionCannotSubmit(t *testing.T) {
 	}
 	h := command.NewRequestPermissionElevationHandler(w.reqs, w.members, awClock, func() permissionrequest.ID { return permissionrequest.ID(awID(3998)) })
 	_, err = h.Handle(t.Context(), command.RequestPermissionElevationCommand{TenantID: awTenant, RequesterMembershipID: c.exec.ID(), Permission: permission.FromConstant(permission.IdentityPermissions.Crm.Leads.Read), Reason: "needed for the quarterly close", Actor: imp})
-	if !errors.Is(err, authority.ErrImpersonationNotAllowed) {
+	if !errors.Is(err, impersonationrefusal.Err) {
 		t.Fatalf("submit during impersonation: %v, want ErrImpersonationNotAllowed", err)
 	}
 }
@@ -1974,10 +1975,10 @@ func TestApprove_WhoMay(t *testing.T) {
 	}
 	rank := authority.RankOwner.Int()
 	imp, _ := authority.NewActor(authority.ActorInput{MembershipID: c.mgr.ID(), TenantID: awTenant, Rank: &rank, IsImpersonation: true, EffectivePermissions: tenantAdminEffective()})
-	if err := w.approveAs(imp, r); !errors.Is(err, authority.ErrImpersonationNotAllowed) {
+	if err := w.approveAs(imp, r); !errors.Is(err, impersonationrefusal.Err) {
 		t.Errorf("approve during impersonation: %v, want ErrImpersonationNotAllowed (about the session, answered before any read)", err)
 	}
-	if err := w.denyAs(imp, r); !errors.Is(err, authority.ErrImpersonationNotAllowed) {
+	if err := w.denyAs(imp, r); !errors.Is(err, impersonationrefusal.Err) {
 		t.Errorf("deny during impersonation: %v, want ErrImpersonationNotAllowed", err)
 	}
 	// an Administrator without tenant.admin approves day-to-day work, never the authority-and-money set

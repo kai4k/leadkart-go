@@ -356,10 +356,6 @@ const (
 	// platform.tenants.ownership. 403 surface.
 	ErrCodeOwnershipAuthorityRequired = "ownership_authority_required"
 
-	// ErrCodeImpersonationNotAllowed — the action is refused during an
-	// impersonation session (ADR 0069 H4). 403 surface.
-	ErrCodeImpersonationNotAllowed = "impersonation_not_allowed"
-
 	// ErrCodeLastOwnerProtected — the change would leave the tenant without
 	// an active owner (ADR 0069 H6). 409 surface.
 	ErrCodeLastOwnerProtected = "last_owner_protected"

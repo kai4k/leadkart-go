@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -485,7 +486,7 @@ func TestAdminResetPassword_Refusals(t *testing.T) {
 		{"a senior admin: upward", reset(deputy.ID(), adminActor), authority.ErrInsufficientRank},
 		{"an HR Manager holding users.update", reset(exec.ID(), w.hrActor(t, hr)), authority.ErrAdminTierOnly},
 		{"without users.update", reset(exec.ID(), credActor(t, spanning, authority.RankUser)), authority.ErrNoAuthority},
-		{"an impersonation session", reset(exec.ID(), impersonating), authority.ErrImpersonationNotAllowed},
+		{"an impersonation session", reset(exec.ID(), impersonating), impersonationrefusal.Err},
 		{"an inactive member", reset(inactive.ID(), adminActor), command.ErrCredentialsMemberInactive},
 		{"no such member", reset(memberid.ID(awID(4444)), adminActor), command.ErrUserNotFound},
 	}
@@ -1173,7 +1174,7 @@ func TestEmailChangeRequests_CreateRefusals(t *testing.T) {
 	}
 	r := authority.RankOwner.Int()
 	imp, _ := authority.NewActor(authority.ActorInput{MembershipID: exec.ID(), TenantID: awTenant, Rank: &r, IsImpersonation: true})
-	if err := create(exec, mustAddr(t, faketest.New(t).Email("x")), "reason", imp); !errors.Is(err, authority.ErrImpersonationNotAllowed) {
+	if err := create(exec, mustAddr(t, faketest.New(t).Email("x")), "reason", imp); !errors.Is(err, impersonationrefusal.Err) {
 		t.Fatalf("impersonation: %v", err)
 	}
 }

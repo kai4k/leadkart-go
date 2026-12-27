@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -1061,7 +1062,7 @@ func (a Actor) mayDecide(req Member, perm string, approving bool) error {
 	case !a.valid || !req.valid:
 		return ErrNoAuthority
 	case a.impersonation:
-		return ErrImpersonationNotAllowed
+		return impersonationrefusal.Err
 	case req.id == a.membershipID:
 		return ErrSelfTarget
 	case approving && !permission.IsRequestable(perm):
