@@ -2,8 +2,10 @@ package cache
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 
 	"github.com/redis/go-redis/v9"
@@ -31,7 +33,9 @@ import (
 // invalidate fearlessly without worrying that an in-flight Get will
 // race them and re-populate stale data.
 //
-// The fence is a per-facade generation counter ([Facade.gen]):
+// An L2-only facade ([WithOmitL1]) holds this across replicas with a
+// Redis lease (see getLeased). Every other facade holds it within one
+// process, with a per-facade generation counter ([Facade.gen]):
 // every mutation bumps it; every factory invocation captures the
 // generation at start and refuses to commit its result to L1+L2 if
 // the generation has advanced. The factory result is still returned
@@ -79,7 +83,9 @@ func WithTTL(ttl TTL) FacadeOption {
 
 // WithOmitL1 makes the facade single-tier (L2-only): no in-process
 // ristretto L1, every Get round-trips to Redis (L2), every Invalidate
-// is one Redis Del.
+// is one Redis Del. A miss fills the key only under a lease held in
+// Redis, so a value read before any replica's eviction is never
+// written back after it.
 //
 // Use this for facades where:
 //
@@ -154,18 +160,19 @@ func NewFacade[K comparable, V any](
 // but ARE logged at WARN.
 func (f *Facade[K, V]) Get(ctx context.Context, key K) (V, error) {
 	keyStr := f.keyer(key).String()
+	if f.omitL1 {
+		return f.getLeased(ctx, key, keyStr)
+	}
 
-	// L1 hit? (skipped entirely when omitL1).
-	if !f.omitL1 {
-		if raw, found := f.cache.L1.Get(keyStr); found {
-			var v V
-			if err := f.cache.Codec.Decode(raw, &v); err == nil {
-				return v, nil
-			}
-			// Decode failure on L1 is unexpected — value was encoded by
-			// us. Log + fall through to L2 + factory.
-			f.cache.Logger.Warn("cache: L1 decode failed", "facade", f.name, "key", keyStr)
+	// L1 hit?
+	if raw, found := f.cache.L1.Get(keyStr); found {
+		var v V
+		if err := f.cache.Codec.Decode(raw, &v); err == nil {
+			return v, nil
 		}
+		// Decode failure on L1 is unexpected — value was encoded by
+		// us. Log + fall through to L2 + factory.
+		f.cache.Logger.Warn("cache: L1 decode failed", "facade", f.name, "key", keyStr)
 	}
 
 	// L2 hit?
@@ -177,9 +184,7 @@ func (f *Facade[K, V]) Get(ctx context.Context, key K) (V, error) {
 				"facade", f.name, "key", keyStr, "err", decodeErr)
 			break
 		}
-		if !f.omitL1 {
-			f.cache.L1.SetWithTTL(keyStr, raw, int64(len(raw)), f.ttl.L1)
-		}
+		f.cache.L1.SetWithTTL(keyStr, raw, int64(len(raw)), f.ttl.L1)
 		return v, nil
 	case !errors.Is(err, redis.Nil):
 		f.cache.Logger.Warn("cache: L2 read failed",
@@ -223,8 +228,74 @@ func (f *Facade[K, V]) Get(ctx context.Context, key K) (V, error) {
 			f.cache.Logger.Warn("cache: L2 write failed",
 				"facade", f.name, "key", keyStr, "err", err)
 		}
-		if !f.omitL1 {
-			f.cache.L1.SetWithTTL(keyStr, raw, int64(len(raw)), f.ttl.L1)
+		f.cache.L1.SetWithTTL(keyStr, raw, int64(len(raw)), f.ttl.L1)
+		return v, nil
+	})
+	if err != nil {
+		var zero V
+		return zero, err
+	}
+	return val.(V), nil
+}
+
+// leasePrefix marks a key that holds a fill lease, not a value: no codec output starts with NUL.
+const leasePrefix = "\x00lease:"
+
+var (
+	// getOrLease answers what the key holds, first storing the lease ARGV[1] on an empty one.
+	getOrLease = redis.NewScript(`local v = redis.call('get', KEYS[1])
+if v then return v end
+redis.call('set', KEYS[1], ARGV[1], 'px', ARGV[2])
+return ARGV[1]`)
+	// replaceIfSame stores ARGV[2] only while the key still holds exactly ARGV[1].
+	replaceIfSame = redis.NewScript(`if redis.call('get', KEYS[1]) == ARGV[1] then
+redis.call('set', KEYS[1], ARGV[2], 'px', ARGV[3])
+end
+return 0`)
+)
+
+// getLeased is [Facade.Get] of an L2-only facade. The lease is in the key before the source is
+// read, and every eviction (a Del) or Set removes it, so only a read no eviction overtook is
+// stored. The flight is per lease: a Get that starts after an eviction holds another lease and
+// never joins the older read.
+func (f *Facade[K, V]) getLeased(ctx context.Context, key K, keyStr string) (V, error) {
+	ttl := f.ttl.L2WithJitter()
+	lease := leasePrefix + rand.Text()
+	held, err := getOrLease.Run(ctx, f.cache.L2, []string{keyStr}, lease, ttl.Milliseconds()).Text()
+	if err != nil {
+		f.cache.Logger.Warn("cache: L2 read failed", "facade", f.name, "key", keyStr, "err", err)
+		held = ""
+	}
+	leased := strings.HasPrefix(held, leasePrefix)
+	if held != "" && !leased {
+		var v V
+		decodeErr := f.cache.Codec.Decode([]byte(held), &v)
+		if decodeErr == nil {
+			return v, nil
+		}
+		f.cache.Logger.Warn("cache: L2 decode failed", "facade", f.name, "key", keyStr, "err", decodeErr)
+		// Lease the key in place of the unreadable bytes, and only those, so this read repairs it.
+		if err := replaceIfSame.Run(ctx, f.cache.L2, []string{keyStr}, held, lease, ttl.Milliseconds()).Err(); err != nil {
+			f.cache.Logger.Warn("cache: L2 write failed", "facade", f.name, "key", keyStr, "err", err)
+		}
+		held, leased = lease, true
+	}
+	if !leased {
+		// Redis is unreachable: answer from the source.
+		return f.factory(ctx, key)
+	}
+	val, err, _ := f.flight.Do(keyStr+held, func() (any, error) {
+		v, err := f.factory(ctx, key)
+		if err != nil {
+			return v, err
+		}
+		raw, err := f.cache.Codec.Encode(v)
+		if err != nil {
+			f.cache.Logger.Warn("cache: encode failed", "facade", f.name, "key", keyStr, "err", err)
+			return v, nil
+		}
+		if err := replaceIfSame.Run(ctx, f.cache.L2, []string{keyStr}, held, raw, ttl.Milliseconds()).Err(); err != nil {
+			f.cache.Logger.Warn("cache: L2 write failed", "facade", f.name, "key", keyStr, "err", err)
 		}
 		return v, nil
 	})

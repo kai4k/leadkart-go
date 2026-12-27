@@ -47,12 +47,11 @@ const maxGuardAttempts = 3
 // PersonChangeGuard protects every tenant's last active owner from a
 // person-level change (global suspension): such a change takes
 // the person's ownership away in every tenant at once, and no tenant-level
-// command ever sees it. Run proves, per tenant the person is an ACTIVE member
-// of, under that tenant's authority lock and RLS scope, that
-// authority.GuardLastOwner holds, and only then applies the change. The change
-// itself runs inside the last guarded tenant's transaction (or, when the person
-// has no active membership, in a transaction of its own), so the decision and
-// the write cannot be separated by a concurrent owner change there.
+// command ever sees it. Run uses ONE platform-scope transaction: it takes the
+// authority lock of every tenant the person is an ACTIVE member of (in tenant id
+// order, so two guards cannot wait on each other), proves authority.GuardLastOwner
+// in each, and applies the change while all of them are still held, so no owner
+// change in any of those tenants can land between the decision and the write.
 //
 // The membership list the decision starts from is read outside any lock, so the
 // change transaction first takes the PERSON ROW lock (a reactivation reads the
@@ -77,35 +76,47 @@ func NewPersonChangeGuard(uow pg.UnitOfWork, lock AuthorityLocker, m membership.
 	return PersonChangeGuard{w: newAuthorityWriter("NewPersonChangeGuard", uow, lock, m, r, p, now).rotating("NewPersonChangeGuard", l, newStamp)}
 }
 
-// guardPlan is what one guarded change decides with: the actor (zero for a change no
-// member decides), admit (refuses on the person's CURRENT memberships, Active and Inactive,
-// before any lock; nil admits any), check (runs under each active tenant's lock, with the fresh actor and
-// the member as it is committed now) and platform (no tenant lock at all: the change runs
-// in one platform-scope transaction, decided by admit alone).
+// guardPlan is what one guarded change decides with: admit (refuses on the person's CURRENT
+// memberships, Active and Inactive, before any lock; nil admits any) and platform (no tenant
+// lock and no last-owner check: the change is decided by admit alone).
 type guardPlan struct {
-	actor    authority.Actor
 	admit    func(current []*membership.Membership) error
-	check    func(ctx context.Context, tenantID tenancy.ID, actor authority.Actor, member authority.Member) error
 	platform bool
 }
 
 // Run applies change after guarding every tenant the person actively belongs
 // to. authority.ErrLastOwnerProtected means nothing was changed.
 func (g PersonChangeGuard) Run(ctx context.Context, personID person.ID, change func(ctx context.Context) error) error {
-	return g.run(ctx, personID, guardPlan{check: g.lastOwner}, change)
+	return g.run(ctx, personID, guardPlan{}, change)
 }
 
-// lastOwner is the check of [PersonChangeGuard.Run]: an active owner stays only when
-// another active owner of the tenant remains.
-func (g PersonChangeGuard) lastOwner(ctx context.Context, tenantID tenancy.ID, _ authority.Actor, member authority.Member) error {
-	if !member.IsOwner() {
-		return nil
+// guardOwners takes the authority lock of each tenant of active (ordered by tenant id) on the
+// caller's transaction and refuses when the person is the last active owner of one of them.
+func (g PersonChangeGuard) guardOwners(ctx context.Context, active []*membership.Membership, now time.Time) error {
+	for _, m := range active {
+		if err := g.w.lock.LockTenantAuthority(ctx, m.TenantID()); err != nil {
+			return fmt.Errorf("authority lock: %w", err)
+		}
+		// Re-read under the lock: the list was taken without it.
+		cur, member, err := g.w.facts.memberByID(ctx, m.TenantID(), m.ID(), now)
+		if errors.Is(err, membership.ErrNotFound) {
+			continue // gone since the list: lockVerifyAndChange restarts
+		}
+		if err != nil {
+			return err
+		}
+		if cur.Status() != membership.StatusActive || !member.IsOwner() {
+			continue
+		}
+		owners, err := g.w.facts.owners(ctx, m.TenantID(), now)
+		if err != nil {
+			return err
+		}
+		if err := authority.GuardLastOwner(member, owners); err != nil {
+			return err
+		}
 	}
-	owners, err := g.w.facts.owners(ctx, tenantID, g.w.now())
-	if err != nil {
-		return err
-	}
-	return authority.GuardLastOwner(member, owners)
+	return nil
 }
 
 // PrecheckCredentialChange is the decision of [PersonChangeGuard.RunCredentialChange] on
@@ -255,41 +266,17 @@ func (g PersonChangeGuard) runOnce(ctx context.Context, personID person.ID, plan
 			return err
 		}
 	}
-	active := activeOf(current)
-	if len(active) == 0 || plan.platform {
-		return g.w.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-			return g.lockVerifyAndChange(ctx, personID, current, change)
-		})
-	}
-	for i, m := range active {
-		last := i == len(active)-1
-		err := g.w.locked(ctx, m.TenantID(), plan.actor, now, func(ctx context.Context, actor authority.Actor) error {
-			// Re-read under the lock: the list above was taken without it.
-			cur, member, err := g.w.facts.memberByID(ctx, m.TenantID(), m.ID(), now)
-			switch {
-			case errors.Is(err, membership.ErrNotFound):
-				// gone since the list: nothing to protect here (the re-read below restarts)
-			case err != nil:
+	return g.w.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		if !plan.platform {
+			if err := g.guardOwners(ctx, activeOf(current), now); err != nil {
 				return err
-			case cur.Status() == membership.StatusActive:
-				if err := plan.check(ctx, m.TenantID(), actor, member); err != nil {
-					return err
-				}
 			}
-			if last {
-				return g.lockVerifyAndChange(ctx, personID, current, change)
-			}
-			return nil
-		})
-		if err != nil {
-			return err
 		}
-	}
-	return nil
+		return g.lockVerifyAndChange(ctx, personID, current, change)
+	})
 }
 
-// lockVerifyAndChange runs inside the change transaction (a tenant's, or the
-// platform's when the person has no active membership): it takes the person
+// lockVerifyAndChange runs inside the change transaction: it takes the person
 // row, re-reads the person's current memberships ON THAT TRANSACTION and applies
 // the change only when they are the ones the guard decided on (the same ids, each
 // in the same status).

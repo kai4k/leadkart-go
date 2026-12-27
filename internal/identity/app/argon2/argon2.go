@@ -116,6 +116,12 @@ func NeedsRehash(stored string) bool {
 	return memory < Memory || iterations < Iterations || parallel < Parallel
 }
 
+// CheckFormat answers [ErrFormat] for a stored hash [Verify] could not read.
+func CheckFormat(stored string) error {
+	_, _, _, _, _, err := parsePHC(stored)
+	return err
+}
+
 // parsePHC decodes a `$argon2id$v=19$m=...,t=...,p=...$salt$hash` string.
 // Returns the cost parameters + raw salt + raw hash. Strict — extra
 // segments, unknown variants, or wrong version → [ErrFormat].
