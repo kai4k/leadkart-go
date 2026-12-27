@@ -472,7 +472,8 @@ type RegisterMfaCodeRow struct {
 	CodeLockedUntil pgtype.Timestamptz
 }
 
-// ONE atomic statement counts one code of the factor a person holds, before the code is checked (round 4).
+// ONE atomic statement counts one code of the factor a person holds. The caller tries the code in the same
+// transaction and rolls the count back when it is right, so only wrong codes stay counted (round 4).
 // Mirrors mfa.CodeCount.Register (identitytest.MfaCodeCountsContract pins it): the row is locked, then a code
 // given while a lock stands changes nothing (counted false: it must not be checked); any other adds one, and
 // the one that makes a multiple of per_lock sets the lock, the nth for lock_secs[n], the last repeating. No

@@ -42,7 +42,7 @@ authenticator and recovery codes, with no window. Each code is counted and tried
 count's row until it commits, so parallel codes are never tried more often than the guesses left, and only a wrong
 code is committed: a right one is never counted, so one that then opens nothing (a challenge out of date, a
 suspended person) leaves no lock behind. Every tenth wrong code in a row sets a lock of 15 minutes doubling per
-lock up to 24 hours. While it stands no code is tried, a right one included, and none is counted. Only a right code
+lock up to 24 hours. While it stands no code is accepted, a right one included, and none is counted. Only a right code
 (in the transaction of the session or step-up it opens) or the staff reset of the factor takes the count back to
 zero (NIST 800-63B 5.2.2 counts consecutive failures); waiting, a password change, a password reset, new recovery
 codes and a replacement authenticator do not. The lock and its one security notice
