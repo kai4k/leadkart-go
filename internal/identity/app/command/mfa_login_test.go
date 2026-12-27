@@ -67,11 +67,11 @@ func newMfaRigWithBudget(t *testing.T, required bool, attempts command.MfaAttemp
 
 // newMfaRigWith is the rig over the enqueuer given (which writes to events), with the optional settings of base
 // (the logger and the request id source) carried over.
-func newMfaRigWith(t *testing.T, required bool, attempts command.MfaAttemptSpender, enqueuer command.MfaEventEnqueuer, events *sentEvents, base command.MfaSettings, wrap func(mfa.Repository) mfa.Repository) mfaRig {
+func newMfaRigWith(t *testing.T, required bool, attempts command.MfaAttemptSpender, enqueuer command.MfaEventEnqueuer, events *sentEvents, base command.MfaSettings, wrap func(mfa.Repository) mfa.Repository, persons ...func(person.Repository) person.Repository) mfaRig {
 	t.Helper()
 	codes := mfatest.NewFakeCodeCounts()
 	strikes := newFakeStrikes()
-	rig := newLoginRigOver(t, codeCountUoW{codes})
+	rig := newLoginRigOver(t, codeCountUoW{codes}, persons...)
 	factors := mfatest.NewFakeRepository()
 	var held mfa.Repository = factors
 	if wrap != nil {
@@ -1324,6 +1324,43 @@ func TestMeMfaEnrolment_OfferedOnlyToStaffWithAFactor(t *testing.T) {
 	if _, err := rig.handler.NewMeMfaEnrolment().Handle(t.Context(), staff); !errors.Is(err, command.ErrMfaNotOffered) {
 		t.Fatalf("an unenrolled staff member in optional: %v, want ErrMfaNotOffered", err)
 	}
+}
+
+// The enrolment start takes the person row before it writes: the new factor references the person,
+// and a guarded change holding the person exclusively goes on to write factor and sign-in rows.
+func TestMfaEnrolment_StartLocksThePersonBeforeItAddsTheFactor(t *testing.T) {
+	t.Parallel()
+	var order []string
+	events := &sentEvents{}
+	rig := newMfaRigWith(t, true, &mfaBudget{allow: 100}, events, events, command.MfaSettings{},
+		func(f mfa.Repository) mfa.Repository { return orderedFactors{f, &order} },
+		func(p person.Repository) person.Repository { return orderedPersons{p, &order} })
+	p := newUUIDPerson(t)
+	tn := newTenantWithSlug(t, "platform")
+	rig.router.slugs = map[tenancy.ID]string{tn.ID(): tenancy.PlatformSlug}
+	m := activeMembership(t, p, tn)
+	seedLoginCandidate(t, rig.wiredLoginRig, p, m, staffPassword)
+	if err := rig.tenants.Add(t.Context(), tn); err != nil {
+		t.Fatal(err)
+	}
+	ch := rig.passwordStep(t, p.ID())
+	order = nil
+	if _, err := rig.handler.NewMfaEnrolment().Handle(t.Context(), ch.Challenge.Token); err != nil {
+		t.Fatalf("enrolment: %v", err)
+	}
+	if want := []string{"person", "factor"}; !slices.Equal(order, want) {
+		t.Fatalf("enrolment locked and wrote %v, want %v", order, want)
+	}
+}
+
+type orderedFactors struct {
+	mfa.Repository
+	order *[]string
+}
+
+func (f orderedFactors) Add(ctx context.Context, factor *mfa.Factor) error {
+	*f.order = append(*f.order, "factor")
+	return f.Repository.Add(ctx, factor)
 }
 
 // sec2 M-7: the enrolment start rechecks the challenge: a password changed since it was issued spends it.

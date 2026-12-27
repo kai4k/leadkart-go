@@ -277,12 +277,13 @@ func (g PersonChangeGuard) runOnce(ctx context.Context, personID person.ID, plan
 }
 
 // lockVerifyAndChange runs inside the change transaction: it takes the person
-// row, re-reads the person's current memberships ON THAT TRANSACTION and applies
+// row, against person writers and against a new membership of theirs
+// ([person.Repository.GetByIDExclusive]), re-reads the person's current memberships ON THAT TRANSACTION and applies
 // the change only when they are the ones the guard decided on (the same ids, each
 // in the same status).
 func (g PersonChangeGuard) lockVerifyAndChange(ctx context.Context, personID person.ID, guarded []*membership.Membership, change func(ctx context.Context) error) error {
-	if err := g.w.lockPerson(ctx, personID); err != nil {
-		return err
+	if _, err := g.w.facts.persons.GetByIDExclusive(ctx, personID); err != nil {
+		return fmt.Errorf("lock person %s: %w", personID, err)
 	}
 	// The tenant authority lock and the person row are held: this read must not
 	// ask the pool for a second connection (see the type's comment), so it is the

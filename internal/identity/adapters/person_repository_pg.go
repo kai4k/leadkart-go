@@ -299,6 +299,9 @@ func (r *PersonRepository) GetByIDExclusive(ctx context.Context, id person.ID) (
 	if err != nil {
 		return nil, err
 	}
+	if _, ok := pg.TxFromContext(ctx); !ok {
+		return nil, errors.New("person repo: get by id exclusive: requires an ambient UnitOfWork transaction")
+	}
 	row, err := r.reader(ctx).GetPersonByIDExclusive(ctx, pgconv.PgUUID(uid))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

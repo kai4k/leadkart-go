@@ -43,6 +43,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
@@ -388,14 +389,19 @@ func TestImportMembers_AndAnActivationOfTheSamePeopleElsewhereBothComplete(t *te
 	}
 }
 
-// pausingLookup holds the import after it has read the persons its chunk names.
+// pausingLookup holds the import after it has read the persons its chunk names, and records the
+// backend of the import's transaction.
 type pausingLookup struct {
 	person.Repository
 	read, proceed chan struct{}
+	holder        *uint32
 }
 
 func (p pausingLookup) GetManyByEmail(ctx context.Context, es []email.Address) ([]*person.Person, error) {
 	out, err := p.Repository.GetManyByEmail(ctx, es)
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		*p.holder = tx.Conn().PgConn().PID()
+	}
 	close(p.read)
 	<-p.proceed
 	return out, err
@@ -429,7 +435,7 @@ func TestPersonChangeGuard_WaitsForAnImportJoiningThePerson(t *testing.T) {
 		t.Fatalf("seed the other company: %+v (err %v)", seed, err)
 	}
 
-	paused := pausingLookup{Repository: r.persons, read: make(chan struct{}), proceed: make(chan struct{})}
+	paused := pausingLookup{Repository: r.persons, read: make(chan struct{}), proceed: make(chan struct{}), holder: new(uint32)}
 	joining := command.NewImportMembersHandler(r.tx, paused, r.members, r.roles, r.history, adapters.NewAuthorityLockPG(), adapters.NewOutboxEnqueuer(),
 		r.now, newV7PersonID, newV7MembershipID, func() uuid.UUID { return r.chunk })
 	imported := make(chan error, 1)
@@ -449,28 +455,107 @@ func TestPersonChangeGuard_WaitsForAnImportJoiningThePerson(t *testing.T) {
 	guard := command.NewPersonChangeGuard(r.tx, adapters.NewAuthorityLockPG(), r.members, r.roles, r.persons,
 		adapters.NewLoginRepository(r.pool, r.tx), testNewStamp, r.now)
 	seen := 0
-	guarded := make(chan error, 1)
+	var guardErr error
+	guarded := make(chan struct{})
 	go func() {
-		guarded <- guard.Run(ctx, pid, func(ctx context.Context) error {
+		defer close(guarded)
+		guardErr = guard.Run(ctx, pid, func(ctx context.Context) error {
 			refs, err := r.members.ListCurrentRefsForPersonInTx(ctx, pid)
 			seen = len(refs)
 			return err
 		})
 	}()
-	var guardErr error
-	select {
-	case guardErr = <-guarded:
-		t.Error("the guard applied its change while an import was joining the person")
-		close(paused.proceed)
-	case <-time.After(2 * time.Second):
-		close(paused.proceed)
-		guardErr = <-guarded
+	if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), "%GetPersonByIDExclusive%", *paused.holder, guarded); err != nil {
+		t.Errorf("the guard never waited for the import joining the person: %v", err)
 	}
+	close(paused.proceed)
+	<-guarded
 	if err := <-imported; err != nil {
 		t.Errorf("import: %v", err)
 	}
 	if guardErr != nil || seen != 2 {
 		t.Errorf("the guard's change saw %d memberships (err %v), want 2", seen, guardErr)
+	}
+}
+
+// A new request supersedes the pending one while a staff edit of the same person, which locks the
+// person and then cancels that request, is under way: the request waits at the person, holding
+// nothing the edit needs. (It locked the old request first: the two deadlocked.)
+func TestCreateEmailChangeRequest_AndAStaffEditOfThePersonBothComplete(t *testing.T) {
+	t.Parallel()
+	r := newImportIntegrationRig(t, func(*pgxpool.Config) {})
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	m, err := r.members.GetByID(ctx, r.home.TenantID, r.home.MembershipID)
+	if err != nil {
+		t.Fatalf("member: %v", err)
+	}
+	requests := adapters.NewEmailChangeRequestRepository(r.pool, r.tx)
+	logins := adapters.NewLoginRepository(r.pool, r.tx)
+	create := command.NewEmailChangeRequestHandlers(
+		command.NewPersonChangeGuard(r.tx, adapters.NewAuthorityLockPG(), r.members, r.roles, r.persons, logins, testNewStamp, r.now),
+		r.tx, adapters.NewAuthorityLockPG(), r.members, r.roles, r.persons, logins, testNewStamp,
+		adapters.NewRefreshTokenFamilyRepository(r.pool, r.tx), requests, r.now,
+		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) }, newV7PersonID,
+	).NewCreate(noAttemptLimit{})
+	request := func(local string) error {
+		to, err := email.New(r.addr(local))
+		if err != nil {
+			return err
+		}
+		_, err = create.Handle(ctx, command.CreateEmailChangeRequestCommand{TenantID: r.home.TenantID, MembershipID: r.home.MembershipID,
+			NewEmail: to, Reason: "my address changed", Actor: r.owner})
+		return err
+	}
+	if err := request("older"); err != nil {
+		t.Fatalf("the pending request: %v", err)
+	}
+	pending, err := requests.GetPendingForPerson(ctx, r.home.TenantID, m.PersonID())
+	if err != nil {
+		t.Fatalf("pending: %v", err)
+	}
+
+	var createErr error
+	created := make(chan struct{})
+	started := false
+	editErr := r.tx.WithinTx(ctx, pg.TxScopePlatform, func(txCtx context.Context) error {
+		if _, err := r.persons.GetByIDExclusive(txCtx, m.PersonID()); err != nil {
+			return err
+		}
+		tx, ok := pg.TxFromContext(txCtx)
+		if !ok {
+			return errors.New("no transaction")
+		}
+		started = true
+		go func() {
+			defer close(created)
+			createErr = request("newer")
+		}()
+		if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), "%", tx.Conn().PgConn().PID(), created); err != nil {
+			return err
+		}
+		return requests.UpdateByID(txCtx, r.home.TenantID, pending.ID(), func(q *emailchange.Request) (bool, error) {
+			return true, q.Cancel(emailchange.CancelSuperseded, r.home.MembershipID, r.now())
+		})
+	})
+	if started {
+		<-created
+	}
+	if editErr != nil || createErr != nil {
+		t.Fatalf("staff edit: %v; new request: %v, want both to complete", editErr, createErr)
+	}
+}
+
+// Outside a transaction the exclusive read would release its lock as it returns: it is refused.
+func TestPersonRepository_TheExclusiveReadNeedsATransaction(t *testing.T) {
+	t.Parallel()
+	r := newImportIntegrationRig(t, func(*pgxpool.Config) {})
+	m, err := r.members.GetByID(t.Context(), r.home.TenantID, r.home.MembershipID)
+	if err != nil {
+		t.Fatalf("member: %v", err)
+	}
+	if _, err := r.persons.GetByIDExclusive(t.Context(), m.PersonID()); err == nil {
+		t.Fatal("GetByIDExclusive outside a transaction succeeded, its lock already released")
 	}
 }
 

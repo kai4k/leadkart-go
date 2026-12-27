@@ -356,7 +356,7 @@ func newLoginRig(t *testing.T) wiredLoginRig {
 }
 
 // newLoginRigOver is newLoginRig over the unit of work given.
-func newLoginRigOver(t *testing.T, uow pg.UnitOfWork) wiredLoginRig {
+func newLoginRigOver(t *testing.T, uow pg.UnitOfWork, wrapPersons ...func(person.Repository) person.Repository) wiredLoginRig {
 	t.Helper()
 
 	dummy, err := argon2.Hash("dummy-handler-unit-test")
@@ -383,6 +383,10 @@ func newLoginRigOver(t *testing.T, uow pg.UnitOfWork) wiredLoginRig {
 	memberships := membershiptest.NewFakeRepository()
 	roles := roletest.NewFakeRepository()
 	resolver := permissions.NewResolver(memberships, roles, now)
+	var held person.Repository = persons
+	for _, wrap := range wrapPersons {
+		held = wrap(held)
+	}
 
 	famSeq := 0
 	mintFamilyID := func() refreshtoken.FamilyID {
@@ -392,7 +396,7 @@ func newLoginRigOver(t *testing.T, uow pg.UnitOfWork) wiredLoginRig {
 	}
 
 	h := command.NewLoginHandler(
-		router, logins, families, tenants, persons, resolver, issuer,
+		router, logins, families, tenants, held, resolver, issuer,
 		now, 14*24*time.Hour, 14*24*time.Hour, dummy, mintFamilyID, testNewTokenID, newFakePhantomLockout(), uow,
 	)
 	return wiredLoginRig{

@@ -306,10 +306,12 @@ FOR KEY SHARE
 // unique email index per address, read FOR KEY SHARE, in id order, so a person the import
 // joins keeps their address (an email change is a key update) and stays until the import's
 // transaction ends. KEY SHARE, not SHARE: it does not conflict with the FOR NO KEY UPDATE
-// every other person writer takes (sign-in, activation, a credential issue, the person change
-// guard), so a chunk naming 500 people never waits for, or holds up, those writers, and an
-// activation of several of them in another company cannot deadlock with it. Same columns as
-// GetPersonByID.
+// of sign-in, activation or a credential issue, so a chunk never waits for, or holds up, those
+// writers, and an activation of several of its people in another company cannot deadlock with
+// it. It does conflict with the FOR UPDATE of the person change guard (GetPersonByIDExclusive),
+// as it must: a chunk waits for a guard changing one of its people, and that guard waits for a
+// chunk joining them. No deadlock: the guard holds one person and takes its tenant locks before
+// it, and the import takes its own tenant lock before this read. Same columns as GetPersonByID.
 func (q *Queries) GetPersonsByEmailsForKeyShare(ctx context.Context, emails []string) ([]IdentityPerson, error) {
 	rows, err := q.db.Query(ctx, getPersonsByEmailsForKeyShare, emails)
 	if err != nil {

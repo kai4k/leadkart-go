@@ -58,7 +58,8 @@ func (e MfaEnrolmentHandler) Handle(ctx context.Context, token string) (MfaSecre
 }
 
 // enrolAtSignIn answers the pending factor challenge c enrolled, creating it when there is none, in
-// one transaction that first rechecks c is current: a pending factor of an earlier challenge is
+// one transaction that takes the person row (before any factor or sign-in row, as a guarded change
+// does; the new factor references the person) and rechecks c is current: a pending factor of an earlier challenge is
 // revoked and the new one added. A live factor is [ErrMfaChallengeExpired] (the sign-in asked for an
 // enrolment the person no longer needs); a sign-in enrolment never touches a live factor.
 func (h LoginHandler) enrolAtSignIn(ctx context.Context, c jwt.MfaChallengeClaims) (*mfa.Factor, error) {
@@ -66,6 +67,9 @@ func (h LoginHandler) enrolAtSignIn(ctx context.Context, c jwt.MfaChallengeClaim
 	now := h.now()
 	var out *mfa.Factor
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		if err := h.opener().lockPerson(ctx, who, ErrMfaChallengeExpired); err != nil {
+			return err
+		}
 		if err := h.challengeCurrent(ctx, c, h.logins.GetByIDForShare); err != nil {
 			return err
 		}
