@@ -407,7 +407,7 @@ These are known, plain-language limits of this release. None is a bug to fix bef
 | `LEADKART_ARGON2__RESERVED_AUTHENTICATED` | 4 | 0..MAX_CONCURRENT-1 |
 | `LEADKART_IDENTITY__LOCKOUT_KEY` | none (required in production) | base64, at least 32 bytes |
 | `LEADKART_REFRESH__GRACE_WINDOW` | 30s | 0 (strict rotation) .. 120s, below `SLIDING_TTL` |
-| `LEADKART_REFRESH__ABSOLUTE_TTL` | 336h (14 days; a session ends this long after its login) | above `SLIDING_TTL` |
+| `LEADKART_REFRESH__ABSOLUTE_TTL` | 336h (14 days; a session ends this long after its login) | above `SLIDING_TTL`, at most 336h (startup fails above it) |
 | `LEADKART_REFRESH__SLIDING_TTL` | 24h: the IDLE timeout (a session unused for this long ends, 401 `session_expired`; a rotation renews it, never past `ABSOLUTE_TTL`). The owner's ruling of 2026-11-21 (it was 2h) | above `GRACE_WINDOW`, below `ABSOLUTE_TTL` |
 | `GOMEMLIMIT` | 900MiB (compose) | Go runtime setting |
 

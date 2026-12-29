@@ -327,53 +327,6 @@ func checkAccessTokenTTLBounded(t *testing.T, root, ext string) []finding {
 }
 
 // ----------------------------------------------------------------------------
-// D2: TestArch_RefreshTokenTTLBounded
-// ----------------------------------------------------------------------------
-//
-// Refresh-token absolute-expiry MUST be ≤ 14d. Per security.md "rotation
-// + absolute lifetime"; longer-living refresh tokens become bearer-key
-// equivalents.
-//
-// LeadKart stores refresh TTL as a config-injected duration (not a
-// constant). Walk every config-default site + the integration-test
-// constant declarations and bound them.
-func TestArch_RefreshTokenTTLBounded(t *testing.T) {
-	t.Parallel()
-	runGate(t, "TestArch_RefreshTokenTTLBounded", checkRefreshTokenTTLBounded)
-}
-
-func checkRefreshTokenTTLBounded(t *testing.T, root, ext string) []finding {
-	t.Helper()
-	maxMinutes := 14 * 24 * 60 // 14 days
-
-	re := regexp.MustCompile(`(?i)refresh\w*TTL\s*=\s*([\d]+)\s*\*\s*([\d]+)?\s*\*?\s*time\.(Hour|Minute|Second)`)
-
-	var out []finding
-	walkSources(t, root, "internal/identity", ext, true, func(rel string, src []byte) {
-		for _, m := range re.FindAllStringSubmatch(string(src), -1) {
-			n := atoi(m[1])
-			mult := 1
-			if m[2] != "" {
-				mult = atoi(m[2])
-			}
-			var minutes int
-			switch m[3] {
-			case "Second":
-				minutes = (n * mult) / 60
-			case "Minute":
-				minutes = n * mult
-			case "Hour":
-				minutes = n * mult * 60
-			}
-			if minutes > maxMinutes {
-				out = append(out, finding{key: rel, msg: "refresh-token TTL exceeds 14d (security.md): " + m[0]})
-			}
-		}
-	})
-	return out
-}
-
-// ----------------------------------------------------------------------------
 // D3: TestArch_JWTSigningMethodHS256OrRS256
 // ----------------------------------------------------------------------------
 //

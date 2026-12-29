@@ -107,6 +107,9 @@ func TestValidate_RejectsRefreshTTLInversion(t *testing.T) {
 			r.AbsoluteTTL = time.Hour
 			r.SlidingTTL = 24 * time.Hour
 		}},
+		{"absolute above the ceiling", func(r *config.RefreshConfig) {
+			r.AbsoluteTTL = config.MaxRefreshAbsoluteTTL + time.Second
+		}},
 		{"absolute = sliding", func(r *config.RefreshConfig) {
 			r.AbsoluteTTL = time.Hour
 			r.SlidingTTL = time.Hour
