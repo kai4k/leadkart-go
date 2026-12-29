@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -105,6 +106,32 @@ func TestSwitchCompany_OpensTheOtherCompany(t *testing.T) {
 	old, err := w.rig.families.GetByID(t.Context(), before[0].ID())
 	if err != nil || !old.IsRevoked() || old.RevokeReason() != refreshtoken.RevokeReasonCompanySwitched {
 		t.Fatalf("A's session: revoked %v reason %q (%v), want company_switched", old.IsRevoked(), old.RevokeReason(), err)
+	}
+}
+
+// A switch continues the sign-in: it does not restart the absolute session lifetime.
+func TestSwitchCompany_DoesNotExtendTheSignInPastItsAbsoluteLifetime(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	deadline := w.rig.clock.Add(config.MaxRefreshAbsoluteTTL)
+	inA := w.signedInTo(t, w.mA)
+
+	cmd := w.switchCmd(t, inA, w.mB.ID())
+	*w.rig.clock = deadline.Add(-time.Hour)
+	inB, err := w.switcher().Handle(t.Context(), cmd)
+	if err != nil {
+		t.Fatalf("switch inside the lifetime: %v", err)
+	}
+	for _, f := range w.activeFamilies(t) {
+		if got := f.CurrentToken().ExpiresAt(); got.After(deadline) {
+			t.Fatalf("the switched session's token expires %v, past the sign-in's deadline %v", got, deadline)
+		}
+	}
+
+	cmd = w.switchCmd(t, inB, w.mA.ID())
+	*w.rig.clock = deadline.Add(time.Second)
+	if _, err := w.switcher().Handle(t.Context(), cmd); !errors.Is(err, command.ErrSessionNotCurrent) {
+		t.Fatalf("switch after the deadline: %v, want ErrSessionNotCurrent", err)
 	}
 }
 

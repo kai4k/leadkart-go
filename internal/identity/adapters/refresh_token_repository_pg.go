@@ -284,6 +284,7 @@ func insertFamilyRow(ctx context.Context, q *db.Queries, f *refreshtoken.Family)
 		ProvenStamps:        stamps,
 		MfaAt:               pgconv.PgTimestamp(f.MfaAt()),
 		StepUpAt:            pgconv.PgTimestamp(f.StepUpAt()),
+		SignedInAt:          pgconv.PgRequiredTimestamp(f.SignedInAt()),
 	})
 	if err != nil {
 		return fmt.Errorf("refresh token repo: insert family: %w", err)
@@ -475,6 +476,7 @@ func hydrateFamily(ctx context.Context, q *db.Queries, row db.IdentityRefreshTok
 		Proven:       provenFromPg(row.ProvenMembershipIds, row.ProvenStamps),
 		MfaAt:        pgconv.TimeFromPg(row.MfaAt),
 		StepUpAt:     pgconv.TimeFromPg(row.StepUpAt),
+		SignedInAt:   pgconv.TimeFromPg(row.SignedInAt),
 	}), nil
 }
 
