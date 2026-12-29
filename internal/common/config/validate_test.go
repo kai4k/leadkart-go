@@ -801,3 +801,10 @@ func TestConfig_ProductionNeedsCursorKeys(t *testing.T) {
 		t.Fatalf("CursorKeyring = %v, %v; want two keys, c2 in front", keys, err)
 	}
 }
+
+func TestMaxRefreshAbsoluteTTL_IsFourteenDays(t *testing.T) {
+	t.Parallel()
+	if config.MaxRefreshAbsoluteTTL != 14*24*time.Hour {
+		t.Fatalf("ceiling %v, want 14 days (ADR 0069 decision (h))", config.MaxRefreshAbsoluteTTL)
+	}
+}

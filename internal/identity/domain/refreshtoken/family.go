@@ -60,7 +60,7 @@ var ErrRevoked = errs.New(errs.KindUnauthenticated, "refreshtoken", "family is r
 var ErrExpired = errs.New(errs.KindUnauthenticated, "refreshtoken", "token expired")
 
 // ErrSessionExpired is returned when the family is older than its absolute
-// lifetime ([RotationParams.AbsoluteTTL], counted from the family's creation): no
+// lifetime ([RotationParams.AbsoluteTTL], counted from the sign-in): no
 // rotation, however recent the last one, extends a session past it. The family is
 // revoked with [RevokeReasonAbsoluteTTL] as a side effect.
 var ErrSessionExpired = errs.New(errs.KindUnauthenticated, "refreshtoken", "session reached its absolute lifetime")
@@ -395,7 +395,7 @@ type RotationParams struct {
 	// TTL is the idle lifetime of a token minted by this rotation (never beyond the
 	// family's absolute deadline).
 	TTL time.Duration
-	// AbsoluteTTL is the lifetime of the whole family counted from its creation; 0
+	// AbsoluteTTL is the lifetime of the whole family counted from the sign-in; 0
 	// disables the bound (domain tests only: the host always passes a value).
 	AbsoluteTTL time.Duration
 	// GraceWindow is how long after its rotation a consumed token may be presented

@@ -122,16 +122,41 @@ func TestSwitchCompany_DoesNotExtendTheSignInPastItsAbsoluteLifetime(t *testing.
 	if err != nil {
 		t.Fatalf("switch inside the lifetime: %v", err)
 	}
-	for _, f := range w.activeFamilies(t) {
-		if got := f.CurrentToken().ExpiresAt(); got.After(deadline) {
-			t.Fatalf("the switched session's token expires %v, past the sign-in's deadline %v", got, deadline)
-		}
-	}
+	// Loaded before the second switch, refreshed after it: the refresh spends the session.
+	switched := w.activeFamilies(t)
 
 	cmd = w.switchCmd(t, inB, w.mA.ID())
 	*w.rig.clock = deadline.Add(time.Second)
 	if _, err := w.switcher().Handle(t.Context(), cmd); !errors.Is(err, command.ErrSessionNotCurrent) {
 		t.Fatalf("switch after the deadline: %v, want ErrSessionNotCurrent", err)
+	}
+
+	for _, f := range switched {
+
+		if got := f.CurrentToken().ExpiresAt(); got.After(deadline) {
+			t.Fatalf("the switched session's token expires %v, past the sign-in's deadline %v", got, deadline)
+		}
+		// A refresh of the switched session counts from the sign-in too.
+		refresh := func(next string, at time.Time) error {
+			candidate, err := refreshtoken.NewTokenHash(strings.Repeat(next, 64))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.RotateWithGrace(refreshtoken.RotationParams{
+				NextTokenID: refreshtoken.TokenID(ids.NewV7().String()), Presented: f.CurrentToken().Hash(), Candidate: candidate,
+				TTL: config.MaxRefreshAbsoluteTTL, AbsoluteTTL: config.MaxRefreshAbsoluteTTL, Now: at,
+			})
+			return err
+		}
+		if err := refresh("a", deadline.Add(-time.Minute)); err != nil {
+			t.Fatalf("refresh inside the lifetime: %v", err)
+		}
+		if got := f.CurrentToken().ExpiresAt(); !got.Equal(deadline) {
+			t.Fatalf("the refreshed token expires %v, want the sign-in's deadline %v", got, deadline)
+		}
+		if err := refresh("b", deadline.Add(time.Second)); !errors.Is(err, refreshtoken.ErrSessionExpired) {
+			t.Fatalf("refresh after the deadline: %v, want ErrSessionExpired", err)
+		}
 	}
 }
 

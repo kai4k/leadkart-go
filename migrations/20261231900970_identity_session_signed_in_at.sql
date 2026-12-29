@@ -4,8 +4,8 @@
 -- identity.refresh_token_families gains signed_in_at. A company switch opens a new family for the
 -- same sign-in and carries it, so the absolute lifetime is counted from it, not from created_at.
 --
--- Existing rows take created_at: where a session was already switched, the original sign-in time
--- was never stored. The default lets a binary older than the column keep inserting during a deploy.
+-- Existing rows take created_at, so a session switched before this migration counts from that
+-- switch (nothing is deployed yet, so no such session exists). The default lets a binary older than the column keep inserting during a deploy.
 --
 -- Down drops the column: the lifetime is counted from created_at again.
 

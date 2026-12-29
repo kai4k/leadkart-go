@@ -278,7 +278,7 @@ const MaxRefreshAbsoluteTTL = 14 * 24 * time.Hour
 //
 //   - AbsoluteTTL (default and maximum 14d, LEADKART_REFRESH__ABSOLUTE_TTL): a session ends this
 //     long after the login that opened its family, however often it was rotated
-//     (enforced in Family.RotateWithGrace from the family's created_at; a refresh
+//     (enforced in Family.RotateWithGrace from the family's signed_in_at; a refresh
 //     past it answers 401 refresh_rejected with reason session_expired and the
 //     family is revoked with reason absolute_ttl). It is also the lifetime of each
 //     refresh token, clamped to that deadline.
