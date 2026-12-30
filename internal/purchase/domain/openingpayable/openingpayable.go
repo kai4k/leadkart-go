@@ -36,6 +36,10 @@ var (
 	ErrInvalid = errors.New("openingpayable: invalid")
 	// ErrExceedsOutstanding — a payment larger than what is still owed (409).
 	ErrExceedsOutstanding = errors.New("openingpayable: more than the outstanding amount")
+	// ErrSettled — money was paid on the entry or used from it, so it can no longer be cancelled (409).
+	ErrSettled = errors.New("openingpayable: money has already moved on this entry")
+	// ErrCancelled — the entry is cancelled and takes no further change (409).
+	ErrCancelled = errors.New("openingpayable: the entry is cancelled")
 )
 
 // Limits mirroring the CHECK constraints of purchase.opening_payables.
@@ -44,6 +48,8 @@ const (
 	MaxNumberChars = 100
 	// MaxTermsDays bounds the credit terms a missing due date is worked out from.
 	MaxTermsDays = 365
+	// MaxReasonChars bounds why an entry was cancelled.
+	MaxReasonChars = 500
 )
 
 // ID is the primary key (a UUID).
@@ -120,6 +126,10 @@ type OpeningPayable struct {
 	operatorPerson  string
 	origin          *bulkimport.Origin
 	events          []Event
+	cancelledAt     time.Time
+	cancelReason    string
+	cancelledBy     memberid.ID
+	cancelOperator  string
 }
 
 // build checks the input and makes the entry; its factories record the fact.
@@ -345,6 +355,10 @@ type Snapshot struct {
 	UpdatedAt        time.Time
 	CreatedBy        memberid.ID
 	OperatorPerson   string
+	CancelledAt      time.Time
+	CancelReason     string
+	CancelledBy      memberid.ID
+	CancelOperator   string
 	// Origin is the import and key the entry landed under; nil when it carries no key.
 	Origin *bulkimport.Origin
 }
@@ -357,6 +371,7 @@ func UnmarshalFromDB(s Snapshot) *OpeningPayable {
 		openPaise: s.OpenPaise, paid: s.PaidPaise, applied: s.AppliedPaise, outstanding: s.OutstandingPaise, importID: s.ImportID,
 		version: s.Version, createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, createdBy: s.CreatedBy,
 		operatorPerson: s.OperatorPerson, origin: s.Origin,
+		cancelledAt: s.CancelledAt, cancelReason: s.CancelReason, cancelledBy: s.CancelledBy, cancelOperator: s.CancelOperator,
 	}
 }
 
@@ -511,6 +526,9 @@ var ErrNotABill = errors.New("openingpayable: only a bill's number is filled")
 func (o *OpeningPayable) FillNumber(number string, now time.Time) (changed bool, err error) {
 	if o.kind != KindBill {
 		return false, fmt.Errorf("%w: %s is a %s", ErrNotABill, o.id, o.kind)
+	}
+	if !o.cancelledAt.IsZero() {
+		return false, fmt.Errorf("%w: opening payable %s", ErrCancelled, o.id)
 	}
 	number, err = fieldcheck.Text(ErrInvalid, "number", number, MaxNumberChars, false)
 	if err != nil {

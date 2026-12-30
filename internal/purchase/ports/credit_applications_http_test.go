@@ -91,6 +91,7 @@ func newCreditRig(t *testing.T, perms ...string) *creditRig {
 			GetDebitNote:      query.NewGetDebitNoteHandler(notes, names),
 		},
 	}
+	a.Commands.CancelOpeningPayable = command.NewCancelOpeningPayableHandler(passThrough{}, passThrough{}, openings, clock)
 	r.mux = http.NewServeMux()
 	ports.AddRoutes(r.mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: perms}, stubStampValidator{}, testExporter(), noAsks{})
 	return r

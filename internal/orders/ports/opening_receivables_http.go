@@ -6,16 +6,19 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 )
@@ -25,6 +28,10 @@ const (
 	errCodeOpeningReceivableNotFound  = "opening_receivable_not_found"
 	// errCodeBillNumberTaken: a filled number is the customer's bill of that date already (409, per field).
 	errCodeBillNumberTaken = "bill_number_taken"
+	// errCodeOpeningReceivableSettled: money has moved on the entry, so it cannot be cancelled (409).
+	errCodeOpeningReceivableSettled = "opening_receivable_settled"
+	// errCodeOpeningReceivableCancelled: the entry was cancelled; it takes no change (409).
+	errCodeOpeningReceivableCancelled = "opening_receivable_cancelled"
 )
 
 func parseOpeningReceivableID(w http.ResponseWriter, r *http.Request) (openingreceivable.ID, bool) {
@@ -41,7 +48,12 @@ func openingReceivableToDto(v query.OpeningReceivableView) OpeningReceivableDto 
 	for _, n := range v.CreditNotes {
 		notes = append(notes, creditNoteToDto(n))
 	}
+	var cancelledAt *time.Time
+	if !v.CancelledAt.IsZero() {
+		cancelledAt = &v.CancelledAt
+	}
 	return OpeningReceivableDto{
+		CancelledAt: cancelledAt, CancelReason: v.CancelReason,
 		CreditNotes: notes,
 		ID:          v.ID, CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164,
 		Kind: v.Kind, Number: v.Number, BillDate: v.BillDate.Format(dateLayout), DueOn: v.DueOn.Format(dateLayout),
@@ -112,21 +124,78 @@ func handleFillOpeningReceivable(log *slog.Logger, a app.Application) http.Handl
 			MayRead: func(ctx context.Context) bool {
 				return authn.Satisfies(ctx, permission.IdentityPermissions.Orders.Payments.Read)
 			},
-			Read: func(ctx context.Context) (OpeningReceivableDto, error) {
-				scope, err := orderScope(ctx, a)
-				if err != nil {
-					return OpeningReceivableDto{}, err
-				}
-				v, err := a.Queries.GetOpeningReceivable.Handle(ctx, query.GetOpeningReceivableQuery{TenantID: tid, ID: id, Scope: scope})
-				if err != nil {
-					return OpeningReceivableDto{}, err
-				}
-				return openingReceivableToDto(v), nil
-			},
+			Read:      func(ctx context.Context) (OpeningReceivableDto, error) { return readOpeningReceivable(ctx, a, tid, id) },
 			Hidden:    func(err error) bool { return errors.Is(err, openingreceivable.ErrNotFound) },
 			WriteJSON: httpanswer.WriteJSON,
 		})
 	})
+}
+
+func readOpeningReceivable(ctx context.Context, a app.Application, tid tenancy.ID, id openingreceivable.ID) (OpeningReceivableDto, error) {
+	scope, err := orderScope(ctx, a)
+	if err != nil {
+		return OpeningReceivableDto{}, err
+	}
+	v, err := a.Queries.GetOpeningReceivable.Handle(ctx, query.GetOpeningReceivableQuery{TenantID: tid, ID: id, Scope: scope})
+	if err != nil {
+		return OpeningReceivableDto{}, err
+	}
+	return openingReceivableToDto(v), nil
+}
+
+// handleCancelOpeningReceivable is POST /api/v1/orders/opening-receivables/{id}/cancellations: cancels an entry
+// imported wrong, so the right one can be imported; a repeat changes nothing. It answers the entry as its GET to a
+// caller who may read it (orders.payments.read), else 204 (ADR 0074). 404 unknown; 409 opening_receivable_settled
+// (money has moved on it); 422 a refused reason.
+func handleCancelOpeningReceivable(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, tid, ok := actorTenant(w, r)
+		if !ok {
+			return
+		}
+		by, operator, ok := creditAuthor(w, r)
+		if !ok {
+			return
+		}
+		id, ok := parseOpeningReceivableID(w, r)
+		if !ok {
+			return
+		}
+		var req ReasonRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		err := a.Commands.CancelOpeningReceivable.Handle(r.Context(), command.CancelOpeningReceivableCommand{
+			TenantID: tid, OpeningReceivableID: id, Reason: req.Reason, Author: creditapplication.Author{MembershipID: by, OperatorPersonID: operator},
+		})
+		httpanswer.Answer(w, r, httpanswer.Mutation[OpeningReceivableDto]{
+			Log: log, What: "read opening receivable after cancel", Status: http.StatusOK, Err: err,
+			MapErr: func(w http.ResponseWriter, err error) { writeCancelOpeningRefusal(w, r, log, err) },
+			MayRead: func(ctx context.Context) bool {
+				return authn.Satisfies(ctx, permission.IdentityPermissions.Orders.Payments.Read)
+			},
+			Read:      func(ctx context.Context) (OpeningReceivableDto, error) { return readOpeningReceivable(ctx, a, tid, id) },
+			Hidden:    func(err error) bool { return errors.Is(err, openingreceivable.ErrNotFound) },
+			WriteJSON: httpanswer.WriteJSON,
+		})
+	})
+}
+
+// writeCancelOpeningRefusal answers a refused cancel of an opening receivable.
+func writeCancelOpeningRefusal(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
+	switch {
+	case errors.Is(err, openingreceivable.ErrNotFound):
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOpeningReceivableNotFound, "")
+	case errors.Is(err, openingreceivable.ErrSettled):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOpeningReceivableSettled, openingreceivable.ErrSettled.Error())
+	case errors.Is(err, textlimit.ErrInvalid):
+		te, _ := textlimit.Of(err)
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+	case errors.Is(err, openingreceivable.ErrInvalid):
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidation, map[string][]string{"reason": {"required"}})
+	default:
+		internal(w, log, r, "cancel opening receivable", err)
+	}
 }
 
 // writeFillNumberRefusal answers a refused fill of an opening bill's number.
@@ -134,6 +203,8 @@ func writeFillNumberRefusal(w http.ResponseWriter, r *http.Request, log *slog.Lo
 	field := openingreceivable.FieldBillNumber
 	switch {
 	case completenesshttp.WriteAlreadySet(w, err, nil):
+	case errors.Is(err, openingreceivable.ErrCancelled):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOpeningReceivableCancelled, openingreceivable.ErrCancelled.Error())
 	case errors.Is(err, openingreceivable.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOpeningReceivableNotFound, "")
 	case errors.Is(err, openingreceivable.ErrDuplicate):
@@ -204,6 +275,8 @@ func writeOpeningCreditNoteRefusal(w http.ResponseWriter, r *http.Request, log *
 	case writeNoteLineRefusal(w, err), writeSeriesFull(w, err), completenesshttp.WriteProblem(w, err):
 	case errors.Is(err, openingreceivable.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOpeningReceivableNotFound, "")
+	case errors.Is(err, openingreceivable.ErrCancelled):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOpeningReceivableCancelled, openingreceivable.ErrCancelled.Error())
 	case errors.Is(err, command.ErrOpeningNotBill):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOpeningNotBill, err.Error())
 	case errors.Is(err, command.ErrOpeningNumberMissing):

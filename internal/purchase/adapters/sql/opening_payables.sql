@@ -34,7 +34,8 @@ FROM   (SELECT unnest(sqlc.arg('ids')::uuid[])                AS id,
 
 -- name: GetOpeningPayable :one
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise
+       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise,
+       cancelled_at, cancel_reason, cancelled_by_membership_id, cancel_operator_person_id
 FROM   purchase.opening_payables
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
@@ -43,7 +44,8 @@ AND    id        = sqlc.arg('id');
 -- The row a credit application settles or a number fill writes, locked so a money write and a fill never lose each
 -- other's change (two money writes of its supplier already queue on the supplier's money lock).
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise
+       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise,
+       cancelled_at, cancel_reason, cancelled_by_membership_id, cancel_operator_person_id
 FROM   purchase.opening_payables
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id')
@@ -51,10 +53,12 @@ FOR    UPDATE;
 
 -- name: UpdateOpeningPayable :exec
 -- Only the settlement moves (paid, applied from an opening credit, outstanding), and a bill's missing number is
--- filled once (lane OA round 1; the trigger of migrations 20261214210002 and 20261215000001 refuses any other change).
+-- filled once (lane OA round 1); a cancel sets the cancel columns once (the trigger of migrations 20261214210002 and 20261215000001 refuses any other change).
 UPDATE purchase.opening_payables
 SET    paid_paise = sqlc.arg('paid_paise'), applied_paise = sqlc.arg('applied_paise'), outstanding_paise = sqlc.arg('outstanding_paise'),
-       number = sqlc.arg('number'), version = sqlc.arg('version'), updated_at = sqlc.arg('updated_at')
+       number = sqlc.arg('number'), version = sqlc.arg('version'), updated_at = sqlc.arg('updated_at'),
+       cancelled_at = sqlc.narg('cancelled_at'), cancel_reason = sqlc.narg('cancel_reason'),
+       cancelled_by_membership_id = sqlc.narg('cancelled_by_membership_id'), cancel_operator_person_id = sqlc.narg('cancel_operator_person_id')
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
 
@@ -74,7 +78,8 @@ JOIN   purchase.opening_payables o
  AND   o.supplier_id = k.supplier_id
  AND   o.kind        = k.kind
  AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date))
- AND   (k.kind = 'difference' OR k.number <> '');
+ AND   (k.kind = 'difference' OR k.number <> '')
+ AND   o.cancelled_at IS NULL;
 
 -- name: ListOpeningPayableIDsBySourceKeys :many
 -- The company's openings carrying one of the source keys (the record is its own claim: design 2026-12-12
@@ -82,4 +87,5 @@ JOIN   purchase.opening_payables o
 SELECT id, source_key, import_id
 FROM   purchase.opening_payables
 WHERE  tenant_id  = sqlc.arg('tenant_id')
-AND    source_key = ANY(sqlc.arg('source_keys')::text[]);
+AND    source_key = ANY(sqlc.arg('source_keys')::text[])
+AND    cancelled_at IS NULL;

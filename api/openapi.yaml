@@ -11046,6 +11046,39 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/opening-receivables/{openingReceivableId}/cancellations:
+    post:
+      tags: [orders]
+      summary: Cancel an opening receivable imported wrong
+      description: |
+        Takes a wrongly imported entry out of the books with the `reason`: nothing is owed or on account any
+        more, the imported values stay as history (`cancelled_at`, `cancel_reason`), and its bill number can
+        be imported again. Only an entry no money has moved on (no customer credit applied, no credit note)
+        can be cancelled, else 409 `opening_receivable_settled`. A repeated cancel changes nothing. Gate
+        `orders.customers.import`; answers the entry as its GET to a holder of `orders.payments.read`, else
+        204 (ADR 0074).
+      x-required-permissions: [orders.customers.import]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - { $ref: '#/components/parameters/OpeningReceivableId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreditReasonRequest' }
+      responses:
+        '200': { description: The opening receivable as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/OpeningReceivableDto' } } } }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { description: "`opening_receivable_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`opening_receivable_settled`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/opening-receivables/{openingReceivableId}/credit-notes:
     post:
       tags: [orders]
@@ -11082,7 +11115,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { description: "`opening_receivable_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '409': { description: "`opening_not_bill` — a difference, on-account receipt or credit; `opening_number_missing` — fill the bill number first (PATCH); `number_series_full`; `tenant_not_active`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`opening_not_bill` — a difference, on-account receipt or credit; `opening_number_missing` — fill the bill number first (PATCH); `opening_receivable_cancelled`; `number_series_full`; `tenant_not_active`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`credit_note_exceeds_invoice` — the notes on the bill would pass its amount; `credit_note_limit_reached`; `credit_note_invalid` — `errors: {\"lines[i].<field>\": [code]}` for an unknown product, no HSN or GST rate, a batch of another product, a bad condition, quantity or unit value; `missing_field` — the company or customer state is not recorded; `reason_too_long`; `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -11151,7 +11184,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { description: "`opening_receivable_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '409': { description: '`bill_number_taken` (`errors.bill_number: [bill_number_taken]`): the customer''s bill of that date has this number.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: '`bill_number_taken` (`errors.bill_number: [bill_number_taken]`): the customer''s bill of that date has this number. `opening_receivable_cancelled`.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: '`field_already_set` (`errors.bill_number: [field_already_set]`) or `validation_failed` (`errors.bill_number`: `required`, `invalid`, `not_a_bill`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -17790,6 +17823,37 @@ paths:
         '404': { description: '`opening_payable_not_found`', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: '`bill_number_taken` (`errors.bill_number: [bill_number_taken]`): the supplier''s bill of that date has this number.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: '`field_already_set` (`errors.bill_number: [field_already_set]`) or `validation_failed` (`errors.bill_number`: `required`, `invalid`, `not_a_bill`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/opening-payables/{openingPayableId}/cancellations:
+    post:
+      tags: [purchase]
+      summary: Cancel an opening payable imported wrong
+      description: |
+        Takes a wrongly imported entry out of the books with the `reason`: it owes and credits nothing, keeps
+        its imported values as history (`cancelled_at`, `cancel_reason`), and its bill number can be imported
+        again. Only an entry no money has moved on (nothing paid, nothing applied) can be cancelled, else 409
+        `opening_payable_settled`. A repeated cancel changes nothing. Gate `purchase.suppliers.import`; answers
+        the entry as its GET to a holder of `purchase.payments.read`, else 204 (ADR 0074).
+      x-required-permissions: [purchase.suppliers.import]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - { $ref: '#/components/parameters/OpeningPayableId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PurchaseReasonRequest' }
+      responses:
+        '200': { description: The opening payable as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/OpeningPayableDto' } } } }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`opening_payable_settled`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/opening-payables/bulk/retry:
     post:
@@ -29205,7 +29269,7 @@ components:
 
     OpeningReceivableDto:
       type: object
-      required: [id, customer_lead_id, customer_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, applied_in_paise, applied_out_paise, outstanding_paise, status, days_past_due, import_id, created_at, missing_fields, credit_notes]
+      required: [id, customer_lead_id, customer_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, applied_in_paise, applied_out_paise, outstanding_paise, status, days_past_due, import_id, created_at, missing_fields, credit_notes, cancelled_at, cancel_reason]
       properties:
         id:                   { type: string, format: uuid }
         customer_lead_id:     { type: string, format: uuid }
@@ -29221,17 +29285,19 @@ components:
         applied_in_paise:     { type: integer, format: int64, minimum: 0, description: 'The customer credit applied to it, net of reversals (was `credit_applied_paise`).' }
         applied_out_paise:    { type: integer, format: int64, minimum: 0, description: 'Its own credit applied to other bills, net of reversals: an opening credit as a source.' }
         outstanding_paise:    { type: integer, format: int64, description: 'open − applied_in + applied_out (an opening takes no payments); negative for a credit not yet applied.' }
-        status:               { type: string, enum: [paid, not_due, due_soon, due_today, overdue, on_account], description: '`on_account` for an on-account receipt (label it On account): a credit, never due.' }
+        status:               { type: string, enum: [paid, not_due, due_soon, due_today, overdue, on_account, cancelled], description: '`on_account` for an on-account receipt (label it On account): a credit, never due. `cancelled` for a cancelled entry: nothing is owed and it is not aged.' }
         days_past_due:        { type: integer, minimum: 0 }
         bucket:               { type: string, enum: [not_due, 1-30, 31-60, 61-90, 90+], description: 'Absent for a credit: it is never aged.' }
         import_id:            { type: string, format: uuid }
         created_at:           { type: string, format: date-time }
         missing_fields:       { type: array, items: { $ref: '#/components/schemas/MissingFieldGap' }, description: 'What the import left missing: `bill_number` for a bill imported without one (it blocks nothing; fill it with PATCH). Empty otherwise.' }
         credit_notes:         { type: array, items: { $ref: '#/components/schemas/CreditNoteDto' }, description: 'Credit notes for goods returned against this bill, oldest first.' }
+        cancelled_at:         { type: [string, 'null'], format: date-time, description: 'Set once a wrongly imported entry was cancelled: it then owes nothing.' }
+        cancel_reason:        { type: string, description: Why it was cancelled; empty while it stands. }
 
     OpeningPayableDto:
       type: object
-      required: [id, supplier_id, supplier_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, paid_paise, outstanding_paise, applied_paise, import_id, version, created_at, updated_at, missing_fields]
+      required: [id, supplier_id, supplier_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, paid_paise, outstanding_paise, applied_paise, import_id, version, created_at, updated_at, missing_fields, cancelled_at, cancel_reason]
       description: 'What the company owed a supplier at the cut-over to LeadKart, imported from its old books (lane OA round 1).'
       properties:
         id:                { type: string, format: uuid }
@@ -29252,6 +29318,8 @@ components:
         created_at:        { type: string, format: date-time }
         updated_at:        { type: string, format: date-time }
         missing_fields:    { type: array, items: { $ref: '#/components/schemas/MissingFieldGap' }, description: 'What the import left missing: `bill_number` for a bill imported without one (it blocks nothing; fill it with PATCH). Empty otherwise.' }
+        cancelled_at:      { type: [string, 'null'], format: date-time, description: 'Set once a wrongly imported entry was cancelled: it then owes nothing.' }
+        cancel_reason:     { type: string, description: Why it was cancelled; empty while it stands. }
 
     FillOpeningBillNumberRequest:
       type: object

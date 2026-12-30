@@ -25,3 +25,15 @@ type Registered struct {
 }
 
 func (Registered) isOpeningPayableEvent() {}
+
+// Cancelled — a wrongly imported opening payable was taken out of the books.
+type Cancelled struct {
+	PayableID  ID
+	TenantID   tenancy.ID
+	SupplierID string
+	OpenPaise  int64
+	Reason     string
+	At         time.Time
+}
+
+func (Cancelled) isOpeningPayableEvent() {}

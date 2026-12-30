@@ -11,6 +11,42 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const cancelOpeningReceivable = `-- name: CancelOpeningReceivable :execrows
+UPDATE orders.opening_receivables
+SET    cancelled_at               = $1,
+       cancel_reason              = $2,
+       cancelled_by_membership_id = $3,
+       cancel_operator_person_id  = $4
+WHERE  tenant_id = $5
+AND    id        = $6
+AND    cancelled_at IS NULL
+`
+
+type CancelOpeningReceivableParams struct {
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            *string
+	CancelledByMembershipID pgtype.UUID
+	CancelOperatorPersonID  pgtype.UUID
+	TenantID                pgtype.UUID
+	ID                      pgtype.UUID
+}
+
+// Cancels a standing entry (the domain's Cancel decides, under the customer's money lock).
+func (q *Queries) CancelOpeningReceivable(ctx context.Context, arg CancelOpeningReceivableParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelOpeningReceivable,
+		arg.CancelledAt,
+		arg.CancelReason,
+		arg.CancelledByMembershipID,
+		arg.CancelOperatorPersonID,
+		arg.TenantID,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const fillOpeningReceivableNumber = `-- name: FillOpeningReceivableNumber :execrows
 UPDATE orders.opening_receivables
 SET    number    = $1
@@ -40,7 +76,8 @@ func (q *Queries) FillOpeningReceivableNumber(ctx context.Context, arg FillOpeni
 
 const getOpeningReceivable = `-- name: GetOpeningReceivable :one
 SELECT id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise,
-       open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key
+       open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key,
+       cancelled_at, cancel_reason, cancelled_by_membership_id, cancel_operator_person_id
 FROM   orders.opening_receivables
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -70,13 +107,18 @@ func (q *Queries) GetOpeningReceivable(ctx context.Context, arg GetOpeningReceiv
 		&i.CreatedByMembershipID,
 		&i.OperatorPersonID,
 		&i.SourceKey,
+		&i.CancelledAt,
+		&i.CancelReason,
+		&i.CancelledByMembershipID,
+		&i.CancelOperatorPersonID,
 	)
 	return i, err
 }
 
 const getOpeningReceivableForUpdate = `-- name: GetOpeningReceivableForUpdate :one
 SELECT id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise,
-       open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key
+       open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key,
+       cancelled_at, cancel_reason, cancelled_by_membership_id, cancel_operator_person_id
 FROM   orders.opening_receivables
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -109,6 +151,10 @@ func (q *Queries) GetOpeningReceivableForUpdate(ctx context.Context, arg GetOpen
 		&i.CreatedByMembershipID,
 		&i.OperatorPersonID,
 		&i.SourceKey,
+		&i.CancelledAt,
+		&i.CancelReason,
+		&i.CancelledByMembershipID,
+		&i.CancelOperatorPersonID,
 	)
 	return i, err
 }
@@ -227,6 +273,7 @@ JOIN   orders.opening_receivables o
  AND   o.kind             = k.kind
  AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date))
  AND   (k.kind = 'difference' OR k.number <> '')
+ AND   o.cancelled_at IS NULL
 `
 
 type ListOpeningReceivableIDsByKeysParams struct {
@@ -287,6 +334,7 @@ SELECT id, source_key::text AS source_key, import_id
 FROM   orders.opening_receivables
 WHERE  tenant_id  = $1::uuid
 AND    source_key = ANY($2::text[])
+AND    cancelled_at IS NULL
 `
 
 type ListOpeningReceivablesBySourceKeysParams struct {
@@ -370,6 +418,29 @@ type SetOpeningReceivableNumberParams struct {
 // never recomputes what the row owes (what applications moved stays as stored). Under the opening row's lock.
 func (q *Queries) SetOpeningReceivableNumber(ctx context.Context, arg SetOpeningReceivableNumberParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setOpeningReceivableNumber, arg.Number, arg.TenantID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const zeroOpeningReceivableRow = `-- name: ZeroOpeningReceivableRow :execrows
+UPDATE orders.receivables
+SET    billed_paise = 0, outstanding_paise = 0, updated_at = now()
+WHERE  tenant_id     = $1
+AND    document_kind = 'opening'
+AND    document_id   = $2
+`
+
+type ZeroOpeningReceivableRowParams struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+// A cancelled entry's receivable row owes nothing and counts for nothing. No money has moved on it, so the row still
+// adds up.
+func (q *Queries) ZeroOpeningReceivableRow(ctx context.Context, arg ZeroOpeningReceivableRowParams) (int64, error) {
+	result, err := q.db.Exec(ctx, zeroOpeningReceivableRow, arg.TenantID, arg.ID)
 	if err != nil {
 		return 0, err
 	}

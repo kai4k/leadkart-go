@@ -16,6 +16,7 @@ import (
 // number has none).
 type FakeRepository struct {
 	Store  map[openingreceivable.ID]*openingreceivable.OpeningReceivable
+	Moved  map[openingreceivable.ID]int64
 	events []openingreceivable.Registered
 }
 
@@ -60,7 +61,7 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenancy.ID, rs []*o
 func (f *FakeRepository) keys(tenantID tenancy.ID) map[openingreceivable.Key]bool {
 	out := map[openingreceivable.Key]bool{}
 	for _, r := range f.Store {
-		if r.TenantID() == tenantID && r.Key().Unique() {
+		if r.TenantID() == tenantID && r.Key().Unique() && r.CancelledAt().IsZero() {
 			out[r.Key()] = true
 		}
 	}
@@ -84,7 +85,7 @@ func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenancy.ID, ke
 	}
 	out := map[openingreceivable.Key]openingreceivable.ID{}
 	for id, r := range f.Store {
-		if r.TenantID() == tenantID && r.Key().Unique() && asked[r.Key()] {
+		if r.TenantID() == tenantID && r.Key().Unique() && asked[r.Key()] && r.CancelledAt().IsZero() {
 			out[r.Key()] = id
 		}
 	}
@@ -95,7 +96,7 @@ func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenancy.ID, ke
 func (f *FakeRepository) sourceKeys(tenantID tenancy.ID) map[string]bool {
 	out := map[string]bool{}
 	for _, r := range f.Store {
-		if r.TenantID() == tenantID && r.Origin().SourceKey != "" {
+		if r.TenantID() == tenantID && r.Origin().SourceKey != "" && r.CancelledAt().IsZero() {
 			out[r.Origin().SourceKey] = true
 		}
 	}
@@ -110,7 +111,7 @@ func (f *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenancy
 	}
 	out := map[string]bulkimport.Known{}
 	for id, r := range f.Store {
-		if k := r.Origin().SourceKey; r.TenantID() == tenantID && asked[k] {
+		if k := r.Origin().SourceKey; r.TenantID() == tenantID && asked[k] && r.CancelledAt().IsZero() {
 			out[k] = bulkimport.Known{RecordID: id.String(), ImportID: r.Origin().ImportID}
 		}
 	}
@@ -120,6 +121,11 @@ func (f *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenancy
 // Registered is the Registered facts of every entry stored, in order.
 func (f *FakeRepository) Registered() []openingreceivable.Registered {
 	return append([]openingreceivable.Registered(nil), f.events...)
+}
+
+// GetMovedPaise satisfies [openingreceivable.Repository] from Moved, which a test sets.
+func (f *FakeRepository) GetMovedPaise(_ context.Context, _ tenancy.ID, id openingreceivable.ID) (int64, error) {
+	return f.Moved[id], nil
 }
 
 // UpdateByID satisfies [openingreceivable.Repository]. The mutator runs on a copy, stored only when it asks
@@ -136,7 +142,7 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id o
 		return err
 	}
 	for other, o := range f.Store {
-		if other != id && o.TenantID() == tenantID && cp.Key().Unique() && o.Key() == cp.Key() {
+		if other != id && o.TenantID() == tenantID && cp.Key().Unique() && o.Key() == cp.Key() && o.CancelledAt().IsZero() {
 			return fmt.Errorf("openingreceivabletest: entry %s: %w", id, openingreceivable.ErrDuplicate)
 		}
 	}

@@ -12,7 +12,8 @@
 // credit covers a bill only once it is applied to it; until then every bill ages and is alerted whole. The
 // supplier side keeps the same rule for opening payables (package openingpayable).
 //
-// Immutable after [New]: a released bill keeps its imported values. What is still owed is the receivables
+// A released bill keeps its imported values: its missing number is filled once, and a wrong entry is
+// cancelled, never edited ([OpeningReceivable.Cancel]). What is still owed is the receivables
 // projection's stored settlement (open less the credit applied to it, plus its own credit applied to other
 // bills), never a field of this aggregate.
 package openingreceivable
@@ -96,7 +97,7 @@ type NewInput struct {
 	Now              time.Time
 }
 
-// OpeningReceivable is the aggregate root. Immutable: it has no mutators.
+// OpeningReceivable is the aggregate root.
 type OpeningReceivable struct {
 	id              ID
 	tenantID        tenancy.ID
@@ -114,6 +115,12 @@ type OpeningReceivable struct {
 	operatorPerson  string
 	origin          bulkimport.Origin
 	events          []Registered
+
+	cancelledAt    time.Time
+	cancelReason   string
+	cancelledBy    memberid.ID
+	cancelOperator string
+	cancellation   *Cancelled
 }
 
 // New posts an opening receivable by hand and records it [Registered] (source manual). A zero DueOn is
@@ -245,6 +252,11 @@ type Snapshot struct {
 	CreatedBy       memberid.ID
 	OperatorPerson  string
 	Origin          bulkimport.Origin
+
+	CancelledAt    time.Time
+	CancelReason   string
+	CancelledBy    memberid.ID
+	CancelOperator string
 }
 
 // UnmarshalFromDB rehydrates without validating.
@@ -254,6 +266,7 @@ func UnmarshalFromDB(s Snapshot) *OpeningReceivable {
 		billDate: s.BillDate, dueOn: s.DueOn, termsDays: s.TermsDays, billAmountPaise: s.BillAmountPaise,
 		openPaise: s.OpenPaise, importID: s.ImportID, createdAt: s.CreatedAt, createdBy: s.CreatedBy,
 		operatorPerson: s.OperatorPerson, origin: s.Origin,
+		cancelledAt: s.CancelledAt, cancelReason: s.CancelReason, cancelledBy: s.CancelledBy, cancelOperator: s.CancelOperator,
 	}
 }
 
@@ -342,6 +355,9 @@ var ErrNotABill = errors.New("openingreceivable: only a bill's number is filled"
 func (o *OpeningReceivable) FillNumber(number string) (changed bool, err error) {
 	if o.kind != KindBill {
 		return false, fmt.Errorf("%w: %s is a %s", ErrNotABill, o.id, o.kind)
+	}
+	if !o.cancelledAt.IsZero() {
+		return false, fmt.Errorf("%w: %s", ErrCancelled, o.id)
 	}
 	number = strings.TrimSpace(number)
 	if number == "" {

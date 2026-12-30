@@ -21,6 +21,7 @@ SELECT supplier_id, id AS document_id, import_id, kind, number, bill_date, due_o
 FROM   purchase.opening_payables
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    supplier_id = sqlc.arg('supplier_id')
+AND    cancelled_at IS NULL
 AND    (outstanding_paise < 0 OR (kind <> 'on_account' AND outstanding_paise >= 1));
 
 -- name: ImportHasOpenings :one

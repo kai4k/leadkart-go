@@ -69,6 +69,31 @@ var (
 	_              = register(OpeningPayablesPostedV1{})
 )
 
+// OpeningPayableCancelledV1 — an opening payable entered wrong was cancelled: its open amount no longer counts.
+// Wire alias `purchase.opening_payable_cancelled.v1`. Tenant-scoped.
+type OpeningPayableCancelledV1 struct {
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	PayableID     uuid.UUID `json:"payable_id"`
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	OpenPaise     int64     `json:"open_paise"`
+	Reason        string    `json:"reason"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (OpeningPayableCancelledV1) Topic() string { return "purchase.opening_payable_cancelled.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e OpeningPayableCancelledV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e OpeningPayableCancelledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = OpeningPayableCancelledV1{}
+	_              = register(OpeningPayableCancelledV1{})
+)
+
 // batchable is an event the drain merges with its siblings of one write (design 2026-12-12 §4.8).
 type batchable interface {
 	Event

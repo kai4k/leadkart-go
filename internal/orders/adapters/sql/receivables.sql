@@ -108,8 +108,8 @@ INSERT INTO orders.receivables (
     outstanding_paise, updated_at, created_by_membership_id, operator_person_id, applied_in_paise, applied_out_paise
 )
 SELECT r.tenant_id, r.id, r.customer_lead_id, r.number, (r.bill_date::timestamp AT TIME ZONE 'UTC'), r.due_on,
-       r.open_paise, 0, cr.total, 0, 0, 0,
-       r.open_paise - cr.total - ai.total + ao.total, now(), r.created_by_membership_id, r.operator_person_id, ai.total, ao.total
+       CASE WHEN r.cancelled_at IS NULL THEN r.open_paise ELSE 0 END, 0, cr.total, 0, 0, 0,
+       CASE WHEN r.cancelled_at IS NULL THEN r.open_paise ELSE 0 END - cr.total - ai.total + ao.total, now(), r.created_by_membership_id, r.operator_person_id, ai.total, ao.total
 FROM   orders.opening_receivables r
 CROSS  JOIN LATERAL (
          SELECT COALESCE(SUM(c.amount_paise), 0)::bigint AS total

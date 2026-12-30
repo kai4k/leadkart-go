@@ -31,8 +31,9 @@ func (q *Queries) CloseCustomer(ctx context.Context, arg CloseCustomerParams) er
 const customerHasCommerce = `-- name: CustomerHasCommerce :one
 SELECT (EXISTS (SELECT 1 FROM orders.quotations q WHERE q.tenant_id = $1 AND q.customer_lead_id = $2)
     OR EXISTS (SELECT 1 FROM orders.orders o WHERE o.tenant_id = $1 AND o.customer_lead_id = $2)
-    OR EXISTS (SELECT 1 FROM orders.receivables r WHERE r.tenant_id = $1 AND r.customer_lead_id = $2)
-    OR EXISTS (SELECT 1 FROM orders.opening_receivables b WHERE b.tenant_id = $1 AND b.customer_lead_id = $2)
+    OR EXISTS (SELECT 1 FROM orders.receivables r WHERE r.tenant_id = $1 AND r.customer_lead_id = $2
+        AND NOT EXISTS (SELECT 1 FROM orders.opening_receivables x WHERE x.tenant_id = r.tenant_id AND x.id = r.document_id AND x.cancelled_at IS NOT NULL))
+    OR EXISTS (SELECT 1 FROM orders.opening_receivables b WHERE b.tenant_id = $1 AND b.customer_lead_id = $2 AND b.cancelled_at IS NULL)
     OR EXISTS (SELECT 1 FROM orders.receipts p WHERE p.tenant_id = $1 AND p.customer_lead_id = $2)
     OR EXISTS (SELECT 1 FROM orders.cheques h WHERE h.tenant_id = $1 AND h.customer_lead_id = $2))::boolean AS has_commerce
 `

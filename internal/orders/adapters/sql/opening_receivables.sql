@@ -32,7 +32,8 @@ FROM   (SELECT unnest(sqlc.arg('ids')::uuid[])                AS id,
 
 -- name: GetOpeningReceivable :one
 SELECT id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise,
-       open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key
+       open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key,
+       cancelled_at, cancel_reason, cancelled_by_membership_id, cancel_operator_person_id
 FROM   orders.opening_receivables
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
@@ -41,7 +42,8 @@ AND    id        = sqlc.arg('id');
 -- The entry a fill of its number reads and rewrites (lane OA round 1), locked FOR NO KEY UPDATE: the number
 -- is no key, so a payment's foreign-key share lock on the entry never waits for it.
 SELECT id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise,
-       open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key
+       open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key,
+       cancelled_at, cancel_reason, cancelled_by_membership_id, cancel_operator_person_id
 FROM   orders.opening_receivables
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id')
@@ -64,6 +66,26 @@ AND    number    = '';
 -- never recomputes what the row owes (what applications moved stays as stored). Under the opening row's lock.
 UPDATE orders.receivables
 SET    invoice_number = sqlc.arg('number'), updated_at = now()
+WHERE  tenant_id     = sqlc.arg('tenant_id')
+AND    document_kind = 'opening'
+AND    document_id   = sqlc.arg('id');
+
+-- name: CancelOpeningReceivable :execrows
+-- Cancels a standing entry (the domain's Cancel decides, under the customer's money lock).
+UPDATE orders.opening_receivables
+SET    cancelled_at               = sqlc.arg('cancelled_at'),
+       cancel_reason              = sqlc.arg('cancel_reason'),
+       cancelled_by_membership_id = sqlc.arg('cancelled_by_membership_id'),
+       cancel_operator_person_id  = sqlc.arg('cancel_operator_person_id')
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id        = sqlc.arg('id')
+AND    cancelled_at IS NULL;
+
+-- name: ZeroOpeningReceivableRow :execrows
+-- A cancelled entry's receivable row owes nothing and counts for nothing. No money has moved on it, so the row still
+-- adds up.
+UPDATE orders.receivables
+SET    billed_paise = 0, outstanding_paise = 0, updated_at = now()
 WHERE  tenant_id     = sqlc.arg('tenant_id')
 AND    document_kind = 'opening'
 AND    document_id   = sqlc.arg('id');
@@ -113,7 +135,8 @@ JOIN   orders.opening_receivables o
  AND   o.customer_lead_id = k.customer_lead_id
  AND   o.kind             = k.kind
  AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date))
- AND   (k.kind = 'difference' OR k.number <> '');
+ AND   (k.kind = 'difference' OR k.number <> '')
+ AND   o.cancelled_at IS NULL;
 
 -- name: ListOpeningReceivablesBySourceKeys :many
 -- The entries an import landed under one of the keys: each key's entry and the import that landed it.
@@ -121,4 +144,5 @@ JOIN   orders.opening_receivables o
 SELECT id, source_key::text AS source_key, import_id
 FROM   orders.opening_receivables
 WHERE  tenant_id  = sqlc.arg('tenant_id')::uuid
-AND    source_key = ANY(sqlc.arg('source_keys')::text[]);
+AND    source_key = ANY(sqlc.arg('source_keys')::text[])
+AND    cancelled_at IS NULL;

@@ -21,6 +21,8 @@ const (
 	// account, never due and never paid. Only GET /orders/opening-receivables/{id} answers it; no list is
 	// filtered by it and no scan alerts on it.
 	StatusOnAccount Status = "on_account"
+	// StatusCancelled is a cancelled opening entry: it owes nothing and is not paid. Only the same GET answers it.
+	StatusCancelled Status = "cancelled"
 )
 
 // IsValid reports whether s is a status a list may be filtered by (paid rows are never listed).

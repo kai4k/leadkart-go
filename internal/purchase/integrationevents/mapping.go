@@ -228,6 +228,11 @@ func mapOwn(id, company string, build func(id, tenant uuid.UUID) Event) (Event, 
 // fromOpeningPayable maps the fact of an opening payable; ok is false for any other event. A payable's
 // Registered maps to an [OpeningPayablesPostedV1] of one item; [FromDomainEvents] batches them.
 func fromOpeningPayable(d any) (ev Event, ok bool, err error) {
+	if c, is := d.(openingpayable.Cancelled); is {
+		id, t, s, err := ids(c.PayableID.String(), c.TenantID.String(), c.SupplierID)
+		return OpeningPayableCancelledV1{TenantIDClaim: t, PayableID: id, SupplierID: s, OpenPaise: c.OpenPaise,
+			Reason: c.Reason, OccurredAtUTC: c.At.UTC()}, true, err
+	}
 	e, is := d.(openingpayable.Registered)
 	if !is {
 		return nil, false, nil

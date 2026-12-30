@@ -60,7 +60,7 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenancy.ID, ps []*o
 func (f *FakeRepository) keys(tenantID tenancy.ID) map[openingpayable.Key]bool {
 	out := map[openingpayable.Key]bool{}
 	for _, p := range f.Store {
-		if p.TenantID() == tenantID && p.Key().Unique() {
+		if p.TenantID() == tenantID && p.CancelledAt().IsZero() && p.Key().Unique() {
 			out[p.Key()] = true
 		}
 	}
@@ -84,7 +84,7 @@ func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenancy.ID, ke
 	}
 	out := map[openingpayable.Key]openingpayable.ID{}
 	for id, p := range f.Store {
-		if p.TenantID() == tenantID && p.Key().Unique() && asked[p.Key()] {
+		if p.TenantID() == tenantID && p.CancelledAt().IsZero() && p.Key().Unique() && asked[p.Key()] {
 			out[p.Key()] = id
 		}
 	}
@@ -104,7 +104,7 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id o
 		return err
 	}
 	for other, o := range f.Store {
-		if other != id && o.TenantID() == tenantID && cp.Key().Unique() && o.Key() == cp.Key() {
+		if other != id && o.TenantID() == tenantID && o.CancelledAt().IsZero() && cp.Key().Unique() && o.Key() == cp.Key() {
 			return fmt.Errorf("openingpayabletest: entry %s: %w", id, openingpayable.ErrDuplicate)
 		}
 	}
@@ -116,7 +116,7 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenancy.ID, id o
 func (f *FakeRepository) sourceKeys(tenantID tenancy.ID) map[string]openingpayable.Keyed {
 	out := map[string]openingpayable.Keyed{}
 	for id, p := range f.Store {
-		if o := p.Origin(); o != nil && p.TenantID() == tenantID {
+		if o := p.Origin(); o != nil && p.TenantID() == tenantID && p.CancelledAt().IsZero() {
 			out[o.SourceKey] = openingpayable.Keyed{ID: id, ImportID: o.ImportID}
 		}
 	}

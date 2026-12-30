@@ -1584,7 +1584,11 @@ type OrdersOpeningReceivable struct {
 	CreatedByMembershipID *uuid.UUID
 	OperatorPersonID      *uuid.UUID
 	// The workbook row key the entry landed from (an import); NULL for an entry posted by hand. One per company.
-	SourceKey *string
+	SourceKey               *string
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            *string
+	CancelledByMembershipID *uuid.UUID
+	CancelOperatorPersonID  *uuid.UUID
 }
 
 // Order aggregate per BRD §6.4 + ADR 0063 fulfillment saga. Strict state machine quotation_approved → … → complete | cancelled. Confirmed items + totals snapshotted at creation.
@@ -2576,8 +2580,12 @@ type PurchaseOpeningPayable struct {
 	CreatedByMembershipID *uuid.UUID
 	OperatorPersonID      *uuid.UUID
 	// The key of the workbook row the entry was landed from; NULL for one posted without a key. Unique per company.
-	SourceKey    *string
-	AppliedPaise int64
+	SourceKey               *string
+	AppliedPaise            int64
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            *string
+	CancelledByMembershipID *uuid.UUID
+	CancelOperatorPersonID  *uuid.UUID
 }
 
 // no-author: event-fed projection of the company policy (ADR 0070 D6); the actor is in companysettings.policy_history
