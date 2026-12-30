@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-// Ported from the pre-authority user_role_assignment_test.go: input rejection, not-found,
+// Ported from the pre-authority user_authz_test.go: input rejection, not-found,
 // idempotency and the happy paths, now through the authority-aware handlers
 // with an Administrator actor over members that hold no role.
 

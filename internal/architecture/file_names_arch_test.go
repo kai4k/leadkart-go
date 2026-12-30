@@ -56,7 +56,7 @@ func checkFileNamesSayContents(t *testing.T, root, ext string) []finding {
 		}
 		if d.IsDir() {
 			switch d.Name() {
-			case ".git", ".superpowers", "graphify-out", "node_modules", "testdata", "db", "migrations":
+			case ".git", ".claude", ".worktrees", ".superpowers", "graphify-out", "node_modules", "testdata", "db", "migrations":
 				if path != root {
 					return filepath.SkipDir
 				}

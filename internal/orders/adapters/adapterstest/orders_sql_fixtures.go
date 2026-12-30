@@ -1,4 +1,4 @@
-// Package adapterstest wraps the shipped sqlc fixture queries (adapters/sql/test_a_*.sql) the
+// Package adapterstest wraps the shipped sqlc fixture queries (adapters/sql/*_fixtures.sql) the
 // orders adapter integration tests seed and probe with, so no test writes SQL itself.
 package adapterstest
 
