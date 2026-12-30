@@ -884,6 +884,8 @@ type IdentityRefreshTokenFamily struct {
 	ProvenStamps []uuid.UUID
 	MfaAt        pgtype.Timestamptz
 	StepUpAt     pgtype.Timestamptz
+	// When the person signed in; carried through a company switch. The absolute session lifetime is counted from it.
+	SignedInAt pgtype.Timestamptz
 }
 
 // ADR 0076 L12. Append-only: one row per manager change of a member (previous and new manager, who, why, when). Never updated, never deleted.

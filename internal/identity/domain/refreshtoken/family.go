@@ -60,7 +60,7 @@ var ErrRevoked = errs.New(errs.KindUnauthenticated, "refreshtoken", "family is r
 var ErrExpired = errs.New(errs.KindUnauthenticated, "refreshtoken", "token expired")
 
 // ErrSessionExpired is returned when the family is older than its absolute
-// lifetime ([RotationParams.AbsoluteTTL], counted from the family's creation): no
+// lifetime ([RotationParams.AbsoluteTTL], counted from the sign-in): no
 // rotation, however recent the last one, extends a session past it. The family is
 // revoked with [RevokeReasonAbsoluteTTL] as a side effect.
 var ErrSessionExpired = errs.New(errs.KindUnauthenticated, "refreshtoken", "session reached its absolute lifetime")
@@ -111,6 +111,9 @@ type Family struct {
 	lastUsedAt   time.Time
 	revokedAt    time.Time
 	revokeReason string
+	// signedInAt is when the person signed in: createdAt, or for a company switch the time carried
+	// from the session it moved from. The absolute lifetime is counted from it.
+	signedInAt time.Time
 	// mfaAt is when the sign-in that opened this session gave its second factor (zero: none);
 	// stepUpAt is the session's last step-up (zero: none). Production lane Tasks 14 and 15.
 	mfaAt    time.Time
@@ -207,6 +210,7 @@ func NewFamilyWithProof(
 		deviceLabel: strings.TrimSpace(deviceLabel),
 		createdAt:   now,
 		lastUsedAt:  now,
+		signedInAt:  now,
 		proven:      append([]Proof(nil), proven...),
 		tokens:      []Token{first},
 	}
@@ -231,6 +235,7 @@ type FamilySnapshot struct {
 	RevokedAt    time.Time
 	RevokeReason string
 	Proven       []Proof
+	SignedInAt   time.Time
 	MfaAt        time.Time
 	StepUpAt     time.Time
 	Tokens       []TokenSnapshot
@@ -249,6 +254,7 @@ func UnmarshalFromDB(s FamilySnapshot) *Family {
 		revokedAt:    s.RevokedAt,
 		revokeReason: s.RevokeReason,
 		proven:       append([]Proof(nil), s.Proven...),
+		signedInAt:   s.SignedInAt,
 		mfaAt:        s.MfaAt,
 		stepUpAt:     s.StepUpAt,
 		tokens:       make([]Token, len(s.Tokens)),
@@ -389,7 +395,7 @@ type RotationParams struct {
 	// TTL is the idle lifetime of a token minted by this rotation (never beyond the
 	// family's absolute deadline).
 	TTL time.Duration
-	// AbsoluteTTL is the lifetime of the whole family counted from its creation; 0
+	// AbsoluteTTL is the lifetime of the whole family counted from the sign-in; 0
 	// disables the bound (domain tests only: the host always passes a value).
 	AbsoluteTTL time.Duration
 	// GraceWindow is how long after its rotation a consumed token may be presented
@@ -471,7 +477,7 @@ func (f *Family) RotateWithGrace(rp RotationParams) (RotationOutcome, error) {
 	// was rotated, and the family is revoked so it stays over.
 	deadline := time.Time{}
 	if rp.AbsoluteTTL > 0 {
-		deadline = f.createdAt.Add(rp.AbsoluteTTL)
+		deadline = f.signedInAt.Add(rp.AbsoluteTTL)
 		if now.After(deadline) {
 			// An already CONSUMED token presented now is a stolen (or long-stale)
 			// token, not an ordinary session end: record it as reuse so the SIEM sees
@@ -669,6 +675,14 @@ func (f *Family) findToken(h TokenHash) int {
 // RecordSecondFactor marks a session being opened as signed in with a second factor at at (its
 // mfa_at; the access tokens carry amr ["pwd","otp"]). Called before the family is added.
 func (f *Family) RecordSecondFactor(at time.Time) { f.mfaAt = at.UTC() }
+
+// ContinueSignIn carries the sign-in time of the session a new one replaces on the same device (a
+// company switch), so a switch does not restart the absolute lifetime. Called before the family is
+// added.
+func (f *Family) ContinueSignIn(at time.Time) { f.signedInAt = at.UTC() }
+
+// SignedInAt is when the person signed in.
+func (f *Family) SignedInAt() time.Time { return f.signedInAt }
 
 // KeepStepUp carries the step-up of the session a new one replaces on the same device (a company
 // switch), so a switch does not ask for a new code. Called before the family is added.

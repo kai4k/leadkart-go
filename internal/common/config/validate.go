@@ -300,6 +300,9 @@ func validateRefresh(r RefreshConfig) error {
 	if r.AbsoluteTTL <= 0 {
 		return errors.New("config: Refresh.AbsoluteTTL must be positive")
 	}
+	if r.AbsoluteTTL > MaxRefreshAbsoluteTTL {
+		return fmt.Errorf("config: Refresh.AbsoluteTTL %s exceeds the %s cap", r.AbsoluteTTL, MaxRefreshAbsoluteTTL)
+	}
 	if r.SlidingTTL <= 0 {
 		return errors.New("config: Refresh.SlidingTTL must be positive")
 	}

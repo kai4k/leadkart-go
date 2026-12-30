@@ -55,7 +55,7 @@ func hashOf(t *testing.T, s string) refreshtoken.TokenHash {
 
 // seedFamily creates the Person + Tenant + Family precondition for every
 // refresh-token integration test.
-func seedFamily(t *testing.T, persons *adapters.PersonRepository, tenants *adapters.TenantRepository, families *adapters.RefreshTokenFamilyRepository, secret string) *refreshtoken.Family {
+func seedFamily(t *testing.T, persons *adapters.PersonRepository, tenants *adapters.TenantRepository, families *adapters.RefreshTokenFamilyRepository, secret string, before ...func(*refreshtoken.Family)) *refreshtoken.Family {
 	t.Helper()
 	tn := seedTenant(t, tenants)
 	// Full UUIDv7 in the local-part avoids collisions on rapid parallel starts.
@@ -66,6 +66,9 @@ func seedFamily(t *testing.T, persons *adapters.PersonRepository, tenants *adapt
 	f, err := refreshtoken.NewFamily(fid, refreshtoken.TokenID(ids.NewV7().String()), p.ID(), tn.ID(), "iPhone 15 / Safari", hash, tokenTTL, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("NewFamily: %v", err)
+	}
+	for _, apply := range before {
+		apply(f)
 	}
 	if err := families.Add(t.Context(), f); err != nil {
 		t.Fatalf("Add: %v", err)
@@ -86,7 +89,8 @@ func TestRefreshTokenRepository(t *testing.T) {
 		persons := adapters.NewPersonRepository(pool, tx)
 		tenants := adapters.NewTenantRepository(pool, tx)
 
-		f := seedFamily(t, persons, tenants, families, "secret-token-1")
+		signedIn := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Microsecond)
+		f := seedFamily(t, persons, tenants, families, "secret-token-1", func(f *refreshtoken.Family) { f.ContinueSignIn(signedIn) })
 
 		// Round-trip: GetByID hydrates the family and token rows.
 		got, err := families.GetByID(t.Context(), f.ID())
@@ -95,6 +99,9 @@ func TestRefreshTokenRepository(t *testing.T) {
 		}
 		if len(got.AllTokens()) != 1 {
 			t.Fatalf("token rows hydrated from child table: got %d want 1", len(got.AllTokens()))
+		}
+		if !got.SignedInAt().Equal(signedIn) {
+			t.Fatalf("signed-in time round-trip: got %v want %v", got.SignedInAt(), signedIn)
 		}
 	})
 	// SQL-contract: GetByTokenHash JOINs refresh_tokens → refresh_token_families.

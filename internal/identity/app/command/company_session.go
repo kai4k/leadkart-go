@@ -251,6 +251,7 @@ func (h SwitchCompanyHandler) Handle(ctx context.Context, cmd SwitchCompanyComma
 		membership:  cmd.MembershipID,
 		deviceLabel: current.DeviceLabel(),
 		from:        cmd.CurrentFamily,
+		signedInAt:  current.SignedInAt(),
 		mfaAt:       current.MfaAt(),
 		stepUpAt:    current.StepUpAt(),
 	})
@@ -316,6 +317,8 @@ type sessionStart struct {
 	membership  memberid.ID
 	deviceLabel string
 	from        refreshtoken.FamilyID
+	// signedInAt is the sign-in the session continues (a switch); zero: this session is the sign-in.
+	signedInAt time.Time
 	// mfaAt is when the sign-in gave its second factor (zero: none): the family's mfa_at, the token's amr.
 	mfaAt time.Time
 	// stepUpAt is the step-up the new session keeps (a switch keeps the one it moves from).
@@ -471,13 +474,23 @@ func (o sessionOpener) insertSession(ctx context.Context, s sessionStart, tenant
 		if err != nil {
 			return err
 		}
+		now := o.now()
+		signedInAt := s.signedInAt
+		if signedInAt.IsZero() {
+			signedInAt = now
+		}
+		left := signedInAt.Add(o.refreshTTL).Sub(now)
+		if left <= 0 {
+			return ErrSessionNotCurrent
+		}
 		family, err := refreshtoken.NewFamilyWithProof(
 			o.newFamilyID(), o.newTokenID(), s.check.person, tenantID, s.deviceLabel, firstHash,
-			idleLifetime(o.idleTTL, o.refreshTTL), proven, o.now(),
+			min(idleLifetime(o.idleTTL, o.refreshTTL), left), proven, now,
 		)
 		if err != nil {
 			return fmt.Errorf("%s: construct family: %w", o.op, err)
 		}
+		family.ContinueSignIn(signedInAt)
 		if !s.mfaAt.IsZero() {
 			family.RecordSecondFactor(s.mfaAt)
 		}

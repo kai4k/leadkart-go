@@ -1,3 +1,0 @@
-package ports
-
-const refreshTTL = 14 * 24 * time.Hour

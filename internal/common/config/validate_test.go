@@ -107,6 +107,9 @@ func TestValidate_RejectsRefreshTTLInversion(t *testing.T) {
 			r.AbsoluteTTL = time.Hour
 			r.SlidingTTL = 24 * time.Hour
 		}},
+		{"absolute above the ceiling", func(r *config.RefreshConfig) {
+			r.AbsoluteTTL = config.MaxRefreshAbsoluteTTL + time.Second
+		}},
 		{"absolute = sliding", func(r *config.RefreshConfig) {
 			r.AbsoluteTTL = time.Hour
 			r.SlidingTTL = time.Hour
@@ -796,5 +799,12 @@ func TestConfig_ProductionNeedsCursorKeys(t *testing.T) {
 	keys, err := prodConfig().Pagination.CursorKeyring()
 	if err != nil || len(keys) != 2 || keys[0].ID != "c2" {
 		t.Fatalf("CursorKeyring = %v, %v; want two keys, c2 in front", keys, err)
+	}
+}
+
+func TestMaxRefreshAbsoluteTTL_IsFourteenDays(t *testing.T) {
+	t.Parallel()
+	if config.MaxRefreshAbsoluteTTL != 14*24*time.Hour {
+		t.Fatalf("ceiling %v, want 14 days (ADR 0069 decision (h))", config.MaxRefreshAbsoluteTTL)
 	}
 }

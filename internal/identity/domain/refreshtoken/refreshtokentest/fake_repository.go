@@ -137,6 +137,7 @@ func cloneFamily(fam *refreshtoken.Family) *refreshtoken.Family {
 		Proven:       fam.Proven(),
 		MfaAt:        fam.MfaAt(),
 		StepUpAt:     fam.StepUpAt(),
+		SignedInAt:   fam.SignedInAt(),
 		Tokens:       snaps,
 	})
 }
