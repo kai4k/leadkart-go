@@ -12,7 +12,7 @@ import (
 )
 
 const awaitingOrderRows = `-- name: AwaitingOrderRows :many
-SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.expected_on, o.total_paise
+SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.state, o.expected_on, o.total_paise, o.created_at
 FROM   purchase.purchase_orders o
 JOIN   purchase.suppliers s ON s.id = o.supplier_id
 WHERE  o.tenant_id = $1
@@ -31,8 +31,10 @@ type AwaitingOrderRowsRow struct {
 	NumberSeq    int64
 	SupplierID   pgtype.UUID
 	SupplierName string
+	State        string
 	ExpectedOn   pgtype.Date
 	TotalPaise   int64
+	CreatedAt    pgtype.Timestamptz
 }
 
 // The orders awaiting goods, the earliest expected first (the late ones lead; orders with no date last).
@@ -50,8 +52,10 @@ func (q *Queries) AwaitingOrderRows(ctx context.Context, arg AwaitingOrderRowsPa
 			&i.NumberSeq,
 			&i.SupplierID,
 			&i.SupplierName,
+			&i.State,
 			&i.ExpectedOn,
 			&i.TotalPaise,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -157,16 +161,18 @@ func (q *Queries) DueBillAlertRows(ctx context.Context, arg DueBillAlertRowsPara
 }
 
 const dueBillRows = `-- name: DueBillRows :many
-SELECT b.kind, b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.due_on, b.outstanding_paise,
+SELECT b.kind, b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.bill_date, b.due_on, b.review, b.total_paise,
+       b.outstanding_paise,
        ($1::date - b.due_on)::integer AS days_past_due
 FROM (
-    (SELECT 'bill'::text AS kind, bb.id, bb.number_seq, bb.supplier_id, bb.invoice_no, bb.due_on, bb.outstanding_paise
+    (SELECT 'bill'::text AS kind, bb.id, bb.number_seq, bb.supplier_id, bb.invoice_no, bb.bill_date, bb.due_on, bb.review, bb.total_paise, bb.outstanding_paise
     FROM   purchase.bills bb
     WHERE  bb.tenant_id = $2 AND bb.outstanding_paise > 0 AND bb.due_on <= $3::date
     ORDER  BY bb.due_on, bb.id
     LIMIT  $4)
     UNION ALL
-    (SELECT 'opening_bill'::text, o.id, 0::bigint, o.supplier_id, o.number, o.due_on, o.outstanding_paise
+    (SELECT 'opening_bill'::text, o.id, 0::bigint, o.supplier_id, o.number, o.bill_date, o.due_on, 'ok'::text,
+            COALESCE(o.bill_amount_paise, o.open_paise), o.outstanding_paise
     FROM   purchase.opening_payables o
     WHERE  o.tenant_id = $2 AND o.outstanding_paise > 0 AND o.due_on <= $3::date
     ORDER  BY o.due_on, o.id
@@ -191,7 +197,10 @@ type DueBillRowsRow struct {
 	SupplierID       pgtype.UUID
 	SupplierName     string
 	InvoiceNo        string
+	BillDate         pgtype.Date
 	DueOn            pgtype.Date
+	Review           string
+	TotalPaise       int64
 	OutstandingPaise int64
 	DaysPastDue      int32
 }
@@ -221,7 +230,10 @@ func (q *Queries) DueBillRows(ctx context.Context, arg DueBillRowsParams) ([]Due
 			&i.SupplierID,
 			&i.SupplierName,
 			&i.InvoiceNo,
+			&i.BillDate,
 			&i.DueOn,
+			&i.Review,
+			&i.TotalPaise,
 			&i.OutstandingPaise,
 			&i.DaysPastDue,
 		); err != nil {

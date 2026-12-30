@@ -14,7 +14,7 @@ AND    state IN ('placed', 'part_received');
 
 -- name: AwaitingOrderRows :many
 -- The orders awaiting goods, the earliest expected first (the late ones lead; orders with no date last).
-SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.expected_on, o.total_paise
+SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.state, o.expected_on, o.total_paise, o.created_at
 FROM   purchase.purchase_orders o
 JOIN   purchase.suppliers s ON s.id = o.supplier_id
 WHERE  o.tenant_id = sqlc.arg('tenant_id')
@@ -49,16 +49,18 @@ AND    quantity_on_hand <= reorder_level;
 -- payables (what was owed at the cut-over, migration 20261210040002) are among them, kind `opening_bill`
 -- (their old number as invoice_no); each arm stops at the limit by its own payables index. The daily
 -- due-bill alert (DueBillAlertRows) reads bills only.
-SELECT b.kind, b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.due_on, b.outstanding_paise,
+SELECT b.kind, b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.bill_date, b.due_on, b.review, b.total_paise,
+       b.outstanding_paise,
        (sqlc.arg('today')::date - b.due_on)::integer AS days_past_due
 FROM (
-    (SELECT 'bill'::text AS kind, bb.id, bb.number_seq, bb.supplier_id, bb.invoice_no, bb.due_on, bb.outstanding_paise
+    (SELECT 'bill'::text AS kind, bb.id, bb.number_seq, bb.supplier_id, bb.invoice_no, bb.bill_date, bb.due_on, bb.review, bb.total_paise, bb.outstanding_paise
     FROM   purchase.bills bb
     WHERE  bb.tenant_id = sqlc.arg('tenant_id') AND bb.outstanding_paise > 0 AND bb.due_on <= sqlc.arg('soon')::date
     ORDER  BY bb.due_on, bb.id
     LIMIT  sqlc.arg('row_limit'))
     UNION ALL
-    (SELECT 'opening_bill'::text, o.id, 0::bigint, o.supplier_id, o.number, o.due_on, o.outstanding_paise
+    (SELECT 'opening_bill'::text, o.id, 0::bigint, o.supplier_id, o.number, o.bill_date, o.due_on, 'ok'::text,
+            COALESCE(o.bill_amount_paise, o.open_paise), o.outstanding_paise
     FROM   purchase.opening_payables o
     WHERE  o.tenant_id = sqlc.arg('tenant_id') AND o.outstanding_paise > 0 AND o.due_on <= sqlc.arg('soon')::date
     ORDER  BY o.due_on, o.id
