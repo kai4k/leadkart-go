@@ -61,7 +61,7 @@ func exportTreeAsMain(t *testing.T, rows *hosttest.SyncWriterFake, verifier auth
 		host.WireDispatch(deps), importing.Orders, host.WireNotifications(deps), host.WireCompanySettings(deps), verifier, validator,
 		host.WithAudit(rows, hosttest.SilentLogger(), noop.NewMeterProvider(), time.Now), host.WithRouteIndex(&host.RouteIndex{}),
 		host.WithPeople(peopleapp.Application{}), host.WithHome(host.WireHome(deps)), host.WithPurchase(importing.Purchase), host.WithAnalytics(host.WireAnalytics(deps)), host.WithImports(importing.Imports), host.WithBulkImports(hosttest.AllowEveryChunk{}),
-		host.WithExports(host.WireExports(deps, objectstore.Unconfigured{}, nil)),
+		host.WithExports(host.WireExports(deps, objectstore.NewPostgres(deps.Tx), nil)),
 		host.WithEmployeeDocuments(host.WireEmployeeDocuments(deps, documentsapp.Application{})))
 	return httpmw.Recover(hosttest.SilentLogger())(srv)
 }

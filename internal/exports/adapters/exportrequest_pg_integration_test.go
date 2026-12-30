@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/exports/adapters"
@@ -118,7 +119,8 @@ func TestExportRequestRepository_ConcurrentAsksStopAtTheCap(t *testing.T) {
 
 func TestExportRequestRepository_PurgeRemovesOnlyTheCompanysOldRows(t *testing.T) {
 	t.Parallel()
-	repo := adapters.NewExportRequestRepository(pg.NewTransactor(sharedPG.Pool(t)))
+	tx := pg.NewTransactor(sharedPG.Pool(t))
+	repo, files := adapters.NewExportRequestRepository(tx), objectstore.NewPostgres(tx)
 	a, b := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	add := func(tenant tenancy.ID, query string, created time.Time) exportrequest.ID {
 		id, err := repo.Add(t.Context(), newRequest(t, tenant, uuid.NewString(), query, created))
@@ -129,6 +131,11 @@ func TestExportRequestRepository_PurgeRemovesOnlyTheCompanysOldRows(t *testing.T
 	othersOld := add(b, "old", at.Add(-time.Hour))
 	freshOnly := tenancy.ID(uuid.NewString())
 	add(freshOnly, "young", at.Add(time.Hour))
+
+	fileOf := func(id exportrequest.ID) string { return "t/" + a.String() + "/exports/" + id.String() }
+	for _, id := range []exportrequest.ID{old, young} {
+		require.NoError(t, files.Put(t.Context(), fileOf(id), []byte("x"), "text/csv"))
+	}
 
 	tenants, err := repo.ListTenantsBefore(t.Context(), at)
 	require.NoError(t, err)
@@ -145,6 +152,10 @@ func TestExportRequestRepository_PurgeRemovesOnlyTheCompanysOldRows(t *testing.T
 	_, err = repo.GetByID(t.Context(), a, old)
 	require.ErrorIs(t, err, exportrequest.ErrNotFound)
 	_, err = repo.GetByID(t.Context(), a, young)
+	require.NoError(t, err)
+	_, _, err = files.Get(t.Context(), fileOf(old))
+	require.ErrorIs(t, err, objectstore.ErrObjectNotFound, "the purged request's file goes with it")
+	_, _, err = files.Get(t.Context(), fileOf(young))
 	require.NoError(t, err)
 	_, err = repo.GetByID(t.Context(), b, othersOld)
 	require.NoError(t, err, "another company's rows stay")

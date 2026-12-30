@@ -1,6 +1,6 @@
 # ADR 0091 — The documents module: rendered A4 documents, their files and share links
 
-**Status:** Accepted (owner, 2026-12-17)
+**Status:** Accepted (owner, 2026-12-17); decisions 3 and 4 replaced by ADR 0098, rendering by ADR 0097
 **Date:** 2026-12-19
 
 Builds on ADR 0006 (RLS), ADR 0071 (never delete), ADR 0074 (a write answers the resource), ADR 0085 (the composition root binds queries; no bridge runs a command) and ADR 0087 (every write is audited).
@@ -30,6 +30,5 @@ Invoices, credit and debit notes, receipts, challans, purchase orders and statem
 
 ## Fitness function
 
-- `TestS3_PutGetAndNoOverwrite`, `TestS3_CheckRetention` (`internal/common/objectstore`, integration): no object is overwritten; only a compliance lock of 8 years passes.
-- `TestConfig_ObjectStoreRequiredInProduction` (`internal/common/config`): staging and production refuse to start without the store and the renderer.
+- `TestPostgres_PutGetAndReplace` (`internal/common/objectstore`, integration) and `TestStoredFilesMigration_OnlyExportsAreDeleted` (`internal/common/pg`, integration): files are kept in Postgres (ADR 0098, which replaces decisions 3 and 4).
 - `TestDocumentsMigration_AppendOnly`, `TestDocumentsMigration_Checks`, `TestDocumentsMigration_RLS`, `TestDocumentsMigration_DownRefusesWhileRowsExist` (`internal/common/pg`, integration): the tables are append-only for the application, tenant-isolated, and a rollback never drops records.

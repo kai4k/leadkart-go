@@ -11,6 +11,26 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const deleteExportFilesBefore = `-- name: DeleteExportFilesBefore :exec
+DELETE FROM common.stored_files f
+USING  exports.requests r
+WHERE  r.tenant_id  = $1
+AND    r.created_at < $2
+AND    f.tenant_id  = r.tenant_id
+AND    f.object_key = 't/' || r.tenant_id::text || '/exports/' || r.id::text
+`
+
+type DeleteExportFilesBeforeParams struct {
+	TenantID pgtype.UUID
+	Before   pgtype.Timestamptz
+}
+
+// The files of the requests about to be purged, by the key the build job writes.
+func (q *Queries) DeleteExportFilesBefore(ctx context.Context, arg DeleteExportFilesBeforeParams) error {
+	_, err := q.db.Exec(ctx, deleteExportFilesBefore, arg.TenantID, arg.Before)
+	return err
+}
+
 const deleteRequestsBefore = `-- name: DeleteRequestsBefore :exec
 DELETE FROM exports.requests
 WHERE  tenant_id  = $1

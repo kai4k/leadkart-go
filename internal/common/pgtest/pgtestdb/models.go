@@ -125,6 +125,14 @@ type CommonOutbox struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type CommonStoredFile struct {
+	TenantID    pgtype.UUID
+	ObjectKey   string
+	ContentType string
+	Body        []byte
+	CreatedAt   pgtype.Timestamptz
+}
+
 // The company's bank accounts a deposit slip is paid into; deactivated, never deleted.
 type CompanysettingsBankAccount struct {
 	ID                    pgtype.UUID

@@ -168,6 +168,11 @@ func (r *ExportRequestRepository) ListTenantsBefore(ctx context.Context, before 
 // DeleteBefore removes one company's requests older than before.
 func (r *ExportRequestRepository) DeleteBefore(ctx context.Context, tenantID uuid.UUID, before time.Time) error {
 	return r.runInTx(ctx, tenancy.ID(tenantID.String()), func(ctx context.Context, tx pgx.Tx) error {
+		if err := db.New(tx).DeleteExportFilesBefore(ctx, db.DeleteExportFilesBeforeParams{
+			TenantID: pgconv.PgUUID(tenantID), Before: pgconv.PgRequiredTimestamp(before),
+		}); err != nil {
+			return fmt.Errorf("export purge: delete files: %w", err)
+		}
 		if err := db.New(tx).DeleteRequestsBefore(ctx, db.DeleteRequestsBeforeParams{
 			TenantID: pgconv.PgUUID(tenantID), Before: pgconv.PgRequiredTimestamp(before),
 		}); err != nil {

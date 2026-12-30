@@ -60,7 +60,7 @@ func FullAuditedServer(t *testing.T, rows *SyncWriterFake) (http.Handler, *host.
 	deps := LazyHostDeps(t)
 	importing := host.WireImporting(deps)
 	routes := &host.RouteIndex{}
-	documents := host.WireDocuments(deps, objectstore.Unconfigured{})
+	documents := host.WireDocuments(deps, objectstore.NewPostgres(deps.Tx))
 	srv := host.NewServer(SilentLogger(), app.Application{}, host.WirePlatform(deps), importing.Inventory, host.WireCrm(deps), host.WireTasks(deps),
 		host.WireDispatch(deps), importing.Orders, host.WireNotifications(deps), host.WireCompanySettings(deps), NoVerifier{}, NoStamp{},
 		host.WithAudit(rows, SilentLogger(), noop.NewMeterProvider(), time.Now), host.WithRouteIndex(routes),

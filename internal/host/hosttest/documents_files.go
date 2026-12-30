@@ -53,8 +53,6 @@ func (m *MemoryObjects) Get(_ context.Context, key string) (io.ReadCloser, int64
 	return io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil
 }
 
-func (m *MemoryObjects) CheckRetention(context.Context, int) error { return nil }
-
 // newFilesFixture serves the tree behind the real public chain (the body cap and the idempotency
 // inbox are what an upload passes), with the documents module on an in-memory object store.
 func NewFilesFixture(t *testing.T) (HTTPFixture, *MemoryObjects) {

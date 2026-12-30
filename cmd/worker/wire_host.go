@@ -33,7 +33,7 @@ type hostDeps struct {
 	Tree  *identityadapters.ReportingTreePG
 	// HeldRows is every per-row import kind's HeldRowReader, bound to the imports module's inbox.
 	HeldRows bridges.HeldRows
-	// ExportFiles is the exports bucket; only the worker process sets a real one.
+	// ExportFiles keeps the built export files.
 	ExportFiles exportsjobs.FilePutter
 }
 
@@ -44,7 +44,7 @@ func newHostDeps(pool *pg.Pool, hybridCache *cache.HybridCache, log *slog.Logger
 	return hostDeps{
 		Pool: pool, Tx: tx, Now: now, Log: log, Cache: hybridCache,
 		Tree:     identityadapters.NewReportingTreePG(tx, log, otel.Meter(identityadapters.ReportingTreeMeterName)),
-		HeldRows: bridges.NewHeldRows(tx), ExportFiles: objectstore.Unconfigured{},
+		HeldRows: bridges.NewHeldRows(tx), ExportFiles: objectstore.NewPostgres(tx),
 	}
 }
 

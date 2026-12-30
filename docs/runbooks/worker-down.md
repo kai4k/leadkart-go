@@ -24,7 +24,7 @@ SQL
 ```
 
 A worker that cannot start says why in its log: a missing privilege ([grants-repair.md](grants-repair.md)), Redis,
-the object store, or a missing setting. After a healthy start it logs `outbox forwarder starting`,
+or a missing setting. After a healthy start it logs `outbox forwarder starting`,
 `subscriber router starting` and `river client starting`.
 
 ## Fix

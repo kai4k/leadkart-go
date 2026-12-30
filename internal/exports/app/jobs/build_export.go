@@ -138,7 +138,7 @@ func (w *BuildWorker) build(ctx context.Context, e *exportrequest.ExportRequest)
 	if err != nil {
 		return fmt.Errorf("write: %w", err)
 	}
-	key := e.TenantID().String() + "/" + e.ID().String()
+	key := "t/" + e.TenantID().String() + "/exports/" + e.ID().String()
 	if err := w.files.PutFile(ctx, key, file.Name(), built.ContentType); err != nil {
 		return fmt.Errorf("upload: %w", err)
 	}

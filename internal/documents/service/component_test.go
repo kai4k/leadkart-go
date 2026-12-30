@@ -102,8 +102,6 @@ func (o *objects) Get(_ context.Context, key string) (io.ReadCloser, int64, erro
 	return io.NopCloser(bytes.NewReader(b)), int64(len(b)), nil
 }
 
-func (*objects) CheckRetention(context.Context, int) error { return nil }
-
 const memberName = "Asha Rao"
 
 // fakeNeighbours answers for Identity, Company Settings, Orders and Purchase.
