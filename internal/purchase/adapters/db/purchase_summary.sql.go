@@ -12,7 +12,7 @@ import (
 )
 
 const awaitingOrderRows = `-- name: AwaitingOrderRows :many
-SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.expected_on, o.total_paise
+SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.state, o.expected_on, o.total_paise, o.created_at
 FROM   purchase.purchase_orders o
 JOIN   purchase.suppliers s ON s.id = o.supplier_id
 WHERE  o.tenant_id = $1
@@ -31,8 +31,10 @@ type AwaitingOrderRowsRow struct {
 	NumberSeq    int64
 	SupplierID   pgtype.UUID
 	SupplierName string
+	State        string
 	ExpectedOn   pgtype.Date
 	TotalPaise   int64
+	CreatedAt    pgtype.Timestamptz
 }
 
 // The orders awaiting goods, the earliest expected first (the late ones lead; orders with no date last).
@@ -50,8 +52,10 @@ func (q *Queries) AwaitingOrderRows(ctx context.Context, arg AwaitingOrderRowsPa
 			&i.NumberSeq,
 			&i.SupplierID,
 			&i.SupplierName,
+			&i.State,
 			&i.ExpectedOn,
 			&i.TotalPaise,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -14,7 +14,7 @@ AND    state IN ('placed', 'part_received');
 
 -- name: AwaitingOrderRows :many
 -- The orders awaiting goods, the earliest expected first (the late ones lead; orders with no date last).
-SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.expected_on, o.total_paise
+SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.state, o.expected_on, o.total_paise, o.created_at
 FROM   purchase.purchase_orders o
 JOIN   purchase.suppliers s ON s.id = o.supplier_id
 WHERE  o.tenant_id = sqlc.arg('tenant_id')

@@ -30,6 +30,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
@@ -645,4 +646,22 @@ func TestSummary_DueRowsCarryReviewBillDateAndTotal(t *testing.T) {
 	require.Equal(t, "ok", sum.Due[1].Review)
 	require.Equal(t, "2026-05-20", sum.Due[1].BillDate.Format(time.DateOnly))
 	require.Equal(t, int64(10_000), sum.Due[1].TotalPaise)
+}
+
+// An awaiting order's row carries its state and creation time, as the purchase order list does.
+func TestSummary_AwaitingRowsCarryStateAndCreatedAt(t *testing.T) {
+	t.Parallel()
+	b := newOpeningBooks(t)
+	at := time.Date(2026, 5, 20, 9, 0, 0, 0, time.UTC)
+	po, err := purchaseorder.New(purchaseorder.NewInput{ID: purchaseorder.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor, Now: at,
+		Details: purchaseorder.Details{SupplierID: b.supplier.String(), Lines: []purchaseorder.LineInput{{Kind: purchaseorder.LineMaterial, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100}}}})
+	require.NoError(t, err)
+	require.NoError(t, po.Place(at))
+	require.NoError(t, adapters.NewPurchaseOrderRepository(purchasePool(t), b.tx).Add(t.Context(), po))
+
+	sum, err := adapters.NewSummaryReader(b.reader).Summary(t.Context(), b.tid, at, at, 5, query.SummarySections{Orders: true})
+	require.NoError(t, err)
+	require.Len(t, sum.Awaiting, 1)
+	require.Equal(t, "placed", sum.Awaiting[0].State)
+	require.Equal(t, at, sum.Awaiting[0].CreatedAt.UTC())
 }

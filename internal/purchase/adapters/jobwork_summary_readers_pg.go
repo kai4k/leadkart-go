@@ -193,7 +193,7 @@ func summaryOrders(ctx context.Context, q *db.Queries, tid pgtype.UUID, today ti
 	}
 	for _, x := range awaiting {
 		out.Awaiting = append(out.Awaiting, query.OrderRow{ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
-			ExpectedOn: dateOrNil(x.ExpectedOn), TotalPaise: x.TotalPaise})
+			State: x.State, ExpectedOn: dateOrNil(x.ExpectedOn), TotalPaise: x.TotalPaise, CreatedAt: pgconv.TimeFromPg(x.CreatedAt)})
 	}
 	return nil
 }
