@@ -13,7 +13,8 @@ import (
 
 const getOpeningPayable = `-- name: GetOpeningPayable :one
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise
+       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise,
+       cancelled_at, cancel_reason, cancelled_by_membership_id, cancel_operator_person_id
 FROM   purchase.opening_payables
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -48,13 +49,18 @@ func (q *Queries) GetOpeningPayable(ctx context.Context, arg GetOpeningPayablePa
 		&i.OperatorPersonID,
 		&i.SourceKey,
 		&i.AppliedPaise,
+		&i.CancelledAt,
+		&i.CancelReason,
+		&i.CancelledByMembershipID,
+		&i.CancelOperatorPersonID,
 	)
 	return i, err
 }
 
 const getOpeningPayableForUpdate = `-- name: GetOpeningPayableForUpdate :one
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise
+       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise,
+       cancelled_at, cancel_reason, cancelled_by_membership_id, cancel_operator_person_id
 FROM   purchase.opening_payables
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -92,6 +98,10 @@ func (q *Queries) GetOpeningPayableForUpdate(ctx context.Context, arg GetOpening
 		&i.OperatorPersonID,
 		&i.SourceKey,
 		&i.AppliedPaise,
+		&i.CancelledAt,
+		&i.CancelReason,
+		&i.CancelledByMembershipID,
+		&i.CancelOperatorPersonID,
 	)
 	return i, err
 }
@@ -184,6 +194,7 @@ JOIN   purchase.opening_payables o
  AND   o.kind        = k.kind
  AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date))
  AND   (k.kind = 'difference' OR k.number <> '')
+ AND   o.cancelled_at IS NULL
 `
 
 type ListOpeningPayableIDsByKeysParams struct {
@@ -244,6 +255,7 @@ SELECT id, source_key, import_id
 FROM   purchase.opening_payables
 WHERE  tenant_id  = $1
 AND    source_key = ANY($2::text[])
+AND    cancelled_at IS NULL
 `
 
 type ListOpeningPayableIDsBySourceKeysParams struct {
@@ -282,24 +294,30 @@ func (q *Queries) ListOpeningPayableIDsBySourceKeys(ctx context.Context, arg Lis
 const updateOpeningPayable = `-- name: UpdateOpeningPayable :exec
 UPDATE purchase.opening_payables
 SET    paid_paise = $1, applied_paise = $2, outstanding_paise = $3,
-       number = $4, version = $5, updated_at = $6
-WHERE  tenant_id = $7
-AND    id        = $8
+       number = $4, version = $5, updated_at = $6,
+       cancelled_at = $7, cancel_reason = $8,
+       cancelled_by_membership_id = $9, cancel_operator_person_id = $10
+WHERE  tenant_id = $11
+AND    id        = $12
 `
 
 type UpdateOpeningPayableParams struct {
-	PaidPaise        int64
-	AppliedPaise     int64
-	OutstandingPaise int64
-	Number           string
-	Version          int64
-	UpdatedAt        pgtype.Timestamptz
-	TenantID         pgtype.UUID
-	ID               pgtype.UUID
+	PaidPaise               int64
+	AppliedPaise            int64
+	OutstandingPaise        int64
+	Number                  string
+	Version                 int64
+	UpdatedAt               pgtype.Timestamptz
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            *string
+	CancelledByMembershipID pgtype.UUID
+	CancelOperatorPersonID  pgtype.UUID
+	TenantID                pgtype.UUID
+	ID                      pgtype.UUID
 }
 
 // Only the settlement moves (paid, applied from an opening credit, outstanding), and a bill's missing number is
-// filled once (lane OA round 1; the trigger of migrations 20261214210002 and 20261215000001 refuses any other change).
+// filled once (lane OA round 1); a cancel sets the cancel columns once (the trigger of migrations 20261214210002 and 20261215000001 refuses any other change).
 func (q *Queries) UpdateOpeningPayable(ctx context.Context, arg UpdateOpeningPayableParams) error {
 	_, err := q.db.Exec(ctx, updateOpeningPayable,
 		arg.PaidPaise,
@@ -308,6 +326,10 @@ func (q *Queries) UpdateOpeningPayable(ctx context.Context, arg UpdateOpeningPay
 		arg.Number,
 		arg.Version,
 		arg.UpdatedAt,
+		arg.CancelledAt,
+		arg.CancelReason,
+		arg.CancelledByMembershipID,
+		arg.CancelOperatorPersonID,
 		arg.TenantID,
 		arg.ID,
 	)

@@ -60,6 +60,9 @@ type OpeningReceivableView struct {
 	Status      receivable.Status
 	DaysPastDue int
 	Bucket      receivable.Bucket
+	// CancelledAt is zero while the entry stands; a cancelled one owes nothing.
+	CancelledAt  time.Time
+	CancelReason string
 }
 
 // OpeningCreditNoteLoader lists the credit notes of one opening bill.
@@ -133,12 +136,17 @@ func (h GetOpeningReceivableHandler) Handle(ctx context.Context, q GetOpeningRec
 		OpenPaise: o.OpenPaise(), AppliedInPaise: f.AppliedInPaise, AppliedOutPaise: f.AppliedOutPaise,
 		OutstandingPaise: owed, ImportID: o.ImportID(), CreatedAt: o.CreatedAt(), MissingFields: completeness.Fields(o.MissingFields()),
 		CreditNotes: noteViews,
-		Status:      receivable.StatusOf(o.DueOn(), owed, today, soon),
+		CancelledAt: o.CancelledAt(), CancelReason: o.CancelReason(),
+		Status: receivable.StatusOf(o.DueOn(), owed, today, soon),
 	}
 	if o.Kind() == openingreceivable.KindOnAccount { // a credit on the account, never a paid bill (review M-2)
 		v.Status = receivable.StatusOnAccount
 	}
-	if !o.IsCredit() { // a credit is never aged (ruling 16)
+	cancelled := !o.CancelledAt().IsZero()
+	if cancelled {
+		v.Status = receivable.StatusCancelled
+	}
+	if !o.IsCredit() && !cancelled { // a credit is never aged (ruling 16)
 		v.DaysPastDue = receivable.DaysPastDue(o.DueOn(), today)
 		v.Bucket = receivable.BucketOf(v.DaysPastDue)
 	}

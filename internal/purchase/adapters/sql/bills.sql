@@ -470,7 +470,7 @@ opening_walk AS (
                     0::bigint AS number_seq, y.number AS doc_number, y.bill_date AS doc_date,
                     GREATEST(-y.open_paise, 0)::bigint AS debit_paise, GREATEST(y.open_paise, 0)::bigint AS credit_paise, y.created_at
              FROM   purchase.opening_payables y
-             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id AND y.cancelled_at IS NULL
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -482,7 +482,7 @@ opening_walk AS (
                     0::bigint AS number_seq, y.number AS doc_number, y.bill_date AS doc_date,
                     GREATEST(-y.open_paise, 0)::bigint AS debit_paise, GREATEST(y.open_paise, 0)::bigint AS credit_paise, y.created_at
              FROM   purchase.opening_payables y
-             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id AND y.cancelled_at IS NULL
              AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -509,5 +509,5 @@ LIMIT  sqlc.arg('row_limit')::integer;
 SELECT (coalesce((SELECT sum(b.outstanding_paise) FROM purchase.bills b
                   WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.supplier_id = sqlc.arg('supplier_id')), 0)
         + coalesce((SELECT sum(o.outstanding_paise) FROM purchase.opening_payables o
-                  WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.supplier_id = sqlc.arg('supplier_id') AND o.outstanding_paise > 0), 0))::bigint AS outstanding_paise,
+                  WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.supplier_id = sqlc.arg('supplier_id') AND o.cancelled_at IS NULL AND o.outstanding_paise > 0), 0))::bigint AS outstanding_paise,
        purchase.supplier_on_account_paise(sqlc.arg('tenant_id'), sqlc.arg('supplier_id'))::bigint AS on_account_paise;

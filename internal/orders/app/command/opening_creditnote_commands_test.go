@@ -67,3 +67,47 @@ func TestMintOpeningCreditNote(t *testing.T) {
 	require.ErrorIs(t, mint(bill, 1, 10_000), creditnote.ErrExceedsInvoice, "90,000 + tax noted, 10,500 more passes 100,000")
 	require.ErrorIs(t, mint(post(openingreceivable.KindDifference, 40_000), 1, 100), command.ErrOpeningNotBill)
 }
+
+// A cancelled bill is owed nothing, so nothing is returned against it: also when the cancel lands while the mint
+// waits for the money lock.
+func TestMintOpeningCreditNote_ACancelledBillIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, whileWaiting := range []bool{false, true} {
+		tid := tenancy.ID(uuid.NewString())
+		openings, notes := openingreceivabletest.NewFakeRepository(), creditnotetest.NewFakeRepository()
+		bill, err := openingreceivable.New(openingreceivable.NewInput{
+			ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: uuid.NewString(),
+			Kind: openingreceivable.KindBill, Number: "OLD-1", BillDate: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC),
+			TermsDays: 30, OpenPaise: 40_000, ImportID: uuid.NewString(), Actor: memberid.ID(uuid.NewString()), Now: now(),
+		})
+		require.NoError(t, err)
+		require.NoError(t, openings.AddMany(t.Context(), tid, []*openingreceivable.OpeningReceivable{bill}))
+		cancel := func() {
+			require.NoError(t, openings.UpdateByID(t.Context(), tid, bill.ID(), func(r *openingreceivable.OpeningReceivable) (bool, error) {
+				return r.Cancel("typed wrong", memberid.ID(uuid.NewString()), "", now(), 0)
+			}))
+		}
+		lock := &hookedLock{fakeMoneyLock: &fakeMoneyLock{}}
+		if whileWaiting {
+			lock.then = cancel
+		} else {
+			cancel()
+		}
+		product := uuid.NewString()
+		h := command.NewMintOpeningCreditNoteHandler(command.MintOpeningCreditNoteDeps{
+			UOW: fakeUoW{}, Money: lock, Openings: openings, CreditNotes: notes,
+			Allocator: invoicenumbertest.NewFakeAllocator(), Catalog: quotationtest.NewFakeCatalog(), Batches: batchesOf(product),
+			SupplyStates: quotationtest.SupplyStates{}, Events: &fakeEnqueuer{}, Now: now, NewCreditNoteID: cnID,
+		})
+
+		_, err = h.Handle(t.Context(), command.MintOpeningCreditNoteCommand{
+			TenantID: tid, OpeningReceivableID: bill.ID(), Reason: "goods came back", IssuedByMembership: memberid.ID(uuid.NewString()),
+			Lines: []command.OpeningReturnLine{{
+				ProductID: product, UnitTaxablePaise: 100,
+				Return: creditnote.Return{BatchID: uuid.NewString(), Qty: 1, Condition: creditnote.ConditionSaleable},
+			}},
+		})
+
+		require.ErrorIs(t, err, openingreceivable.ErrCancelled, "cancelled while waiting: %v", whileWaiting)
+	}
+}

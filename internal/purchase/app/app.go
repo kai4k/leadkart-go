@@ -50,7 +50,9 @@ type Commands struct {
 	CancelPayment command.CancelPaymentHandler
 	// FillOpeningPayableNumber fills the number of an opening bill imported without one, once.
 	FillOpeningPayableNumber command.FillOpeningPayableNumberHandler
-	IssueDebitNote           command.IssueDebitNoteHandler
+	// CancelOpeningPayable cancels an opening payable imported wrong.
+	CancelOpeningPayable command.CancelOpeningPayableHandler
+	IssueDebitNote       command.IssueDebitNoteHandler
 	// ResendStockRequest sends a pending receipt's or debit note's request to Inventory again ("Try again").
 	ResendStockRequest command.ResendStockRequestHandler
 	// CancelGoodsReceipt starts cancelling a received receipt; ResendReceiptCancel is its "Try again".

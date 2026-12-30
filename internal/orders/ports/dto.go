@@ -731,6 +731,9 @@ type OpeningReceivableDto struct {
 	MissingFields []completeness.Gap `json:"missing_fields"`
 	// CreditNotes are the returns noted against the bill, oldest first; never null.
 	CreditNotes []CreditNoteDto `json:"credit_notes"`
+	// CancelledAt is set once an entry typed wrong was cancelled: it owes nothing and stays as history.
+	CancelledAt  *time.Time `json:"cancelled_at"`
+	CancelReason string     `json:"cancel_reason"`
 }
 
 // FillOpeningReceivableRequest is PATCH /orders/opening-receivables/{id}: the number of a bill imported

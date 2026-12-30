@@ -44,6 +44,9 @@ type OpeningPayableDto struct {
 	CreatedAt        time.Time          `json:"created_at"`
 	UpdatedAt        time.Time          `json:"updated_at"`
 	MissingFields    []completeness.Gap `json:"missing_fields"`
+	// CancelledAt is set once an entry typed wrong was cancelled: it owes nothing and stays as history.
+	CancelledAt  *time.Time `json:"cancelled_at"`
+	CancelReason string     `json:"cancel_reason"`
 }
 
 // FillOpeningPayableRequest is PATCH /purchase/opening-payables/{id}: the number of a bill imported without
@@ -54,24 +57,31 @@ type FillOpeningPayableRequest struct {
 
 func openingPayableDto(v query.OpeningPayableView) OpeningPayableDto {
 	o := v.OpeningPayable
-	return OpeningPayableDto{
+	dto := OpeningPayableDto{
 		ID: o.ID().String(), SupplierID: o.SupplierID(), SupplierName: v.SupplierName, Kind: string(o.Kind()), Number: o.Number(),
 		BillDate: day(o.BillDate()), DueOn: day(o.DueOn()), TermsDays: o.TermsDays(), BillAmountPaise: o.BillAmountPaise(),
 		OpenPaise: o.OpenPaise(), PaidPaise: o.PaidPaise(), OutstandingPaise: o.OutstandingPaise(), AppliedPaise: o.AppliedPaise(), ImportID: o.ImportID(),
 		Version: o.Version(), CreatedAt: o.CreatedAt(), UpdatedAt: o.UpdatedAt(), MissingFields: o.MissingFields(),
+		CancelReason: o.CancelReason(),
 	}
+	if at := o.CancelledAt(); !at.IsZero() {
+		dto.CancelledAt = &at
+	}
+	return dto
 }
 
 // openingPayableRoutes registers the opening payables (lane OA round 1):
 //
 //	GET   /api/v1/purchase/opening-payables/{openingPayableId}   read (purchase.payments.read, as the payables)
 //	PATCH /api/v1/purchase/opening-payables/{openingPayableId}   fill a bill's missing number once (purchase.suppliers.import)
+//	POST  /api/v1/purchase/opening-payables/{openingPayableId}/cancellations   cancel a wrong entry (purchase.suppliers.import)
 func (s server) openingPayableRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
 	pu := permission.IdentityPermissions.Purchase
 	read := authn.RequirePermission(verifier, validator, pu.Payments.Read)
 	fill := authn.RequirePermission(verifier, validator, pu.Suppliers.Import)
 	mux.Handle("GET /api/v1/purchase/opening-payables/{openingPayableId}", read(http.HandlerFunc(s.getOpeningPayable)))
 	mux.Handle("PATCH /api/v1/purchase/opening-payables/{openingPayableId}", fill(http.HandlerFunc(s.fillOpeningPayable)))
+	mux.Handle("POST /api/v1/purchase/opening-payables/{openingPayableId}/cancellations", fill(http.HandlerFunc(s.cancelOpeningPayable)))
 }
 
 func (s server) getOpeningPayable(w http.ResponseWriter, r *http.Request) {
@@ -147,5 +157,33 @@ func (s server) fillOpeningPayable(w http.ResponseWriter, r *http.Request) {
 		Read:      func(ctx context.Context) (OpeningPayableDto, error) { return s.readOpeningPayable(ctx, tid, id) },
 		Hidden:    isNotFound,
 		WriteJSON: httpanswer.WriteJSON,
+	})
+}
+
+// cancelOpeningPayable cancels an entry imported wrong, so the right one can be imported; a repeat changes
+// nothing. It answers the entry as its GET to a holder of purchase.payments.read, else 204 (ADR 0074). 404
+// unknown; 409 opening_payable_settled (money has moved on it); 422 a refused reason.
+func (s server) cancelOpeningPayable(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	author, ok := creditAuthor(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "openingPayableId")
+	if !ok {
+		return
+	}
+	var req ReasonRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	err := s.a.Commands.CancelOpeningPayable.Handle(r.Context(), command.CancelOpeningPayableCommand{
+		TenantID: tid, OpeningPayableID: openingpayable.ID(id), Reason: req.Reason, Author: author,
+	})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Payments.Read, "cancel opening payable", err, func(ctx context.Context) (OpeningPayableDto, error) {
+		return s.readOpeningPayable(ctx, tid, id)
 	})
 }

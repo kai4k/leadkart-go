@@ -62,3 +62,41 @@ func OpeningReceivablesPosted(rs []openingreceivable.Registered, at time.Time) (
 	}
 	return e, nil
 }
+
+// OpeningReceivableCancelledV1 — an opening receivable entered wrong was cancelled: its open amount no longer
+// counts. Wire alias `orders.opening_receivable_cancelled.v1`. Tenant-scoped.
+type OpeningReceivableCancelledV1 struct {
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	ReceivableID  string    `json:"receivable_id"`
+	LeadID        string    `json:"lead_id"`
+	OpenPaise     int64     `json:"open_paise"`
+	Reason        string    `json:"reason"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// TopicOpeningReceivableCancelledV1 is the canonical wire alias.
+const TopicOpeningReceivableCancelledV1 = "orders.opening_receivable_cancelled.v1"
+
+// Topic returns the canonical wire alias.
+func (OpeningReceivableCancelledV1) Topic() string { return TopicOpeningReceivableCancelledV1 }
+
+// OccurredAt returns when the entry was cancelled.
+func (e OpeningReceivableCancelledV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e OpeningReceivableCancelledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = OpeningReceivableCancelledV1{}
+	_              = register(OpeningReceivableCancelledV1{})
+)
+
+// OpeningReceivableCancelled is the event of a recorded cancel.
+func OpeningReceivableCancelled(c openingreceivable.Cancelled) (OpeningReceivableCancelledV1, error) {
+	tid, err := parseUUID("tenant_id", c.TenantID.String())
+	if err != nil {
+		return OpeningReceivableCancelledV1{}, err
+	}
+	return OpeningReceivableCancelledV1{TenantIDClaim: tid, ReceivableID: c.ReceivableID.String(), LeadID: c.LeadID,
+		OpenPaise: c.OpenPaise, Reason: c.Reason, OccurredAtUTC: c.At.UTC()}, nil
+}

@@ -94,7 +94,7 @@ func (h MintOpeningCreditNoteHandler) mint(ctx context.Context, cmd MintOpeningC
 	if bill.Number() == "" {
 		return MintCreditNoteResult{}, ErrOpeningNumberMissing
 	}
-	// every read of another module happens before the transaction: an opening bill's own facts never change
+	// every read of another module happens before the transaction: an opening bill's figures never change
 	credit, err := h.price(ctx, cmd, bill.CustomerLeadID())
 	if err != nil {
 		return MintCreditNoteResult{}, err
@@ -107,6 +107,14 @@ func (h MintOpeningCreditNoteHandler) mint(ctx context.Context, cmd MintOpeningC
 	err = h.d.UOW.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		if err := h.d.Money.LockMoney(ctx, cmd.TenantID, bill.CustomerLeadID()); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
+		}
+		// a cancel takes the same lock, so this read is the last word on it
+		current, err := h.d.Openings.GetByID(ctx, cmd.TenantID, cmd.OpeningReceivableID)
+		if err != nil {
+			return fmt.Errorf("reload the opening bill: %w", err)
+		}
+		if !current.CancelledAt().IsZero() {
+			return openingreceivable.ErrCancelled
 		}
 		existing, err := h.d.CreditNotes.ListByOpeningReceivable(ctx, cmd.TenantID, cmd.OpeningReceivableID)
 		if err != nil {

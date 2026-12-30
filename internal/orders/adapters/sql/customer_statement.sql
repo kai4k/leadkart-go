@@ -19,7 +19,8 @@ WITH inv AS (
     WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.customer_lead_id = sqlc.arg('customer_lead_id')
     AND    r.cancelled_at IS NULL AND r.earmark NOT IN ('pending', 'held')
 ), opening AS (
-    SELECT o.id, o.number, o.open_paise, o.bill_date, o.created_at
+    -- cancelled ones stay here for the numbers that reversed applications name; only the 'opening' entry drops them
+    SELECT o.id, o.number, o.open_paise, o.bill_date, o.created_at, o.cancelled_at
     FROM   orders.opening_receivables o
     WHERE  o.tenant_id = sqlc.arg('tenant_id') AND o.customer_lead_id = sqlc.arg('customer_lead_id')
 ), entries (day, at, kind, document_kind, document_id, number, number_seq, reference, debit_paise, credit_paise, applied_paise, row_id) AS (
@@ -30,6 +31,7 @@ WITH inv AS (
     SELECT o.bill_date, o.created_at, 'opening', 'opening', o.id, o.number, 0, '',
            GREATEST(o.open_paise, 0), GREATEST(-o.open_paise, 0), 0, o.id
     FROM   opening o
+    WHERE  o.cancelled_at IS NULL
     UNION ALL
     SELECT ((c.issued_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('offset_minutes')::int))::date, c.issued_at,
            c.number_kind::text, 'credit_note', c.id, c.number_display, 0, i.number_display, 0, c.amount_paise, 0, c.id

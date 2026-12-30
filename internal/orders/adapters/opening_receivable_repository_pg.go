@@ -26,8 +26,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
-// OpeningReceivableRepository is the pgx/sqlc-backed [openingreceivable.Repository]: entries are posted, and
-// a bill's missing number is filled (UpdateByID), never otherwise changed.
+// OpeningReceivableRepository is the pgx/sqlc-backed [openingreceivable.Repository]: entries are posted, then
+// only take a bill's missing number or a cancel (UpdateByID).
 // Tenant-scoped (TxScopeTenant semantics): statements filter tenant_id and the transaction binds the
 // tenant GUC from the explicit tenant id (WithinTxPgxTenant) so RLS holds.
 type OpeningReceivableRepository struct {
@@ -169,8 +169,8 @@ func (r *OpeningReceivableRepository) GetByID(ctx context.Context, tenantID tena
 }
 
 // UpdateByID satisfies [openingreceivable.Repository]: the entry locked FOR NO KEY UPDATE, the mutator
-// run, and when it asks to persist the number written (a bill's fill, the one change an entry takes) on the entry and on
-// its receivable row (the number only: no recompute, no money lock), in one tenant transaction (or the caller's). A number another bill of the
+// run, and when it asks to persist, the cancel it recorded or else a bill's filled number written on the entry and
+// its receivable row (no recompute), in one tenant transaction (or the caller's). A number another bill of the
 // customer holds on that date (uq_orders_opening_receivables_bill) is [openingreceivable.ErrDuplicate].
 func (r *OpeningReceivableRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id openingreceivable.ID, mutator func(*openingreceivable.OpeningReceivable) (bool, error)) error {
 	tp, err := pgconv.ParseUUID("tenant id", tenantID.String())
@@ -194,6 +194,9 @@ func (r *OpeningReceivableRepository) UpdateByID(ctx context.Context, tenantID t
 		persist, merr := mutator(o)
 		if merr != nil || !persist {
 			return merr
+		}
+		if evt, ok := o.PullCancellation(); ok {
+			return cancelOpeningReceivable(ctx, tx, q, o, evt)
 		}
 		n, uerr := q.FillOpeningReceivableNumber(ctx, db.FillOpeningReceivableNumberParams{Number: o.Number(), TenantID: tp, ID: pgconv.PgUUID(oid)})
 		var pgErr *pgconn.PgError
@@ -220,7 +223,80 @@ func (r *OpeningReceivableRepository) UpdateByID(ctx context.Context, tenantID t
 	}
 	return r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), run)
 }
+
+// cancelOpeningReceivable writes a cancel on the entry, takes its receivable row to nothing and queues the fact.
+func cancelOpeningReceivable(ctx context.Context, tx pgx.Tx, q *db.Queries, o *openingreceivable.OpeningReceivable, c openingreceivable.Cancelled) error {
+	tid, err := pgconv.ParseUUID("tenant id", c.TenantID.String())
+	if err != nil {
+		return err
+	}
+	id, err := pgconv.ParseUUID("opening receivable id", c.ReceivableID.String())
+	if err != nil {
+		return err
+	}
+	by, err := optionalUUID("cancelled by", o.CancelledBy().String())
+	if err != nil {
+		return err
+	}
+	operator, err := optionalUUID("cancel operator person id", o.CancelOperatorPersonID())
+	if err != nil {
+		return err
+	}
+	reason := o.CancelReason()
+	n, err := q.CancelOpeningReceivable(ctx, db.CancelOpeningReceivableParams{
+		CancelledAt: pgconv.PgTimestamp(o.CancelledAt()), CancelReason: &reason,
+		CancelledByMembershipID: by, CancelOperatorPersonID: operator, TenantID: tid, ID: id,
+	})
+	if err != nil {
+		return fmt.Errorf("orders repo: cancel opening receivable: %w", err)
+	}
+	if n != 1 {
+		return fmt.Errorf("orders repo: cancel opening receivable: %d rows, want the standing entry", n)
+	}
+	if n, err = q.ZeroOpeningReceivableRow(ctx, db.ZeroOpeningReceivableRowParams{TenantID: tid, ID: id}); err != nil {
+		return fmt.Errorf("orders repo: zero the opening receivable row: %w", err)
+	}
+	if n != 1 {
+		return fmt.Errorf("orders repo: zero the opening receivable row: %d rows, want the entry's one", n)
+	}
+	evt, err := integrationevents.OpeningReceivableCancelled(c)
+	if err != nil {
+		return fmt.Errorf("orders repo: opening receivable cancelled event: %w", err)
+	}
+	return writeOutboxEvents(ctx, tx, evt.TenantID(), []integrationevents.Event{evt})
+}
+
+// GetMovedPaise satisfies [openingreceivable.Repository], from the receivable row.
+func (r *OpeningReceivableRepository) GetMovedPaise(ctx context.Context, tenantID tenancy.ID, id openingreceivable.ID) (int64, error) {
+	o, err := r.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return 0, err
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return 0, err
+	}
+	oid, err := pgconv.ParseUUID("opening receivable id", id.String())
+	if err != nil {
+		return 0, err
+	}
+	var moved int64
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+		row, qerr := r.q.WithTx(tx).OpeningReceivableBalance(ctx, db.OpeningReceivableBalanceParams{TenantID: tid, OpeningReceivableID: oid})
+		if qerr != nil {
+			return fmt.Errorf("orders repo: opening receivable balance: %w", qerr)
+		}
+		moved = o.OpenPaise() - row.OutstandingPaise
+		return nil
+	})
+	return moved, err
+}
+
 func openingReceivableFromRow(row db.OrdersOpeningReceivable) *openingreceivable.OpeningReceivable {
+	var reason string
+	if row.CancelReason != nil {
+		reason = *row.CancelReason
+	}
 	return openingreceivable.UnmarshalFromDB(openingreceivable.Snapshot{
 		ID: openingreceivable.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		CustomerLeadID: pgconv.UUIDFromPg(row.CustomerLeadID).String(), Kind: openingreceivable.Kind(row.Kind), Number: row.Number,
@@ -228,6 +304,8 @@ func openingReceivableFromRow(row db.OrdersOpeningReceivable) *openingreceivable
 		BillAmountPaise: row.BillAmountPaise, OpenPaise: row.OpenPaise, ImportID: pgconv.UUIDFromPg(row.ImportID).String(),
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: memberid.ID(optionalID(row.CreatedByMembershipID)),
 		OperatorPerson: optionalID(row.OperatorPersonID), Origin: originOf(row.SourceKey, row.ImportID),
+		CancelledAt: pgconv.TimeFromPg(row.CancelledAt), CancelReason: reason,
+		CancelledBy: memberid.ID(optionalID(row.CancelledByMembershipID)), CancelOperator: optionalID(row.CancelOperatorPersonID),
 	})
 }
 

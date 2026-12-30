@@ -172,9 +172,23 @@ func (r *OpeningPayableRepository) UpdateByID(ctx context.Context, tenantID tena
 					return merr
 				}
 			}
+			cancelledBy, err := optionalUUID("cancelled by", o.CancelledBy().String())
+			if err != nil {
+				return err
+			}
+			cancelOperator, err := optionalUUID("cancel operator person id", o.CancelOperatorPersonID())
+			if err != nil {
+				return err
+			}
+			var reason *string
+			if v := o.CancelReason(); v != "" {
+				reason = &v
+			}
 			perr := r.q.WithTx(tx).UpdateOpeningPayable(ctx, db.UpdateOpeningPayableParams{
 				PaidPaise: o.PaidPaise(), AppliedPaise: o.AppliedPaise(), OutstandingPaise: o.OutstandingPaise(), Number: o.Number(), Version: o.Version(),
 				UpdatedAt: pgconv.PgRequiredTimestamp(o.UpdatedAt()), TenantID: key.TenantID, ID: key.ID,
+				CancelledAt: pgconv.PgTimestamp(o.CancelledAt()), CancelReason: reason,
+				CancelledByMembershipID: cancelledBy, CancelOperatorPersonID: cancelOperator,
 			})
 			if isUnique(perr, "uq_purchase_opening_payables_bill") {
 				return fmt.Errorf("opening payable repo: update: %w: %w", openingpayable.ErrDuplicate, perr)
@@ -182,7 +196,7 @@ func (r *OpeningPayableRepository) UpdateByID(ctx context.Context, tenantID tena
 			if perr != nil {
 				return fmt.Errorf("opening payable repo: update: %w", perr)
 			}
-			return nil
+			return drainEvents(ctx, tx, tenantID, toAny(o.PullEvents()))
 		})
 }
 
@@ -222,7 +236,9 @@ func openingPayableFromRow(row db.PurchaseOpeningPayable) *openingpayable.Openin
 		OpenPaise: row.OpenPaise, PaidPaise: row.PaidPaise, AppliedPaise: row.AppliedPaise, OutstandingPaise: row.OutstandingPaise, ImportID: idStr(row.ImportID),
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		CreatedBy: memberid.ID(optionalID(row.CreatedByMembershipID)), OperatorPerson: optionalID(row.OperatorPersonID),
-		Origin: openingPayableOrigin(row),
+		Origin:      openingPayableOrigin(row),
+		CancelledAt: pgconv.TimeFromPg(row.CancelledAt), CancelReason: derefText(row.CancelReason),
+		CancelledBy: memberid.ID(optionalID(row.CancelledByMembershipID)), CancelOperator: optionalID(row.CancelOperatorPersonID),
 	})
 }
 

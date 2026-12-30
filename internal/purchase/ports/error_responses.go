@@ -86,6 +86,8 @@ var refusals = []refusal{
 	{bill.ErrCancelled, http.StatusConflict, "bill_cancelled"},
 	{openingpayable.ErrNotFound, http.StatusNotFound, "opening_payable_not_found"},
 	{openingpayable.ErrExceedsOutstanding, http.StatusConflict, settlement.CodeExceedsOutstanding},
+	{openingpayable.ErrSettled, http.StatusConflict, "opening_payable_settled"},
+	{openingpayable.ErrCancelled, http.StatusConflict, "opening_payable_cancelled"},
 	{payment.ErrNotFound, http.StatusNotFound, "payment_not_found"},
 	{creditapplication.ErrNotFound, http.StatusNotFound, "credit_application_not_found"},
 	{creditapplication.ErrExceedsCredit, http.StatusConflict, settlement.CodeExceedsCredit},

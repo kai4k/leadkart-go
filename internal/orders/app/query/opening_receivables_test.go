@@ -107,3 +107,28 @@ type openingNotes struct{}
 func (openingNotes) ListByOpeningReceivable(context.Context, tenancy.ID, openingreceivable.ID) ([]*creditnote.CreditNote, error) {
 	return nil, nil
 }
+
+// A cancelled entry reads as cancelled: never paid, never aged.
+func TestGetOpeningReceivable_ACancelledEntryIsNeitherPaidNorAged(t *testing.T) {
+	t.Parallel()
+	openings := openingreceivabletest.NewFakeRepository()
+	now := time.Date(2026, 6, 20, 6, 0, 0, 0, time.UTC)
+	o, err := openingreceivable.New(openingreceivable.NewInput{
+		ID: openingreceivable.ID(uuid.NewString()), TenantID: recTenant, CustomerLeadID: uuid.NewString(),
+		Kind: openingreceivable.KindBill, Number: "OLD-7", BillDate: d("2026-04-10"), DueOn: d("2026-05-10"),
+		OpenPaise: 80000, ImportID: uuid.NewString(), Actor: memberid.ID(uuid.NewString()), Now: now,
+	})
+	require.NoError(t, err)
+	_, err = o.Cancel("wrong amount", memberid.ID(uuid.NewString()), "", now, 0)
+	require.NoError(t, err)
+	require.NoError(t, openings.AddMany(t.Context(), recTenant, []*openingreceivable.OpeningReceivable{o}))
+	h := query.NewGetOpeningReceivableHandler(openings, fakeOpeningFigures{o.ID(): {}}, openingNotes{}, &leadsFake{},
+		query.WithPolicy(fixedPolicy{soon: 3}), query.WithClock(func() time.Time { return now }))
+
+	v, err := h.Handle(t.Context(), query.GetOpeningReceivableQuery{TenantID: recTenant, ID: o.ID(), Scope: leadscope.All()})
+
+	require.NoError(t, err)
+	require.Equal(t, receivable.Status("cancelled"), v.Status)
+	require.Zero(t, v.DaysPastDue)
+	require.Empty(t, v.Bucket)
+}

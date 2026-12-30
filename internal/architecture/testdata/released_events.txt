@@ -1812,6 +1812,13 @@ orders.invoice_overdue.v1 order_id string optional
 orders.invoice_overdue.v1 outstanding_paise integer required
 orders.invoice_overdue.v1 scanned_at_utc string required
 orders.invoice_overdue.v1 tenant_id string required
+orders.opening_receivable_cancelled.v1 $ object required
+orders.opening_receivable_cancelled.v1 lead_id string required
+orders.opening_receivable_cancelled.v1 occurred_at_utc string required
+orders.opening_receivable_cancelled.v1 open_paise integer required
+orders.opening_receivable_cancelled.v1 reason string required
+orders.opening_receivable_cancelled.v1 receivable_id string required
+orders.opening_receivable_cancelled.v1 tenant_id string required
 orders.opening_receivables_imported.v1 $ object required
 orders.opening_receivables_imported.v1 actor_membership_id string optional
 orders.opening_receivables_imported.v1 already_there integer optional
@@ -2630,6 +2637,13 @@ purchase.material_updated.v1 $ object required
 purchase.material_updated.v1 material_id string required
 purchase.material_updated.v1 occurred_at_utc string required
 purchase.material_updated.v1 tenant_id string required
+purchase.opening_payable_cancelled.v1 $ object required
+purchase.opening_payable_cancelled.v1 occurred_at_utc string required
+purchase.opening_payable_cancelled.v1 open_paise integer required
+purchase.opening_payable_cancelled.v1 payable_id string required
+purchase.opening_payable_cancelled.v1 reason string required
+purchase.opening_payable_cancelled.v1 supplier_id string required
+purchase.opening_payable_cancelled.v1 tenant_id string required
 purchase.opening_payables_imported.v1 $ object required
 purchase.opening_payables_imported.v1 actor_membership_id string optional
 purchase.opening_payables_imported.v1 already_there integer optional

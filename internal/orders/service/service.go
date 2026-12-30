@@ -259,6 +259,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 				CreditNotes: creditNotes, Invoices: invoices, Allocator: allocator, Now: now, NewCreditNoteID: newCreditNoteID,
 				Events: enqueuer,
 			}),
+			CancelOpeningReceivable: orderscommand.NewCancelOpeningReceivableHandler(tx, customerAccounts, openingReceivables, now),
 			MintOpeningCreditNote: orderscommand.NewMintOpeningCreditNoteHandler(orderscommand.MintOpeningCreditNoteDeps{
 				UOW: tx, Money: customerAccounts, Openings: openingReceivables, CreditNotes: creditNotes, Allocator: allocator,
 				Catalog: n.Prices, SupplyStates: n.SupplyStates, Events: enqueuer, Now: now, NewCreditNoteID: newCreditNoteID,
