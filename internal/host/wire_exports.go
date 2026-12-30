@@ -3,9 +3,6 @@
 package host
 
 import (
-	"context"
-
-	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
 	exportsapp "github.com/leadkart/leadkart-go/internal/exports/app"
@@ -16,28 +13,11 @@ import (
 	identityservice "github.com/leadkart/leadkart-go/internal/identity/service"
 )
 
-// wireExportStore is the object store over the exports bucket. A development run with no store
-// configured gets one whose calls fail.
-func wireExportStore(cfg config.ObjectStoreConfig) (exportsquery.ObjectReader, error) {
-	if cfg.Endpoint == "" {
-		return objectstore.Unconfigured{}, nil
-	}
-	cfg.Bucket = cfg.ExportsBucket
-	return objectstore.NewS3(cfg)
-}
-
-// wireStoredFiles composes the two modules that keep files in the object store. ADR 0091: production
-// does not start on a bucket that would not keep the documents.
-func wireStoredFiles(ctx context.Context, cfg config.AppConfig, deps Deps, builders []exportsapp.Builder) (documents, employeeDocuments, exports ServerOption, err error) {
-	docs, err := wireAPIDocuments(ctx, cfg, deps)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	store, err := wireExportStore(cfg.ObjectStore)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return WithDocuments(docs), WithEmployeeDocuments(WireEmployeeDocuments(deps, docs)), WithExports(WireExports(deps, store, builders)), nil
+// wireStoredFiles composes the modules that keep files (ADR 0098).
+func wireStoredFiles(deps Deps, builders []exportsapp.Builder) (documents, employeeDocuments, exports ServerOption) {
+	store := objectstore.NewPostgres(deps.Tx)
+	docs := WireDocuments(deps, store)
+	return WithDocuments(docs), WithEmployeeDocuments(WireEmployeeDocuments(deps, docs)), WithExports(WireExports(deps, store, builders))
 }
 
 // WireEmployeeDocuments composes identity's member documents over the documents module's files.

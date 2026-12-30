@@ -209,9 +209,6 @@ func run(ctx context.Context, stdout *os.File) error {
 	// Every module is wired in its own wire_<module>.go over the same host dependencies; each hands back
 	// its typed handlers and its periodic jobs, and registers its river workers on the one set.
 	deps := newHostDeps(pool, hybridCache, logger, time.Now)
-	if deps.ExportFiles, err = wireExportStore(cfg.ObjectStore); err != nil {
-		return err
-	}
 	modules, inventoryRescanEnqueuer, err := wireModules(deps, workers, cfg.JWT.SigningKey)
 	if err != nil {
 		return err

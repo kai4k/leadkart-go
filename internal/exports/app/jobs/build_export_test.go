@@ -83,7 +83,7 @@ func TestBuildExport_ReadyOnlyAfterTheWholeFileIsUploaded(t *testing.T) {
 	}
 
 	r, got, err = run(t, 1, func(string) error { return nil }, ok)
-	if err != nil || got.Status() != exportrequest.StatusReady || got.ObjectKey() != "t1/e1" || len(r.events) != 1 {
+	if err != nil || got.Status() != exportrequest.StatusReady || got.ObjectKey() != "t/t1/exports/e1" || len(r.events) != 1 {
 		t.Fatalf("err = %v, status = %s, key = %q, events = %v", err, got.Status(), got.ObjectKey(), r.events)
 	}
 }

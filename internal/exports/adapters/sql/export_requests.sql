@@ -54,3 +54,13 @@ WHERE  created_at < sqlc.arg('before');
 DELETE FROM exports.requests
 WHERE  tenant_id  = sqlc.arg('tenant_id')
 AND    created_at < sqlc.arg('before');
+
+-- name: DeleteExportFilesDue :exec
+-- The files that have outlived their download time, and those of the requests about to be purged,
+-- by the key the build job writes.
+DELETE FROM common.stored_files f
+USING  exports.requests r
+WHERE  r.tenant_id  = sqlc.arg('tenant_id')
+AND    (r.ready_at < sqlc.arg('files_before') OR r.created_at < sqlc.arg('rows_before'))
+AND    f.tenant_id  = r.tenant_id
+AND    f.object_key = 't/' || r.tenant_id::text || '/exports/' || r.id::text;

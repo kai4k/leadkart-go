@@ -7,9 +7,7 @@ import (
 
 	"github.com/riverqueue/river"
 
-	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/jobs"
-	"github.com/leadkart/leadkart-go/internal/common/objectstore"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	exportsadapters "github.com/leadkart/leadkart-go/internal/exports/adapters"
@@ -26,15 +24,6 @@ import (
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 	"github.com/leadkart/leadkart-go/internal/purchase/ports/exportfiles"
 )
-
-// wireExportStore builds the exports bucket's store; with no object store configured, uploads fail.
-func wireExportStore(cfg config.ObjectStoreConfig) (exportsjobs.FilePutter, error) {
-	if cfg.Endpoint == "" {
-		return objectstore.Unconfigured{}, nil
-	}
-	cfg.Bucket = cfg.ExportsBucket
-	return objectstore.NewS3(cfg)
-}
 
 func wireExports(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	builds := exportsadapters.NewBuildEnqueuer()

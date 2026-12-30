@@ -23,7 +23,7 @@ ADR 0092 builds a file inside the request and caps concurrent exports (1 per mem
 
 **3. Audit.** The `POST` and the file `GET` each leave one `api.export` row, refusals included, under ADR 0092's rules for filter values. The `GET` row carries the number of rows in the file.
 
-**4. Files last 24 hours.** They go to their own bucket, `LEADKART_OBJECT_STORE__EXPORTS_BUCKET`, **without** Object Lock (the documents bucket is locked in compliance mode, so nothing in it can be deleted), with a lifecycle rule that expires objects after one day. The api refuses a download 24 hours after `ready` whether or not the object is still there. A daily job deletes request rows older than 7 days.
+**4. Files last 24 hours.** (The buckets below are gone: ADR 0098 keeps export files in Postgres until their request is deleted.) They go to their own bucket, `LEADKART_OBJECT_STORE__EXPORTS_BUCKET`, **without** Object Lock (the documents bucket is locked in compliance mode, so nothing in it can be deleted), with a lifecycle rule that expires objects after one day. The api refuses a download 24 hours after `ready` whether or not the object is still there. A daily job deletes request rows older than 7 days.
 
 **5. Limits.** The `exports_build` queue runs 4 jobs per worker process; further requests wait. The row caps of ADR 0092 stay (CSV 100,000, XLSX 50,000, report 5,000). The same member asking for the same export while one is pending gets the pending id. A member may have 10 pending; the eleventh answers `429 export_pending_limit`.
 

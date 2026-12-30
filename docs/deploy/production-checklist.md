@@ -128,15 +128,6 @@ their inbox, and the deciders of a request in theirs.
   against staging before launch, with the runbook's own commands.
 
 ## Before the deploy
-- [ ] **Documents bucket (ADR 0091).** An S3 bucket in an Indian region, created with Object Lock enabled, default retention in compliance mode of at
-    least 8 years, versioning on and server-side encryption on. The application's key may only `s3:PutObject`, `s3:GetObject`,
-    `s3:GetObjectLockConfiguration` and `s3:GetBucketObjectLockConfiguration` on it. Set `LEADKART_OBJECT_STORE__*` for both `api` and `worker`
-    (`docker/.env.example` lists them). In production both refuse to start when the retention is missing or shorter. Compliance retention cannot be
-    shortened afterwards, so try the setup in a staging bucket with no default retention first.
-- [ ] **Exports bucket (ADR 0094).** A second bucket in the same region, **without** Object Lock or versioning, server-side encryption on, and a
-    lifecycle rule that expires objects after 1 day. The same key may `s3:PutObject` and `s3:GetObject` on it. Set
-    `LEADKART_OBJECT_STORE__EXPORTS_BUCKET` for both `api` and `worker`.
-
 
 1. **Deploy order: `migrate`, then the worker, then the api.** `compose.prod.yml`
    makes both `api` and `worker` wait for `migrate` (`depends_on: migrate:
@@ -321,7 +312,8 @@ for f in migrations/20260606000001_application_role_grants.sql migrations/202611
          migrations/20261231900402_crm_lead_contacts_licences_kept.sql \
          migrations/20261231900501_people_daily_reports_kept.sql \
          migrations/20261231900503_tasks_series.sql \
-         migrations/20261231900507_identity_employee_documents_kept.sql; do
+         migrations/20261231900507_identity_employee_documents_kept.sql \
+         migrations/20261231901002_common_stored_files_kept.sql; do
   sed -n '/^-- +goose Up/,/^-- +goose Down/p' "$f" | psql -v ON_ERROR_STOP=1 "$OWNER_DATABASE_URL"
 done
 ```

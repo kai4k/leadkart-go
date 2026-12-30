@@ -1,3 +1,3 @@
-//lk:kernel substrate the S3 object store (documents, exports)
+//lk:kernel substrate the file store (documents, exports)
 
 package objectstore

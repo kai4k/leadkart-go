@@ -260,10 +260,7 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 	files = append(files, purchaseports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Purchase, logger)...)
 	files = append(files, dispatchports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), WireDispatch(deps), logger)...)
 	files = append(files, analyticsports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), WireAnalytics(deps), logger)...)
-	documents, employeeDocuments, exports, err := wireStoredFiles(ctx, cfg, deps, exportsbuilders.From(files...))
-	if err != nil {
-		return err
-	}
+	documents, employeeDocuments, exports := wireStoredFiles(deps, exportsbuilders.From(files...))
 	mwChain, err := BuildPublicChain(cfg, logger, idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now,
 		NewRefusalAudit(auditWriter, logger, otel.GetMeterProvider().Meter("leadkart/api"), wiring.Issuer, wiring.StampValidator, routes, time.Now))
 	if err != nil {

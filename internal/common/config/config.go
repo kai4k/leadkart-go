@@ -64,8 +64,7 @@ type AppConfig struct {
 	Identity   IdentityConfig   `koanf:"identity"`
 	Pagination PaginationConfig `koanf:"pagination"`
 
-	ObjectStore ObjectStoreConfig `koanf:"object_store"`
-	Documents   DocumentsConfig   `koanf:"documents"`
+	Documents DocumentsConfig `koanf:"documents"`
 }
 
 // IdentityConfig holds the Identity module's own secrets.
@@ -398,23 +397,6 @@ type RateLimitConfig struct {
 	ChangePassword RouteLimit `koanf:"change_password"`
 }
 
-// ObjectStoreConfig is the S3-compatible bucket that holds uploaded letterhead images and
-// rendered documents (ADR 0091). Objects are written once; in production the bucket has Object
-// Lock in compliance mode for at least RetentionYears, which the start-up checks. Every field is
-// required in staging and production; elsewhere an empty Endpoint means no object store.
-// ExportsBucket is a second bucket, without Object Lock and with a one-day lifecycle: it holds export
-// files (ADR 0094).
-type ObjectStoreConfig struct {
-	Endpoint        string `koanf:"endpoint"` // host[:port], no scheme
-	Region          string `koanf:"region"`
-	Bucket          string `koanf:"bucket"`
-	ExportsBucket   string `koanf:"exports_bucket"`
-	AccessKeyID     string `koanf:"access_key_id"`
-	SecretAccessKey string `koanf:"secret_access_key" secret:"strong"`
-	UseTLS          bool   `koanf:"use_tls"`
-	RetentionYears  int    `koanf:"retention_years"`
-}
-
 // DocumentsConfig is the share links (ADR 0091).
 type DocumentsConfig struct {
 	ShareLinkDefaultDays int `koanf:"share_link_default_days"`
@@ -614,11 +596,6 @@ func structToMap(cfg AppConfig) map[string]any {
 			"max_concurrent": cfg.Argon2.MaxConcurrent,
 			"queue_timeout":  cfg.Argon2.QueueTimeout.String(),
 			"max_per_person": cfg.Argon2.MaxPerPerson, "reserved_authenticated": cfg.Argon2.ReservedAuthenticated,
-		},
-		"object_store": map[string]any{
-			"endpoint": cfg.ObjectStore.Endpoint, "region": cfg.ObjectStore.Region, "bucket": cfg.ObjectStore.Bucket,
-			"access_key_id": cfg.ObjectStore.AccessKeyID, "secret_access_key": cfg.ObjectStore.SecretAccessKey,
-			"use_tls": cfg.ObjectStore.UseTLS, "retention_years": cfg.ObjectStore.RetentionYears,
 		},
 		"documents": map[string]any{
 			"share_link_default_days": cfg.Documents.ShareLinkDefaultDays,

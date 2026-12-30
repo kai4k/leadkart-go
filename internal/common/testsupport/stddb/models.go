@@ -123,6 +123,15 @@ type CommonOutbox struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+// no-author: bytes only; the row that points at a file (documents upload, export request, employee document) carries the author
+type CommonStoredFile struct {
+	TenantID    string
+	ObjectKey   string
+	ContentType string
+	Body        []byte
+	CreatedAt   pgtype.Timestamptz
+}
+
 // The company's bank accounts a deposit slip is paid into; deactivated, never deleted.
 type CompanysettingsBankAccount struct {
 	ID                    string

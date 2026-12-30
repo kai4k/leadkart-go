@@ -81,7 +81,7 @@ func (h OpenExportFileHandler) Handle(ctx context.Context, q OpenExportFileQuery
 		return ExportFile{}, ErrForbidden
 	}
 	body, _, err := h.store.Get(ctx, r.ObjectKey())
-	// the bucket's lifecycle removed it
+	// the purge removed it
 	if errors.Is(err, objectstore.ErrObjectNotFound) {
 		return ExportFile{}, fmt.Errorf("open export file: %w", exportrequest.ErrExpired)
 	}

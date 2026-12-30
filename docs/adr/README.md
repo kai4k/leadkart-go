@@ -85,6 +85,7 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0095 | People (workdays, holidays, attendance) is its own module and schema | Accepted |
 | 0096 | Rep activity is an insert-only fact table folded at read time | Accepted |
 | 0097 | Documents are printed by the web from data; no PDF is rendered or stored (amends 0091) | Accepted |
+| 0098 | Files are kept in Postgres; no object store (replaces part of 0091) | Accepted |
 
 Companion to 0068 and 0069 (not an ADR): [every API change the web BFF must handle](../BFF_API_CHANGES.md).
 
