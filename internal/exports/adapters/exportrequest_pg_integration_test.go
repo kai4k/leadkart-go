@@ -133,7 +133,12 @@ func TestExportRequestRepository_PurgeRemovesOnlyTheCompanysOldRows(t *testing.T
 	add(freshOnly, "young", at.Add(time.Hour))
 
 	fileOf := func(id exportrequest.ID) string { return "t/" + a.String() + "/exports/" + id.String() }
-	for _, id := range []exportrequest.ID{old, young} {
+	// expired: the row is young, the file has outlived its download time.
+	expired := add(a, "expired", at.Add(time.Hour))
+	require.NoError(t, repo.UpdateByID(t.Context(), a, expired, func(r *exportrequest.ExportRequest) error {
+		return r.MarkReady("things.csv", fileOf(expired), 1, at.Add(-time.Minute))
+	}))
+	for _, id := range []exportrequest.ID{old, young, expired} {
 		require.NoError(t, files.Put(t.Context(), fileOf(id), []byte("x"), "text/csv"))
 	}
 
@@ -148,7 +153,7 @@ func TestExportRequestRepository_PurgeRemovesOnlyTheCompanysOldRows(t *testing.T
 	slices.Sort(want)
 	require.Equal(t, want, got)
 
-	require.NoError(t, repo.DeleteBefore(t.Context(), uuid.MustParse(a.String()), at))
+	require.NoError(t, repo.DeleteBefore(t.Context(), uuid.MustParse(a.String()), at, at))
 	_, err = repo.GetByID(t.Context(), a, old)
 	require.ErrorIs(t, err, exportrequest.ErrNotFound)
 	_, err = repo.GetByID(t.Context(), a, young)
@@ -156,6 +161,10 @@ func TestExportRequestRepository_PurgeRemovesOnlyTheCompanysOldRows(t *testing.T
 	_, _, err = files.Get(t.Context(), fileOf(old))
 	require.ErrorIs(t, err, objectstore.ErrObjectNotFound, "the purged request's file goes with it")
 	_, _, err = files.Get(t.Context(), fileOf(young))
+	require.NoError(t, err)
+	_, _, err = files.Get(t.Context(), fileOf(expired))
+	require.ErrorIs(t, err, objectstore.ErrObjectNotFound, "an expired file goes before its row")
+	_, err = repo.GetByID(t.Context(), a, expired)
 	require.NoError(t, err)
 	_, err = repo.GetByID(t.Context(), b, othersOld)
 	require.NoError(t, err, "another company's rows stay")

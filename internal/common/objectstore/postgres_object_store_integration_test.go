@@ -65,4 +65,8 @@ func TestPostgres_PutGetAndReplace(t *testing.T) {
 		require.NoError(t, s.PutFile(ctx, export, path, "text/csv"))
 		assert.Equal(t, content, read(t, s, export))
 	}
+
+	// A key PutFile cannot clear, an upload's here, is not reported as written.
+	require.ErrorIs(t, s.PutFile(ctx, doc, path, "text/csv"), objectstore.ErrObjectExists)
+	assert.Equal(t, "first", read(t, s, doc))
 }

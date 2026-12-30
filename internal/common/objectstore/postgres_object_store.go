@@ -28,17 +28,23 @@ VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`
 // Put writes body under a key that holds nothing yet (ErrObjectExists otherwise).
 func (s Postgres) Put(ctx context.Context, key string, body []byte, contentType string) error {
 	return s.in(ctx, key, func(ctx context.Context, tx pgx.Tx, tenant tenancy.ID) error {
-		tag, err := tx.Exec(ctx, insertFile, tenant.String(), key, contentType, body)
-		if err == nil && tag.RowsAffected() == 0 {
-			return ErrObjectExists
-		}
-		return err
+		return insert(ctx, tx, tenant, key, body, contentType)
 	})
 }
 
-// PutFile writes the file at path to an export key, replacing what an earlier attempt left there.
+func insert(ctx context.Context, tx pgx.Tx, tenant tenancy.ID, key string, body []byte, contentType string) error {
+	tag, err := tx.Exec(ctx, insertFile, tenant.String(), key, contentType, body)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrObjectExists
+	}
+	return err
+}
+
+// PutFile writes the file at path to an export key, replacing what an earlier attempt left there
+// (ErrObjectExists if another attempt takes the key meanwhile).
 //
-// shortcut: the whole file is held in memory, stream in chunks if an export outgrows the worker.
+// shortcut: PutFile and Get hold the whole file in memory, a download included: stream in chunks if
+// exports outgrow the worker or many are downloaded at once.
 func (s Postgres) PutFile(ctx context.Context, key, path, contentType string) error {
 	body, err := os.ReadFile(path) //nolint:gosec // G304: the caller's own temporary file.
 	if err != nil {
@@ -48,8 +54,7 @@ func (s Postgres) PutFile(ctx context.Context, key, path, contentType string) er
 		if _, err := tx.Exec(ctx, `DELETE FROM common.stored_files WHERE tenant_id = $1 AND object_key = $2`, tenant.String(), key); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, insertFile, tenant.String(), key, contentType, body)
-		return err
+		return insert(ctx, tx, tenant, key, body, contentType)
 	})
 }
 

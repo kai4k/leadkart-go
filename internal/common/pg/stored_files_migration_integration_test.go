@@ -37,6 +37,23 @@ func TestStoredFilesMigration_OnlyExportsAreDeleted(t *testing.T) {
 		}
 		return tag.RowsAffected()
 	}
+	visible := func(as string) (n int) {
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if _, err = tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, as); err != nil {
+			t.Fatal(err)
+		}
+		if err = tx.QueryRow(ctx, `SELECT count(*) FROM common.stored_files WHERE object_key = $1`, upload).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if own, others := visible(tenant), visible(other); own != 1 || others != 0 {
+		t.Errorf("reading an upload: its company sees %d, another sees %d, want 1 and 0", own, others)
+	}
 	for _, c := range []struct {
 		name, as, key string
 		want          int64

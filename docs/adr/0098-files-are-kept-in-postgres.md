@@ -1,4 +1,4 @@
-# ADR 0098 — Files are kept in Postgres
+# ADR 0098 â€” Files are kept in Postgres
 
 **Status:** Accepted (owner, 2026-12-30)
 **Date:** 2026-12-30
@@ -12,15 +12,17 @@ After ADR 0097 the only stored files are small uploads (logo, signature, employe
 ## Decision
 
 1. `common.stored_files` holds every file: tenant, key, content type, bytes. The `objectstore` port keeps `Put`, `PutFile` and `Get`; the Postgres adapter is its only implementation. Row-level security isolates companies.
-2. An upload is never rewritten or deleted. An export file is replaced by a retried build and deleted when its request is purged.
+2. An upload is never rewritten or deleted. An export file is replaced by a retried build, and an hourly purge deletes it once it can no longer be downloaded (24 hours after it is ready).
 3. One database backup covers the files.
 
 ## Consequences
 
 - The database and its backups grow with the files. Move large or numerous files out again behind the same port if that hurts.
+- A file is read into memory whole, on writing and on download.
 - Files already in a development bucket are not copied across.
 
 ## Fitness function
 
 - `TestPostgres_PutGetAndReplace` (`internal/common/objectstore`, integration).
 - `TestStoredFilesMigration_OnlyExportsAreDeleted` (`internal/common/pg`, integration).
+- `TestExportRequestRepository_PurgeRemovesOnlyTheCompanysOldRows` (`internal/exports/adapters`, integration).

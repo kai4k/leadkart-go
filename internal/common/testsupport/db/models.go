@@ -122,6 +122,7 @@ type CommonOutbox struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+// no-author: bytes only; the row that points at a file (documents upload, export request, employee document) carries the author
 type CommonStoredFile struct {
 	TenantID    uuid.UUID
 	ObjectKey   string
