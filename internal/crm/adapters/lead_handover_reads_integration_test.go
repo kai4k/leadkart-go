@@ -80,7 +80,7 @@ func TestHandoverLeadReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.
 		"member": leaver, "page_size": 200,
 	}
 	for name, c := range cases {
-		st := pgtest.ShippedStatement(t, "sql/handover.sql", name)
+		st := pgtest.ShippedStatement(t, "sql/crm_handover.sql", name)
 		args := st.Args(t, nil, named)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },

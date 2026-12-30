@@ -510,7 +510,7 @@ func TestTopProducts_AreNamedBars_BestFirst_InOneNameCall(t *testing.T) {
 	o := &fakeOrders{offset: 330, topProducts: []homefacts.ProductSale{{ProductID: "p1", SoldPaise: 5000}, {ProductID: "p2", SoldPaise: 3000}, {ProductID: "gone", SoldPaise: 100}}}
 	i := &fakeInventory{names: map[string]string{"p1": "Azee 250", "p2": "Cefix 200"}}
 	s := askWith(t, deps{o: o, i: i}, query.KindOwner, "inventory.catalog.read", "orders.orders.read_all")
-	s.Widgets.TopProducts.Drill = query.Drill{} // drills are pinned in extra_test.go
+	s.Widgets.TopProducts.Drill = query.Drill{} // drills are pinned in member_figures_test.go
 	require.Equal(t, &query.TopProducts{Period: "2026-11", Items: []query.Bar{
 		{ID: "p1", Label: "Azee 250", ValuePaise: 5000}, {ID: "p2", Label: "Cefix 200", ValuePaise: 3000},
 	}}, s.Widgets.TopProducts, "a product with no name (gone from the catalogue) cannot be labelled and is left out")

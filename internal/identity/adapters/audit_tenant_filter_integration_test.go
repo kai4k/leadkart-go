@@ -121,7 +121,7 @@ func TestAuditReaderPG_ActorFilterUsesTheTenantUserIndex(t *testing.T) { // seri
 	// only a warning, which left the plan to whatever statistics an earlier test had left behind
 	sharedPG.Analyze(t, "common.audit_log_entry", "identity.tenant_memberships")
 
-	st := pgtest.ShippedStatement(t, "sql/audit.sql", "WalkAuditEventsByActor")
+	st := pgtest.ShippedStatement(t, "sql/audit_event_reads.sql", "WalkAuditEventsByActor")
 	args := st.Args(t, nil, map[string]any{
 		"walk_tenant": tn.String(), "actor_person_id": user.String(), "modules": []string{}, "from_at": nil, "to_at": nil,
 		"cursor_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max.String(), "has_residual": true, "scan_budget": pagination.ScanBudget, "page_size": 51,

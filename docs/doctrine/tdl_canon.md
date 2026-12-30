@@ -37,7 +37,7 @@ internal/<module>/
 └── adapters/      # outbound — pg repos, message publishers, gRPC clients
 ```
 
-Interfaces live with their **consumer**, not their producer. Domain repository interfaces live in `domain/<aggregate>/repository.go`. Handler-local outbound dependencies (e.g. `UserService`, `TrainerService` in Wild Workouts `command/services.go`) live next to the handler that needs them.
+Interfaces live with their **consumer**, not their producer. Domain repository interfaces live in `domain/<aggregate>/repository.go`. Handler-local outbound dependencies (e.g. `UserService`, `TrainerService` in Wild Workouts `command/membership_reader.go`) live next to the handler that needs them.
 
 ### Why
 TDL: *"outer layers (implementation details) can refer to inner layers (abstractions), but not the other way around"* ([introducing-clean-architecture](https://threedots.tech/post/introducing-clean-architecture/)).
@@ -177,7 +177,7 @@ type CancelTraining struct {
 
 type cancelTrainingHandler struct {
     repo           training.Repository
-    userService    UserService     // local interface, defined in services.go
+    userService    UserService     // local interface, defined in membership_reader.go
     trainerService TrainerService  // ditto
 }
 
@@ -192,14 +192,14 @@ func NewCancelTrainingHandler(
 func (h cancelTrainingHandler) Handle(ctx context.Context, cmd CancelTraining) error { ... }
 ```
 
-Outbound dependencies are declared as **local interfaces** in `command/services.go` ("accept interfaces, return structs"). The handler is `Handle(ctx, cmd) error` for commands, `Handle(ctx, query) (Result, error)` for queries.
+Outbound dependencies are declared as **local interfaces** in `command/membership_reader.go` ("accept interfaces, return structs"). The handler is `Handle(ctx, cmd) error` for commands, `Handle(ctx, query) (Result, error)` for queries.
 
 ### Why
 TDL: *"the application layer can be responsible only for the orchestration of the flow"* ([ddd-cqrs-clean-architecture-combined](https://threedots.tech/post/ddd-cqrs-clean-architecture-combined/)).
 
 A separate "service" layer between handler and domain is dead weight in DDD-shaped code: the domain holds the business rules, the handler orchestrates one use case, and a service layer in between either (a) duplicates the handler, or (b) bleeds business rules out of the aggregate. TDL never has it.
 
-Local interfaces (`UserService` in `command/services.go`) instead of a shared interfaces package keep each handler honest about exactly what it depends on, and let the SQL adapter for `users` evolve without forcing a recompile of `trainings`.
+Local interfaces (`UserService` in `command/membership_reader.go`) instead of a shared interfaces package keep each handler honest about exactly what it depends on, and let the SQL adapter for `users` evolve without forcing a recompile of `trainings`.
 
 ### Anti-pattern
 - `internal/<module>/service/` containing business logic — the only `service/` directory in Wild Workouts is the trainings-module composition root, holding `NewApplication` wiring only.
@@ -210,7 +210,7 @@ Local interfaces (`UserService` in `command/services.go`) instead of a shared in
 ### How to enforce
 - Forbid the directory name `service/` anywhere except the module composition root. **(Enforced by `TestArch_EveryModuleHasFourLayers` in `layout_arch_test.go` — fatals on any non-canonical top-level dir, including `service/`.)**
 - For every type matching `*Handler` in `app/command/` or `app/query/`, require exactly one exported method named `Handle` with signature `(context.Context, X) error` or `(context.Context, X) (Y, error)`. **(Enforced by `TestArch_TDL_HandlerSignatureStrict`.)**
-- For every interface declared in `app/command/services.go` (or equivalent), assert no other module imports it — they're handler-local by design. **(Indirectly enforced via `TestArch_NoCrossModuleImports`; a per-file gate is a future refinement.)**
+- For every interface declared in `app/command/membership_reader.go` (or equivalent), assert no other module imports it — they're handler-local by design. **(Indirectly enforced via `TestArch_NoCrossModuleImports`; a per-file gate is a future refinement.)**
 
 ---
 
@@ -474,7 +474,7 @@ TDL: *"How you deploy them (as a modular monolith or microservices) is an implem
 - [GitHub / ThreeDotsLabs/wild-workouts-go-ddd-example](https://github.com/ThreeDotsLabs/wild-workouts-go-ddd-example) — Canonical reference repo:
   - `internal/trainings/` layout (`adapters/`, `app/`, `domain/training/`, `ports/`, `service/`, `main.go`)
   - `internal/trainings/domain/training/repository.go` — canonical three-method interface with closure-based `UpdateTraining`
-  - `internal/trainings/app/command/services.go` — local interfaces (`UserService`, `TrainerService`) co-located with the handler that consumes them
+  - `internal/trainings/app/command/membership_reader.go` — local interfaces (`UserService`, `TrainerService`) co-located with the handler that consumes them
   - `internal/trainings/app/app.go` — `Application{Commands, Queries}` facade
   - `internal/trainings/service/service.go` — composition root (`NewApplication(ctx)` + `cleanup`)
   - `internal/trainings/main.go` — Mat Ryer-shaped thin entry point

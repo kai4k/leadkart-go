@@ -69,7 +69,7 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 		args              func(pgtest.Statement) []any
 	}{
 		{"sql/call_logs.sql", "ListCallLogsPageByLead", "idx_call_logs_tenant_lead_logged", mergedPageArgs},
-		{"sql/assignment_history.sql", "ListAssignmentHistoryPageByLead", "idx_assignment_history_tenant_lead_assigned", pageArgs},
+		{"sql/crm_assignment_history.sql", "ListAssignmentHistoryPageByLead", "idx_assignment_history_tenant_lead_assigned", pageArgs},
 		{"sql/call_logs.sql", "ListCallLogIDsBySourceKeys", "uq_call_logs_source_key", keyArgs},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

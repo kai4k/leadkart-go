@@ -105,8 +105,8 @@ func TestCorrectionAndSignInLists_UseTheirIndexes(t *testing.T) {
 		file, name, index string
 		args              map[string]any
 	}{
-		{"sql/corrections.sql", "ListAttendanceCorrectionsByRequested", "idx_attendance_corrections_requested", corrections},
-		{"sql/corrections.sql", "ListAttendanceCorrectionsByDate", "idx_attendance_corrections_date", corrections},
+		{"sql/attendance_corrections.sql", "ListAttendanceCorrectionsByRequested", "idx_attendance_corrections_requested", corrections},
+		{"sql/attendance_corrections.sql", "ListAttendanceCorrectionsByDate", "idx_attendance_corrections_date", corrections},
 		{"sql/sign_ins.sql", "ListSignIns", "idx_sign_ins_member", map[string]any{
 			"tenant_id": tid, "membership_id": id, "from_at": at(2000), "until_at": at(2100), "page_size": 51,
 		}},

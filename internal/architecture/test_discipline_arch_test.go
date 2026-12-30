@@ -1583,7 +1583,7 @@ func checkNoFmtPrintlnInTests(t *testing.T, root, ext string) []finding {
 //     `*_http_test.go`, `arch_test.go`, `*_arch_test.go`): they exercise a
 //     package or a flow, not one file
 //   - `export_test.go` (Go's test-only export file; no production twin by design)
-//   - helpers files (`helpers_test.go`, `*_helpers_test.go`)
+//   - fixture files (`*_fixtures_test.go`)
 //   - fakes files (`fakes_test.go`, `*_fakes_test.go`)
 //   - testmain (`testmain*_test.go`)
 //   - aggregate-private tests living in a sub-pkg test file
@@ -1609,7 +1609,7 @@ func checkTestFilesPairWithProductionFile(t *testing.T, root, ext string) []find
 		"_http_test.go",
 		"arch_test.go",
 		"export_test.go",
-		"helpers_test.go",
+		"_fixtures_test.go",
 		"fakes_test.go",
 		"main_test.go", // cmd/api/main_test.go etc.
 	}

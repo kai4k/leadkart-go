@@ -1,4 +1,4 @@
-// Package main (gen) rewrites the generated region of sql/audit.sql from auditsqlgen. Run it with `go generate ./internal/identity/adapters`
+// Package main (gen) rewrites the generated region of sql/audit_event_reads.sql from auditsqlgen. Run it with `go generate ./internal/identity/adapters`
 // (from the repository root), then `go tool sqlc generate`; the auditsqlgen test fails when the region differs from what the package renders.
 package main
 
@@ -9,7 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/auditsqlgen"
 )
 
-const file = "sql/audit.sql"
+const file = "sql/audit_event_reads.sql"
 
 func main() {
 	raw, err := os.ReadFile(file)

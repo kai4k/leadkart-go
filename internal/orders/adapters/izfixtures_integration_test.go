@@ -17,7 +17,7 @@ import (
 	ownerseed "github.com/leadkart/leadkart-go/internal/common/pgtest/ownerseed/db"
 )
 
-// md5UUID is md5(concat of parts) as uuid text: the naming the owner seeds (ownerseed/sql/orders_seed_iz.sql) give their rows.
+// md5UUID is md5(concat of parts) as uuid text: the naming the owner seeds (ownerseed/sql/orders_owner_seed.sql) give their rows.
 func md5UUID(parts ...any) string {
 	var b strings.Builder
 	for _, p := range parts {

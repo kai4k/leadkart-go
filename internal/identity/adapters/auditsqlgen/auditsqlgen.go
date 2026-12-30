@@ -1,4 +1,4 @@
-// Package auditsqlgen renders the walk statements of the company activity feed (sql/audit.sql) from the
+// Package auditsqlgen renders the walk statements of the company activity feed (sql/audit_event_reads.sql) from the
 // shared walk template (internal/common/listsqlgen): each is a recursive LIMIT 1 seek of one time index
 // (the company's, one module's or one actor's) under the list scan budget, newest first. The date bounds are
 // a range of the index's own key (coalesced to infinities, so a generic plan keeps them in the Index Cond);

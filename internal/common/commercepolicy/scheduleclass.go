@@ -1,7 +1,7 @@
 package commercepolicy
 
 import (
-	_ "embed" // defaults.json: the starting values of a company with no stored policy
+	_ "embed" // commerce_policy_defaults.json: the starting values of a company with no stored policy
 	"encoding/json"
 	"fmt"
 	"github.com/leadkart/leadkart-go/internal/common/drugschedule"
@@ -43,13 +43,13 @@ type defaults struct {
 	} `json:"drug_schedule_classes"`
 }
 
-//go:embed defaults.json
+//go:embed commerce_policy_defaults.json
 var defaultsJSON []byte
 
 var loadDefaults = sync.OnceValue(func() defaults {
 	var d defaults
 	if err := json.Unmarshal(defaultsJSON, &d); err != nil {
-		panic(fmt.Sprintf("commercepolicy: embedded defaults.json: %v", err))
+		panic(fmt.Sprintf("commercepolicy: embedded commerce_policy_defaults.json: %v", err))
 	}
 	return d
 })

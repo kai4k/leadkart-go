@@ -5,7 +5,7 @@
 
 ## Context
 
-Phase 1 shipped every `List*` endpoint returning the full result set. The deferred-pagination decision was documented inline at [internal/identity/app/query/platform.go:140](../../internal/identity/app/query/platform.go) ("No filtering knobs at v0.2 — the result set is small enough … for client-side pagination. Add server-side filtering when a real customer asks.") — explicitly YAGNI for v0.2.
+Phase 1 shipped every `List*` endpoint returning the full result set. The deferred-pagination decision was documented inline at [internal/identity/app/query/get_person.go:140](../../internal/identity/app/query/get_person.go) ("No filtering knobs at v0.2 — the result set is small enough … for client-side pagination. Add server-side filtering when a real customer asks.") — explicitly YAGNI for v0.2.
 
 Phase 1.5's unified-surface spec (per the frontend backend wishlist + the operator/tenant-admin path consolidation) raises the realistic ceiling: per-tenant user lists (`GET /v1/users` and `GET /v1/users` operator view) can return hundreds of rows once a pharma tenant reaches 100+ employees, and Phase 2 will introduce `crm.leads` which is intrinsically unbounded per tenant.
 

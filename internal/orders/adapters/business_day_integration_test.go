@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — per-test clone database; one order and one payment.
-// arch-test:sql-contract — the Home collections (home_facts.sql) and the orders list's placed-date
+// arch-test:sql-contract — the Home collections (orders_home_figures.sql) and the orders list's placed-date
 //   filter (orders.sql) put one instant on the same business day, on real Postgres under RLS.
 
 package adapters_test

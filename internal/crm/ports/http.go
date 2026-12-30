@@ -54,7 +54,7 @@ var pincodeRE = regexp.MustCompile(`^[1-9][0-9]{5}$`)
 //	POST   /api/v1/crm/leads/{leadId}/convert      terminal-convert
 //	POST   /api/v1/crm/leads/{leadId}/lose         terminal-lose
 //	POST   /api/v1/crm/leads/{leadId}/reopen       lost back to contacted
-//	…      /api/v1/crm/leads/{leadId}/contacts, /licences, /duplicates, /merge, /undo-convert (http_depth.go)
+//	…      /api/v1/crm/leads/{leadId}/contacts, /licences, /duplicates, /merge, /undo-convert (http_contacts_licences.go)
 //	GET    /api/v1/crm/leads/{leadId}/history      audited writes that named the lead
 //
 // Per-handler permission gates (ADR 0036 closed-set catalog):

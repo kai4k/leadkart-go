@@ -30,7 +30,7 @@ func lockTx(t *testing.T, key int64, marker string) pgx.Tx {
 // RequireQueued matches in pg_stat_activity.
 func markedLock(t testing.TB, marker string) string {
 	t.Helper()
-	return "/* " + marker + " */ " + pgtest.ShippedStatement(t, "sql/tailtest.sql", "LockAdvisoryXact").SQL
+	return "/* " + marker + " */ " + pgtest.ShippedStatement(t, "sql/filler_rows_test_queries.sql", "LockAdvisoryXact").SQL
 }
 
 func ownerConn(t *testing.T) *pgx.Conn {

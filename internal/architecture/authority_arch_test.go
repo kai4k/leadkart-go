@@ -109,9 +109,9 @@ type writePin struct {
 // authorityWritePins is asserted EXACTLY (a pin that matches no write fails), so
 // a new bypass cannot hide behind an old reason.
 var authorityWritePins = map[string]writePin{
-	"membership.UpdateByID user_authz.go:AssignUserRoleHandler.Handle":                       {"assigns a role: loads the role before the membership row so a missing role answers first; decided by MayAssignRole under the lock", true},
-	"membership.UpdateByID user_authz.go:RevokeUserRoleHandler.Handle":                       {"revokes a role: same shape as assign; decided by MayRevokeRole under the lock", true},
-	"membership.UpdateByID user_authz.go:AssignUserManagerHandler.Handle":                    {"sets a manager: loads the proposed manager and walks its chain before the row; decided by MayReplaceManager under the lock", true},
+	"membership.UpdateByID user_role_assignment.go:AssignUserRoleHandler.Handle":             {"assigns a role: loads the role before the membership row so a missing role answers first; decided by MayAssignRole under the lock", true},
+	"membership.UpdateByID user_role_assignment.go:RevokeUserRoleHandler.Handle":             {"revokes a role: same shape as assign; decided by MayRevokeRole under the lock", true},
+	"membership.UpdateByID user_role_assignment.go:AssignUserManagerHandler.Handle":          {"sets a manager: loads the proposed manager and walks its chain before the row; decided by MayReplaceManager under the lock", true},
 	"membership.UpdateByID transfer_reports.go:TransferReportsHandler.Handle":                {"moves the direct reports of a leaver: every report is decided by MayReplaceManager (and the cycle and depth rules) under the lock BEFORE the first write; the writes are only AssignManager on the reports that passed (ADR 0076 L8)", true},
 	"membership.UpdateByID permission_request.go:ApprovePermissionRequestHandler.Handle":     {"writes the approved grant on the requester's row inside the approval's locked transaction", true},
 	"membership.UpdateByID register_tenant.go:RegisterTenantHandler.seedRolesAndAssignOwner": {"the first Company Owner of a brand-new tenant: no other member, no actor, nothing to decide", false},

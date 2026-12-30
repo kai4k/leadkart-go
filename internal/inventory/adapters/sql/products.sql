@@ -468,7 +468,7 @@ ORDER  BY category;
 -- ids, one product key probe each, so the company's catalogue is never scanned.
 --
 -- The product key probe is the module's one shape for "the product a row or an asked id names" (this
--- statement, ListProductPrices; HomeStockExpiry, HomeStockHeld and HomeProductNames in home_facts.sql):
+-- statement, ListProductPrices; HomeStockExpiry, HomeStockHeld and HomeProductNames in inventory_home_figures.sql):
 --
 --     FROM   <the asked ids or the driving rows> x
 --     CROSS  JOIN LATERAL (

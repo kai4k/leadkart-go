@@ -94,7 +94,7 @@ func TestHomeCheques_Statements_UseTheirIndexes(t *testing.T) {
 		"HomeChequeNoticesDue":     {indexes: []string{"cheque_returns_tenant_id_cheque_id_presentation_key", "idx_orders_cheques_tenant_state"}},
 		"HomeLatestOpenBounce":     {indexes: []string{"idx_orders_cheques_tenant_state"}, noSort: true},
 	} {
-		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
+		st := pgtest.ShippedStatement(t, "sql/orders_home_figures.sql", name)
 		for _, restricted := range []bool{false, true} {
 			args := st.Args(t, nil, named(restricted))
 			for mode, plan := range map[string]func(pgx.Tx) (string, error){

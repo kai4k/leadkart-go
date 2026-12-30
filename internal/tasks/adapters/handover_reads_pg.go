@@ -19,7 +19,7 @@ import (
 )
 
 // HandoverReadsPG is the pgx/sqlc implementation of [command.HandoverTaskReads]: each read is one
-// statement (sql/handover.sql) under the company's row-level security, joining the caller's transaction
+// statement (sql/tasks_handover.sql) under the company's row-level security, joining the caller's transaction
 // when there is one.
 type HandoverReadsPG struct {
 	tx *pg.Transactor

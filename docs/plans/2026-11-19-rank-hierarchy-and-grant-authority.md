@@ -1684,10 +1684,10 @@ func DenySelfPerson(pathVar string) func(http.Handler) http.Handler {
 - Create `internal/identity/adapters/authority_lock_pg.go` (+ `authority_lock_pg_integration_test.go`)
 - Modify `internal/identity/adapters/role_repository_pg.go`: reads join the ambient UoW
 - Create `migrations/20261119000002_membership_reports_to_not_self.sql`
-- Create `internal/identity/app/command/authority_support.go`
-- Modify `internal/identity/app/command/user_authz.go`, `user_management.go`
+- Create `internal/identity/app/command/authority_facts.go`
+- Modify `internal/identity/app/command/user_role_assignment.go`, `user_management.go`
 - Create `internal/identity/app/command/authority_commands_test.go`
-- Delete `user_authz_test.go`; modify `user_management_test.go`
+- Delete `user_role_assignment_test.go`; modify `user_management_test.go`
 - Modify `internal/identity/ports/users_http.go`
 - Create `internal/identity/ports/authority_errors.go`
 - Modify `internal/identity/ports/errcodes.go`, `route_authz_test.go`
@@ -2063,14 +2063,14 @@ func TestRemoveUserManager_JuniorCannotUnlinkSenior(t *testing.T) {
 	}
 }
 ```
-- Port the input-rejection and not-found coverage from the old `user_authz_test.go` here as `TestAuthzHandlers_InputRejections` and `TestAuthzHandlers_NotFound`, using the new constructors and `Actor: testAdminActor(t)`. Then delete `user_authz_test.go`.
+- Port the input-rejection and not-found coverage from the old `user_role_assignment_test.go` here as `TestAuthzHandlers_InputRejections` and `TestAuthzHandlers_NotFound`, using the new constructors and `Actor: testAdminActor(t)`. Then delete `user_role_assignment_test.go`.
 - In `user_management_test.go`:
   - change `NewDeactivateUserHandler(repo, clock)` / `NewReactivateUserHandler(repo, clock)` to `(fakeUoW{}, &fakeAuthorityLock{}, repo, roletest.NewFakeRepository(), clock)`;
   - add `Actor: testAdminActor(t)` to each command literal (`newMembership` uses tenant `33333333-…`, which is `awTenant`);
   - keep `TestNewHandlers_PanicOnNilRepo` on the nil repo.
 - Run `go test ./internal/identity/app/command/`. Expect a compile FAIL.
 
-**6. Implement** `internal/identity/app/command/authority_support.go`:
+**6. Implement** `internal/identity/app/command/authority_facts.go`:
 ```go
 package command
 
@@ -2254,7 +2254,7 @@ func liveGrantedNames(m *membership.Membership, now time.Time) []string {
 }
 ```
 
-**7. Rewrite the handlers in `user_authz.go` and `user_management.go`.**
+**7. Rewrite the handlers in `user_role_assignment.go` and `user_management.go`.**
 
 Every command struct listed gains `Actor authority.Actor` (godoc: "built once by the port via authn.AuthorityFrom; the zero value denies"). Every handler struct becomes `struct{ w authorityWriter }`, and every `New…Handler` uses the A4 signature with `newAuthorityWriter("<CtorName>", uow, lock, m, r, now)`. After the existing id-presence checks, each `Handle` does `if !cmd.Actor.Valid() { return authority.ErrNoAuthority }`. The bodies:
 
@@ -3386,7 +3386,7 @@ func TestHTTP_Authority_ImpersonationIsAdminEquivalent(t *testing.T) {
 
 ### Critical Files for Implementation
 - `D:\Development\leadkart-go\internal\identity\domain\authority\policy.go` (new — the single policy)
-- `D:\Development\leadkart-go\internal\identity\app\command\authority_support.go` (new — lock, facts, locked UoW) with `user_authz.go`, `user_management.go`, `role_management.go`, `permission_request.go`
+- `D:\Development\leadkart-go\internal\identity\app\command\authority_facts.go` (new — lock, facts, locked UoW) with `user_role_assignment.go`, `user_management.go`, `role_management.go`, `permission_request.go`
 - `D:\Development\leadkart-go\internal\identity\ports\authn\authority.go` (new — `AuthorityFrom`, claims-only) with `authorize.go`
 - `D:\Development\leadkart-go\internal\identity\app\seed\role_catalog.go` with `D:\Development\leadkart-go\migrations\20261119000001_identity_role_tiers.sql`
 - `D:\Development\leadkart-go\internal\identity\domain\role\role.go` (H6 immutability, level-0 reservation, `IsCompanyOwner`, `ParseID`)
