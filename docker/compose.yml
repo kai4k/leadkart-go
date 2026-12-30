@@ -152,19 +152,6 @@ services:
       - minio
     restart: "no"
 
-  # JavaScript off and only the request's own files readable: a template never needs more.
-  gotenberg:
-    image: gotenberg/gotenberg:8-chromium@sha256:a03fb9f9a7db6e1ff9b798137f3d9f60601ded73fe626b10fa72c920360b0efd
-    container_name: leadkart-gotenberg
-    command:
-      - gotenberg
-      - --chromium-disable-javascript=true
-      - --chromium-allow-list=^file:///tmp/.*
-      - --api-timeout=30s
-    ports:
-      - "127.0.0.1:3000:3000"
-    restart: unless-stopped
-
   # ---- API + outbox forwarder ----------------------------------------------
   # Profile-gated; depends on migrate completing successfully so RLS-enabled
   # schemas exist before the leadkart_app role tries to query them.
@@ -267,7 +254,6 @@ services:
       LEADKART_OBJECT_STORE__ACCESS_KEY_ID: "${LEADKART_OBJECT_STORE__ACCESS_KEY_ID:-leadkart-local}"
       LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:-leadkart-local-object-store-0001}"
       LEADKART_OBJECT_STORE__USE_TLS: "${LEADKART_OBJECT_STORE__USE_TLS:-false}"
-      LEADKART_DOCUMENTS__GOTENBERG_URL: "${LEADKART_DOCUMENTS__GOTENBERG_URL:-http://gotenberg:3000}"
     healthcheck:
       test: ["CMD", "/api", "-healthcheck"]
       interval: 30s
@@ -277,8 +263,6 @@ services:
     depends_on:
       minio-init:
         condition: service_completed_successfully
-      gotenberg:
-        condition: service_started
       postgres:
         condition: service_healthy
       redis:
@@ -329,7 +313,6 @@ services:
       LEADKART_OBJECT_STORE__ACCESS_KEY_ID: "${LEADKART_OBJECT_STORE__ACCESS_KEY_ID:-leadkart-local}"
       LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:-leadkart-local-object-store-0001}"
       LEADKART_OBJECT_STORE__USE_TLS: "${LEADKART_OBJECT_STORE__USE_TLS:-false}"
-      LEADKART_DOCUMENTS__GOTENBERG_URL: "${LEADKART_DOCUMENTS__GOTENBERG_URL:-http://gotenberg:3000}"
     healthcheck:
       # The binary is its own probe (distroless, no shell): GET /alive on :9091.
       test: ["CMD", "/worker", "-healthcheck"]
@@ -340,8 +323,6 @@ services:
     depends_on:
       minio-init:
         condition: service_completed_successfully
-      gotenberg:
-        condition: service_started
       postgres:
         condition: service_healthy
       redis:

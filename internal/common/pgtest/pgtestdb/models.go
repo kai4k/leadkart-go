@@ -513,31 +513,9 @@ type DocumentsFile struct {
 	CreatedAt                 pgtype.Timestamptz
 }
 
-type DocumentsRendition struct {
-	TenantID                  pgtype.UUID
-	ID                        pgtype.UUID
-	Kind                      string
-	SourceID                  pgtype.UUID
-	SourceVersion             int32
-	Variant                   string
-	ParamsKey                 string
-	Number                    string
-	TemplateVersion           int32
-	ObjectKey                 string
-	Sha256                    []byte
-	SizeBytes                 int64
-	PageCount                 int32
-	Trigger                   string
-	RenderedAt                pgtype.Timestamptz
-	CreatedByMembershipID     pgtype.UUID
-	CreatedByOperatorPersonID pgtype.UUID
-}
-
 type DocumentsShareLink struct {
 	TenantID                  pgtype.UUID
 	ID                        pgtype.UUID
-	RenditionID               pgtype.UUID
-	Variant                   string
 	Kind                      string
 	SourceID                  pgtype.UUID
 	TokenSha256               []byte
@@ -549,6 +527,8 @@ type DocumentsShareLink struct {
 	RevokeReason              string
 	RevokedByMembershipID     pgtype.UUID
 	RevokedByOperatorPersonID pgtype.UUID
+	ParamsFrom                string
+	ParamsTo                  string
 }
 
 // no-author: membership_id names the member who asked; only the export job changes a row

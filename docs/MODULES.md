@@ -87,7 +87,7 @@ The import log and the Import inbox for workbook imports (people, customers, sup
 
 ## Documents (`internal/documents`, ADR 0091)
 
-The paper the system issues: uploaded letterhead images, A4 renditions archived once in S3 compatible storage (Object Lock in production) and expiring share links. It owns no business data.
+The paper the system issues: uploaded letterhead images, the data the web prints documents from (ADR 0097) and expiring share links. It owns no business data.
 
 ## Home (`internal/home`)
 

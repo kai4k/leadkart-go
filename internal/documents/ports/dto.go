@@ -29,9 +29,8 @@ const (
 	ErrCodeFileTooLarge     = "file_too_large"
 	ErrCodeInternalError    = "internal_error"
 
-	ErrCodeDocumentNotFound    = "document_not_found"
-	ErrCodeDocumentNotReady    = "document_not_ready"
-	ErrCodeRendererUnavailable = "renderer_unavailable"
+	ErrCodeDocumentNotFound = "document_not_found"
+	ErrCodeDocumentNotReady = "document_not_ready"
 
 	ErrCodeInvalidBody            = "invalid_body"
 	ErrCodeShareLinkNotFound      = "share_link_not_found"
@@ -50,7 +49,6 @@ type CreatedShareLinkDto struct {
 // ShareLinkDto is one share link; a name is empty when the platform operator acted.
 type ShareLinkDto struct {
 	ID            string     `json:"id"`
-	Variant       string     `json:"variant"`
 	ExpiresAt     time.Time  `json:"expires_at"`
 	CreatedAt     time.Time  `json:"created_at"`
 	CreatedByName string     `json:"created_by_name"`

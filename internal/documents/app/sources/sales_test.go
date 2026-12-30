@@ -2,6 +2,7 @@ package sources_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -46,15 +47,16 @@ func TestInvoiceSource_PrintsTheSellerSnapshotAndAsksInScope(t *testing.T) {
 	var asked string
 	facts := query.InvoiceFacts{
 		Number: "INV-1", Date: day, PlaceOfSupply: "02", UPIID: "acme@hdfc", ShowUPIQR: true,
-		Seller: query.SellerFacts{Company: query.CompanyFacts{LegalName: "Name At Issue"}},
-		Totals: query.TotalsFacts{GrandTotalPaise: 11200},
+		Seller:           query.SellerFacts{Company: query.CompanyFacts{LegalName: "Name At Issue"}},
+		Totals:           query.TotalsFacts{GrandTotalPaise: 11200},
+		OutstandingPaise: 5000,
 	}
 	src := sources.Invoice{
 		Sales:       salesRecords{invoice: facts, seen: &seen},
 		Letterheads: sources.NewLetterheads(records{}, stored{}),
 		QR: func(_, _ string, paise int64, note string) ([]byte, error) {
 			asked = note
-			assert.EqualValues(t, 11200, paise)
+			assert.EqualValues(t, 5000, paise, "a part-paid invoice asks only for what is still due")
 			return []byte("qr"), nil
 		},
 	}
@@ -63,32 +65,29 @@ func TestInvoiceSource_PrintsTheSellerSnapshotAndAsksInScope(t *testing.T) {
 	doc, err := src.Load(t.Context(), printdoc.LoadQuery{TenantID: "t", SourceID: "i", Scope: scope})
 
 	require.NoError(t, err)
-	data, ok := doc.Data().(*sources.InvoiceData)
+	data, ok := doc.(*sources.InvoiceData)
 	require.True(t, ok)
 	assert.Equal(t, "Name At Issue", data.Letterhead.LegalName)
 	assert.Equal(t, "INV-1", asked)
 	assert.Equal(t, scope, seen.Scope)
 	assert.Equal(t, "Ship to", data.ShipTo.Title)
-	assert.Equal(t, int64(1), doc.Meta().SourceVersion)
+	assert.Equal(t, []byte("qr"), data.Payment.UPIQR)
+	assert.NotEmpty(t, data.AmountInWords)
 }
 
-func TestReceiptSource_EveryPrintedChangeIsAnotherFile(t *testing.T) {
+func TestInvoiceSource_NothingDueCarriesNoQR(t *testing.T) {
 	t.Parallel()
-	version := func(f query.ReceiptFacts) int64 {
-		src := sources.Receipt{Sales: salesRecords{receipt: f}, Letterheads: sources.NewLetterheads(records{}, stored{})}
-		doc, err := src.Load(t.Context(), printdoc.LoadQuery{})
-		require.NoError(t, err)
-		return doc.Meta().SourceVersion
-	}
-	base := query.ReceiptFacts{Number: "RCT-1", Date: day, AmountPaise: 100, OnAccountPaise: 100}
-	cancelled, applied := base, base
-	cancelled.Cancelled = true
-	applied.OnAccountPaise, applied.Applications = 0, []query.ApplicationFacts{{Number: "INV-1", AmountPaise: 100}}
+	paid := query.InvoiceFacts{Number: "INV-1", Date: day, UPIID: "acme@hdfc", ShowUPIQR: true}
+	cancelled := paid
+	cancelled.OutstandingPaise, cancelled.Cancelled = 100, true
 
-	again := base
-	assert.Equal(t, version(base), version(again))
-	assert.NotEqual(t, version(base), version(cancelled))
-	assert.NotEqual(t, version(base), version(applied))
+	for name, facts := range map[string]query.InvoiceFacts{"paid": paid, "cancelled": cancelled} {
+		src := sources.Invoice{Sales: salesRecords{invoice: facts}, Letterheads: sources.NewLetterheads(records{}, stored{})}
+		doc, err := src.Load(t.Context(), printdoc.LoadQuery{})
+		require.NoError(t, err, name)
+		assert.Empty(t, doc.Head().Payment.UPIQR, name)
+		assert.Equal(t, facts.Cancelled, doc.Head().Cancelled, name)
+	}
 }
 
 func TestSalesSources_AnUnreachableOrUnbilledRecordSaysSo(t *testing.T) {
@@ -107,4 +106,23 @@ func TestSalesSources_AnUnreachableOrUnbilledRecordSaysSo(t *testing.T) {
 			assert.ErrorIs(t, err, want.loaded)
 		}
 	}
+}
+
+// A slip travels with the goods and its link can reach a carrier: it carries no price.
+func TestPackingSlipSource_CarriesNoPrices(t *testing.T) {
+	t.Parallel()
+	facts := query.PackingSlipFacts{OrderNumber: "SO-1", Date: day, Lines: []query.LineFacts{{
+		No: 1, Description: "Tab", Quantity: 10, UnitMRPPaise: 900, RatePaise: 700, TaxablePaise: 7000, AmountPaise: 7840,
+		Batches: []query.BatchFacts{{Number: "B1", ExpiryMonth: "2027-01", MRPPaise: 900, Quantity: 10}},
+	}}}
+	src := sources.PackingSlip{Sales: salesRecords{slip: facts}, Letterheads: sources.NewLetterheads(records{}, stored{})}
+
+	doc, err := src.Load(t.Context(), printdoc.LoadQuery{})
+
+	require.NoError(t, err)
+	body, err := json.Marshal(doc)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"B1"`)
+	assert.NotContains(t, string(body), "_paise")
+	assert.NotContains(t, string(body), "_bps")
 }

@@ -150,7 +150,7 @@ func supplierParty(title string, s query.SupplierFacts) printdoc.Party {
 	}
 }
 
-// dateLayout is how a date travels to a template.
+// dateLayout is how a date travels to the page.
 const dateLayout = "2006-01-02"
 
 func dateText(t *time.Time) string {
@@ -171,15 +171,3 @@ func load[T any](ctx context.Context, q printdoc.LoadQuery, read func(context.Co
 	}
 	return facts, nil
 }
-
-// document is a loaded document.
-type document struct {
-	meta printdoc.Meta
-	data printdoc.Picturer
-}
-
-// Meta identifies the document.
-func (d document) Meta() printdoc.Meta { return d.meta }
-
-// Data is what its template reads.
-func (d document) Data() printdoc.Picturer { return d.data }

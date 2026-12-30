@@ -11,10 +11,8 @@ package host_test
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -26,10 +24,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	companysettingsports "github.com/leadkart/leadkart-go/internal/companysettings/ports"
-	documentsquery "github.com/leadkart/leadkart-go/internal/documents/app/query"
-	"github.com/leadkart/leadkart-go/internal/documents/app/sources"
 	"github.com/leadkart/leadkart-go/internal/host"
 	"github.com/leadkart/leadkart-go/internal/host/hosttest"
 	invports "github.com/leadkart/leadkart-go/internal/inventory/ports"
@@ -37,37 +32,8 @@ import (
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 )
 
-// echoRenderer stands in for Gotenberg: a converted page is one PDF page object followed by the HTML
-// it was given, and a merge is its files one after another, so a test reads what was printed.
-func echoRenderer(t *testing.T) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseMultipartForm(8 << 20); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		merge := strings.HasSuffix(r.URL.Path, "/merge")
-		if !merge {
-			_, _ = io.WriteString(w, "%PDF-1.7\n1 0 obj<</Type /Page>>\n")
-		}
-		for _, header := range r.MultipartForm.File["files"] {
-			if !merge && header.Filename != "index.html" {
-				continue
-			}
-			file, err := header.Open()
-			if err != nil {
-				return
-			}
-			_, _ = io.Copy(w, file)
-			_ = file.Close()
-		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
-
 // newSourcesFixture is the server with the documents module composed as production composes it, with
-// Purchase beside it and the echo renderer.
+// Purchase beside it.
 func newSourcesFixture(t *testing.T) hosttest.HTTPFixture {
 	t.Helper()
 	pool := hosttest.StartWiredPostgresForHTTP(t)
@@ -81,9 +47,7 @@ func newSourcesFixture(t *testing.T) hosttest.HTTPFixture {
 	require.NoError(t, err)
 	mw, err := host.BuildPublicChain(cfg, hosttest.SilentLogger(), idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now, nil)
 	require.NoError(t, err)
-	documents, err := host.WireDocuments(config.DocumentsConfig{GotenbergURL: echoRenderer(t).URL, RenderTimeout: 5 * time.Second},
-		hosttest.DepsOf(pool, time.Now), &hosttest.MemoryObjects{Objects: map[string][]byte{}})
-	require.NoError(t, err)
+	documents := host.WireDocuments(hosttest.DepsOf(pool, time.Now), &hosttest.MemoryObjects{Objects: map[string][]byte{}})
 	srv := httptest.NewServer(mw(host.NewServer(hosttest.SilentLogger(), wiring.App, host.WirePlatform(hosttest.DepsOf(pool, time.Now)), host.WireInventory(hosttest.DepsOf(pool, nil)), host.WireCrm(hosttest.DepsOf(pool, time.Now)),
 		host.WireTasks(hosttest.DepsOf(pool, nil)), host.WireDispatch(hosttest.DepsOf(pool, nil)), host.WireOrders(hosttest.DepsOf(pool, nil)), host.WireNotifications(hosttest.DepsOf(pool, nil)), host.WireCompanySettings(hosttest.DepsOf(pool, nil)),
 		wiring.Issuer, wiring.StampValidator,
@@ -94,8 +58,6 @@ func newSourcesFixture(t *testing.T) hosttest.HTTPFixture {
 	return hosttest.HTTPFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, App: wiring.App, Persons: wiring.Persons, Stamps: wiring.StampCache}
 }
 
-const pageObjectMark = "/Type /Page"
-
 func TestHTTP_PurchaseDocuments(t *testing.T) {
 	t.Parallel()
 	r := hosttest.PurchaseRigOn(t, newSourcesFixture(t))
@@ -105,21 +67,11 @@ func TestHTTP_PurchaseDocuments(t *testing.T) {
 	first := f.Printed(t, tok, "purchase-order/"+po)
 	assert.Contains(t, first, "Purchase order")
 	assert.Contains(t, first, "Sun Remedies")
-	assert.NotContains(t, first, `class="band"`)
-	versionOf := func() int64 {
-		version, _ := r.Get(t, "/orders/"+po)["version"].(float64)
-		return int64(version)
-	}
-	placed := versionOf()
-	require.NoError(t, f.Archived(t, r.Reg.TenantID, "purchase-order", po, placed))
+	assert.Contains(t, first, `"cancelled":false`)
 
 	st, out := r.Post(t, "/orders/"+po+"/cancel", map[string]any{"reason": "ordered twice"})
 	require.Equal(t, http.StatusOK, st, "cancel: %v", out)
-	cancelled := f.Printed(t, tok, "purchase-order/"+po)
-	assert.Contains(t, cancelled, `<div class="band">Cancelled</div>`)
-	require.NotEqual(t, placed, versionOf())
-	assert.NoError(t, f.Archived(t, r.Reg.TenantID, "purchase-order", po, versionOf()), "the new version has its own file")
-	assert.NoError(t, f.Archived(t, r.Reg.TenantID, "purchase-order", po, placed), "the earlier file stays beside it")
+	assert.Contains(t, f.Printed(t, tok, "purchase-order/"+po), `"cancelled":true`)
 
 	st, out = r.Post(t, "/materials", purchaseports.MaterialRequest{Name: hosttest.Ptr("Carton 10x10"), Unit: hosttest.Ptr("nos"), HSN: hosttest.Ptr("4819"), GSTRateBps: hosttest.IntPtr(1800)})
 	require.Equal(t, http.StatusCreated, st, "material: %v", out)
@@ -131,10 +83,13 @@ func TestHTTP_PurchaseDocuments(t *testing.T) {
 	require.Equal(t, http.StatusCreated, st, "challan: %v", out)
 	challan, _ := out["id"].(string)
 
-	all := f.Printed(t, tok, "job-work-challan/"+challan)
-	assert.Equal(t, 3, strings.Count(all, pageObjectMark), "Rule 55 goes in triplicate")
-	share := f.Printed(t, tok, "job-work-challan/"+challan+"?variant=share")
-	assert.Equal(t, 1, strings.Count(share, pageObjectMark))
+	var printed struct {
+		Meta struct {
+			CopyLabels []string `json:"copy_labels"`
+		} `json:"meta"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(f.Printed(t, tok, "job-work-challan/"+challan)), &printed))
+	assert.Len(t, printed.Meta.CopyLabels, 3, "Rule 55 goes in triplicate")
 
 	_, nobody := f.CreateMemberAndLogin(t, r.Reg, "clerk")
 	denied := f.AuthedJSON(t, http.MethodGet, "/api/v1/documents/purchase-order/"+po, nobody, nil)
@@ -197,7 +152,7 @@ func TestHTTP_DebitNoteDocument(t *testing.T) {
 		Lines: []purchaseports.DebitNoteLineRequest{{ProductID: r.ProductID, BatchID: batchID, Qty: 10}}})
 	require.Equal(t, http.StatusCreated, st, "debit note: %v", out)
 	note, _ := out["id"].(string)
-	issued := r.WaitStatus(t, "/debit-notes/"+note, "issued")
+	r.WaitStatus(t, "/debit-notes/"+note, "issued")
 
 	text := f.Printed(t, tok, "debit-note/"+note)
 
@@ -205,31 +160,10 @@ func TestHTTP_DebitNoteDocument(t *testing.T) {
 	assert.Contains(t, text, "DN-0001")
 	assert.Contains(t, text, "Sun Remedies")
 	assert.Contains(t, text, "LOT-1", "the batch that went back")
-	version, _ := issued["version"].(float64)
-	require.NoError(t, f.Archived(t, r.Reg.TenantID, "debit-note", note, int64(version)))
 
 	_, nobody := f.CreateMemberAndLogin(t, r.Reg, "clerk")
 	denied := f.AuthedJSON(t, http.MethodGet, "/api/v1/documents/debit-note/"+note, nobody, nil)
 	f.WantStatus(t, "without purchase read", denied, http.StatusForbidden)
-}
-
-// A statement or report is printed with the company's letterhead and not kept.
-func TestHTTP_RenderUnarchivedIsComposed(t *testing.T) {
-	t.Parallel()
-	f := newSourcesFixture(t)
-	owner := f.RegisterAndLogin(t, "unarchived-co")
-	documents, err := host.WireDocuments(config.DocumentsConfig{GotenbergURL: echoRenderer(t).URL, RenderTimeout: 5 * time.Second},
-		hosttest.DepsOf(f.Pool, time.Now), &hosttest.MemoryObjects{Objects: map[string][]byte{}})
-	require.NoError(t, err)
-	data := &sources.PurchaseOrderData{ExpectedOn: "31-12-2026"}
-
-	pdf, err := documents.Queries.RenderUnarchived.Handle(t.Context(), documentsquery.RenderUnarchivedQuery{
-		TenantID: tenancy.ID(owner.TenantID), Template: "purchase-order", Data: data, Day: time.Now(),
-	})
-
-	require.NoError(t, err)
-	assert.NotEmpty(t, data.Letterhead.LegalName)
-	assert.Contains(t, string(pdf), "31-12-2026")
 }
 
 // Each sales record prints from the facts the bridges read, and not for a member without its permission.

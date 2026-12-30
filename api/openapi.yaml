@@ -5975,7 +5975,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
@@ -6047,7 +6047,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
@@ -6118,7 +6118,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
@@ -7678,7 +7678,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: rep, in: query, required: false, schema: { type: string }, description: "Membership ids, comma separated; narrows within the caller's lead scope" }
@@ -7742,7 +7742,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: rep, in: query, required: false, schema: { type: string }, description: "Membership ids, comma separated; narrows within the caller's lead scope" }
@@ -7809,7 +7809,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: basis, in: query, required: false, schema: { type: string, enum: [created, last_contact] } }
@@ -7874,7 +7874,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: rep, in: query, required: false, schema: { type: string }, description: "Membership ids, comma separated; narrows within the caller's lead scope" }
@@ -9613,7 +9613,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: carrier, in: query, required: false, schema: { type: string } }
@@ -11444,7 +11444,7 @@ paths:
         5,000 rows (PDF 2,000). Never an impersonation session. Every call leaves one `api.export` audit row.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: customer_id, in: query, required: false, schema: { type: string, format: uuid }, description: The customer's lead id }
@@ -11515,7 +11515,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: customer_id, in: query, required: false, schema: { type: string, format: uuid }, description: The customer's lead id }
@@ -11583,7 +11583,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: customer_id, in: query, required: false, schema: { type: string, format: uuid }, description: The customer's lead id }
@@ -11651,7 +11651,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: customer_id, in: query, required: false, schema: { type: string, format: uuid }, description: The customer's lead id }
@@ -11719,7 +11719,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: customer_id, in: query, required: false, schema: { type: string, format: uuid }, description: The customer's lead id }
@@ -11787,7 +11787,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: customer_id, in: query, required: false, schema: { type: string, format: uuid }, description: The customer's lead id }
@@ -11855,7 +11855,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: customer_id, in: query, required: false, schema: { type: string, format: uuid }, description: The customer's lead id }
@@ -11923,7 +11923,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: customer_id, in: query, required: false, schema: { type: string, format: uuid }, description: The customer's lead id }
@@ -19411,7 +19411,7 @@ paths:
         5,000 rows (PDF 2,000). Never an impersonation session. Every call leaves one `api.export` audit row.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: supplier_id, in: query, required: false, schema: { type: string, format: uuid } }
@@ -19483,7 +19483,7 @@ paths:
         5,000 rows (PDF 2,000). Never an impersonation session. Every call leaves one `api.export` audit row.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: supplier_id, in: query, required: false, schema: { type: string, format: uuid } }
@@ -19549,7 +19549,7 @@ paths:
         The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx, pdf] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: supplier_id, in: query, required: false, schema: { type: string, format: uuid } }
@@ -20445,7 +20445,7 @@ paths:
                 required: [status, format, rows]
                 properties:
                   status: { type: string, enum: [pending, ready, failed] }
-                  format: { type: string, enum: [csv, xlsx, json, pdf] }
+                  format: { type: string, enum: [csv, xlsx, json] }
                   file_name: { type: string, description: Present once ready }
                   rows: { type: integer }
                   ready_at: { type: string, format: date-time }
@@ -20483,59 +20483,50 @@ paths:
   /api/v1/documents/{kindId}/{sourceId}:
     get:
       tags: [documents]
-      summary: Print one business document as a PDF
+      summary: Read one business document for printing
       description: |
-        The archived A4 PDF of one business document. The first print renders it and keeps it; every later
-        print of the same source version serves that file, even while the renderer is down. `variant=print`
-        is every copy the company prints of this kind, joined; `variant=share` is the first copy alone. A
-        kind with one copy serves the same file for both. `from` and `to` narrow a kind printed for a period
-        and are ignored otherwise. Requires the kind's own read permission; a kind that follows leads also
-        answers `document_not_found` for a document outside the caller's lead scope.
+        The data of one printed document, read from the record as it stands; the web lays it out and prints it
+        (ADR 0097). `from` and `to` narrow a kind printed for a period and are ignored otherwise. Requires the
+        kind's own read permission; a kind that follows leads also answers `document_not_found` for a document
+        outside the caller's lead scope.
       parameters:
         - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip, customer-statement] }, description: "The document kind" }
         - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { name: variant, in: query, required: false, schema: { type: string, enum: [print, share], default: print } }
-        - { name: disposition, in: query, required: false, schema: { type: string, enum: [inline, attachment], default: inline } }
         - { name: from, in: query, required: false, schema: { type: string, format: date } }
         - { name: to, in: query, required: false, schema: { type: string, format: date } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '200':
-          description: The PDF, `Cache-Control private, no-store`, named after the document's number
-          headers:
-            Content-Disposition: { schema: { type: string } }
+          description: The document, `Cache-Control private, no-store`
           content:
-            application/pdf:
-              schema: { type: string, format: binary }
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintDocument' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { description: "`document_not_found`: unknown kind, no such document, or outside the caller's lead scope", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`document_not_ready`: the document is not in a state that is printed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`validation_failed`: `errors.variant`, `errors.disposition`, `errors.from` or `errors.to` is `invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: `errors.from` or `errors.to` is `invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
-        '503':
-          description: "`renderer_unavailable`: nothing is archived yet and the renderer cannot be reached"
-          headers:
-            Retry-After: { schema: { type: integer }, description: Seconds to wait }
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   /api/v1/shared-documents/{shareTokenId}:
     get:
       tags: [documents]
       summary: Open a shared document
       description: |
-        Public: the share token is the credential. Answers the PDF the link was made for. An unknown,
-        expired or revoked link and a file that is gone all answer the same 404. Limited per client
+        Public: the share token is the credential. Answers the data of the record the link points at, as it
+        stands now. An unknown, expired or revoked link and a record no longer printable all answer the same 404. Limited per client
         address (30 a minute, bursts of 10). Never cached; the token is kept out of logs and traces.
       security: []
       parameters:
         - { name: shareTokenId, in: path, required: true, schema: { type: string }, description: The share token }
       responses:
-        '200': { description: The document, content: { application/pdf: { schema: { type: string, format: binary } } } }
+        '200':
+          description: The document
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintDocument' }
         '404': { description: shared_document_not_found, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -20544,8 +20535,7 @@ paths:
       tags: [documents]
       summary: Create an expiring share link for one document
       description: |
-        Prints the document (or reuses its archived copy) and makes a link that opens that file for
-        `expires_in_days`. The token is answered once, here; only its SHA-256 is kept. Requires the kind's
+        Makes a link that opens the document for `expires_in_days`. The token is answered once, here; only its SHA-256 is kept. Requires the kind's
         own read permission and, for a kind that follows leads, the document in the caller's lead scope.
       parameters:
         - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip, invoice, credit-note, receipt, packing-slip, customer-statement] } }
@@ -20560,7 +20550,6 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                variant: { type: string, enum: [print, share], default: share }
                 expires_in_days: { type: integer, minimum: 1, maximum: 30, default: 7 }
                 from: { type: string, format: date }
                 to: { type: string, format: date }
@@ -20582,10 +20571,9 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { description: "`document_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`document_not_ready`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`validation_failed`: `errors.expires_in_days` (`out_of_range`), `errors.variant`, `errors.from` or `errors.to`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: `errors.expires_in_days` (`out_of_range`), `errors.from` or `errors.to`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
-        '503': { description: "`renderer_unavailable`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [documents]
       summary: List a document's share links
@@ -20809,7 +20797,7 @@ paths:
       description: "The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`."
       parameters:
         - {"$ref": "#/components/parameters/XCommandId"}
-        - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx", "pdf"]}}
+        - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx"]}}
         - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
         - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
         - {"name": "root", "in": "query", "required": false, "schema": {"type": "string", "format": "uuid"}, "description": "A membership id: only that member and their tree."}
@@ -20857,7 +20845,7 @@ paths:
       description: "The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`."
       parameters:
         - {"$ref": "#/components/parameters/XCommandId"}
-        - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx", "pdf"]}}
+        - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx"]}}
         - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
         - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
         - {"name": "root", "in": "query", "required": false, "schema": {"type": "string", "format": "uuid"}, "description": "A membership id: only that member and their tree."}
@@ -20904,7 +20892,7 @@ paths:
       description: "The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`."
       parameters:
         - {"$ref": "#/components/parameters/XCommandId"}
-        - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx", "pdf"]}}
+        - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx"]}}
         - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
         - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
         - {"name": "member", "in": "query", "required": false, "schema": {"type": "string", "format": "uuid"}, "description": "A membership id: only that member and their tree."}
@@ -20951,7 +20939,7 @@ paths:
       description: "The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`."
       parameters:
         - {"$ref": "#/components/parameters/XCommandId"}
-        - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx", "pdf"]}}
+        - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx"]}}
         - {"name": "from", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
         - {"name": "to", "in": "query", "required": true, "schema": {"type": "string", "format": "date"}}
         - {"name": "tier", "in": "query", "required": false, "schema": {"type": "string"}}
@@ -21511,6 +21499,388 @@ components:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   schemas:
+    PrintImage:
+      type: object
+      required: [png]
+      properties:
+        png: { type: string, format: byte }
+    PrintLicence:
+      type: object
+      required: [number, valid_to]
+      properties:
+        forms: { type: array, items: { type: string } }
+        number: { type: string }
+        valid_to: { type: string }
+    PrintLetterhead:
+      type: object
+      required: [legal_name, display_name, state_code, state_name, gstin, pan, phone, email, website, signatory_name, signatory_title]
+      properties:
+        legal_name: { type: string }
+        display_name: { type: string }
+        address_lines: { type: array, items: { type: string } }
+        state_code: { type: string }
+        state_name: { type: string }
+        gstin: { type: string }
+        pan: { type: string }
+        phone: { type: string }
+        email: { type: string }
+        website: { type: string }
+        licences: { type: array, items: { $ref: '#/components/schemas/PrintLicence' } }
+        logo: { $ref: '#/components/schemas/PrintImage' }
+        signature: { $ref: '#/components/schemas/PrintImage' }
+        signatory_name: { type: string }
+        signatory_title: { type: string }
+    PrintParty:
+      type: object
+      required: [title, name, contact_person, state_code, state_name, gstin, pan, drug_licences, phone, email]
+      properties:
+        title: { type: string }
+        name: { type: string }
+        contact_person: { type: string }
+        address_lines: { type: array, items: { type: string } }
+        state_code: { type: string }
+        state_name: { type: string }
+        gstin: { type: string }
+        pan: { type: string }
+        drug_licences: { type: string }
+        phone: { type: string }
+        email: { type: string }
+    PrintBatch:
+      type: object
+      required: [number, expiry_month, manufactured_on, mrp_paise, quantity]
+      properties:
+        number: { type: string }
+        expiry_month: { type: string }
+        manufactured_on: { type: string }
+        mrp_paise: { type: integer, format: int64 }
+        quantity: { type: integer, format: int64 }
+    PrintLine:
+      type: object
+      required: [no, description, hsn, unit, quantity, unit_mrp_paise, rate_paise, discount_bps, gst_rate_bps, taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise]
+      properties:
+        no: { type: integer }
+        description: { type: string }
+        hsn: { type: string }
+        unit: { type: string }
+        batches: { type: array, items: { $ref: '#/components/schemas/PrintBatch' } }
+        quantity: { type: integer, format: int64 }
+        unit_mrp_paise: { type: integer, format: int64 }
+        rate_paise: { type: integer, format: int64 }
+        discount_bps: { type: integer }
+        gst_rate_bps: { type: integer }
+        taxable_paise: { type: integer, format: int64 }
+        cgst_paise: { type: integer, format: int64 }
+        sgst_paise: { type: integer, format: int64 }
+        igst_paise: { type: integer, format: int64 }
+        amount_paise: { type: integer, format: int64 }
+        free_quantity: { type: integer, format: int64 }
+        scheme_discount_paise: { type: integer, format: int64 }
+    PrintSlipLine:
+      type: object
+      required: [no, description, unit, quantity]
+      properties:
+        no: { type: integer }
+        description: { type: string }
+        unit: { type: string }
+        batches:
+          type: array
+          items:
+            type: object
+            required: [number, expiry_month, quantity]
+            properties:
+              number: { type: string }
+              expiry_month: { type: string }
+              quantity: { type: integer, format: int64 }
+        quantity: { type: integer, format: int64 }
+        free_quantity: { type: integer, format: int64 }
+    PrintTaxRow:
+      type: object
+      required: [hsn, rate_bps, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise]
+      properties:
+        hsn: { type: string }
+        rate_bps: { type: integer }
+        taxable_paise: { type: integer, format: int64 }
+        cgst_paise: { type: integer, format: int64 }
+        sgst_paise: { type: integer, format: int64 }
+        igst_paise: { type: integer, format: int64 }
+        tax_paise: { type: integer, format: int64 }
+    PrintTotals:
+      type: object
+      required: [subtotal_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, grand_total_paise]
+      properties:
+        subtotal_paise: { type: integer, format: int64 }
+        cgst_paise: { type: integer, format: int64 }
+        sgst_paise: { type: integer, format: int64 }
+        igst_paise: { type: integer, format: int64 }
+        round_off_paise: { type: integer, format: int64 }
+        grand_total_paise: { type: integer, format: int64 }
+    PrintPayment:
+      type: object
+      required: [upi_id]
+      properties:
+        bank_lines: { type: array, items: { type: string } }
+        upi_id: { type: string }
+        upi_qr: { type: string, format: byte }
+    PrintTerms:
+      type: object
+      required: [declaration, jurisdiction]
+      properties:
+        lines: { type: array, items: { type: string } }
+        declaration: { type: string }
+        jurisdiction: { type: string }
+    PrintMeta:
+      type: object
+      required: [kind, number, title, date]
+      properties:
+        kind: { type: string }
+        number: { type: string }
+        title: { type: string }
+        date: { type: string }
+        copy_labels: { type: array, items: { type: string } }
+    PrintSheet:
+      description: What every printed document has. Money is in paise, dates are `2006-01-02`, months `2006-01`.
+      type: object
+      required: [layout_version, meta, letterhead, cancelled]
+      properties:
+        layout_version: { type: integer }
+        meta: { $ref: '#/components/schemas/PrintMeta' }
+        letterhead: { $ref: '#/components/schemas/PrintLetterhead' }
+        payment: { $ref: '#/components/schemas/PrintPayment' }
+        amount_in_words: { type: string }
+        cancelled: { type: boolean }
+    PrintInvoice:
+      allOf:
+        - $ref: '#/components/schemas/PrintSheet'
+        - type: object
+          required: [bill_to, ship_to, due_on, terms_days, place_of_supply, place_name, totals, terms]
+          properties:
+            bill_to: { $ref: '#/components/schemas/PrintParty' }
+            ship_to: { $ref: '#/components/schemas/PrintParty' }
+            due_on: { type: string }
+            terms_days: { type: integer }
+            place_of_supply: { type: string }
+            place_name: { type: string }
+            lines: { type: array, items: { $ref: '#/components/schemas/PrintLine' } }
+            tax_rows: { type: array, items: { $ref: '#/components/schemas/PrintTaxRow' } }
+            totals: { $ref: '#/components/schemas/PrintTotals' }
+            terms: { $ref: '#/components/schemas/PrintTerms' }
+    PrintCreditLine:
+      type: object
+      required: [no, description, hsn, gst_rate_bps, taxable_paise, cgst_paise, sgst_paise, igst_paise]
+      properties:
+        no: { type: integer }
+        description: { type: string }
+        hsn: { type: string }
+        gst_rate_bps: { type: integer }
+        taxable_paise: { type: integer, format: int64 }
+        cgst_paise: { type: integer, format: int64 }
+        sgst_paise: { type: integer, format: int64 }
+        igst_paise: { type: integer, format: int64 }
+    PrintCreditNote:
+      allOf:
+        - $ref: '#/components/schemas/PrintSheet'
+        - type: object
+          required: [bill_to, invoice_number, invoice_date, reason, totals]
+          properties:
+            bill_to: { $ref: '#/components/schemas/PrintParty' }
+            invoice_number: { type: string }
+            invoice_date: { type: string }
+            reason: { type: string }
+            lines: { type: array, items: { $ref: '#/components/schemas/PrintCreditLine' } }
+            totals: { $ref: '#/components/schemas/PrintTotals' }
+    PrintApplication:
+      type: object
+      required: [number, amount_paise]
+      properties:
+        number: { type: string }
+        amount_paise: { type: integer, format: int64 }
+    PrintReceipt:
+      allOf:
+        - $ref: '#/components/schemas/PrintSheet'
+        - type: object
+          required: [customer, amount_paise, method, reference, on_account_paise, order_number]
+          properties:
+            customer: { $ref: '#/components/schemas/PrintParty' }
+            amount_paise: { type: integer, format: int64 }
+            method: { type: string }
+            reference: { type: string }
+            applications: { type: array, items: { $ref: '#/components/schemas/PrintApplication' } }
+            on_account_paise: { type: integer, format: int64 }
+            order_number: { type: string }
+    PrintPackingSlip:
+      allOf:
+        - $ref: '#/components/schemas/PrintSheet'
+        - type: object
+          required: [ship_to, order_number, invoice_number, boxes, weight_grams, carrier, docket, dispatched_on]
+          properties:
+            ship_to: { $ref: '#/components/schemas/PrintParty' }
+            order_number: { type: string }
+            invoice_number: { type: string }
+            lines: { type: array, items: { $ref: '#/components/schemas/PrintSlipLine' } }
+            boxes: { type: integer }
+            weight_grams: { type: integer, format: int64 }
+            carrier: { type: string }
+            docket: { type: string }
+            dispatched_on: { type: string }
+    PrintPurchaseOrderLine:
+      type: object
+      required: [description, hsn, quantity, free_quantity, rate_paise, gst_rate_bps, taxable_paise, tax_paise, amount_paise]
+      properties:
+        description: { type: string }
+        hsn: { type: string }
+        quantity: { type: integer, format: int64 }
+        free_quantity: { type: integer, format: int64 }
+        rate_paise: { type: integer, format: int64 }
+        gst_rate_bps: { type: integer }
+        taxable_paise: { type: integer, format: int64 }
+        tax_paise: { type: integer, format: int64 }
+        amount_paise: { type: integer, format: int64 }
+    PrintPurchaseOrder:
+      allOf:
+        - $ref: '#/components/schemas/PrintSheet'
+        - type: object
+          required: [supplier, deliver_to, expected_on, notes, taxable_paise, tax_paise, total_paise]
+          properties:
+            supplier: { $ref: '#/components/schemas/PrintParty' }
+            deliver_to: { $ref: '#/components/schemas/PrintParty' }
+            expected_on: { type: string }
+            notes: { type: string }
+            lines: { type: array, items: { $ref: '#/components/schemas/PrintPurchaseOrderLine' } }
+            taxable_paise: { type: integer, format: int64 }
+            tax_paise: { type: integer, format: int64 }
+            total_paise: { type: integer, format: int64 }
+    PrintDebitNoteLine:
+      type: object
+      required: [description, hsn, batch_number, quantity, rate_paise, gst_rate_bps, taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise]
+      properties:
+        description: { type: string }
+        hsn: { type: string }
+        batch_number: { type: string }
+        quantity: { type: integer, format: int64 }
+        rate_paise: { type: integer, format: int64 }
+        gst_rate_bps: { type: integer }
+        taxable_paise: { type: integer, format: int64 }
+        cgst_paise: { type: integer, format: int64 }
+        sgst_paise: { type: integer, format: int64 }
+        igst_paise: { type: integer, format: int64 }
+        amount_paise: { type: integer, format: int64 }
+    PrintDebitNote:
+      allOf:
+        - $ref: '#/components/schemas/PrintSheet'
+        - type: object
+          required: [supplier, bill_number, bill_date, reason, totals]
+          properties:
+            supplier: { $ref: '#/components/schemas/PrintParty' }
+            bill_number: { type: string }
+            bill_date: { type: string }
+            reason: { type: string }
+            lines: { type: array, items: { $ref: '#/components/schemas/PrintDebitNoteLine' } }
+            totals: { $ref: '#/components/schemas/PrintTotals' }
+    PrintBankAccount:
+      type: object
+      required: [name, bank, branch, ifsc, account_number]
+      properties:
+        name: { type: string }
+        bank: { type: string }
+        branch: { type: string }
+        ifsc: { type: string }
+        account_number: { type: string }
+    PrintSlipCheque:
+      type: object
+      required: [number, drawee_bank, drawer_name, amount_paise, on]
+      properties:
+        number: { type: string }
+        drawee_bank: { type: string }
+        drawer_name: { type: string }
+        amount_paise: { type: integer, format: int64 }
+        on: { type: string }
+    PrintDepositSlip:
+      allOf:
+        - $ref: '#/components/schemas/PrintSheet'
+        - type: object
+          required: [account, total_paise]
+          properties:
+            account: { $ref: '#/components/schemas/PrintBankAccount' }
+            cheques: { type: array, items: { $ref: '#/components/schemas/PrintSlipCheque' } }
+            total_paise: { type: integer, format: int64 }
+    PrintJobWorkLine:
+      type: object
+      required: [description, hsn, uqc, quantity, value_paise, gst_rate_bps]
+      properties:
+        description: { type: string }
+        hsn: { type: string }
+        uqc: { type: string }
+        quantity: { type: integer, format: int64 }
+        value_paise: { type: integer, format: int64 }
+        gst_rate_bps: { type: integer }
+    PrintJobWorkChallan:
+      allOf:
+        - $ref: '#/components/schemas/PrintSheet'
+        - type: object
+          required: [job_worker, place_of_supply, purpose, return_due_on, total_paise]
+          properties:
+            job_worker: { $ref: '#/components/schemas/PrintParty' }
+            place_of_supply: { type: string }
+            purpose: { type: string }
+            return_due_on: { type: string }
+            lines: { type: array, items: { $ref: '#/components/schemas/PrintJobWorkLine' } }
+            total_paise: { type: integer, format: int64 }
+    PrintBalance:
+      type: object
+      required: [paise, side]
+      properties:
+        paise: { type: integer, format: int64 }
+        side: { type: string }
+    PrintStatementRow:
+      type: object
+      required: [number, narration, debit_paise, credit_paise, applied_paise, balance_paise, on, running]
+      properties:
+        number: { type: string }
+        narration: { type: string }
+        debit_paise: { type: integer, format: int64 }
+        credit_paise: { type: integer, format: int64 }
+        applied_paise: { type: integer, format: int64 }
+        balance_paise: { type: integer, format: int64 }
+        on: { type: string }
+        running: { $ref: '#/components/schemas/PrintBalance' }
+    PrintStatementBill:
+      type: object
+      required: [number, amount_paise, outstanding_paise, days_overdue, on, due]
+      properties:
+        number: { type: string }
+        amount_paise: { type: integer, format: int64 }
+        outstanding_paise: { type: integer, format: int64 }
+        days_overdue: { type: integer }
+        on: { type: string }
+        due: { type: string }
+    PrintCustomerStatement:
+      allOf:
+        - $ref: '#/components/schemas/PrintSheet'
+        - type: object
+          required: [customer, from, to, opening, closing, total_debit_paise, total_credit_paise]
+          properties:
+            customer: { $ref: '#/components/schemas/PrintParty' }
+            from: { type: string }
+            to: { type: string }
+            opening: { $ref: '#/components/schemas/PrintBalance' }
+            closing: { $ref: '#/components/schemas/PrintBalance' }
+            total_debit_paise: { type: integer, format: int64 }
+            total_credit_paise: { type: integer, format: int64 }
+            rows: { type: array, items: { $ref: '#/components/schemas/PrintStatementRow' } }
+            bills: { type: array, items: { $ref: '#/components/schemas/PrintStatementBill' } }
+    PrintDocument:
+      description: The data of one printed document; `meta.kind` says which shape it is. The page lays it out and does no arithmetic on it.
+      anyOf:
+        - $ref: '#/components/schemas/PrintInvoice'
+        - $ref: '#/components/schemas/PrintCreditNote'
+        - $ref: '#/components/schemas/PrintReceipt'
+        - $ref: '#/components/schemas/PrintPackingSlip'
+        - $ref: '#/components/schemas/PrintPurchaseOrder'
+        - $ref: '#/components/schemas/PrintDebitNote'
+        - $ref: '#/components/schemas/PrintDepositSlip'
+        - $ref: '#/components/schemas/PrintJobWorkChallan'
+        - $ref: '#/components/schemas/PrintCustomerStatement'
+
     SalesBasis: {"type": "string", "enum": ["booked", "billed"], "description": "The company's sales basis: `booked` counts orders booked, `billed` counts invoices less credit notes. It applies to every `sales_paise`, `net_paise`, target and ranking."}
     ActivityMetrics: {"type": "object", "required": ["sales_paise", "calls", "connected", "leads_touched", "leads_converted", "followups_due", "followups_on_time", "followups_late", "followups_missed", "quotations", "orders", "orders_paise", "invoiced_paise", "credited_paise", "net_invoiced_paise", "collected_paise", "new_customers", "tasks_completed"], "properties": {"sales_paise": {"type": "integer", "format": "int64", "description": "`orders_paise` or `net_invoiced_paise`, by `SalesBasis`."}, "calls": {"type": "integer", "format": "int64"}, "connected": {"type": "integer", "format": "int64"}, "leads_touched": {"type": "integer", "format": "int64"}, "leads_converted": {"type": "integer", "format": "int64"}, "followups_due": {"type": "integer", "format": "int64"}, "followups_on_time": {"type": "integer", "format": "int64"}, "followups_late": {"type": "integer", "format": "int64"}, "followups_missed": {"type": "integer", "format": "int64"}, "quotations": {"type": "integer", "format": "int64"}, "orders": {"type": "integer", "format": "int64"}, "orders_paise": {"type": "integer", "format": "int64"}, "invoiced_paise": {"type": "integer", "format": "int64"}, "credited_paise": {"type": "integer", "format": "int64"}, "net_invoiced_paise": {"type": "integer", "format": "int64"}, "collected_paise": {"type": "integer", "format": "int64"}, "new_customers": {"type": "integer", "format": "int64"}, "tasks_completed": {"type": "integer", "format": "int64"}}}
     LeaderboardMetric: {"type": "string", "enum": ["sales", "collections", "conversions", "calls"]}
@@ -22179,7 +22549,7 @@ components:
     ExportFormat:
       type: string
       description: The `format` of an export route. Each route says which it offers; a list offers `csv` and `xlsx`.
-      enum: [csv, xlsx, json, pdf]
+      enum: [csv, xlsx, json]
 
     Gstr1Section:
       type: string
@@ -22285,10 +22655,9 @@ components:
 
     ShareLinkDto:
       type: object
-      required: [id, variant, expires_at, created_at, created_by_name]
+      required: [id, expires_at, created_at, created_by_name]
       properties:
         id: { type: string, format: uuid }
-        variant: { type: string, enum: [print, share] }
         expires_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         created_by_name: { type: string }

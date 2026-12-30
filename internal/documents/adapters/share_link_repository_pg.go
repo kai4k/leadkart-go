@@ -1,4 +1,4 @@
-// share_link_repository_pg.go — the expiring links to archived documents (migration 20261230010001).
+// share_link_repository_pg.go — the expiring links to documents (migration 20261231901000).
 
 package adapters
 
@@ -18,7 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
-	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
 )
 
@@ -62,7 +61,7 @@ func (r *ShareLinkRepository) Add(ctx context.Context, l *sharelink.ShareLink) e
 }
 
 func shareLinkInsert(l *sharelink.ShareLink) (db.InsertShareLinkParams, error) {
-	ids, err := shareLinkIDs(l.TenantID().String(), l.ID().String(), l.RenditionID().String(), l.SourceID())
+	ids, err := shareLinkIDs(l.TenantID().String(), l.ID().String(), l.SourceID())
 	if err != nil {
 		return db.InsertShareLinkParams{}, err
 	}
@@ -72,7 +71,7 @@ func shareLinkInsert(l *sharelink.ShareLink) (db.InsertShareLinkParams, error) {
 	}
 	hash := l.TokenHash()
 	return db.InsertShareLinkParams{
-		TenantID: ids[0], ID: ids[1], RenditionID: ids[2], Variant: string(l.Variant()), Kind: string(l.Kind()), SourceID: ids[3], TokenSha256: hash[:],
+		TenantID: ids[0], ID: ids[1], Kind: string(l.Kind()), SourceID: ids[2], ParamsFrom: l.Target().From, ParamsTo: l.Target().To, TokenSha256: hash[:],
 		ExpiresAt: pgconv.PgRequiredTimestamp(l.ExpiresAt()), CreatedAt: pgconv.PgRequiredTimestamp(l.CreatedAt()),
 		CreatedByMembershipID: member, CreatedByOperatorPersonID: operator,
 	}, nil
@@ -209,11 +208,13 @@ func rowToShareLink(row db.DocumentsShareLink) *sharelink.ShareLink {
 		return by
 	}
 	s := sharelink.Stored{
-		ID:          sharelink.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:    tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
-		RenditionID: rendition.ID(pgconv.UUIDFromPg(row.RenditionID).String()),
-		Variant:     rendition.Variant(row.Variant),
-		Kind:        kind.Slug(row.Kind), SourceID: pgconv.UUIDFromPg(row.SourceID).String(), TokenHash: row.TokenSha256,
+		ID:       sharelink.ID(pgconv.UUIDFromPg(row.ID).String()),
+		TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		Target: sharelink.Target{
+			Kind: kind.Slug(row.Kind), SourceID: pgconv.UUIDFromPg(row.SourceID).String(),
+			From: row.ParamsFrom, To: row.ParamsTo,
+		},
+		TokenHash: row.TokenSha256,
 		ExpiresAt: pgconv.TimeFromPg(row.ExpiresAt), CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
 		CreatedBy:    author(row.CreatedByMembershipID, row.CreatedByOperatorPersonID),
 		RevokeReason: row.RevokeReason, RevokedBy: author(row.RevokedByMembershipID, row.RevokedByOperatorPersonID),

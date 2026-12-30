@@ -166,25 +166,6 @@ services:
           memory: 256M
           cpus: "0.5"
 
-  # ---- Gotenberg: renders document PDFs (ADR 0091) -------------------------
-  # Internal network only: no published port. JavaScript off and only the request's own files
-  # readable.
-  gotenberg:
-    image: gotenberg/gotenberg:8-chromium@sha256:a03fb9f9a7db6e1ff9b798137f3d9f60601ded73fe626b10fa72c920360b0efd
-    container_name: leadkart-gotenberg
-    command:
-      - gotenberg
-      - --chromium-disable-javascript=true
-      - --chromium-allow-list=^file:///tmp/.*
-      - --api-timeout=30s
-    restart: unless-stopped
-    logging: *logging
-    deploy:
-      resources:
-        limits:
-          memory: 1G
-          cpus: "1.0"
-
   # ---- API (HTTP only: the outbox forwarder, subscribers and jobs run in the worker below) ----
   api:
     image: ${IMAGE_REGISTRY:?set to ghcr.io/<org>}/leadkart-go-api:${LEADKART_RELEASE:?set to the release tag}
@@ -296,7 +277,6 @@ services:
       LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:?set to the secret key of the documents bucket}"
       LEADKART_OBJECT_STORE__USE_TLS: "true"
       LEADKART_OBJECT_STORE__RETENTION_YEARS: "8"
-      LEADKART_DOCUMENTS__GOTENBERG_URL: "http://gotenberg:3000"
       # The web service's fixed address below, and nothing wider (config.Validate).
       LEADKART_HTTP__TRUSTED_PROXIES: "10.77.0.10/32"
       TZ: "UTC"
@@ -354,7 +334,6 @@ services:
       LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:?set to the secret key of the documents bucket}"
       LEADKART_OBJECT_STORE__USE_TLS: "true"
       LEADKART_OBJECT_STORE__RETENTION_YEARS: "8"
-      LEADKART_DOCUMENTS__GOTENBERG_URL: "http://gotenberg:3000"
       TZ: "UTC"
     healthcheck:
       # The binary is its own probe (distroless, no shell): GET /alive on the worker

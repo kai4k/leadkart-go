@@ -1,4 +1,0 @@
-/* The portrait rules on a landscape sheet, for wide tables. */
-@import "a4.css";
-
-@page { size: A4 landscape; }

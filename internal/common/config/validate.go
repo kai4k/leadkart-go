@@ -330,13 +330,10 @@ const MinRetentionYears = 8
 // maxShareLinkDays is the longest a share link may live.
 const maxShareLinkDays = 30
 
-// validateDocuments gates the object store and the renderer (ADR 0091), which both binaries use.
+// validateDocuments gates the object store and the share links (ADR 0091).
 func validateDocuments(cfg AppConfig) error {
 	if err := validateWeakSecret(cfg.ObjectStore.SecretAccessKey, "ObjectStore.SecretAccessKey"); err != nil {
 		return err
-	}
-	if cfg.Documents.RenderTimeout <= 0 {
-		return fmt.Errorf("config: documents.render_timeout must be positive (got %v)", cfg.Documents.RenderTimeout)
 	}
 	if d := cfg.Documents.ShareLinkDefaultDays; d < 1 || d > maxShareLinkDays {
 		return fmt.Errorf("config: documents.share_link_default_days must be in [1,%d] (got %d)", maxShareLinkDays, d)
@@ -352,7 +349,6 @@ func validateDocuments(cfg AppConfig) error {
 		{"object_store.exports_bucket", s.ExportsBucket},
 		{"object_store.access_key_id", s.AccessKeyID},
 		{"object_store.secret_access_key", s.SecretAccessKey},
-		{"documents.gotenberg_url", cfg.Documents.GotenbergURL},
 	} {
 		if strings.TrimSpace(f.value) == "" {
 			return fmt.Errorf("config: %s is required in staging and production", f.name)

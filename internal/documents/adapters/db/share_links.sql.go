@@ -12,9 +12,10 @@ import (
 )
 
 const getShareLinkByID = `-- name: GetShareLinkByID :one
-SELECT tenant_id, id, rendition_id, variant, kind, source_id, token_sha256, expires_at, created_at,
+SELECT tenant_id, id, kind, source_id, token_sha256, expires_at, created_at,
        created_by_membership_id, created_by_operator_person_id,
-       revoked_at, revoke_reason, revoked_by_membership_id, revoked_by_operator_person_id
+       revoked_at, revoke_reason, revoked_by_membership_id, revoked_by_operator_person_id,
+       params_from, params_to
 FROM   documents.share_links
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -31,8 +32,6 @@ func (q *Queries) GetShareLinkByID(ctx context.Context, arg GetShareLinkByIDPara
 	err := row.Scan(
 		&i.TenantID,
 		&i.ID,
-		&i.RenditionID,
-		&i.Variant,
 		&i.Kind,
 		&i.SourceID,
 		&i.TokenSha256,
@@ -44,14 +43,17 @@ func (q *Queries) GetShareLinkByID(ctx context.Context, arg GetShareLinkByIDPara
 		&i.RevokeReason,
 		&i.RevokedByMembershipID,
 		&i.RevokedByOperatorPersonID,
+		&i.ParamsFrom,
+		&i.ParamsTo,
 	)
 	return i, err
 }
 
 const getShareLinkByIDForUpdate = `-- name: GetShareLinkByIDForUpdate :one
-SELECT tenant_id, id, rendition_id, variant, kind, source_id, token_sha256, expires_at, created_at,
+SELECT tenant_id, id, kind, source_id, token_sha256, expires_at, created_at,
        created_by_membership_id, created_by_operator_person_id,
-       revoked_at, revoke_reason, revoked_by_membership_id, revoked_by_operator_person_id
+       revoked_at, revoke_reason, revoked_by_membership_id, revoked_by_operator_person_id,
+       params_from, params_to
 FROM   documents.share_links
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -69,8 +71,6 @@ func (q *Queries) GetShareLinkByIDForUpdate(ctx context.Context, arg GetShareLin
 	err := row.Scan(
 		&i.TenantID,
 		&i.ID,
-		&i.RenditionID,
-		&i.Variant,
 		&i.Kind,
 		&i.SourceID,
 		&i.TokenSha256,
@@ -82,14 +82,17 @@ func (q *Queries) GetShareLinkByIDForUpdate(ctx context.Context, arg GetShareLin
 		&i.RevokeReason,
 		&i.RevokedByMembershipID,
 		&i.RevokedByOperatorPersonID,
+		&i.ParamsFrom,
+		&i.ParamsTo,
 	)
 	return i, err
 }
 
 const getShareLinkByTokenHash = `-- name: GetShareLinkByTokenHash :one
-SELECT tenant_id, id, rendition_id, variant, kind, source_id, token_sha256, expires_at, created_at,
+SELECT tenant_id, id, kind, source_id, token_sha256, expires_at, created_at,
        created_by_membership_id, created_by_operator_person_id,
-       revoked_at, revoke_reason, revoked_by_membership_id, revoked_by_operator_person_id
+       revoked_at, revoke_reason, revoked_by_membership_id, revoked_by_operator_person_id,
+       params_from, params_to
 FROM   documents.share_links
 WHERE  token_sha256 = $1
 `
@@ -101,8 +104,6 @@ func (q *Queries) GetShareLinkByTokenHash(ctx context.Context, tokenSha256 []byt
 	err := row.Scan(
 		&i.TenantID,
 		&i.ID,
-		&i.RenditionID,
-		&i.Variant,
 		&i.Kind,
 		&i.SourceID,
 		&i.TokenSha256,
@@ -114,6 +115,8 @@ func (q *Queries) GetShareLinkByTokenHash(ctx context.Context, tokenSha256 []byt
 		&i.RevokeReason,
 		&i.RevokedByMembershipID,
 		&i.RevokedByOperatorPersonID,
+		&i.ParamsFrom,
+		&i.ParamsTo,
 	)
 	return i, err
 }
@@ -121,7 +124,7 @@ func (q *Queries) GetShareLinkByTokenHash(ctx context.Context, tokenSha256 []byt
 const insertShareLink = `-- name: InsertShareLink :exec
 
 INSERT INTO documents.share_links (
-    tenant_id, id, rendition_id, variant, kind, source_id, token_sha256, expires_at, created_at,
+    tenant_id, id, kind, source_id, params_from, params_to, token_sha256, expires_at, created_at,
     created_by_membership_id, created_by_operator_person_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
@@ -133,10 +136,10 @@ INSERT INTO documents.share_links (
 type InsertShareLinkParams struct {
 	TenantID                  pgtype.UUID
 	ID                        pgtype.UUID
-	RenditionID               pgtype.UUID
-	Variant                   string
 	Kind                      string
 	SourceID                  pgtype.UUID
+	ParamsFrom                string
+	ParamsTo                  string
 	TokenSha256               []byte
 	ExpiresAt                 pgtype.Timestamptz
 	CreatedAt                 pgtype.Timestamptz
@@ -144,16 +147,16 @@ type InsertShareLinkParams struct {
 	CreatedByOperatorPersonID pgtype.UUID
 }
 
-// documents module — expiring public links to archived documents (ADR 0091). A link is inserted once,
+// documents module — expiring public links to documents (ADR 0091). A link is inserted once,
 // updated once to revoke it and never deleted. Tenant scoping is enforced by RLS.
 func (q *Queries) InsertShareLink(ctx context.Context, arg InsertShareLinkParams) error {
 	_, err := q.db.Exec(ctx, insertShareLink,
 		arg.TenantID,
 		arg.ID,
-		arg.RenditionID,
-		arg.Variant,
 		arg.Kind,
 		arg.SourceID,
+		arg.ParamsFrom,
+		arg.ParamsTo,
 		arg.TokenSha256,
 		arg.ExpiresAt,
 		arg.CreatedAt,
@@ -164,9 +167,10 @@ func (q *Queries) InsertShareLink(ctx context.Context, arg InsertShareLinkParams
 }
 
 const listShareLinksBySource = `-- name: ListShareLinksBySource :many
-SELECT tenant_id, id, rendition_id, variant, kind, source_id, token_sha256, expires_at, created_at,
+SELECT tenant_id, id, kind, source_id, token_sha256, expires_at, created_at,
        created_by_membership_id, created_by_operator_person_id,
-       revoked_at, revoke_reason, revoked_by_membership_id, revoked_by_operator_person_id
+       revoked_at, revoke_reason, revoked_by_membership_id, revoked_by_operator_person_id,
+       params_from, params_to
 FROM   documents.share_links
 WHERE  tenant_id = $1
 AND    kind      = $2
@@ -199,8 +203,6 @@ func (q *Queries) ListShareLinksBySource(ctx context.Context, arg ListShareLinks
 		if err := rows.Scan(
 			&i.TenantID,
 			&i.ID,
-			&i.RenditionID,
-			&i.Variant,
 			&i.Kind,
 			&i.SourceID,
 			&i.TokenSha256,
@@ -212,6 +214,8 @@ func (q *Queries) ListShareLinksBySource(ctx context.Context, arg ListShareLinks
 			&i.RevokeReason,
 			&i.RevokedByMembershipID,
 			&i.RevokedByOperatorPersonID,
+			&i.ParamsFrom,
+			&i.ParamsTo,
 		); err != nil {
 			return nil, err
 		}

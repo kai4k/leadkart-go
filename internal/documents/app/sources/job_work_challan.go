@@ -2,7 +2,9 @@ package sources
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/amountwords"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
@@ -14,17 +16,17 @@ type JobWorkChallanReader interface {
 	JobWorkChallan(ctx context.Context, tenantID tenancy.ID, id string) (query.JobWorkChallanFacts, error)
 }
 
-// JobWorkChallanData is what the challan template reads: the particulars of CGST Rule 55.
+// JobWorkChallanData is what the challan page shows: the particulars of CGST Rule 55.
 type JobWorkChallanData struct {
 	printdoc.Sheet
 
-	JobWorker printdoc.Party
+	JobWorker printdoc.Party `json:"job_worker"`
 	// PlaceOfSupply is the job worker's state.
-	PlaceOfSupply string
-	Purpose       string
-	ReturnDueOn   string
-	Lines         []query.JobWorkLineFacts
-	TotalPaise    int64
+	PlaceOfSupply string                   `json:"place_of_supply"`
+	Purpose       string                   `json:"purpose"`
+	ReturnDueOn   string                   `json:"return_due_on"`
+	Lines         []query.JobWorkLineFacts `json:"lines,omitzero"`
+	TotalPaise    int64                    `json:"total_paise"`
 }
 
 // JobWorkChallan loads job work challans.
@@ -34,7 +36,7 @@ type JobWorkChallan struct {
 }
 
 // Load reads one challan.
-func (s JobWorkChallan) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Document, error) {
+func (s JobWorkChallan) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Header, error) {
 	challan, err := load(ctx, q, s.Challans.JobWorkChallan)
 	if err != nil {
 		return nil, err
@@ -44,14 +46,18 @@ func (s JobWorkChallan) Load(ctx context.Context, q printdoc.LoadQuery) (printdo
 		return nil, err
 	}
 	worker := supplierParty("Job worker", challan.JobWorker)
+	words, err := amountwords.Rupees(challan.TotalPaise)
+	if err != nil {
+		return nil, fmt.Errorf("amount in words: %w", err)
+	}
 	data := &JobWorkChallanData{
 		Sheet: printdoc.Sheet{Letterhead: head, Meta: printdoc.Meta{
 			Kind: kind.JobWorkChallan, Title: "Delivery challan for job work", Number: challan.Number,
-			Date: challan.Date.Format(dateLayout), SourceVersion: challan.Version,
-		}},
+			Date: challan.Date.Format(dateLayout),
+		}, AmountInWords: words},
 		JobWorker: worker, PlaceOfSupply: joinNonBlank(" ", worker.StateName, worker.StateCode),
 		Purpose: challan.Purpose, ReturnDueOn: challan.ReturnDueOn.Format(dateLayout),
 		Lines: challan.Lines, TotalPaise: challan.TotalPaise,
 	}
-	return document{meta: data.Meta, data: data}, nil
+	return data, nil
 }

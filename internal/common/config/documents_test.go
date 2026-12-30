@@ -3,12 +3,11 @@ package config_test
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
 )
 
-// A valid production object store and renderer; the secret is a random test value.
+// A valid production object store; the secret is a random test value.
 func withDocuments(c *config.AppConfig) {
 	c.ObjectStore = config.ObjectStoreConfig{
 		Endpoint:        "s3.ap-south-1.amazonaws.com",
@@ -20,11 +19,10 @@ func withDocuments(c *config.AppConfig) {
 		UseTLS:          true,
 		RetentionYears:  8,
 	}
-	c.Documents.GotenbergURL = "http://gotenberg:3000"
 }
 
 // Documents are statutory records (ADR 0091): staging and production refuse to start without an
-// object store that keeps them, over TLS, for at least eight years, and without the renderer.
+// object store that keeps them, over TLS, for at least eight years.
 func TestConfig_ObjectStoreRequiredInProduction(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -41,7 +39,6 @@ func TestConfig_ObjectStoreRequiredInProduction(t *testing.T) {
 		{"no secret key", func(c *config.AppConfig) { c.ObjectStore.SecretAccessKey = "" }, "object_store.secret_access_key"},
 		{"plain http", func(c *config.AppConfig) { c.ObjectStore.UseTLS = false }, "object_store.use_tls"},
 		{"seven years", func(c *config.AppConfig) { c.ObjectStore.RetentionYears = 7 }, "object_store.retention_years"},
-		{"no renderer", func(c *config.AppConfig) { c.Documents.GotenbergURL = "" }, "documents.gotenberg_url"},
 		{"placeholder secret", func(c *config.AppConfig) { c.ObjectStore.SecretAccessKey = "change_me_change_me" }, "ObjectStore.SecretAccessKey"},
 	} {
 		c := prodConfig()
@@ -63,14 +60,13 @@ func TestConfig_ObjectStoreRequiredInProduction(t *testing.T) {
 func TestConfig_DocumentsDefaults(t *testing.T) {
 	t.Parallel()
 	d := config.Defaults()
-	if d.Documents.RenderTimeout != 20*time.Second || d.Documents.ShareLinkDefaultDays != 7 {
-		t.Errorf("documents defaults %+v, want 20s and 7 days", d.Documents)
+	if d.Documents.ShareLinkDefaultDays != 7 {
+		t.Errorf("documents defaults %+v, want 7 days", d.Documents)
 	}
 	if got := (config.RouteLimit{PerMinute: 30, Burst: 10}); d.RateLimit.SharedDocument != got {
 		t.Errorf("shared_document limit %+v, want %+v", d.RateLimit.SharedDocument, got)
 	}
 	for name, set := range map[string]func(*config.AppConfig){
-		"documents.render_timeout":          func(c *config.AppConfig) { c.Documents.RenderTimeout = 0 },
 		"documents.share_link_default_days": func(c *config.AppConfig) { c.Documents.ShareLinkDefaultDays = 31 },
 		"RateLimit.shared_document":         func(c *config.AppConfig) { c.RateLimit.SharedDocument.Burst = 0 },
 	} {
@@ -94,8 +90,6 @@ func TestLoad_ObjectStoreAndDocumentsFromEnv(t *testing.T) {
 		"LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY":    "secret-key",
 		"LEADKART_OBJECT_STORE__USE_TLS":              "true",
 		"LEADKART_OBJECT_STORE__RETENTION_YEARS":      "9",
-		"LEADKART_DOCUMENTS__GOTENBERG_URL":           "http://gotenberg:3000",
-		"LEADKART_DOCUMENTS__RENDER_TIMEOUT":          "5s",
 		"LEADKART_DOCUMENTS__SHARE_LINK_DEFAULT_DAYS": "3",
 		"LEADKART_RATE_LIMIT__SHARED_DOCUMENT__BURST": "4",
 	} {
@@ -112,7 +106,7 @@ func TestLoad_ObjectStoreAndDocumentsFromEnv(t *testing.T) {
 	if cfg.ObjectStore != want {
 		t.Errorf("object store %+v, want %+v", cfg.ObjectStore, want)
 	}
-	if (cfg.Documents != config.DocumentsConfig{GotenbergURL: "http://gotenberg:3000", RenderTimeout: 5 * time.Second, ShareLinkDefaultDays: 3}) {
+	if (cfg.Documents != config.DocumentsConfig{ShareLinkDefaultDays: 3}) {
 		t.Errorf("documents %+v", cfg.Documents)
 	}
 	if cfg.RateLimit.SharedDocument.Burst != 4 || cfg.RateLimit.SharedDocument.PerMinute != 30 {

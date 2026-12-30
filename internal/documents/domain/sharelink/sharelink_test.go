@@ -10,24 +10,15 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
 )
 
 var (
 	now = time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
-	by  = rendition.Author{MembershipID: "m1"}
+	by  = sharelink.Author{MembershipID: "m1"}
 )
 
-func aRendition(t *testing.T) *rendition.Rendition {
-	t.Helper()
-	r, err := rendition.New("r1", "t1", rendition.Key{Kind: "invoice", SourceID: "s1", Variant: rendition.VariantShare},
-		"INV-1", 1, []byte("%PDF"), 1, rendition.TriggerRequested, by, now)
-	if err != nil {
-		t.Fatalf("rendition: %v", err)
-	}
-	return r
-}
+var target = sharelink.Target{Kind: "invoice", SourceID: "s1"}
 
 func aLink(t *testing.T, ttl int) (*sharelink.ShareLink, string, error) {
 	t.Helper()
@@ -35,7 +26,7 @@ func aLink(t *testing.T, ttl int) (*sharelink.ShareLink, string, error) {
 	if err != nil {
 		t.Fatalf("token: %v", err)
 	}
-	l, err := sharelink.NewShareLink("l1", "t1", aRendition(t), ttl, token, by, now)
+	l, err := sharelink.NewShareLink("l1", "t1", target, ttl, token, by, now)
 	return l, token, err
 }
 
@@ -63,14 +54,14 @@ func TestShareLink_NewTTLBounds(t *testing.T) {
 	if got, ok := sharelink.HashToken(token); !ok || got != l.TokenHash() {
 		t.Error("HashToken does not answer the stored hash")
 	}
-	if l.RenditionID() != "r1" || l.Kind() != "invoice" || l.SourceID() != "s1" || l.TenantID() != tenancy.ID("t1") {
+	if l.Target() != target || l.Kind() != "invoice" || l.SourceID() != "s1" || l.TenantID() != tenancy.ID("t1") {
 		t.Errorf("link %+v", l)
 	}
 }
 
-func TestShareLink_NewNeedsItsOwnTenantsRendition(t *testing.T) {
+func TestShareLink_NewNeedsADocument(t *testing.T) {
 	t.Parallel()
-	_, err := sharelink.NewShareLink("l1", "t2", aRendition(t), 7, strings.Repeat("A", 43), by, now)
+	_, err := sharelink.NewShareLink("l1", "t1", sharelink.Target{Kind: "invoice"}, 7, strings.Repeat("A", 43), by, now)
 	if !errors.Is(err, sharelink.ErrInvalid) {
 		t.Errorf("err = %v, want ErrInvalid", err)
 	}

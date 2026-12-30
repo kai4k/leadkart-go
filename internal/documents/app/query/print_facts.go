@@ -70,15 +70,15 @@ type PurchaseOrderFacts struct {
 
 // PurchaseOrderLineFacts is one line of a purchase order.
 type PurchaseOrderLineFacts struct {
-	Description  string
-	HSN          string
-	Quantity     int64
-	FreeQuantity int64
-	RatePaise    int64
-	GSTRateBps   int32
-	TaxablePaise int64
-	TaxPaise     int64
-	AmountPaise  int64
+	Description  string `json:"description"`
+	HSN          string `json:"hsn"`
+	Quantity     int64  `json:"quantity"`
+	FreeQuantity int64  `json:"free_quantity"`
+	RatePaise    int64  `json:"rate_paise"`
+	GSTRateBps   int32  `json:"gst_rate_bps"`
+	TaxablePaise int64  `json:"taxable_paise"`
+	TaxPaise     int64  `json:"tax_paise"`
+	AmountPaise  int64  `json:"amount_paise"`
 }
 
 // DebitNoteFacts is one debit note; Confirmed is false while its stock has not left, or never did.
@@ -101,17 +101,17 @@ type DebitNoteFacts struct {
 
 // DebitNoteLineFacts is one line of a debit note.
 type DebitNoteLineFacts struct {
-	Description  string
-	HSN          string
-	BatchNumber  string
-	Quantity     int64
-	RatePaise    int64
-	GSTRateBps   int32
-	TaxablePaise int64
-	CGSTPaise    int64
-	SGSTPaise    int64
-	IGSTPaise    int64
-	AmountPaise  int64
+	Description  string `json:"description"`
+	HSN          string `json:"hsn"`
+	BatchNumber  string `json:"batch_number"`
+	Quantity     int64  `json:"quantity"`
+	RatePaise    int64  `json:"rate_paise"`
+	GSTRateBps   int32  `json:"gst_rate_bps"`
+	TaxablePaise int64  `json:"taxable_paise"`
+	CGSTPaise    int64  `json:"cgst_paise"`
+	SGSTPaise    int64  `json:"sgst_paise"`
+	IGSTPaise    int64  `json:"igst_paise"`
+	AmountPaise  int64  `json:"amount_paise"`
 }
 
 // JobWorkChallanFacts is one delivery challan for goods sent for job work.
@@ -128,21 +128,21 @@ type JobWorkChallanFacts struct {
 
 // JobWorkLineFacts is one material sent.
 type JobWorkLineFacts struct {
-	Description string
-	HSN         string
-	UQC         string
-	Quantity    int64
-	ValuePaise  int64
-	GSTRateBps  int32
+	Description string `json:"description"`
+	HSN         string `json:"hsn"`
+	UQC         string `json:"uqc"`
+	Quantity    int64  `json:"quantity"`
+	ValuePaise  int64  `json:"value_paise"`
+	GSTRateBps  int32  `json:"gst_rate_bps"`
 }
 
 // BankAccountFacts is one of the company's bank accounts with its full number.
 type BankAccountFacts struct {
-	Name          string
-	Bank          string
-	Branch        string
-	IFSC          string
-	AccountNumber string
+	Name          string `json:"name"`
+	Bank          string `json:"bank"`
+	Branch        string `json:"branch"`
+	IFSC          string `json:"ifsc"`
+	AccountNumber string `json:"account_number"`
 }
 
 // DepositSlipFacts is one bank deposit slip.
@@ -156,9 +156,9 @@ type DepositSlipFacts struct {
 
 // SlipChequeFacts is one cheque on a deposit slip.
 type SlipChequeFacts struct {
-	Number      string
-	Date        time.Time
-	DraweeBank  string
-	DrawerName  string
-	AmountPaise int64
+	Number      string    `json:"number"`
+	Date        time.Time `json:"-"`
+	DraweeBank  string    `json:"drawee_bank"`
+	DrawerName  string    `json:"drawer_name"`
+	AmountPaise int64     `json:"amount_paise"`
 }

@@ -5,7 +5,6 @@ package bridges
 import (
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	companysettingsadapters "github.com/leadkart/leadkart-go/internal/companysettings/adapters"
 	companysettingsquery "github.com/leadkart/leadkart-go/internal/companysettings/app/query"
@@ -14,7 +13,6 @@ import (
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	dispatchquery "github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 	documentsadapters "github.com/leadkart/leadkart-go/internal/documents/adapters"
-	documentsrender "github.com/leadkart/leadkart-go/internal/documents/adapters/render"
 	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	documentsquery "github.com/leadkart/leadkart-go/internal/documents/app/query"
@@ -31,23 +29,15 @@ import (
 	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
-// NewDocuments composes the documents module over store: the API's and the worker's pre-render's, so
-// both print the same page.
-func NewDocuments(cfg config.DocumentsConfig, tx *pg.Transactor, tree *identityadapters.ReportingTreePG,
+// NewDocuments composes the documents module over store.
+func NewDocuments(tx *pg.Transactor, tree *identityadapters.ReportingTreePG,
 	store documentsapp.ObjectStore, now func() time.Time,
-) (documentsapp.Application, error) {
+) documentsapp.Application {
 	pool := tx.Pool()
-	var renderer documentsapp.PDFRenderer = documentsadapters.UnconfiguredRenderer{}
-	if cfg.GotenbergURL != "" {
-		renderer = documentsadapters.NewGotenberg(cfg.GotenbergURL, cfg.RenderTimeout, documentsadapters.NewRendererClient())
-	}
-	letterheads := newDocumentLetterheads(tx, store)
 	return documentsservice.NewApplication(tx, now, documentsservice.Neighbours{
-		Store:       store,
-		Renderer:    renderer,
-		Names:       NewMemberNames(tx),
-		Loaders:     documentLoaders(tx, letterheads, now),
-		Letterheads: letterheads,
+		Store:   store,
+		Names:   NewMemberNames(tx),
+		Loaders: documentLoaders(tx, newDocumentLetterheads(tx, store), now),
 		Labels: CopyLabels{Labels: companysettingsquery.NewCopyLabelsHandler(
 			companysettingsadapters.NewDocumentSettingsRepository(pool, tx))},
 		LeadTeam: tree,
@@ -97,7 +87,7 @@ func documentLoaders(tx *pg.Transactor, letterheads sources.Letterheads, now fun
 			},
 			Letterheads: letterheads,
 		},
-		kind.Invoice:           sources.Invoice{Sales: sales, Letterheads: letterheads, QR: documentsrender.UPIQR},
+		kind.Invoice:           sources.Invoice{Sales: sales, Letterheads: letterheads, QR: documentsadapters.UPIQR},
 		kind.CreditNote:        sources.CreditNote{Sales: sales, Letterheads: letterheads},
 		kind.Receipt:           sources.Receipt{Sales: sales, Letterheads: letterheads},
 		kind.PackingSlip:       sources.PackingSlip{Sales: sales, Letterheads: letterheads},
@@ -117,6 +107,7 @@ func documentSales(tx *pg.Transactor, now func() time.Time) DocumentSales {
 	directory := crmadapters.NewLeadDirectory(pool, tx)
 	return DocumentSales{
 		Invoices:    ordersquery.NewGetInvoiceHandler(orders, invoices, notes, leads),
+		Receivables: ordersquery.NewOrderReceivableHandler(ordersadapters.NewReceivableBalances(pool, tx)),
 		ByOrder:     ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, notes, leads),
 		CreditNotes: ordersquery.NewGetCreditNoteHandler(orders, invoices, notes, leads),
 		Receipts: ordersquery.NewGetReceiptHandler(receipts, ordersadapters.NewAdvanceRefundRepository(pool, tx),

@@ -2,11 +2,10 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/crc32"
 
+	"github.com/leadkart/leadkart-go/internal/common/amountwords"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
@@ -55,36 +54,26 @@ func linesOf(facts []query.LineFacts) []printdoc.Line {
 	return lines
 }
 
-// contentVersion changes exactly when what is printed of a record changes: the records it is used
-// for carry no version of their own.
-func contentVersion(printed any) (int64, error) {
-	body, err := json.Marshal(printed)
-	if err != nil {
-		return 0, fmt.Errorf("version: %w", err)
-	}
-	return int64(crc32.ChecksumIEEE(body) >> 1), nil
-}
-
 func buyerParties(buyer printdoc.Party) (billTo, shipTo printdoc.Party) {
 	billTo, shipTo = buyer, buyer
 	billTo.Title, shipTo.Title = "Bill to", "Ship to"
 	return billTo, shipTo
 }
 
-// InvoiceData is what the tax invoice template reads.
+// InvoiceData is what the tax invoice page shows.
 type InvoiceData struct {
 	printdoc.Sheet
 
-	BillTo        printdoc.Party
-	ShipTo        printdoc.Party
-	DueOn         string
-	TermsDays     int
-	PlaceOfSupply string
-	PlaceName     string
-	Lines         []printdoc.Line
-	TaxRows       []printdoc.TaxRow
-	Totals        printdoc.Totals
-	Terms         printdoc.Terms
+	BillTo        printdoc.Party    `json:"bill_to"`
+	ShipTo        printdoc.Party    `json:"ship_to"`
+	DueOn         string            `json:"due_on"`
+	TermsDays     int               `json:"terms_days"`
+	PlaceOfSupply string            `json:"place_of_supply"`
+	PlaceName     string            `json:"place_name"`
+	Lines         []printdoc.Line   `json:"lines,omitzero"`
+	TaxRows       []printdoc.TaxRow `json:"tax_rows,omitzero"`
+	Totals        printdoc.Totals   `json:"totals"`
+	Terms         printdoc.Terms    `json:"terms"`
 }
 
 // Invoice loads tax invoices from their issue snapshot.
@@ -95,7 +84,7 @@ type Invoice struct {
 }
 
 // Load reads one invoice.
-func (s Invoice) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Document, error) {
+func (s Invoice) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Header, error) {
 	f, err := loadScoped(ctx, q, s.Sales.Invoice)
 	if err != nil {
 		return nil, err
@@ -105,17 +94,25 @@ func (s Invoice) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Docum
 		return nil, fmt.Errorf("letterhead: %w", err)
 	}
 	payment := &printdoc.Payment{BankLines: f.BankLines, UPIID: f.UPIID}
-	if f.ShowUPIQR && f.UPIID != "" {
-		if payment.UPIQR, err = s.QR(f.UPIID, f.Seller.Company.LegalName, f.Totals.GrandTotalPaise, f.Number); err != nil {
+	// The code asks for what is still due, and for nothing once nothing is.
+	if f.ShowUPIQR && f.UPIID != "" && f.OutstandingPaise > 0 && !f.Cancelled {
+		if payment.UPIQR, err = s.QR(f.UPIID, f.Seller.Company.LegalName, f.OutstandingPaise, f.Number); err != nil {
 			return nil, fmt.Errorf("upi qr: %w", err)
 		}
 	}
 	meta := printdoc.Meta{
-		Kind: kind.Invoice, Title: "Tax invoice", Number: f.Number, Date: f.Date.Format(dateLayout), SourceVersion: 1,
+		Kind: kind.Invoice, Title: "Tax invoice", Number: f.Number, Date: f.Date.Format(dateLayout),
 		CopyLabels: []string{"Original for recipient", "Duplicate for transporter", "Triplicate for supplier"},
 	}
+	words, err := amountwords.Rupees(f.Totals.GrandTotalPaise)
+	if err != nil {
+		return nil, fmt.Errorf("amount in words: %w", err)
+	}
 	data := &InvoiceData{
-		Sheet: printdoc.Sheet{Meta: meta, Letterhead: head, Payment: payment},
+		Sheet: printdoc.Sheet{
+			Meta: meta, Letterhead: head, Payment: payment, Cancelled: f.Cancelled,
+			AmountInWords: words,
+		},
 		DueOn: dateText(f.DueOn), TermsDays: f.TermsDays,
 		PlaceOfSupply: f.PlaceOfSupply, PlaceName: stateName(f.PlaceOfSupply),
 		Lines: linesOf(f.Lines), Totals: printdoc.Totals(f.Totals), Terms: printdoc.Terms(f.Terms),
@@ -124,19 +121,19 @@ func (s Invoice) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Docum
 		data.TaxRows = append(data.TaxRows, printdoc.TaxRow(r))
 	}
 	data.BillTo, data.ShipTo = buyerParties(printdoc.Party(f.Buyer))
-	return document{meta: meta, data: data}, nil
+	return data, nil
 }
 
-// CreditNoteData is what the credit note template reads.
+// CreditNoteData is what the credit note page shows.
 type CreditNoteData struct {
 	printdoc.Sheet
 
-	BillTo        printdoc.Party
-	InvoiceNumber string
-	InvoiceDate   string
-	Reason        string
-	Lines         []query.CreditLineFacts
-	Totals        printdoc.Totals
+	BillTo        printdoc.Party          `json:"bill_to"`
+	InvoiceNumber string                  `json:"invoice_number"`
+	InvoiceDate   string                  `json:"invoice_date"`
+	Reason        string                  `json:"reason"`
+	Lines         []query.CreditLineFacts `json:"lines,omitzero"`
+	Totals        printdoc.Totals         `json:"totals"`
 }
 
 // CreditNote loads credit and cancellation notes.
@@ -146,7 +143,7 @@ type CreditNote struct {
 }
 
 // Load reads one note.
-func (s CreditNote) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Document, error) {
+func (s CreditNote) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Header, error) {
 	f, err := loadScoped(ctx, q, s.Sales.CreditNote)
 	if err != nil {
 		return nil, err
@@ -156,29 +153,33 @@ func (s CreditNote) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Do
 		return nil, fmt.Errorf("letterhead: %w", err)
 	}
 	meta := printdoc.Meta{
-		Kind: kind.CreditNote, Title: f.Title, Number: f.Number, Date: f.Date.Format(dateLayout), SourceVersion: 1,
+		Kind: kind.CreditNote, Title: f.Title, Number: f.Number, Date: f.Date.Format(dateLayout),
 		CopyLabels: []string{"Original for recipient", "Duplicate for supplier"},
 	}
+	words, err := amountwords.Rupees(f.Totals.GrandTotalPaise)
+	if err != nil {
+		return nil, fmt.Errorf("amount in words: %w", err)
+	}
 	data := &CreditNoteData{
-		Sheet: printdoc.Sheet{Meta: meta, Letterhead: head}, InvoiceNumber: f.InvoiceNumber,
-		InvoiceDate: f.InvoiceDate.Format(dateLayout), Reason: f.Reason, Lines: f.Lines, Totals: printdoc.Totals(f.Totals),
+		Sheet:         printdoc.Sheet{Meta: meta, Letterhead: head, AmountInWords: words},
+		InvoiceNumber: f.InvoiceNumber,
+		InvoiceDate:   f.InvoiceDate.Format(dateLayout), Reason: f.Reason, Lines: f.Lines, Totals: printdoc.Totals(f.Totals),
 	}
 	data.BillTo, _ = buyerParties(printdoc.Party(f.Buyer))
-	return document{meta: meta, data: data}, nil
+	return data, nil
 }
 
-// ReceiptData is what the receipt template reads.
+// ReceiptData is what the receipt page shows.
 type ReceiptData struct {
 	printdoc.Sheet
 
-	Customer       printdoc.Party
-	Cancelled      bool
-	AmountPaise    int64
-	Method         string
-	Reference      string
-	Applications   []query.ApplicationFacts
-	OnAccountPaise int64
-	OrderNumber    string
+	Customer       printdoc.Party           `json:"customer"`
+	AmountPaise    int64                    `json:"amount_paise"`
+	Method         string                   `json:"method"`
+	Reference      string                   `json:"reference"`
+	Applications   []query.ApplicationFacts `json:"applications,omitzero"`
+	OnAccountPaise int64                    `json:"on_account_paise"`
+	OrderNumber    string                   `json:"order_number"`
 }
 
 // Receipt loads receipts of money.
@@ -188,7 +189,7 @@ type Receipt struct {
 }
 
 // Load reads one receipt; a cancelled one still prints, marked so.
-func (s Receipt) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Document, error) {
+func (s Receipt) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Header, error) {
 	f, err := loadScoped(ctx, q, s.Sales.Receipt)
 	if err != nil {
 		return nil, err
@@ -197,35 +198,64 @@ func (s Receipt) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Docum
 	if err != nil {
 		return nil, fmt.Errorf("letterhead: %w", err)
 	}
-	version, err := contentVersion([]any{
-		f.Number, f.Date, f.AmountPaise, f.Method, f.Reference, f.Cancelled, f.Applications, f.OnAccountPaise, f.OrderNumber,
-	})
-	if err != nil {
-		return nil, err
-	}
-	meta := printdoc.Meta{Kind: kind.Receipt, Title: "Receipt", Number: f.Number, Date: f.Date.Format(dateLayout), SourceVersion: version}
+	meta := printdoc.Meta{Kind: kind.Receipt, Title: "Receipt", Number: f.Number, Date: f.Date.Format(dateLayout)}
 	customer := printdoc.Party(f.Customer)
 	customer.Title = "Received from"
-	return document{meta: meta, data: &ReceiptData{
-		Sheet: printdoc.Sheet{Meta: meta, Letterhead: head}, Customer: customer, Cancelled: f.Cancelled,
+	words, err := amountwords.Rupees(f.AmountPaise)
+	if err != nil {
+		return nil, fmt.Errorf("amount in words: %w", err)
+	}
+	return &ReceiptData{
+		Sheet: printdoc.Sheet{
+			Meta: meta, Letterhead: head, Cancelled: f.Cancelled, AmountInWords: words,
+		},
+		Customer:    customer,
 		AmountPaise: f.AmountPaise, Method: f.Method, Reference: f.Reference,
 		Applications: f.Applications, OnAccountPaise: f.OnAccountPaise, OrderNumber: f.OrderNumber,
-	}}, nil
+	}, nil
 }
 
-// PackingSlipData is what the packing slip template reads.
+// SlipBatch and SlipLine are what is in a box: no price, rate or tax (a slip's link can reach a carrier).
+type SlipBatch struct {
+	Number      string `json:"number"`
+	ExpiryMonth string `json:"expiry_month"`
+	Quantity    int64  `json:"quantity"`
+}
+
+// SlipLine is one item row of a packing slip.
+type SlipLine struct {
+	No           int         `json:"no"`
+	Description  string      `json:"description"`
+	Unit         string      `json:"unit"`
+	Batches      []SlipBatch `json:"batches,omitzero"`
+	Quantity     int64       `json:"quantity"`
+	FreeQuantity int64       `json:"free_quantity,omitzero"`
+}
+
+func slipLinesOf(facts []query.LineFacts) []SlipLine {
+	lines := make([]SlipLine, len(facts))
+	for i, f := range facts {
+		lines[i] = SlipLine{No: f.No, Description: f.Description, Unit: f.Unit, Quantity: f.Quantity, FreeQuantity: f.FreeQuantity}
+		for _, b := range f.Batches {
+			lines[i].Batches = append(lines[i].Batches, SlipBatch{Number: b.Number, ExpiryMonth: b.ExpiryMonth, Quantity: b.Quantity})
+		}
+	}
+	return lines
+}
+
+// PackingSlipData is what the packing slip page shows.
 type PackingSlipData struct {
 	printdoc.Sheet
 
-	ShipTo        printdoc.Party
-	OrderNumber   string
-	InvoiceNumber string
-	Lines         []printdoc.Line
-	Boxes         int32
-	WeightGrams   int64
-	Carrier       string
-	Docket        string
-	DispatchedOn  string
+	ShipTo        printdoc.Party `json:"ship_to"`
+	OrderNumber   string         `json:"order_number"`
+	InvoiceNumber string         `json:"invoice_number"`
+	Lines         []SlipLine     `json:"lines,omitzero"`
+	Boxes         int32          `json:"boxes"`
+	WeightGrams   int64          `json:"weight_grams"`
+	Carrier       string         `json:"carrier"`
+	Docket        string         `json:"docket"`
+	DispatchedOn  string         `json:"dispatched_on"`
 }
 
 // PackingSlip loads the packing slips of consignment notes.
@@ -235,7 +265,7 @@ type PackingSlip struct {
 }
 
 // Load reads one note's slip.
-func (s PackingSlip) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Document, error) {
+func (s PackingSlip) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Header, error) {
 	f, err := loadScoped(ctx, q, s.Sales.PackingSlip)
 	if err != nil {
 		return nil, err
@@ -248,21 +278,15 @@ func (s PackingSlip) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.D
 	if err != nil {
 		return nil, fmt.Errorf("letterhead: %w", err)
 	}
-	version, err := contentVersion([]any{
-		f.InvoiceNumber, f.Lines, f.Boxes, f.WeightGrams, f.Carrier, f.Docket, f.DispatchedOn,
-	})
-	if err != nil {
-		return nil, err
-	}
 	meta := printdoc.Meta{
 		Kind: kind.PackingSlip, Title: "Packing slip", Number: f.OrderNumber, Date: day.Format(dateLayout),
-		SourceVersion: version, CopyLabels: []string{"Original", "Duplicate"},
+		CopyLabels: []string{"Original", "Duplicate"},
 	}
 	data := &PackingSlipData{
 		Sheet: printdoc.Sheet{Meta: meta, Letterhead: head}, OrderNumber: f.OrderNumber, InvoiceNumber: f.InvoiceNumber,
-		Lines: linesOf(f.Lines), Boxes: f.Boxes, WeightGrams: f.WeightGrams, Carrier: f.Carrier, Docket: f.Docket,
+		Lines: slipLinesOf(f.Lines), Boxes: f.Boxes, WeightGrams: f.WeightGrams, Carrier: f.Carrier, Docket: f.Docket,
 		DispatchedOn: dateText(f.DispatchedOn),
 	}
 	_, data.ShipTo = buyerParties(printdoc.Party(f.Buyer))
-	return document{meta: meta, data: data}, nil
+	return data, nil
 }

@@ -24,12 +24,9 @@ const (
 	insertFile = `INSERT INTO documents.files (tenant_id, id, purpose, content_type, size_bytes, width, height, sha256,
 		object_key, original_name, created_by_membership_id, created_by_operator_person_id, created_at)
 		VALUES ($1, $2, $3, 'image/png', $4, 10, 10, decode(repeat('ab', 32), 'hex'), 'k', 'logo.png', $5, $6, now())`
-	insertRendition = `INSERT INTO documents.renditions (tenant_id, id, kind, source_id, source_version, variant, number,
-		template_version, object_key, sha256, size_bytes, page_count, trigger, rendered_at)
-		VALUES ($1, $2, 'invoice', $3, $4, $5, 'INV-1', 1, 'k', decode(repeat('ab', 32), 'hex'), 10, 1, 'requested', now())`
-	insertShareLink = `INSERT INTO documents.share_links (tenant_id, id, rendition_id, variant, kind, source_id, token_sha256,
+	insertShareLink = `INSERT INTO documents.share_links (tenant_id, id, kind, source_id, token_sha256,
 		expires_at, created_at, created_by_membership_id)
-		VALUES ($1, $2, $3, 'print', 'invoice', $4, decode(repeat($5, 32), 'hex'), now() + interval '7 days', now(), $6)`
+		VALUES ($1, $2, 'invoice', $3, decode(repeat($4, 32), 'hex'), now() + interval '7 days', now(), $5)`
 )
 
 func documentsDB(t *testing.T) (context.Context, *sql.DB) {
@@ -75,19 +72,16 @@ func sqlState(err error) string {
 	return ""
 }
 
-type documentRows struct{ tenant, file, rendition, link, source string }
+type documentRows struct{ tenant, file, link, source string }
 
 func seedDocuments(ctx context.Context, t *testing.T, db *sql.DB) documentRows {
 	t.Helper()
-	r := documentRows{uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()}
+	r := documentRows{uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()}
 	err := appTx(ctx, t, db, r.tenant, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, insertFile, r.tenant, r.file, "letterhead_logo", 100, uuid.NewString(), nil); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, insertRendition, r.tenant, r.rendition, r.source, 0, "print"); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, insertShareLink, r.tenant, r.link, r.rendition, r.source, "cd", uuid.NewString())
+		_, err := tx.ExecContext(ctx, insertShareLink, r.tenant, r.link, r.source, "cd", uuid.NewString())
 		return err
 	})
 	if err != nil {
@@ -103,8 +97,6 @@ func TestDocumentsMigration_AppendOnly(t *testing.T) {
 	for _, q := range []string{
 		`UPDATE documents.files SET original_name = 'x'`,
 		`DELETE FROM documents.files`,
-		`UPDATE documents.renditions SET number = 'x'`,
-		`DELETE FROM documents.renditions`,
 		`DELETE FROM documents.share_links`,
 	} {
 		err := appTx(ctx, t, db, r.tenant, func(tx *sql.Tx) error { _, err := tx.ExecContext(ctx, q); return err })
@@ -134,11 +126,7 @@ func TestDocumentsMigration_Checks(t *testing.T) {
 		{"file over 1 MiB", "23514", insertFile, []any{r.tenant, uuid.NewString(), "signature", 1048577, member, nil}},
 		{"two uploaders", "23514", insertFile, []any{r.tenant, uuid.NewString(), "signature", 100, member, uuid.NewString()}},
 		{"no uploader", "23514", insertFile, []any{r.tenant, uuid.NewString(), "signature", 100, nil, nil}},
-		{"unknown variant", "23514", insertRendition, []any{r.tenant, uuid.NewString(), r.source, 0, "draft"}},
-		{"negative version", "23514", insertRendition, []any{r.tenant, uuid.NewString(), r.source, -1, "print"}},
-		{"second rendition of a key", "23505", insertRendition, []any{r.tenant, uuid.NewString(), r.source, 0, "print"}},
-		{"reused token", "23505", insertShareLink, []any{r.tenant, uuid.NewString(), r.rendition, r.source, "cd", member}},
-		{"link without a rendition", "23503", insertShareLink, []any{r.tenant, uuid.NewString(), uuid.NewString(), r.source, "ef", member}},
+		{"reused token", "23505", insertShareLink, []any{r.tenant, uuid.NewString(), r.source, "cd", member}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) { // arch-test:serial — the cases share one seeded database
@@ -155,7 +143,7 @@ func TestDocumentsMigration_RLS(t *testing.T) {
 	ctx, db := documentsDB(t)
 	r := seedDocuments(ctx, t, db)
 	other := uuid.NewString()
-	for _, table := range []string{"documents.files", "documents.renditions", "documents.share_links"} {
+	for _, table := range []string{"documents.files", "documents.share_links"} {
 		for tenant, want := range map[string]int{r.tenant: 1, other: 0} {
 			var n int
 			err := appTx(ctx, t, db, tenant, func(tx *sql.Tx) error {
@@ -187,7 +175,7 @@ func TestDocumentsMigration_DownRefusesWhileRowsExist(t *testing.T) {
 	if err := goose.DownToContext(ctx, db, dir, documentsInitMigration-1); err == nil {
 		t.Fatal("the Down ran while documents rows exist")
 	}
-	for _, table := range []string{"documents.share_links", "documents.renditions", "documents.files"} {
+	for _, table := range []string{"documents.share_links", "documents.files"} {
 		exec(ctx, t, db, `DELETE FROM `+table)
 	}
 	if err := goose.DownToContext(ctx, db, dir, documentsInitMigration-1); err != nil {

@@ -415,12 +415,9 @@ type ObjectStoreConfig struct {
 	RetentionYears  int    `koanf:"retention_years"`
 }
 
-// DocumentsConfig is the document renderer and the share links (ADR 0091).
+// DocumentsConfig is the share links (ADR 0091).
 type DocumentsConfig struct {
-	// GotenbergURL is the base URL of the renderer on the internal network.
-	GotenbergURL         string        `koanf:"gotenberg_url"`
-	RenderTimeout        time.Duration `koanf:"render_timeout"`
-	ShareLinkDefaultDays int           `koanf:"share_link_default_days"`
+	ShareLinkDefaultDays int `koanf:"share_link_default_days"`
 }
 
 // Argon2Config bounds concurrent password hashing and verification in this
@@ -507,7 +504,7 @@ func Defaults() AppConfig {
 		// people signing in at the same instant behind one address finish in about four
 		// rounds of 30-50 ms, far inside the 2 s queue (TestHTTP_Login_FortyAtOnceFromOneAddress).
 		Argon2:    Argon2Config{MaxConcurrent: 16, QueueTimeout: 2 * time.Second, MaxPerPerson: 1, ReservedAuthenticated: 4},
-		Documents: DocumentsConfig{RenderTimeout: 20 * time.Second, ShareLinkDefaultDays: 7},
+		Documents: DocumentsConfig{ShareLinkDefaultDays: 7},
 	}
 }
 
@@ -624,7 +621,6 @@ func structToMap(cfg AppConfig) map[string]any {
 			"use_tls": cfg.ObjectStore.UseTLS, "retention_years": cfg.ObjectStore.RetentionYears,
 		},
 		"documents": map[string]any{
-			"gotenberg_url": cfg.Documents.GotenbergURL, "render_timeout": cfg.Documents.RenderTimeout.String(),
 			"share_link_default_days": cfg.Documents.ShareLinkDefaultDays,
 		},
 		"pagination": map[string]any{"cursor_keys": cfg.Pagination.CursorKeys},

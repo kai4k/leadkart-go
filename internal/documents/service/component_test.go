@@ -1,7 +1,7 @@
 //go:build integration
 
-// Component tests of the Documents module (ADR 0062): the real routes and subscribers over the real
-// schema and templates, every neighbour and outside system a fake, one journey each.
+// Component tests of the Documents module (ADR 0062): the real routes over the real
+// schema, every neighbour and outside system a fake, one journey each.
 //
 // SQL-CONTRACT COVERAGE for this file (ADR 0062): none of its own — the SQL is proven in adapters/.
 //
@@ -46,11 +46,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/documents/app/sources"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/ports"
-	"github.com/leadkart/leadkart-go/internal/documents/ports/subscribers"
 	"github.com/leadkart/leadkart-go/internal/documents/service"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
 var sharedPG *pgtest.Container
@@ -105,23 +103,6 @@ func (o *objects) Get(_ context.Context, key string) (io.ReadCloser, int64, erro
 }
 
 func (*objects) CheckRetention(context.Context, int) error { return nil }
-
-// printer is the PDF renderer; down makes it unreachable.
-type printer struct{ down bool }
-
-func (p *printer) Convert(context.Context, printdoc.Page) ([]byte, error) {
-	if p.down {
-		return nil, printdoc.ErrRendererUnavailable
-	}
-	return []byte("%PDF-fake"), nil
-}
-
-func (p *printer) Merge(_ context.Context, pdfs [][]byte) ([]byte, error) {
-	if p.down {
-		return nil, printdoc.ErrRendererUnavailable
-	}
-	return bytes.Join(pdfs, nil), nil
-}
 
 const memberName = "Asha Rao"
 
@@ -181,8 +162,6 @@ type component struct {
 	tenantID uuid.UUID
 	// owner is an administrator of the company; stranger of another company.
 	owner, stranger string
-	printer         *printer
-	invoiceIssued   func(t *testing.T, invoiceID string)
 }
 
 func newComponent(t *testing.T) component {
@@ -191,10 +170,9 @@ func newComponent(t *testing.T) component {
 	tx := pg.NewTransactor(pool)
 	f := fakeNeighbours{}
 	store := &objects{kept: map[string][]byte{}}
-	p := &printer{}
 	letterheads := sources.NewLetterheads(f, query.NewFileContentHandler(adapters.NewFileRepository(tx), store))
-	a, err := service.NewApplication(tx, time.Now, service.Neighbours{
-		Store: store, Renderer: p, Names: f, Letterheads: letterheads, Labels: f, LeadTeam: f,
+	a := service.NewApplication(tx, time.Now, service.Neighbours{
+		Store: store, Names: f, Labels: f, LeadTeam: f,
 		Loaders: printdoc.Loaders{
 			kind.PurchaseOrder: sources.PurchaseOrder{Orders: f, Letterheads: letterheads},
 			kind.Invoice: sources.Invoice{Sales: f, Letterheads: letterheads, QR: func(string, string, int64, string) ([]byte, error) {
@@ -202,11 +180,8 @@ func newComponent(t *testing.T) component {
 			}},
 		},
 	})
-	if err != nil {
-		t.Fatalf("application: %v", err)
-	}
 
-	// The company itself is Identity's; files and renditions hang off it.
+	// The company itself is Identity's; files and share links hang off it.
 	tenantID := ids.NewV7()
 	s, err := slug.New("doc-" + tenantID.String()[24:])
 	if err != nil {
@@ -237,7 +212,7 @@ func newComponent(t *testing.T) component {
 			SecurityStamp: "stamp", FamilyID: ids.NewV7().String(),
 		}
 	}
-	c := component{tenantID: tenantID, owner: "owner", stranger: "stranger", printer: p}
+	c := component{tenantID: tenantID, owner: "owner", stranger: "stranger"}
 	mux := http.NewServeMux()
 	log := slog.New(slog.DiscardHandler)
 	ports.AddRoutes(mux, log, a, fakeTokens{
@@ -248,20 +223,6 @@ func newComponent(t *testing.T) component {
 	t.Cleanup(srv.Close)
 	c.url = srv.URL
 
-	c.invoiceIssued = func(t *testing.T, invoiceID string) {
-		t.Helper()
-		for _, h := range service.NewEventHandlers(a, log) {
-			if h.HandlerName() != subscribers.HandlerPrerenderInvoice {
-				continue
-			}
-			event := &ordersevents.InvoiceIssuedV1{TenantIDClaim: tenantID, InvoiceID: invoiceID}
-			if err := h.Handle(tenancy.WithID(t.Context(), tenancy.ID(tenantID.String())), event); err != nil {
-				t.Fatalf("prerender: %v", err)
-			}
-			return
-		}
-		t.Fatal("no prerender handler")
-	}
 	return c
 }
 
@@ -339,8 +300,9 @@ func TestComponent_ASharedPurchaseOrderOpensUntilItsLinkIsRevoked(t *testing.T) 
 
 	created := decode[ports.CreatedShareLinkDto](t, c.call(t, c.owner, http.MethodPost, links, "application/json", strings.NewReader(`{}`), http.StatusCreated))
 	public := "/api/v1/shared-documents/" + created.Token
-	if got := c.call(t, "", http.MethodGet, public, "", nil, http.StatusOK); string(got) != "%PDF-fake" {
-		t.Fatalf("shared document = %q", got)
+	got := c.call(t, "", http.MethodGet, public, "", nil, http.StatusOK)
+	if !bytes.Contains(got, []byte(`"number":"PO/1"`)) {
+		t.Fatalf("shared document = %s", got)
 	}
 
 	c.call(t, c.owner, http.MethodPost, links+"/"+created.ID+"/revocations", "application/json",
@@ -353,19 +315,5 @@ func TestComponent_ASharedPurchaseOrderOpensUntilItsLinkIsRevoked(t *testing.T) 
 	list := decode[ports.ShareLinkListDto](t, c.call(t, c.owner, http.MethodGet, links, "", nil, http.StatusOK))
 	if len(list.Items) != 1 || list.Items[0].RevokedAt == nil || list.Items[0].CreatedByName != memberName {
 		t.Fatalf("links = %+v, want the one revoked link naming its creator", list.Items)
-	}
-}
-
-func TestComponent_AnIssuedInvoiceIsServedFromItsArchiveWhileTheRendererIsDown(t *testing.T) {
-	t.Parallel()
-	c := newComponent(t)
-	invoiceID := uuid.NewString()
-
-	c.invoiceIssued(t, invoiceID)
-	c.printer.down = true
-
-	got := c.call(t, c.owner, http.MethodGet, "/api/v1/documents/"+string(kind.Invoice)+"/"+invoiceID, "", nil, http.StatusOK)
-	if string(got) != "%PDF-fake" {
-		t.Fatalf("archived invoice = %q", got)
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
-	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
 )
 
@@ -43,7 +42,6 @@ type ShareLinksQuery struct {
 // zero while the link was not revoked.
 type ShareLinkView struct {
 	ID            sharelink.ID
-	Variant       rendition.Variant
 	ExpiresAt     time.Time
 	CreatedAt     time.Time
 	CreatedByName string
@@ -132,7 +130,7 @@ func (h ShareLinksHandler) views(ctx context.Context, tenantID tenancy.ID, links
 	out := make([]ShareLinkView, len(links))
 	for i, l := range links {
 		out[i] = ShareLinkView{
-			ID: l.ID(), Variant: l.Variant(), ExpiresAt: l.ExpiresAt(), CreatedAt: l.CreatedAt(),
+			ID: l.ID(), ExpiresAt: l.ExpiresAt(), CreatedAt: l.CreatedAt(),
 			CreatedByName: named[l.CreatedBy().MembershipID.String()], RevokedAt: l.RevokedAt(),
 			RevokeReason: l.RevokeReason(), RevokedByName: named[l.RevokedBy().MembershipID.String()],
 		}

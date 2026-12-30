@@ -71,7 +71,6 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 type createShareLinkRequest struct {
-	Variant       string `json:"variant"`
 	ExpiresInDays *int   `json:"expires_in_days"`
 	From          string `json:"from"`
 	To            string `json:"to"`
@@ -88,14 +87,6 @@ func (q createShareLinkRequest) command(w http.ResponseWriter, s linkScope) (com
 		fieldRefused(w, "expires_in_days", "out_of_range")
 		return none, false
 	}
-	variant, ok := variants[q.Variant]
-	if !ok {
-		fieldRefused(w, "variant", "invalid")
-		return none, false
-	}
-	if q.Variant == "" {
-		variant = ""
-	}
 	var params printdoc.Params
 	if s.entry.TakesPeriod {
 		params = printdoc.Params{From: q.From, To: q.To}
@@ -104,8 +95,8 @@ func (q createShareLinkRequest) command(w http.ResponseWriter, s linkScope) (com
 		}
 	}
 	return command.CreateShareLinkCommand{
-		TenantID: s.tenantID, Kind: s.entry.Slug, SourceID: s.sourceID, Variant: variant, Params: params,
-		Scope: s.scope, TTLDays: days, By: renderAuthorOf(s.actor),
+		TenantID: s.tenantID, Kind: s.entry.Slug, SourceID: s.sourceID, Params: params,
+		Scope: s.scope, TTLDays: days, By: linkAuthorOf(s.actor),
 	}, true
 }
 
@@ -140,7 +131,7 @@ func shareLinkDto(v query.ShareLinkView) ShareLinkDto {
 		revokedAt = &v.RevokedAt
 	}
 	return ShareLinkDto{
-		ID: v.ID.String(), Variant: string(v.Variant), ExpiresAt: v.ExpiresAt, CreatedAt: v.CreatedAt,
+		ID: v.ID.String(), ExpiresAt: v.ExpiresAt, CreatedAt: v.CreatedAt,
 		CreatedByName: v.CreatedByName, RevokedAt: revokedAt, RevokeReason: v.RevokeReason, RevokedByName: v.RevokedByName,
 	}
 }
@@ -197,7 +188,7 @@ func handleRevokeShareLink(log *slog.Logger, a app.Application) http.Handler {
 		}
 		err := a.Commands.RevokeShareLink.Handle(r.Context(), command.RevokeShareLinkCommand{
 			TenantID: target.tenantID, Kind: target.entry.Slug, SourceID: target.sourceID, Scope: target.scope,
-			LinkID: sharelink.ID(linkID), Reason: body.Reason, By: renderAuthorOf(target.actor),
+			LinkID: sharelink.ID(linkID), Reason: body.Reason, By: linkAuthorOf(target.actor),
 		})
 		httpanswer.Answer(w, r, httpanswer.Mutation[ShareLinkDto]{
 			Err:    err,
