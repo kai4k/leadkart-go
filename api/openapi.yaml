@@ -30901,7 +30901,7 @@ components:
         hsn: { type: string }
         gst_rate_bps: { type: integer, enum: [0, 500, 1800, 4000] }
         qty: { type: integer, format: int64, minimum: 1 }
-        rate_paise: { type: integer, format: int64, minimum: 1 }
+        rate_paise: { type: integer, format: int64, minimum: 0, description: '0: goods nobody billed go back at no money.' }
         taxable_paise:
           type: integer
           format: int64
