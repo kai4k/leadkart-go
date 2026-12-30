@@ -83,6 +83,25 @@ func (b openingBooks) post(sup supplier.ID, number, due string, open int64) open
 	return o.ID()
 }
 
+// bill records one received and billed purchase of totalPaise from the company's supplier, dated billDate.
+func (b openingBooks) bill(billDate time.Time, totalPaise int64) *bill.Bill {
+	t := b.t
+	t.Helper()
+	grn, err := goodsreceipt.New(goodsreceipt.NewInput{ID: goodsreceipt.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
+		SupplierID: b.supplier.String(), SupplierRef: "DC-1", ReceivedOn: billDate, Now: time.Now().UTC(),
+		Lines: []goodsreceipt.LineInput{{Kind: goodsreceipt.LineMaterial, ItemID: ids.NewV7().String(), RatePaise: 100, ReceivedQty: 100}}})
+	require.NoError(t, err)
+	require.NoError(t, adapters.NewGoodsReceiptRepository(purchasePool(t), b.tx).Add(t.Context(), grn))
+	bl, err := bill.New(bill.NewInput{ID: bill.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
+		SupplierID: b.supplier.String(), InvoiceNo: "INV/0042", BillDate: billDate, InvoiceTotalPaise: totalPaise,
+		Terms: bill.Terms{SupplierState: "29", CompanyState: "29", PaymentTermsDays: 30, InvoiceTotalTolerancePaise: 100},
+		Lines: []bill.LineInput{{GRNID: grn.ID().String(), GRNLineNo: 1, Kind: "material", ItemID: ids.NewV7().String(), Qty: 100, RatePaise: 100, ReferenceRatePaise: 100}},
+		Now:   time.Now().UTC()})
+	require.NoError(t, err)
+	require.NoError(t, adapters.NewBillRepository(purchasePool(t), b.tx).Add(t.Context(), bl))
+	return bl
+}
+
 // An opening payable is listed and aged like a bill: due 2026-05-10 and read on 2026-06-20 it is 41 days
 // past due (31-60), kind opening_bill, its old number as the invoice number; the not-yet-due one is not due;
 // an advance paid is never listed or aged.
@@ -142,18 +161,7 @@ func TestPayables_PagesOverBillsAndOpeningsDueTheSameDay(t *testing.T) {
 	t.Parallel()
 	b := newOpeningBooks(t)
 	billDate := time.Date(2026, 5, 20, 0, 0, 0, 0, time.UTC)
-	grn, err := goodsreceipt.New(goodsreceipt.NewInput{ID: goodsreceipt.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
-		SupplierID: b.supplier.String(), SupplierRef: "DC-1", ReceivedOn: billDate, Now: time.Now().UTC(),
-		Lines: []goodsreceipt.LineInput{{Kind: goodsreceipt.LineMaterial, ItemID: ids.NewV7().String(), RatePaise: 100, ReceivedQty: 100}}})
-	require.NoError(t, err)
-	require.NoError(t, adapters.NewGoodsReceiptRepository(purchasePool(t), b.tx).Add(t.Context(), grn))
-	bl, err := bill.New(bill.NewInput{ID: bill.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
-		SupplierID: b.supplier.String(), InvoiceNo: "INV/0042", BillDate: billDate, InvoiceTotalPaise: 10_000,
-		Terms: bill.Terms{SupplierState: "29", CompanyState: "29", PaymentTermsDays: 30, InvoiceTotalTolerancePaise: 100},
-		Lines: []bill.LineInput{{GRNID: grn.ID().String(), GRNLineNo: 1, Kind: "material", ItemID: ids.NewV7().String(), Qty: 100, RatePaise: 100, ReferenceRatePaise: 100}},
-		Now:   time.Now().UTC()})
-	require.NoError(t, err)
-	require.NoError(t, adapters.NewBillRepository(purchasePool(t), b.tx).Add(t.Context(), bl))
+	bl := b.bill(billDate, 10_000)
 	due := bl.DueOn().Format(time.DateOnly)
 	want := []string{bl.ID().String(), b.post(b.supplier, "OLD-1", due, 20_000).String(), b.post(b.supplier, "OLD-2", due, 30_000).String()}
 
@@ -613,4 +621,28 @@ func TestPayables_RowsCarryTheirSuppliersCredit(t *testing.T) {
 		credit[r.SupplierID] = r.SupplierCreditPaise
 	}
 	require.Equal(t, map[string]int64{b.supplier.String(): 10_000, other.String(): 0}, credit)
+}
+
+// The summary's due rows are rows of the payables list: a client reads review, bill date and total on them
+// exactly as it does there, for a bill and for an opening payable.
+func TestSummary_DueRowsCarryReviewBillDateAndTotal(t *testing.T) {
+	t.Parallel()
+	b := newOpeningBooks(t)
+	billDate := time.Date(2026, 5, 20, 0, 0, 0, 0, time.UTC)
+	bl := b.bill(billDate, 10_000)
+	opening := b.post(b.supplier, "OLD-7", "2026-05-10", 80_000)
+
+	sum, err := adapters.NewSummaryReader(b.reader).Summary(t.Context(), b.tid, billDate, bl.DueOn(), 5, query.SummarySections{Payables: true})
+	require.NoError(t, err)
+	require.Len(t, sum.Due, 2)
+
+	require.Equal(t, opening.String(), sum.Due[0].ID)
+	require.Equal(t, "ok", sum.Due[0].Review)
+	require.Equal(t, "2026-04-10", sum.Due[0].BillDate.Format(time.DateOnly))
+	require.Equal(t, int64(80_000), sum.Due[0].TotalPaise)
+
+	require.Equal(t, bl.ID().String(), sum.Due[1].ID)
+	require.Equal(t, "ok", sum.Due[1].Review)
+	require.Equal(t, "2026-05-20", sum.Due[1].BillDate.Format(time.DateOnly))
+	require.Equal(t, int64(10_000), sum.Due[1].TotalPaise)
 }

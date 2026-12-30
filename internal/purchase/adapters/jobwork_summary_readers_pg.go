@@ -164,7 +164,8 @@ func (r SummaryReader) Summary(ctx context.Context, tenantID tenancy.ID, today, 
 		due, qerr := q.DueBillRows(ctx, db.DueBillRowsParams{Today: pgconv.PgDate(today), TenantID: tid, Soon: pgconv.PgDate(soon), RowLimit: int32(rows)}) //nolint:gosec // bounded by query.SummaryRows
 		for _, x := range due {
 			out.Due = append(out.Due, query.PayableRow{Kind: x.Kind, ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
-				InvoiceNo: x.InvoiceNo, DueOn: pgconv.TimeFromPgDate(x.DueOn), OutstandingPaise: x.OutstandingPaise, DaysPastDue: int(x.DaysPastDue)})
+				InvoiceNo: x.InvoiceNo, BillDate: pgconv.TimeFromPgDate(x.BillDate), DueOn: pgconv.TimeFromPgDate(x.DueOn),
+				Review: x.Review, TotalPaise: x.TotalPaise, OutstandingPaise: x.OutstandingPaise, DaysPastDue: int(x.DaysPastDue)})
 		}
 		return qerr
 	})
