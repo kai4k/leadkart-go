@@ -2,7 +2,9 @@ package sources
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/amountwords"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
@@ -14,16 +16,16 @@ type DebitNoteReader interface {
 	DebitNote(ctx context.Context, tenantID tenancy.ID, id string) (query.DebitNoteFacts, error)
 }
 
-// DebitNoteData is what the debit note template reads.
+// DebitNoteData is what the debit note page shows.
 type DebitNoteData struct {
 	printdoc.Sheet
 
-	Supplier   printdoc.Party
-	BillNumber string
-	BillDate   string
-	Reason     string
-	Lines      []query.DebitNoteLineFacts
-	Totals     printdoc.Totals
+	Supplier   printdoc.Party             `json:"supplier"`
+	BillNumber string                     `json:"bill_number"`
+	BillDate   string                     `json:"bill_date"`
+	Reason     string                     `json:"reason"`
+	Lines      []query.DebitNoteLineFacts `json:"lines,omitzero"`
+	Totals     printdoc.Totals            `json:"totals"`
 }
 
 // DebitNote loads debit notes.
@@ -33,7 +35,7 @@ type DebitNote struct {
 }
 
 // Load reads one note; one whose stock has not left is not printed.
-func (s DebitNote) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Document, error) {
+func (s DebitNote) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Header, error) {
 	note, err := load(ctx, q, s.Notes.DebitNote)
 	if err != nil {
 		return nil, err
@@ -45,11 +47,15 @@ func (s DebitNote) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Doc
 	if err != nil {
 		return nil, err
 	}
+	words, err := amountwords.Rupees(note.AmountPaise)
+	if err != nil {
+		return nil, fmt.Errorf("amount in words: %w", err)
+	}
 	data := &DebitNoteData{
 		Sheet: printdoc.Sheet{Letterhead: head, Meta: printdoc.Meta{
 			Kind: kind.DebitNote, Title: "Debit note", Number: note.Number,
-			Date: note.Date.Format(dateLayout), SourceVersion: note.Version,
-		}},
+			Date: note.Date.Format(dateLayout),
+		}, AmountInWords: words},
 		Supplier:   supplierParty("To", note.Supplier),
 		BillNumber: note.BillNumber, BillDate: dateText(note.BillDate), Reason: note.Reason, Lines: note.Lines,
 		Totals: printdoc.Totals{
@@ -57,5 +63,5 @@ func (s DebitNote) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Doc
 			IGSTPaise: note.IGSTPaise, GrandTotalPaise: note.AmountPaise,
 		},
 	}
-	return document{meta: data.Meta, data: data}, nil
+	return data, nil
 }

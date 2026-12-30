@@ -21,7 +21,10 @@ BEGIN
     ALTER DEFAULT PRIVILEGES IN SCHEMA documents GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO leadkart_app;
     ALTER DEFAULT PRIVILEGES IN SCHEMA documents GRANT USAGE, SELECT ON SEQUENCES TO leadkart_app;
     REVOKE UPDATE, DELETE ON documents.files FROM leadkart_app;
-    REVOKE UPDATE, DELETE ON documents.renditions FROM leadkart_app;
+    -- 20261231901000 drops renditions; this block is also re-run by hand to repair a role's grants.
+    IF to_regclass('documents.renditions') IS NOT NULL THEN
+        REVOKE UPDATE, DELETE ON documents.renditions FROM leadkart_app;
+    END IF;
     REVOKE DELETE ON documents.share_links FROM leadkart_app;
 END
 $$;

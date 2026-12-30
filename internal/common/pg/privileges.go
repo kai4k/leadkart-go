@@ -115,10 +115,9 @@ func TablePrivilegeExceptions() map[string][]string {
 		"imports.inbox_rows": {"SELECT", "INSERT", "UPDATE"},
 		// The claimed keys read model of the inbox's projection: added once, never changed or deleted.
 		"imports.claimed_keys": {"SELECT", "INSERT"},
-		// Uploaded images and archived renditions are append-only; a share link is updated once, to revoke
+		// Uploaded images are append-only; a share link is updated once, to revoke
 		// it, never deleted (ADR 0091).
 		"documents.files":       {"SELECT", "INSERT"},
-		"documents.renditions":  {"SELECT", "INSERT"},
 		"documents.share_links": {"SELECT", "INSERT", "UPDATE"},
 		// A company drug licence is deactivated, never deleted (ADR 0071).
 		"identity.company_drug_licences": {"SELECT", "INSERT", "UPDATE"},

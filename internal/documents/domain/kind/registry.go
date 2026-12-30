@@ -21,14 +21,14 @@ type Entry struct {
 	// LabelsConfigurable means the company sets its copy labels.
 	LabelsConfigurable bool
 	// TakesPeriod means it is printed for a from/to period.
-	TakesPeriod     bool
-	Template        string
-	TemplateVersion int
+	TakesPeriod bool
+	// LayoutVersion is the shape of its print data, which the page that draws it reads.
+	LayoutVersion int
 }
 
 // Complete reports whether the entry says everything a print needs.
 func (e Entry) Complete() bool {
-	return e.Slug != "" && e.Title != "" && e.ReadPermission != "" && e.Template != "" && e.TemplateVersion > 0
+	return e.Slug != "" && e.Title != "" && e.ReadPermission != "" && e.LayoutVersion > 0
 }
 
 // Registry is the printable kinds.
@@ -64,7 +64,7 @@ func Registered() Registry {
 	}
 	registry := make(Registry, len(entries))
 	for _, e := range entries {
-		e.Template, e.TemplateVersion = string(e.Slug), 1
+		e.LayoutVersion = 1
 		registry[e.Slug] = e
 	}
 	return registry

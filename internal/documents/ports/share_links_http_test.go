@@ -70,9 +70,8 @@ func TestShareLinks_CreateOpenListRevoke(t *testing.T) {
 
 	opened := rig.open(t, created.Token)
 	require.Equal(t, http.StatusOK, opened.Code, opened.Body.String())
-	assert.Equal(t, "%PDF-1", opened.Body.String())
-	assert.Equal(t, "application/pdf", opened.Header().Get("Content-Type"))
-	assert.Equal(t, `inline; filename="INV-24-25-1.pdf"`, opened.Header().Get("Content-Disposition"))
+	assert.Contains(t, opened.Body.String(), `"number":"INV/24-25/1"`)
+	assert.Equal(t, "application/json; charset=utf-8", opened.Header().Get("Content-Type"))
 	assert.Equal(t, "private, no-store", opened.Header().Get("Cache-Control"))
 	assert.Equal(t, "no-referrer", opened.Header().Get("Referrer-Policy"))
 	assert.Equal(t, "noindex", opened.Header().Get("X-Robots-Tag"))
@@ -86,7 +85,6 @@ func TestShareLinks_CreateOpenListRevoke(t *testing.T) {
 	var list ports.ShareLinkListDto
 	require.NoError(t, json.Unmarshal(listed.Body.Bytes(), &list))
 	require.Len(t, list.Items, 1)
-	assert.Equal(t, "share", list.Items[0].Variant)
 	assert.Equal(t, "Asha Rao", list.Items[0].CreatedByName)
 	assert.NotNil(t, list.Items[0].RevokedAt)
 	assert.NotContains(t, listed.Body.String(), created.Token)
@@ -119,7 +117,7 @@ func TestShareLinks_Refusals(t *testing.T) {
 		{name: "no read permission", perms: sharer[1:], path: path, body: `{}`, status: 403, want: "forbidden"},
 		{name: "ttl too long", perms: sharer, path: path, body: `{"expires_in_days":31}`, status: 422, want: "expires_in_days"},
 		{name: "ttl zero", perms: sharer, path: path, body: `{"expires_in_days":0}`, status: 422, want: "expires_in_days"},
-		{name: "unknown variant", perms: sharer, path: path, body: `{"variant":"x"}`, status: 422, want: "variant"},
+		{name: "no variant any more", perms: sharer, path: path, body: `{"variant":"x"}`, status: 400, want: "invalid_body"},
 		{name: "unknown field", perms: sharer, path: path, body: `{"days":1}`, status: 400, want: "invalid_body"},
 		{
 			name: "unknown link", perms: sharer, path: path + "/" + uuid.NewString() + "/revocations",

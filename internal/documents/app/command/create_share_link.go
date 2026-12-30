@@ -10,13 +10,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
-	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
 )
 
-// documentRenderer answers the archived PDF of a document, printing it when none is archived.
-type documentRenderer interface {
-	Handle(ctx context.Context, cmd RenderDocumentCommand) (RenderResult, error)
+// documentReader reads what a document prints, refusing one that cannot be printed.
+type documentReader interface {
+	Handle(ctx context.Context, q printdoc.Request) (printdoc.Header, error)
 }
 
 // CreateShareLinkCommand asks for a public link to one business document.
@@ -24,9 +23,7 @@ type CreateShareLinkCommand struct {
 	TenantID tenancy.ID
 	Kind     kind.Slug
 	SourceID string
-	// Variant is which copy the link opens; empty means the share copy.
-	Variant rendition.Variant
-	Params  printdoc.Params
+	Params   printdoc.Params
 	// Scope is how far into the company's leads the caller sees.
 	Scope   leadscope.Scope
 	TTLDays int
@@ -40,46 +37,48 @@ type CreateShareLinkResult struct {
 	ExpiresAt time.Time
 }
 
-// CreateShareLinkHandler archives the document, then links to that file.
+// CreateShareLinkHandler links to a document the caller can print now.
 type CreateShareLinkHandler struct {
-	render documentRenderer
-	links  sharelink.Repository
-	now    func() time.Time
-	newID  func() sharelink.ID
-	random io.Reader
+	documents documentReader
+	links     sharelink.Repository
+	now       func() time.Time
+	newID     func() sharelink.ID
+	random    io.Reader
 }
 
 // NewCreateShareLinkHandler wires the handler.
-func NewCreateShareLinkHandler(render documentRenderer, links sharelink.Repository, now func() time.Time, newID func() sharelink.ID, random io.Reader) CreateShareLinkHandler {
-	if render == nil || links == nil || now == nil || newID == nil || random == nil {
+func NewCreateShareLinkHandler(documents documentReader, links sharelink.Repository, now func() time.Time, newID func() sharelink.ID, random io.Reader) CreateShareLinkHandler {
+	if documents == nil || links == nil || now == nil || newID == nil || random == nil {
 		panic("command: NewCreateShareLinkHandler needs every dependency")
 	}
-	return CreateShareLinkHandler{render: render, links: links, now: now, newID: newID, random: random}
+	return CreateShareLinkHandler{documents: documents, links: links, now: now, newID: newID, random: random}
 }
 
-// Handle makes the link: sharelink.ErrInvalid for a lifetime out of bounds, else what
-// [RenderDocumentHandler.Handle] refuses.
+// Handle makes the link: sharelink.ErrInvalid for a lifetime out of bounds, else what reading the
+// document refuses.
 func (h CreateShareLinkHandler) Handle(ctx context.Context, cmd CreateShareLinkCommand) (CreateShareLinkResult, error) {
 	var none CreateShareLinkResult
 	if cmd.TTLDays < 1 || cmd.TTLDays > sharelink.MaxTTLDays {
 		return none, fmt.Errorf("create share link: %w: ttl", sharelink.ErrInvalid)
 	}
-	if cmd.Variant == "" {
-		cmd.Variant = rendition.VariantShare
-	}
-	res, err := h.render.Handle(ctx, RenderDocumentCommand{
-		TenantID: cmd.TenantID, Kind: cmd.Kind, SourceID: cmd.SourceID, Variant: cmd.Variant,
-		Params: cmd.Params, Scope: cmd.Scope, By: cmd.By, Trigger: rendition.TriggerRequested,
-	})
+	doc, err := h.documents.Handle(ctx, printdoc.Request{Kind: cmd.Kind, LoadQuery: printdoc.LoadQuery{
+		TenantID: cmd.TenantID, SourceID: cmd.SourceID, Scope: cmd.Scope, Params: cmd.Params,
+	}})
 	if err != nil {
 		return none, fmt.Errorf("create share link: %w", err)
 	}
-	_ = res.Body.Close()
+	// The link keeps the period the read resolved, else a statement's would move with today.
+	params := cmd.Params
+	if p, ok := doc.(interface{ Period() printdoc.Params }); ok {
+		params = p.Period()
+	}
 	token, err := sharelink.NewToken(h.random)
 	if err != nil {
 		return none, fmt.Errorf("create share link: %w", err)
 	}
-	link, err := sharelink.NewShareLink(h.newID(), cmd.TenantID, res.Rendition, cmd.TTLDays, token, cmd.By, h.now())
+	link, err := sharelink.NewShareLink(h.newID(), cmd.TenantID, sharelink.Target{
+		Kind: cmd.Kind, SourceID: cmd.SourceID, From: params.From, To: params.To,
+	}, cmd.TTLDays, token, cmd.By, h.now())
 	if err != nil {
 		return none, fmt.Errorf("create share link: %w", err)
 	}

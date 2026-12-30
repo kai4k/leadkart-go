@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
@@ -75,8 +74,7 @@ func NewFilesFixture(t *testing.T) (HTTPFixture, *MemoryObjects) {
 		t.Fatalf("buildPublicChain: %v", err)
 	}
 	store := &MemoryObjects{Objects: map[string][]byte{}}
-	documents, err := host.WireDocuments(config.DocumentsConfig{}, DepsOf(pool, time.Now), store)
-	require.NoError(t, err)
+	documents := host.WireDocuments(DepsOf(pool, time.Now), store)
 	srv := httptest.NewServer(mw(host.NewServer(SilentLogger(), wiring.App, host.WirePlatform(DepsOf(pool, time.Now)), host.WireInventory(DepsOf(pool, nil)), host.WireCrm(DepsOf(pool, time.Now)),
 		host.WireTasks(DepsOf(pool, nil)), host.WireDispatch(DepsOf(pool, nil)), host.WireOrders(DepsOf(pool, nil)), host.WireNotifications(DepsOf(pool, nil)), host.WireCompanySettings(DepsOf(pool, nil)),
 		wiring.Issuer, wiring.StampValidator,

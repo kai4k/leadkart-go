@@ -1,5 +1,5 @@
-// Package sharelink is an expiring public link to one archived document. Whoever holds its token may
-// read that one file until the link expires or is revoked; only the token's SHA-256 is kept, and a
+// Package sharelink is an expiring public link to one business document. Whoever holds its token may
+// read that one record until the link expires or is revoked; only the token's SHA-256 is kept, and a
 // link is never deleted (ADR 0091).
 package sharelink
 
@@ -13,9 +13,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
-	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 )
 
 // ErrInvalid means a link cannot be built or revoked as asked.
@@ -44,17 +44,24 @@ type ID string
 // String returns the UUID text.
 func (id ID) String() string { return string(id) }
 
-// Author is who created or revoked a link.
-type Author = rendition.Author
+// Author is who created or revoked a link: a member of the company or platform staff acting in it.
+type Author struct {
+	MembershipID     memberid.ID
+	OperatorPersonID string
+}
+
+// Target is the record a link opens. From and To are the period of a kind printed for one.
+type Target struct {
+	Kind     kind.Slug
+	SourceID string
+	From, To string
+}
 
 // ShareLink is the aggregate root.
 type ShareLink struct {
 	id           ID
 	tenantID     tenancy.ID
-	renditionID  rendition.ID
-	variant      rendition.Variant
-	kind         kind.Slug
-	sourceID     string
+	target       Target
 	tokenHash    [sha256.Size]byte
 	expiresAt    time.Time
 	createdAt    time.Time
@@ -73,14 +80,14 @@ func NewToken(random io.Reader) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-// NewShareLink links token to r for ttlDays.
-func NewShareLink(id ID, tenantID tenancy.ID, r *rendition.Rendition, ttlDays int, token string, by Author, now time.Time) (*ShareLink, error) {
+// NewShareLink links token to target for ttlDays.
+func NewShareLink(id ID, tenantID tenancy.ID, target Target, ttlDays int, token string, by Author, now time.Time) (*ShareLink, error) {
 	hash, wellFormed := HashToken(token)
 	switch {
 	case id == "" || tenantID == "" || now.IsZero() || !wellFormed:
 		return nil, fmt.Errorf("%w: id, tenant, time and a token required", ErrInvalid)
-	case r == nil || r.TenantID() != tenantID:
-		return nil, fmt.Errorf("%w: a rendition of the company required", ErrInvalid)
+	case target.Kind == "" || target.SourceID == "":
+		return nil, fmt.Errorf("%w: a document required", ErrInvalid)
 	case ttlDays < 1 || ttlDays > MaxTTLDays:
 		return nil, fmt.Errorf("%w: ttl", ErrInvalid)
 	case (by.MembershipID == "") == (by.OperatorPersonID == ""):
@@ -88,7 +95,7 @@ func NewShareLink(id ID, tenantID tenancy.ID, r *rendition.Rendition, ttlDays in
 	}
 	now = now.UTC()
 	return &ShareLink{
-		id: id, tenantID: tenantID, renditionID: r.ID(), variant: r.Key().Variant, kind: r.Key().Kind, sourceID: r.Key().SourceID,
+		id: id, tenantID: tenantID, target: target,
 		tokenHash: hash, expiresAt: now.AddDate(0, 0, ttlDays), createdAt: now, createdBy: by,
 	}, nil
 }
@@ -106,10 +113,7 @@ func HashToken(token string) ([sha256.Size]byte, bool) {
 type Stored struct {
 	ID           ID
 	TenantID     tenancy.ID
-	RenditionID  rendition.ID
-	Variant      rendition.Variant
-	Kind         kind.Slug
-	SourceID     string
+	Target       Target
 	TokenHash    []byte
 	ExpiresAt    time.Time
 	CreatedAt    time.Time
@@ -122,7 +126,7 @@ type Stored struct {
 // UnmarshalFromDB rebuilds a stored link; it does not validate.
 func UnmarshalFromDB(s Stored) *ShareLink {
 	l := &ShareLink{
-		id: s.ID, tenantID: s.TenantID, renditionID: s.RenditionID, variant: s.Variant, kind: s.Kind, sourceID: s.SourceID,
+		id: s.ID, tenantID: s.TenantID, target: s.Target,
 		expiresAt: s.ExpiresAt.UTC(), createdAt: s.CreatedAt.UTC(), createdBy: s.CreatedBy,
 		revokeReason: s.RevokeReason, revokedBy: s.RevokedBy,
 	}
@@ -160,22 +164,19 @@ func (l *ShareLink) ID() ID { return l.id }
 // TenantID is the company that owns it.
 func (l *ShareLink) TenantID() tenancy.ID { return l.tenantID }
 
-// RenditionID is the file it opens.
-func (l *ShareLink) RenditionID() rendition.ID { return l.renditionID }
-
-// Variant is which copy of the document it opens.
-func (l *ShareLink) Variant() rendition.Variant { return l.variant }
-
-// Of reports whether the link opens a file of that document.
+// Of reports whether the link opens that document.
 func (l *ShareLink) Of(k kind.Slug, sourceID string) bool {
-	return l.kind == k && l.sourceID == sourceID
+	return l.target.Kind == k && l.target.SourceID == sourceID
 }
 
+// Target is the record it opens.
+func (l *ShareLink) Target() Target { return l.target }
+
 // Kind is the kind of the document.
-func (l *ShareLink) Kind() kind.Slug { return l.kind }
+func (l *ShareLink) Kind() kind.Slug { return l.target.Kind }
 
 // SourceID is the business document it is of.
-func (l *ShareLink) SourceID() string { return l.sourceID }
+func (l *ShareLink) SourceID() string { return l.target.SourceID }
 
 // TokenHash is the SHA-256 of its token.
 func (l *ShareLink) TokenHash() [sha256.Size]byte { return l.tokenHash }

@@ -31,18 +31,21 @@ type InvoiceFacts struct {
 	UPIID         string
 	ShowUPIQR     bool
 	Terms         TermsFacts
+	// OutstandingPaise is what is still due on the invoice today.
+	OutstandingPaise int64
+	Cancelled        bool
 }
 
 // CreditLineFacts is one credited invoice line, by head.
 type CreditLineFacts struct {
-	No           int
-	Description  string
-	HSN          string
-	GSTRateBps   int32
-	TaxablePaise int64
-	CGSTPaise    int64
-	SGSTPaise    int64
-	IGSTPaise    int64
+	No           int    `json:"no"`
+	Description  string `json:"description"`
+	HSN          string `json:"hsn"`
+	GSTRateBps   int32  `json:"gst_rate_bps"`
+	TaxablePaise int64  `json:"taxable_paise"`
+	CGSTPaise    int64  `json:"cgst_paise"`
+	SGSTPaise    int64  `json:"sgst_paise"`
+	IGSTPaise    int64  `json:"igst_paise"`
 }
 
 // CreditNoteFacts is one credit or cancellation note, with the parties of the invoice it is against.
@@ -61,8 +64,8 @@ type CreditNoteFacts struct {
 
 // ApplicationFacts is money of a receipt set against one document.
 type ApplicationFacts struct {
-	Number      string
-	AmountPaise int64
+	Number      string `json:"number"`
+	AmountPaise int64  `json:"amount_paise"`
 }
 
 // ReceiptFacts is one receipt of money.
@@ -180,18 +183,23 @@ type TermsFacts struct {
 
 // StatementEntryFacts is one line of a statement of account; a positive balance is owed by the customer.
 type StatementEntryFacts struct {
-	Date                                  time.Time
-	Number, Narration                     string
-	DebitPaise, CreditPaise, AppliedPaise int64
-	BalancePaise                          int64
+	Date         time.Time `json:"-"`
+	Number       string    `json:"number"`
+	Narration    string    `json:"narration"`
+	DebitPaise   int64     `json:"debit_paise"`
+	CreditPaise  int64     `json:"credit_paise"`
+	AppliedPaise int64     `json:"applied_paise"`
+	BalancePaise int64     `json:"balance_paise"`
 }
 
 // StatementBillFacts is one unpaid bill.
 type StatementBillFacts struct {
-	Number                        string
-	Date, DueOn                   time.Time
-	AmountPaise, OutstandingPaise int64
-	DaysOverdue                   int
+	Number           string    `json:"number"`
+	Date             time.Time `json:"-"`
+	DueOn            time.Time `json:"-"`
+	AmountPaise      int64     `json:"amount_paise"`
+	OutstandingPaise int64     `json:"outstanding_paise"`
+	DaysOverdue      int       `json:"days_overdue"`
 }
 
 // StatementFacts is what one customer owes and why over [From, To].

@@ -128,9 +128,8 @@ func TestPurchaseOrderSource_TotalsItsLinesAtItsVersion(t *testing.T) {
 	doc, err := loaders(records{order: order})[kind.PurchaseOrder].Load(t.Context(), printdoc.LoadQuery{TenantID: "t1", SourceID: "x"})
 
 	require.NoError(t, err)
-	assert.Equal(t, int64(3), doc.Meta().SourceVersion)
-	assert.Empty(t, doc.Meta().CopyLabels)
-	data, ok := doc.Data().(*sources.PurchaseOrderData)
+	assert.Empty(t, doc.Head().Meta.CopyLabels)
+	data, ok := doc.(*sources.PurchaseOrderData)
 	require.True(t, ok)
 	assert.True(t, data.Cancelled)
 	assert.Equal(t, int64(1680), data.TotalPaise)
@@ -152,25 +151,8 @@ func TestJobWorkChallanSource_PlaceOfSupplyIsTheJobWorkersState(t *testing.T) {
 	doc, err := loaders(records{challan: challan})[kind.JobWorkChallan].Load(t.Context(), printdoc.LoadQuery{TenantID: "t1", SourceID: "x"})
 
 	require.NoError(t, err)
-	data, ok := doc.Data().(*sources.JobWorkChallanData)
+	data, ok := doc.(*sources.JobWorkChallanData)
 	require.True(t, ok)
 	assert.Equal(t, "Karnataka 29", data.PlaceOfSupply)
 	assert.Equal(t, "2027-12-01", data.ReturnDueOn)
-}
-
-func TestDepositSlipSource_EveryChangeIsAnotherFile(t *testing.T) {
-	t.Parallel()
-	keyOf := func(amount int64) string {
-		slip := query.DepositSlipFacts{
-			Number: "DS-0001", Date: day, TotalPaise: amount,
-			Cheques: []query.SlipChequeFacts{{Number: "000123", AmountPaise: amount}},
-		}
-		doc, err := loaders(records{slip: slip})[kind.DepositSlip].Load(t.Context(), printdoc.LoadQuery{TenantID: "tenant", SourceID: "slip"})
-		require.NoError(t, err)
-		return doc.Meta().ParamsKey
-	}
-	first := keyOf(100)
-	assert.Equal(t, first, keyOf(100), "an unchanged slip is the same file")
-	assert.NotEqual(t, first, keyOf(200), "other lines, another file")
-	assert.LessOrEqual(t, len(first), 64, "the archive's limit")
 }

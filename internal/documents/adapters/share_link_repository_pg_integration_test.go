@@ -26,7 +26,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/documents/adapters"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
-	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
 )
 
@@ -36,15 +35,12 @@ func TestShareLinkRepository_RoundTripAndRevoke(t *testing.T) {
 	repo := adapters.NewShareLinkRepository(tx)
 	tid, other := tenancy.ID(uuid.NewString()), tenancy.ID(uuid.NewString())
 	at := time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)
-	by := rendition.Author{MembershipID: memberid.ID(uuid.NewString())}
-	r, err := rendition.New(rendition.ID(uuid.NewString()), tid,
-		rendition.Key{Kind: kind.Invoice, SourceID: uuid.NewString(), SourceVersion: 1, Variant: rendition.VariantShare},
-		"INV/1", 1, []byte("%PDF"), 1, rendition.TriggerRequested, by, at)
-	require.NoError(t, err)
-	require.NoError(t, adapters.NewRenditionRepository(tx).Add(t.Context(), r))
+	by := sharelink.Author{MembershipID: memberid.ID(uuid.NewString())}
 	token, err := sharelink.NewToken(rand.Reader)
 	require.NoError(t, err)
-	link, err := sharelink.NewShareLink(sharelink.ID(uuid.NewString()), tid, r, 7, token, by, at)
+	link, err := sharelink.NewShareLink(sharelink.ID(uuid.NewString()), tid, sharelink.Target{
+		Kind: kind.Invoice, SourceID: uuid.NewString(), From: "2026-04-01", To: "2026-04-30",
+	}, 7, token, by, at)
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), link))
 
@@ -78,18 +74,16 @@ func TestShareLinkRepository_RoundTripAndRevoke(t *testing.T) {
 
 func TestShareLinks_ReadsUseTheirIndexes(t *testing.T) {
 	t.Parallel()
-	const seed, renditions, table = "shl", "documents.renditions", "documents.share_links"
+	const seed, table = "shl", "documents.share_links"
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 
 	tid := pgtest.Company(seed, 0)
-	// Given back in this order: the links refer to the renditions.
 	seeds := ownerseed.New(owner)
-	require.NoError(t, seeds.SeedShareLinkRenditions(ctx, seed))
 	require.NoError(t, seeds.SeedShareLinks(ctx, seed))
-	pgtest.Analyze(t, owner, renditions, table)
+	pgtest.Analyze(t, owner, table)
 
 	one, err := seeds.AnyShareLinkOfCompany(ctx, tid)
 	require.NoError(t, err)

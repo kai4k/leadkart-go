@@ -37,10 +37,10 @@ func wireAPIDocuments(ctx context.Context, cfg config.AppConfig, deps Deps) (doc
 	if err != nil {
 		return documentsapp.Application{}, err
 	}
-	return WireDocuments(cfg.Documents, deps, store)
+	return WireDocuments(deps, store), nil
 }
 
 // WireDocuments composes the documents module over store.
-func WireDocuments(cfg config.DocumentsConfig, deps Deps, store documentsapp.ObjectStore) (documentsapp.Application, error) {
-	return bridges.NewDocuments(cfg, deps.Tx, NewProductionHierarchyReader(deps.Tx), store, deps.Now)
+func WireDocuments(deps Deps, store documentsapp.ObjectStore) documentsapp.Application {
+	return bridges.NewDocuments(deps.Tx, NewProductionHierarchyReader(deps.Tx), store, deps.Now)
 }

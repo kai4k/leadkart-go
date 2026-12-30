@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 // read goes through a lead-scoped query of the owning module.
 type DocumentSales struct {
 	Invoices     ordersquery.GetInvoiceHandler
+	Receivables  ordersquery.OrderReceivableHandler
 	ByOrder      ordersquery.GetInvoiceByOrderHandler
 	CreditNotes  ordersquery.GetCreditNoteHandler
 	Receipts     ordersquery.GetReceiptHandler
@@ -50,6 +52,10 @@ func (b DocumentSales) Invoice(ctx context.Context, q documentsquery.SalesQuery)
 	if err != nil {
 		return documentsquery.InvoiceFacts{}, err
 	}
+	owed, err := b.Receivables.Handle(ctx, ordersquery.OrderReceivableQuery{TenantID: q.TenantID, InvoiceID: v.ID})
+	if err != nil {
+		return documentsquery.InvoiceFacts{}, err
+	}
 	facts := documentsquery.InvoiceFacts{
 		Number: v.NumberDisplay, Date: printDay(v.IssuedAt), TermsDays: v.TermsDays,
 		Seller: sellerFacts(v.Seller), Buyer: buyerParty(v.Buyer), PlaceOfSupply: v.Tax.PlaceOfSupply,
@@ -64,6 +70,7 @@ func (b DocumentSales) Invoice(ctx context.Context, q documentsquery.SalesQuery)
 			Declaration: v.Terms.Declaration, Jurisdiction: v.Terms.Jurisdiction,
 		},
 	}
+	facts.OutstandingPaise, facts.Cancelled = invoiceStanding(v, owed)
 	if !v.DueOn.IsZero() {
 		facts.DueOn = &v.DueOn
 	}
@@ -80,6 +87,18 @@ func (b DocumentSales) Invoice(ctx context.Context, q documentsquery.SalesQuery)
 		}, "\n"))
 	}
 	return facts, nil
+}
+
+// invoiceStanding answers what is still due and whether the invoice is cancelled. The receivable opens a
+// moment after the invoice; until then it owes its total.
+func invoiceStanding(v *ordersquery.InvoiceView, owed *ordersquery.OrderReceivableView) (int64, bool) {
+	due := v.GrandTotalPaise
+	if owed != nil {
+		due = owed.OutstandingPaise
+	}
+	return due, slices.ContainsFunc(v.CreditNotes, func(n ordersquery.CreditNoteView) bool {
+		return n.Kind == string(invoicenumber.KindCancellationNote)
+	})
 }
 
 // CreditNote answers one note with the parties and item names of its invoice.

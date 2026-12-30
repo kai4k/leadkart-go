@@ -1,86 +1,81 @@
-// Package printdoc holds the shapes a printed document is rendered from. Money is in paise; dates are
-// "2006-01-02" and months "2006-01", formatted by the template.
+// Package printdoc holds what a printed document shows. Money is in paise; dates are
+// "2006-01-02" and months "2006-01", formatted by the page.
 package printdoc
 
 import "github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 
-// The file names a template refers to its pictures by: only files sent with the page are readable.
-const (
-	LogoFile      = "logo.png"
-	SignatureFile = "signature.png"
-	UPIQRFile     = "upi-qr.png"
-)
-
 // Image is one PNG picture.
-type Image struct{ PNG []byte }
+type Image struct {
+	PNG []byte `json:"png"`
+}
 
 // Licence is one drug licence as printed.
 type Licence struct {
-	Forms   []string
-	Number  string
-	ValidTo string
+	Forms   []string `json:"forms,omitzero"`
+	Number  string   `json:"number"`
+	ValidTo string   `json:"valid_to"`
 }
 
 // Letterhead is the issuing company as printed.
 type Letterhead struct {
-	LegalName      string
-	DisplayName    string
-	AddressLines   []string
-	StateCode      string
-	StateName      string
-	GSTIN          string
-	PAN            string
-	Phone          string
-	Email          string
-	Website        string
-	Licences       []Licence
-	Logo           *Image
-	Signature      *Image
-	SignatoryName  string
-	SignatoryTitle string
+	LegalName      string    `json:"legal_name"`
+	DisplayName    string    `json:"display_name"`
+	AddressLines   []string  `json:"address_lines,omitzero"`
+	StateCode      string    `json:"state_code"`
+	StateName      string    `json:"state_name"`
+	GSTIN          string    `json:"gstin"`
+	PAN            string    `json:"pan"`
+	Phone          string    `json:"phone"`
+	Email          string    `json:"email"`
+	Website        string    `json:"website"`
+	Licences       []Licence `json:"licences,omitzero"`
+	Logo           *Image    `json:"logo,omitzero"`
+	Signature      *Image    `json:"signature,omitzero"`
+	SignatoryName  string    `json:"signatory_name"`
+	SignatoryTitle string    `json:"signatory_title"`
 }
 
 // Party is the other side of a document.
 type Party struct {
-	Title         string
-	Name          string
-	ContactPerson string
-	AddressLines  []string
-	StateCode     string
-	StateName     string
-	GSTIN         string
-	PAN           string
-	DrugLicences  string
-	Phone         string
-	Email         string
+	Title         string   `json:"title"`
+	Name          string   `json:"name"`
+	ContactPerson string   `json:"contact_person"`
+	AddressLines  []string `json:"address_lines,omitzero"`
+	StateCode     string   `json:"state_code"`
+	StateName     string   `json:"state_name"`
+	GSTIN         string   `json:"gstin"`
+	PAN           string   `json:"pan"`
+	DrugLicences  string   `json:"drug_licences"`
+	Phone         string   `json:"phone"`
+	Email         string   `json:"email"`
 }
 
 // Batch is one batch a line was served from.
 type Batch struct {
-	Number         string
-	ExpiryMonth    string
-	ManufacturedOn string
-	MRPPaise       int64
-	Quantity       int64
+	Number         string `json:"number"`
+	ExpiryMonth    string `json:"expiry_month"`
+	ManufacturedOn string `json:"manufactured_on"`
+	MRPPaise       int64  `json:"mrp_paise"`
+	Quantity       int64  `json:"quantity"`
 }
 
 // Line is one item row; Unit is the unit quantity code printed with the quantity (Rule 46).
 type Line struct {
-	No           int
-	Description  string
-	HSN          string
-	Unit         string
-	Batches      []Batch
-	Quantity     int64
-	UnitMRPPaise int64
-	RatePaise    int64
-	DiscountBps  int32
-	GSTRateBps   int32
-	TaxablePaise int64
-	CGSTPaise    int64
-	SGSTPaise    int64
-	IGSTPaise    int64
-	AmountPaise  int64
+	No           int     `json:"no"`
+	Description  string  `json:"description"`
+	HSN          string  `json:"hsn"`
+	Unit         string  `json:"unit"`
+	Batches      []Batch `json:"batches,omitzero"`
+	Quantity     int64   `json:"quantity"`
+	UnitMRPPaise int64   `json:"unit_mrp_paise"`
+	RatePaise    int64   `json:"rate_paise"`
+	DiscountBps  int32   `json:"discount_bps"`
+	GSTRateBps   int32   `json:"gst_rate_bps"`
+	TaxablePaise int64   `json:"taxable_paise"`
+	CGSTPaise    int64   `json:"cgst_paise"`
+	SGSTPaise    int64   `json:"sgst_paise"`
+	IGSTPaise    int64   `json:"igst_paise"`
+	AmountPaise  int64   `json:"amount_paise"`
 	// FreeQuantity are a scheme's free units. SchemeDiscountPaise is set when they are shown as a
 	// discount: Quantity then includes them. Omitted when zero, so earlier documents keep their version.
 	FreeQuantity        int64 `json:"free_quantity,omitzero"`
@@ -89,72 +84,59 @@ type Line struct {
 
 // TaxRow is the tax of one HSN at one rate.
 type TaxRow struct {
-	HSN          string
-	RateBps      int32
-	TaxablePaise int64
-	CGSTPaise    int64
-	SGSTPaise    int64
-	IGSTPaise    int64
-	TaxPaise     int64
+	HSN          string `json:"hsn"`
+	RateBps      int32  `json:"rate_bps"`
+	TaxablePaise int64  `json:"taxable_paise"`
+	CGSTPaise    int64  `json:"cgst_paise"`
+	SGSTPaise    int64  `json:"sgst_paise"`
+	IGSTPaise    int64  `json:"igst_paise"`
+	TaxPaise     int64  `json:"tax_paise"`
 }
 
 // Totals closes a document.
 type Totals struct {
-	SubtotalPaise   int64
-	CGSTPaise       int64
-	SGSTPaise       int64
-	IGSTPaise       int64
-	RoundOffPaise   int64
-	GrandTotalPaise int64
+	SubtotalPaise   int64 `json:"subtotal_paise"`
+	CGSTPaise       int64 `json:"cgst_paise"`
+	SGSTPaise       int64 `json:"sgst_paise"`
+	IGSTPaise       int64 `json:"igst_paise"`
+	RoundOffPaise   int64 `json:"round_off_paise"`
+	GrandTotalPaise int64 `json:"grand_total_paise"`
 }
 
 // Payment is how the document is paid.
 type Payment struct {
-	BankLines []string
-	UPIID     string
-	UPIQR     []byte
+	BankLines []string `json:"bank_lines,omitzero"`
+	UPIID     string   `json:"upi_id"`
+	UPIQR     []byte   `json:"upi_qr,omitzero"`
 }
 
 // Terms is the small print.
 type Terms struct {
-	Lines        []string
-	Declaration  string
-	Jurisdiction string
+	Lines        []string `json:"lines,omitzero"`
+	Declaration  string   `json:"declaration"`
+	Jurisdiction string   `json:"jurisdiction"`
 }
 
-// Meta identifies what is rendered; SourceVersion and ParamsKey tell one rendition from another.
+// Meta identifies the document.
 type Meta struct {
-	Kind          kind.Slug
-	Number        string
-	Title         string
-	Date          string
-	SourceVersion int64
-	ParamsKey     string
-	CopyLabels    []string
+	Kind       kind.Slug `json:"kind"`
+	Number     string    `json:"number"`
+	Title      string    `json:"title"`
+	Date       string    `json:"date"`
+	CopyLabels []string  `json:"copy_labels,omitzero"`
 }
 
-// Sheet is what every document has; each document's data embeds it, so that the running header and
-// the pictures are the same on all of them.
+// Sheet is what every document has; each document's data embeds it.
 type Sheet struct {
-	Meta       Meta
-	Letterhead Letterhead
-	Payment    *Payment
+	// LayoutVersion tells the page which layout the data was made for.
+	LayoutVersion int        `json:"layout_version"`
+	Meta          Meta       `json:"meta"`
+	Letterhead    Letterhead `json:"letterhead"`
+	Payment       *Payment   `json:"payment,omitzero"`
+	// AmountInWords is the document's total in words; empty for a document without one.
+	AmountInWords string `json:"amount_in_words,omitzero"`
+	Cancelled     bool   `json:"cancelled"`
 }
 
-// Pictures answers the files a page of this sheet refers to.
-func (s Sheet) Pictures() map[string][]byte {
-	pictures := map[string][]byte{}
-	if logo := s.Letterhead.Logo; logo != nil {
-		pictures[LogoFile] = logo.PNG
-	}
-	if signature := s.Letterhead.Signature; signature != nil {
-		pictures[SignatureFile] = signature.PNG
-	}
-	if s.Payment != nil && len(s.Payment.UPIQR) > 0 {
-		pictures[UPIQRFile] = s.Payment.UPIQR
-	}
-	return pictures
-}
-
-// SetLetterhead puts the issuing company on the sheet.
-func (s *Sheet) SetLetterhead(l Letterhead) { s.Letterhead = l }
+// Head answers what every document has.
+func (s *Sheet) Head() *Sheet { return s }

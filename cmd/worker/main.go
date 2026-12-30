@@ -164,12 +164,6 @@ func run(ctx context.Context, stdout *os.File) error {
 		return err
 	}
 	logger.InfoContext(ctx, "postgres connected")
-	// ADR 0091: production does not start on a bucket that would not keep the documents.
-	files, err := wireObjectStore(ctx, cfg)
-	if err != nil {
-		return err
-	}
-
 	redisCli := redis.NewClient(cache.RedisOptions(cfg.Redis.Addr, cfg.Redis.Password, cfg.Redis.DB))
 	defer func() { _ = redisCli.Close() }()
 	pingCtx, pingCancel := context.WithTimeout(ctx, redisPingTimeout)
@@ -218,7 +212,6 @@ func run(ctx context.Context, stdout *os.File) error {
 	if deps.ExportFiles, err = wireExportStore(cfg.ObjectStore); err != nil {
 		return err
 	}
-	deps.Documents, deps.Files = cfg.Documents, files
 	modules, inventoryRescanEnqueuer, err := wireModules(deps, workers, cfg.JWT.SigningKey)
 	if err != nil {
 		return err

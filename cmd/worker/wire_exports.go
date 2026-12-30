@@ -45,12 +45,7 @@ func wireExports(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 		return moduleWiring{}, fmt.Errorf("seal list specs: %w", err)
 	}
 	lists := bridges.NewOrdersLists(deps.Tx, deps.Now, deps.Tree)
-	documents, err := workerDocuments(deps)
-	if err != nil {
-		return moduleWiring{}, err
-	}
-	// the reports' exporter also prints PDF
-	reports := tablehttp.NewExporter(deps.Log, deps.Now).WithPrinter(bridges.ReportPrinter(documents.Queries.RenderUnarchived))
+	reports := tablehttp.NewExporter(deps.Log, deps.Now)
 	files := append([]tablehttp.Builder{exportfiles.ITC04(returns)},
 		ordersports.ExportBuilders(reports, lists, deps.Log)...)
 	files = append(files, ordersports.ReturnBuilders(tablehttp.NewExporter(deps.Log, deps.Now), lists)...)

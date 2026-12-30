@@ -60,7 +60,6 @@ otel:
 	for k, v := range map[string]string{"ENDPOINT": "s3.example.in", "REGION": "ap-south-1", "BUCKET": "docs", "EXPORTS_BUCKET": "exports", "ACCESS_KEY_ID": "key", "SECRET_ACCESS_KEY": "secret-key", "USE_TLS": "true", "RETENTION_YEARS": "8"} {
 		t.Setenv("LEADKART_OBJECT_STORE__"+k, v)
 	}
-	t.Setenv("LEADKART_DOCUMENTS__GOTENBERG_URL", "http://gotenberg:3000")
 
 	cfg, err := config.Load()
 	if err != nil {

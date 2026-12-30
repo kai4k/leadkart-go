@@ -1,5 +1,6 @@
 // file_repository_pg.go — the uploaded files (migrations 20261230010001, 20261231900505).
 
+// Package adapters holds the Documents module's repositories and the UPI QR drawing.
 package adapters
 
 import (
