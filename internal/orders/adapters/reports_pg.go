@@ -16,7 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 )
 
-// ReportReader reads the register and return sources (sql/reports.sql).
+// ReportReader reads the register and return sources (sql/orders_reports.sql).
 type ReportReader struct {
 	tx *pg.Transactor
 	q  *db.Queries

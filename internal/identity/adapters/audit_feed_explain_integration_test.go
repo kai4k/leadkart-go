@@ -81,7 +81,7 @@ func TestAuditFeed_UsesItsIndexPerFilter(t *testing.T) {
 			}
 			maps.Copy(named, s.set)
 			maps.Copy(named, set)
-			row := pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/audit.sql", s.statement),
+			row := pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/audit_event_reads.sql", s.statement),
 				Named: named, Tenant: tid, Modes: modes, WantIndexes: []string{s.index},
 				ScanBudget: pagination.ScanBudget, StepsColumn: "scanned", PageReads: page, ScanAtLeast: atLeast,
 				PlanChecks: []func(testing.TB, pgtest.PlanMode, string){func(t testing.TB, _ pgtest.PlanMode, plan string) {
@@ -124,12 +124,12 @@ func TestAuditFeed_UsesItsIndexPerFilter(t *testing.T) {
 	t.Run("the rows of a record and the page's rows by id", func(t *testing.T) { // arch-test:serial — shares one seeded company
 		pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{
 			// Custom only: the reader plans this statement with the record's value
-			{Name: "by record", Statement: pgtest.ShippedStatement(t, "sql/audit.sql", "ListAuditEventIDsByRecord"),
+			{Name: "by record", Statement: pgtest.ShippedStatement(t, "sql/audit_event_reads.sql", "ListAuditEventIDsByRecord"),
 				Named: map[string]any{"tenant_id": tid, "record": heavy, "modules": []string{}, "actor_person_id": nil,
 					"from_at": nil, "to_at": nil, "cursor_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max.String(), "page_size": page},
 				Tenant: tid, Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_audit_tenant_record_time", "idx_audit_tenant_sub_record_time"},
 				MinRows: page},
-			{Name: "by id", Statement: pgtest.ShippedStatement(t, "sql/audit.sql", "ListAuditEventsByIDs"),
+			{Name: "by id", Statement: pgtest.ShippedStatement(t, "sql/audit_event_reads.sql", "ListAuditEventsByIDs"),
 				Named: map[string]any{"tenant_id": tid, "ids": ids}, Tenant: tid, Modes: modes,
 				WantIndexes: []string{"audit_log_entry_pkey"}},
 		})

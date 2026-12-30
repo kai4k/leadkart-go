@@ -261,7 +261,7 @@ func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 	// the key probes beside the lists run under the plan cache (Reader.read): gated under both plans
 	cached := []listCase{
 		// the reorder suggestions probe the items' last purchases; the bills of a receipt probe the link and each bill
-		{"last purchases of items", "sql/summary.sql", "LastPurchasesOfItems", map[string]any{"tenant_id": tid, "kind": "product", "item_ids": []string{item}},
+		{"last purchases of items", "sql/purchase_summary.sql", "LastPurchasesOfItems", map[string]any{"tenant_id": tid, "kind": "product", "item_ids": []string{item}},
 			reads{"item_last_purchases_pkey": {byTenant}}, bounded},
 		{"bills of a receipt", "sql/bills.sql", "BillsOfReceipt", map[string]any{"tenant_id": tid, "grn_id": grn, "row_limit": 50},
 			reads{"bill_receipts_pkey": {byTenant, "goods_receipt_id = "}, "bills_pkey": {"id = "}}, bounded},
@@ -279,7 +279,7 @@ func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 	for _, extra := range []map[string]any{nil, {"supplier_id": big}, {"min_days_past_due": 1, "max_days_past_due": 15}, {"missing_bill_number": true}} {
 		named := payables(extra)
 		named["row_cap"] = tablehttp.MaxExportRows + 1
-		got := planOf(t, listCase{file: "sql/export_counts.sql", stmt: "CountPayablesCapped", named: named}, tid, false)
+		got := planOf(t, listCase{file: "sql/purchase_export_counts.sql", stmt: "CountPayablesCapped", named: named}, tid, false)
 		require.Contains(t, got, `"Node Type": "Limit"`, got)
 		require.NotContains(t, got, `"Node Type": "Seq Scan"`, got)
 		require.NotContains(t, got, `Sort"`, got)

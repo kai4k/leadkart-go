@@ -3,7 +3,7 @@
 -- owes takes the customer's money lock (LockCustomerAccount, an advisory transaction lock on tenant + lead) and no
 -- order row lock, and recomputes the row in that transaction; the adapter checks the lock is held for every customer
 -- a refresh returns (MoneyLockHeld). An invoice's row is opened by orders.invoice_issued.v1, in a money transaction.
--- Read by the Home summary (home_facts.sql). See migration 20261126100016.
+-- Read by the Home summary (orders_home_figures.sql). See migration 20261126100016.
 
 -- name: RefreshReceivable :many
 -- Recomputes the order's receivable from the source rows (bounded: one order's payments and

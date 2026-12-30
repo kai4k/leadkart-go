@@ -1,4 +1,4 @@
--- Statistics and read counters the plan gates trust (stats.go, reads.go, keyprobe.go, lockwait.go). Test infrastructure only.
+-- Statistics and read counters the plan gates trust (stats.go, index_read_probe.go, keyprobe.go, lockwait.go). Test infrastructure only.
 
 -- name: CurrentTransactionID :one
 SELECT (txid_current() % 4294967296)::bigint;

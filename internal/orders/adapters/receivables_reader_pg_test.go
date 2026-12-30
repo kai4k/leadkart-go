@@ -38,7 +38,7 @@ func TestHomeFactsQueues_RefusesAStateOutsideThePipeline(t *testing.T) {
 // The states the adapter lets through are exactly the literal HomeQueues filters on.
 func TestHomeQueues_PipelineIsTheStatementsLiteral(t *testing.T) {
 	t.Parallel()
-	sql, err := os.ReadFile("sql/home_facts.sql")
+	sql, err := os.ReadFile("sql/orders_home_figures.sql")
 	require.NoError(t, err)
 	start := strings.Index(string(sql), "-- name: HomeQueues ")
 	require.GreaterOrEqual(t, start, 0)

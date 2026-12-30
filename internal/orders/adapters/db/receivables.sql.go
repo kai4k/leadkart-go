@@ -181,7 +181,7 @@ type RefreshReceivableParams struct {
 // owes takes the customer's money lock (LockCustomerAccount, an advisory transaction lock on tenant + lead) and no
 // order row lock, and recomputes the row in that transaction; the adapter checks the lock is held for every customer
 // a refresh returns (MoneyLockHeld). An invoice's row is opened by orders.invoice_issued.v1, in a money transaction.
-// Read by the Home summary (home_facts.sql). See migration 20261126100016.
+// Read by the Home summary (orders_home_figures.sql). See migration 20261126100016.
 // Recomputes the order's receivable from the source rows (bounded: one order's payments and
 // write-offs, and one invoice's credit notes and applications; the order has one invoice, uq_orders_invoices_order).
 // A no-op while the order has no invoice yet. A write-off settles the balance without a payment, and a

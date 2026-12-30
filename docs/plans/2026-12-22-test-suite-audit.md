@@ -471,12 +471,12 @@ literal stays and its `arch-test:raw-sql-reason` header says which fact has no s
 |---|---|---|
 | `internal/inventory/adapters/product_repository_explain_integration_test.go` | hand-written `EXPLAIN (FORMAT JSON, ANALYZE, BUFFERS)` of a SQL shape *copied* from `products.sql`, asserting "any Index Scan flavour" over a 200-row repository seed | `ShippedStatement("sql/products.sql", "ListProductsByTenantPage")` + `PlanBoth` (custom *and* generic, first page *and* mid-cursor), asserting the named index, no `Seq Scan`, and no `Sort`; seeded 6×200 beside a 200-company tail |
 | `internal/inventory/adapters/stock_movement_repository_explain_integration_test.go` | same pattern | same, over `ListStockMovementsPage` |
-| `internal/inventory/adapters/home_facts_integration_test.go` | `UPDATE inventory.batches SET quantity_on_hand = $2, quantity_quarantined = $3` as the owner | `BatchRepository.UpdateByID` + `Batch.ApplyMovement(MovementAdjustment / MovementQuarantine)` |
+| `internal/inventory/adapters/inventory_home_figures_integration_test.go` | `UPDATE inventory.batches SET quantity_on_hand = $2, quantity_quarantined = $3` as the owner | `BatchRepository.UpdateByID` + `Batch.ApplyMovement(MovementAdjustment / MovementQuarantine)` |
 | `internal/inventory/adapters/product_list_filters_integration_test.go` | `UPDATE inventory.products SET own_brand = true`, `SET hsn_code = …` as the owner | `products.UpdateByID` + `product.Update{OwnBrand}` / `product.Correct{HSNCode}` |
 | `internal/inventory/adapters/product_sorts_integration_test.go` | five `UPDATE inventory.products SET name = …` as the owner | `products.UpdateByID` + `product.Update{Name}` |
 | `internal/orders/adapters/money_lock_integration_test.go` | two assertion `SELECT`s of the receivable projection's figures | `ReceivableStore.Get` (the invoice's row) and `.OpeningFigures` (the `(kind, document)` row) |
 | `internal/purchase/adapters/credit_applications_integration_test.go` | `SELECT count(*) FROM purchase.supplier_payments WHERE …` | `PaymentReader.ListPage` (the shipped payments list read, freed of the cancelled filter) |
-| `internal/dispatch/adapters/home_facts_integration_test.go` | (history) a `GiveBack` below an 11,000-row insert; `GiveBack` is gone, each test seeds its own clone | none |
+| `internal/dispatch/adapters/dispatch_home_figures_integration_test.go` | (history) a `GiveBack` below an 11,000-row insert; `GiveBack` is gone, each test seeds its own clone | none |
 
 Those files drop their raw literals, so `rawSQLInTestsAllowList` entries and counts change with
 them; `go run ./scripts/archrelaxations -w` re-syncs the table, and `TestArch_NoRawSQLInTests`
@@ -489,7 +489,7 @@ plus `TestArch_KnownViolationsMatchesTheCode` are the check.
   `ReceivableStore.Get` is keyed by invoice, and `OpeningFigures` carries only outstanding and
   applied amounts. Asserting the aggregate's `Number()` through `GetByID` would not prove the
   number fill wrote onto the receivable, which is what the test is about. The literal stays.
-- `internal/dispatch/adapters/home_facts_integration_test.go`'s `seedNote` writes
+- `internal/dispatch/adapters/dispatch_home_figures_integration_test.go`'s `seedNote` writes
   `dispatch.consignment_notes` with a superset of the shipped `InsertConsignmentNote` columns
   (it also sets `dispatch_attempt_id`, `dispatch_requested_at/by`, `dispatch_failure_code`,
   `dispatch_failed_at`, which only the 25-parameter `UpdateConsignmentNoteState` names).

@@ -184,7 +184,7 @@ func dateRange(w http.ResponseWriter, r *http.Request, name string) (query.DateR
 }
 
 // pageQuery reads the keyset position of a list from the query string, answering 400 for a bad cursor or page size;
-// bound is the list and its filters (query cursors.go), so a cursor of another filter is a bad one.
+// bound is the list and its filters (query cursor_filters.go), so a cursor of another filter is a bad one.
 func pageQuery(w http.ResponseWriter, r *http.Request, bound pagination.Binding) (query.Page, bool) {
 	q := r.URL.Query()
 	cursor, err := pagination.Decode(q.Get("cursor"), bound)

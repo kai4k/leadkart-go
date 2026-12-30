@@ -1,7 +1,7 @@
 package ports
 
 // Closed catalogue of the generic error codes the Purchase HTTP layer emits. Wire-stable. The codes of
-// domain refusals live beside their sentinels in refusals.go.
+// domain refusals live beside their sentinels in error_responses.go.
 const (
 	errCodeInvalidBody   = "invalid_body"
 	errCodeInvalidID     = "invalid_id"

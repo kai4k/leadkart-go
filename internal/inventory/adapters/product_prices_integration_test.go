@@ -134,7 +134,7 @@ func TestProductPrices_IsOneIndexedReadUnderCustomAndGenericPlans(t *testing.T) 
 // id = x.id`), a generic plan then served the probe from idx_products_tenant_created_keyset, a walk of
 // the company's products with the id as an index filter (HomeProductNames flipped the same way, lane
 // HS); with the probe fixing only the id and the company checked outside it (the product key probe,
-// sql/home_facts.sql), no company-led index can serve it. Every products read is a unique-key probe, the
+// sql/inventory_home_figures.sql), no company-led index can serve it. Every products read is a unique-key probe, the
 // prices' batches come through idx_batches_product alone, no Seq Scan, no Sort.
 func TestProductKeyProbes_HoldTheKeyBesideOneProductCompanies(t *testing.T) {
 	t.Parallel()

@@ -16,9 +16,9 @@ on every run.
 
 ## Current state — measured 2026-12-22
 
-**384 top-level tests in this package: 338 `TestArch_*`, 10 `TestMeta_*`, 36 supporting.**
+**385 top-level tests in this package: 339 `TestArch_*`, 10 `TestMeta_*`, 36 supporting.**
 
-**Negative-fixture catalog — 300 directories under `testdata/negative/`: 300 live, 0 stubs.**
+**Negative-fixture catalog — 301 directories under `testdata/negative/`: 301 live, 0 stubs.**
 
 Both lines are read by `TestArch_KnownViolationsCountsMatchTheCode`, so each
 stays on one line and neither can rot the way this file's old "230 tests total"
@@ -177,7 +177,7 @@ Uber goleak README, Khorikov *Unit Testing* §8.
 | TD21 | `TestArch_FixedNowVarsAreDateLiterals` | `fixedNow` / `testNow` / `nowFunc` must come from `time.Date(...)` literal, not `time.Now()` | 0 violations; gate live (companion to TD7). |
 | TD22 | (REMOVED — unreachable-after-Fatal) | Replaced by `go vet`'s built-in `unreachable` analyzer. AST predicate had unfixable false-positives on canonical `if err != nil { t.Fatalf(...) }` guard pattern. |
 | TD23 | `TestArch_NoFmtPrintlnInTests` | `t.Log` / `t.Logf` over `fmt.Println` / `fmt.Printf` (routes through test reporter, suppressed on pass) | 0 violations; gate live. |
-| TD24 | `TestArch_TestFilesPairWithProductionFile` | Every `<name>_test.go` under `internal/<mod>/{domain,app,ports,adapters}/` has paired `<name>.go`; flow/contract/http/testmain prefixes + `_helpers_test.go`/`_fakes_test.go` suffixes allow-listed | 0 violations; gate live. |
+| TD24 | `TestArch_TestFilesPairWithProductionFile` | Every `<name>_test.go` under `internal/<mod>/{domain,app,ports,adapters}/` has paired `<name>.go`; flow/contract/http/testmain prefixes + `_fixtures_test.go`/`_fakes_test.go` suffixes allow-listed | 0 violations; gate live. |
 
 ### Companion runtime fix (singleflight stampede test)
 

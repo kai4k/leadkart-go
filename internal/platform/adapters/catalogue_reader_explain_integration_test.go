@@ -73,7 +73,7 @@ func TestCatalogueStatements_WalkTheirSortIndex(t *testing.T) {
 				}
 			}
 			row := pgtest.SortGateRow{
-				Name: s.stmt + "/" + flt.name, Statement: pgtest.ShippedStatement(t, "sql/catalogue.sql", s.stmt), Named: named,
+				Name: s.stmt + "/" + flt.name, Statement: pgtest.ShippedStatement(t, "sql/lead_catalogue.sql", s.stmt), Named: named,
 				Tenant: uuid.NewString(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(s.indexes), "idx_lp_tenant_purchased"),
 			}
 			if flt.name == "listed" || flt.name == "unlisted" {
@@ -91,7 +91,7 @@ func TestCatalogueStatements_WalkTheirSortIndex(t *testing.T) {
 			named[k] = v
 		}
 		rows = append(rows, pgtest.SortGateRow{
-			Name: "ListCatalogueByMobile/" + flt.name, Statement: pgtest.ShippedStatement(t, "sql/catalogue.sql", "ListCatalogueByMobile"), Named: named,
+			Name: "ListCatalogueByMobile/" + flt.name, Statement: pgtest.ShippedStatement(t, "sql/lead_catalogue.sql", "ListCatalogueByMobile"), Named: named,
 			Tenant: uuid.NewString(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_pl_mobile", "idx_lp_tenant_purchased"}, MinRows: 0,
 		})
 	}

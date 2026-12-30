@@ -41,7 +41,7 @@ const currentTransactionID = `-- name: CurrentTransactionID :one
 SELECT (txid_current() % 4294967296)::bigint
 `
 
-// Statistics and read counters the plan gates trust (stats.go, reads.go, keyprobe.go, lockwait.go). Test infrastructure only.
+// Statistics and read counters the plan gates trust (stats.go, index_read_probe.go, keyprobe.go, lockwait.go). Test infrastructure only.
 func (q *Queries) CurrentTransactionID(ctx context.Context) (int64, error) {
 	row := q.db.QueryRow(ctx, currentTransactionID)
 	var column_1 int64

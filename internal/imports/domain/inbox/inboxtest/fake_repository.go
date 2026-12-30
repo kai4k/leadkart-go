@@ -36,7 +36,7 @@ func NewFakeRepository() *FakeRepository {
 func (f *FakeRepository) Len() int { return len(f.rows) }
 
 // AddMany satisfies [inbox.Repository]: a row with an open twin is not written (the adapter's ON
-// CONFLICT DO NOTHING on the open-twin index; the one spec is inbox.sql InsertInboxRows), every other
+// CONFLICT DO NOTHING on the open-twin index; the one spec is import_inbox.sql InsertInboxRows), every other
 // row is added, stored as its snapshot (a new row's version 0).
 func (f *FakeRepository) AddMany(_ context.Context, rows ...*inbox.Row) (int, error) {
 	added := 0

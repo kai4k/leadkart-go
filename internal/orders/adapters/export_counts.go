@@ -15,7 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
-// The capped row counts of the export accept (sql/export_counts.sql): each binds its list's own params,
+// The capped row counts of the export accept (sql/orders_export_counts.sql): each binds its list's own params,
 // and plans custom as the list does (catch-all arms).
 
 // CountOrders satisfies [query.OrderReader].

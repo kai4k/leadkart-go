@@ -96,7 +96,7 @@ func TestHandoverTaskReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.
 		"member": leaver, "page_size": 200,
 	}
 	for name, want := range cases {
-		st := pgtest.ShippedStatement(t, "sql/handover.sql", name)
+		st := pgtest.ShippedStatement(t, "sql/tasks_handover.sql", name)
 		args := st.Args(t, nil, named)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
