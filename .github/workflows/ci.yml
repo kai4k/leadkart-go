@@ -161,7 +161,7 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # architecture — TestArch_* + TestMeta_* across all arch-test packages.
-  # Cheap (~30s); parallel with unit + integration.
+  # Parses every package, 3 to 5 minutes on a hosted runner; parallel with unit + integration.
   # ---------------------------------------------------------------------------
   architecture:
     name: Architecture
@@ -170,7 +170,7 @@ jobs:
       job-name: architecture
       task-name: ci:test:arch
       junit-path: junit-architecture.xml
-      timeout-minutes: 5
+      timeout-minutes: 10
 
   # ---------------------------------------------------------------------------
   # integration — matrix-sharded by module, each shard on its own runner.
