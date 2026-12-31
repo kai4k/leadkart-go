@@ -3,7 +3,7 @@
 // One-shot tool that idempotently provisions the platform-tier rows
 // every fresh environment needs: the platform tenant, the SuperAdmin
 // role, the bootstrap operator Person, their Membership, and the
-// Person↔Role assignment.
+// Person↔Role assignment; then the platform company's settings (GST rates).
 //
 // Why this lives outside of `migrations/`: per the canon split
 // (Stripe / Plaid / GitHub), schema migrations stay pure-SQL +
@@ -67,6 +67,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/google/uuid"
@@ -177,7 +178,13 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("commit: %w", err)
 	}
 	committed = true
-	return nil
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		return fmt.Errorf("open pool: %w", err)
+	}
+	defer pool.Close()
+	return seedPlatformSettings(ctx, db, pool)
 }
 
 // checkSuperAdminPassword holds the first operator's password to the default
