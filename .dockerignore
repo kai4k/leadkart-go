@@ -64,3 +64,6 @@ docs/
 # Local code-graph output: hundreds of MB that every compose build would send again
 graphify-out/
 .superpowers/
+
+# The edge config is mounted from the host (compose.prod.yml); no build stage reads it
+docker/caddy/
