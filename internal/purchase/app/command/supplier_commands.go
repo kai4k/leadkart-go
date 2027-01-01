@@ -106,8 +106,8 @@ type ChangeSupplierCommand struct {
 	TenantID   tenancy.ID
 	SupplierID supplier.ID
 	Change     SupplierChange
-	// Details is the whole new set for [SupplierUpdate]; ignored otherwise.
-	Details supplier.Details
+	// Edit applies the fields the caller sent to the stored details, for [SupplierUpdate]; ignored otherwise.
+	Edit func(supplier.Details) supplier.Details
 }
 
 // ChangeSupplierResult is empty: the answer is the resource, read by the caller (ADR 0074).
@@ -141,7 +141,7 @@ func (h ChangeSupplierHandler) Handle(ctx context.Context, cmd ChangeSupplierCom
 		var merr error
 		switch cmd.Change {
 		case SupplierUpdate:
-			merr = s.Update(cmd.Details, now)
+			merr = s.Update(cmd.Edit(s.Details()), now)
 		case SupplierDeactivate:
 			merr = s.Deactivate(now)
 		case SupplierReactivate:
@@ -162,15 +162,16 @@ func (h ChangeSupplierHandler) Handle(ctx context.Context, cmd ChangeSupplierCom
 // for a change that leaves no GSTIN to judge. The unique index stays the backstop for a race.
 func (h ChangeSupplierHandler) liveGSTINs(ctx context.Context, cmd ChangeSupplierCommand) (map[string]supplier.ID, error) {
 	var g string
-	switch cmd.Change {
-	case SupplierUpdate:
-		g = supplier.NormaliseGSTIN(cmd.Details.GSTIN)
-	case SupplierReactivate:
+	if cmd.Change != SupplierDeactivate {
 		s, err := h.suppliers.GetByID(ctx, cmd.TenantID, cmd.SupplierID)
 		if err != nil {
 			return nil, err
 		}
-		g = s.Details().GSTIN
+		d := s.Details()
+		if cmd.Change == SupplierUpdate {
+			d = cmd.Edit(d)
+		}
+		g = supplier.NormaliseGSTIN(d.GSTIN)
 	}
 	if g == "" {
 		return map[string]supplier.ID{}, nil

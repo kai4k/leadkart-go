@@ -125,7 +125,8 @@ func TestSupplierWithoutAState_LandsAndCannotPurchaseUntilSet(t *testing.T) {
 	d := got.Details()
 	d.StateCode = "27"
 	_, err = command.NewChangeSupplierHandler(repo, now).Handle(ctx, command.ChangeSupplierCommand{TenantID: tid, SupplierID: sid,
-		Change: command.SupplierUpdate, Details: d})
+		Change: command.SupplierUpdate,
+		Edit:   func(supplier.Details) supplier.Details { return d }})
 	require.NoError(t, err)
 	set, err := repo.GetByID(ctx, tid, sid)
 	require.NoError(t, err)

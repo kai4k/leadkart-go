@@ -113,13 +113,8 @@ func (s server) updateMaterial(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	cur, err := s.a.Queries.GetMaterial.Handle(r.Context(), query.GetMaterialQuery{TenantID: tid, MaterialID: material.ID(id)})
-	if err != nil {
-		s.fail(w, r, err, "update material")
-		return
-	}
-	_, err = s.a.Commands.ChangeMaterial.Handle(r.Context(), command.ChangeMaterialCommand{TenantID: tid, MaterialID: material.ID(id),
-		Change: command.MaterialUpdate, Details: materialDetailsOf(req, cur.Material.Details())})
+	_, err := s.a.Commands.ChangeMaterial.Handle(r.Context(), command.ChangeMaterialCommand{TenantID: tid, MaterialID: material.ID(id),
+		Change: command.MaterialUpdate, Edit: func(d material.Details) material.Details { return materialDetailsOf(req, d) }})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Materials.Read, "update material", err, func(ctx context.Context) (MaterialDto, error) {
 		return s.readMaterial(ctx, tid, id)
 	})
