@@ -74,7 +74,7 @@ imports.import_chunks = import staging; the imported rows land in recorded table
 imports.import_log = import staging; the imported rows land in recorded tables
 imports.inbox_rows = import staging; the imported rows land in recorded tables
 inventory.alert_emissions = queue, retry or dedupe plumbing; no business fact of its own
-inventory.batches: id product_id tenant_id batch_number manufacture_date expiry_date manufacturer_name manufacturing_licence_number mrp_paise purchase_price_paise quantity_on_hand version created_at updated_at created_by_membership_id quantity_reserved quantity_quarantined supplier_id operator_person_id import_id source_key opening_stock_pending committed_at replaced_by_batch_id -pending_maker_key -rebatch_in_transit
+inventory.batches: id product_id tenant_id batch_number manufacture_date expiry_date manufacturer_name manufacturing_licence_number mrp_paise purchase_price_paise quantity_on_hand version created_at updated_at created_by_membership_id quantity_reserved quantity_quarantined supplier_id operator_person_id import_id source_key opening_stock_pending committed_at replaced_by_batch_id blocked_at block_reason -pending_maker_key -rebatch_in_transit
 inventory.policy_replica = copy or projection of recorded data, rebuilt by events
 inventory.product_stock_facts = copy or projection of recorded data, rebuilt by events
 inventory.products: id tenant_id sku name dosage_form pack_size hsn_code gst_rate_bps manufacturer is_active created_at updated_at created_by_membership_id reorder_level expiry_alert_threshold_days product_category gst_rate_id default_sale_rate_paise generic_name composition storage_condition drug_schedule_class_id own_brand operator_person_id import_id source_key -pending_maker_key
@@ -134,7 +134,7 @@ people.performance_reviews = HR, not a financial record (decision 1)
 people.report_due_sent = queue, retry or dedupe plumbing; no business fact of its own
 people.sign_ins = login, session or MFA state; holds secrets or churns on every sign-in
 people.workday_policies = HR, not a financial record (decision 1)
-platform.contact_uploads: id file_name row_count created_count uploaded_by_membership_id uploaded_at approval_tier approval_sale_limit approval_price_override_paisa approval_reason approved_by_membership_id approved_at
+platform.contact_uploads: id file_name row_count created_count uploaded_by_membership_id uploaded_at approval_tier approval_sale_limit approval_price_override_paisa approval_base_price_paisa approval_reason approved_by_membership_id approved_at
 platform.do_not_contact_numbers = telecalling and do-not-contact work, no money (decision 1)
 platform.lead_account_entries: id tenant_id kind purchase_id amount_paisa list_price_paisa balance_after_paisa allowance_used_after at code
 platform.lead_accounts: tenant_id company_name company_slug balance_paisa pricing_mode allowance_total allowance_used ends_on daily_cap used_on used_today version created_at updated_at entitlement_set_at entitlement_set_by_person_id
