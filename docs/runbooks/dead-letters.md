@@ -24,6 +24,14 @@ what the person sees and what they press.
 - `SagaStalled`: `leadkart_saga_stalled{saga="…"} > 0` for 15 minutes.
 - A customer reports that something "never happened" (a task, a reminder, a notification, an invoice, a stock hold).
 
+## The dead-letter row cannot be written
+
+The log says `dead-letter persist failed`. The persister keeps retrying and does not ack, so **no event of any
+company is delivered until the insert succeeds**, and `DeadLetterNeedsPerson` pages with no row to show (the counter
+rises on every attempt). Fix what refuses the insert into `common.dead_letter` (database down, grant, schema); the row
+is then written and delivery resumes. Nothing has to be replayed by hand. An outage longer than the outbox's
+acknowledgement deadline can leave more than one row for the same message.
+
 ## Check
 
 Dead letters of the last day, newest first (run as the owner role, `psql "$OWNER_DSN"`):
