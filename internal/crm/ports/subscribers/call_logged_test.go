@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -150,5 +151,26 @@ func TestCallbackReminderCreator_ALostLeadIsAcknowledgedAndGetsNothing(t *testin
 	}
 	if len(reminders.ByID) != 0 {
 		t.Fatalf("a lost lead got %d reminders", len(reminders.ByID))
+	}
+}
+
+// The note's clock times are the company's, not UTC.
+func TestCallbackReminderCreator_NoteShowsTheCompanysClockTimes(t *testing.T) {
+	t.Parallel()
+	leads := crmleadtest.NewFakeRepository()
+	reminders := remindertest.NewFakeRepository()
+	tid := uuid.New()
+	leadID := seedLeadForCallback(t, leads, tenancy.ID(tid.String()))
+	create := command.NewCreateReminderHandler(leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedSubNow,
+		func() reminder.ID { return reminder.ID(ids.NewV7().String()) })
+	start := time.Date(2031, 3, 10, 4, 30, 0, 0, time.UTC)
+	err := subscribers.NewCallbackReminderCreator(create).Handle(t.Context(), &integrationevents.CrmCallLoggedV1{
+		CallID: uuid.New(), LeadID: uuid.MustParse(leadID.String()), TenantIDClaim: tid, Outcome: "callback_requested",
+		LoggedByMembershipID: uuid.New(), CallbackWindowStartAt: start, CallbackWindowEndAt: start.Add(time.Hour), OccurredAtUTC: pinnedSubNow(),
+	})
+	require.NoError(t, err)
+	require.Len(t, reminders.ByID, 1)
+	for _, r := range reminders.ByID {
+		require.Contains(t, r.Notes(), "10:00–11:00")
 	}
 }

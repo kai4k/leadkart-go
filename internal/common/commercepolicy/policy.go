@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 // Policy is a company's full commerce policy. The zero value is not a valid
@@ -230,6 +231,12 @@ const (
 	TargetsBilled = "billed"
 	TargetsBooked = "booked"
 )
+
+// CompanyZone is the zone every company's clock times and dates are read and written in. The offset
+// is market data no company can change (see the registry), so there is one zone.
+func CompanyZone() *time.Location {
+	return time.FixedZone("company", Default().Expiry.BusinessDayUTCOffsetMinutes*60)
+}
 
 // Default is THE defaults of the policy. It is the only place a default value
 // is written: a company with no stored policy reads it (through [Initial]),

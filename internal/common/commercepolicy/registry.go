@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 )
 
 // Kind is the value shape of a setting.
@@ -242,7 +244,7 @@ func Apply(p Policy, changes Changes, now time.Time) (Result, FieldErrors) {
 	}
 	for fy, date := range next.Tax.AnnualReturnFiled {
 		if d, err := time.Parse(DateLayout, date); err == nil && p.Tax.AnnualReturnFiled[fy] != date &&
-			d.After(now.UTC().AddDate(0, 0, 1)) {
+			d.After(expiry.BusinessDay(now, p.Expiry.BusinessDayUTCOffsetMinutes)) {
 			errs.add(AnnualReturnKey, CodeInFuture)
 		}
 	}

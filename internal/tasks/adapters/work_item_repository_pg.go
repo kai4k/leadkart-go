@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
@@ -317,12 +319,16 @@ func (r *WorkItemRepository) CountDashboard(ctx context.Context, tenantID tenanc
 		}
 	}
 
+	off := commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes
+	dayStart := expiry.DayStart(expiry.BusinessDay(asOf, off), off)
+
 	var out workitem.DashboardCounts
 	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		row, err := q.DashboardCounts(ctx, db.DashboardCountsParams{
 			TenantID:             pgconv.PgUUID(tid),
-			AsOf:                 pgconv.PgRequiredTimestamp(asOf),
+			DayStart:             pgconv.PgRequiredTimestamp(dayStart),
+			DayEnd:               pgconv.PgRequiredTimestamp(dayStart.AddDate(0, 0, 1)),
 			VisibleMembershipIds: visible,
 			AlsoAssignedBy:       pgUUIDOpt(alsoAssignedBy),
 		})

@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -73,10 +74,10 @@ const (
 	productItemMax    = 100
 )
 
-// companyZone is the company day an imported date alone is read in: India, the one zone a company has.
+// companyZone is the zone an imported date or clock time is read in.
 //
 //nolint:gochecknoglobals // read-only
-var companyZone = time.FixedZone("IST", 5*3600+30*60)
+var companyZone = commercepolicy.CompanyZone()
 
 // leadRow is a lead row after the row rules: the profile, the state it lands with, the values it dropped
 // (notes), and why it cannot land (reasons; then it is to fix).

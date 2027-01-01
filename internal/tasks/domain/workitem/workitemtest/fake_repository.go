@@ -11,6 +11,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
@@ -233,7 +235,8 @@ func (r *FakeRepository) CountDashboard(_ context.Context, tenantID tenancy.ID, 
 	}
 	hasFilter := visibleMembershipIDs != nil
 
-	asOfDay := truncateDay(asOf)
+	off := commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes
+	asOfDay := expiry.BusinessDay(asOf, off)
 	out := workitem.DashboardCounts{}
 	for _, w := range r.ByID {
 		if _, deleted := r.Deleted[w.ID()]; deleted {
@@ -247,7 +250,7 @@ func (r *FakeRepository) CountDashboard(_ context.Context, tenantID tenancy.ID, 
 				continue
 			}
 		}
-		dueDay := truncateDay(w.DueAt())
+		dueDay := expiry.BusinessDay(w.DueAt(), off)
 		switch w.State() {
 		case workitem.StatePending, workitem.StateInProgress:
 			if w.State() == workitem.StatePending {
@@ -263,20 +266,12 @@ func (r *FakeRepository) CountDashboard(_ context.Context, tenantID tenancy.ID, 
 		case workitem.StateOverdue:
 			out.Overdue++
 		case workitem.StateCompleted:
-			if truncateDay(w.CompletedAt()).Equal(asOfDay) {
+			if expiry.BusinessDay(w.CompletedAt(), off).Equal(asOfDay) {
 				out.CompletedToday++
 			}
 		}
 	}
 	return out, nil
-}
-
-func truncateDay(t time.Time) time.Time {
-	if t.IsZero() {
-		return time.Time{}
-	}
-	t = t.UTC()
-	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 }
 
 func matchesFilter(w *workitem.WorkItem, f workitem.ListFilter) bool {

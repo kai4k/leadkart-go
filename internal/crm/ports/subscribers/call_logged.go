@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -97,14 +98,15 @@ func (h *CallbackReminderCreator) Handle(ctx context.Context, evt *integrationev
 // describing the originating call. The reminder's primary identity is
 // the SourceCallLogID; notes are a UX nicety.
 func callbackReminderNotes(evt *integrationevents.CrmCallLoggedV1) string {
+	zone := commercepolicy.CompanyZone()
 	if evt.CallbackWindowEndAt.IsZero() {
 		return fmt.Sprintf("callback requested at %s (call %s)",
-			evt.CallbackWindowStartAt.Format(time.RFC3339),
+			evt.CallbackWindowStartAt.In(zone).Format(time.RFC3339),
 			short(evt.CallID))
 	}
 	return fmt.Sprintf("callback window %s–%s (call %s)",
-		evt.CallbackWindowStartAt.Format(hhmm),
-		evt.CallbackWindowEndAt.Format(hhmm),
+		evt.CallbackWindowStartAt.In(zone).Format(hhmm),
+		evt.CallbackWindowEndAt.In(zone).Format(hhmm),
 		short(evt.CallID))
 }
 

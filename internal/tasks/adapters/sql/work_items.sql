@@ -193,10 +193,10 @@ GROUP  BY state;
 
 -- name: DashboardCounts :one
 -- Single-query CTE produces the BRD §6.8 dashboard counts:
---   today           — open tasks due on the same UTC day as as_of
---   upcoming        — open tasks due after as_of's UTC day
+--   today           — open tasks due in [day_start, day_end), the company's day
+--   upcoming        — open tasks due at or after day_end
 --   overdue         — tasks in StateOverdue
---   completed_today — tasks completed on the same UTC day as as_of
+--   completed_today — tasks completed in [day_start, day_end)
 --   total_pending   — tasks in StatePending
 --   total_in_progress — tasks in StateInProgress
 --
@@ -216,20 +216,18 @@ WITH scoped AS (
 SELECT
     COUNT(*) FILTER (
         WHERE state IN ('pending', 'in_progress', 'in_review')
-          AND date_trunc('day', due_at AT TIME ZONE 'UTC')
-              = date_trunc('day', sqlc.arg('as_of')::timestamptz AT TIME ZONE 'UTC')
+          AND due_at >= sqlc.arg('day_start')::timestamptz
+          AND due_at < sqlc.arg('day_end')::timestamptz
     ) AS today,
     COUNT(*) FILTER (
         WHERE state IN ('pending', 'in_progress', 'in_review')
-          AND date_trunc('day', due_at AT TIME ZONE 'UTC')
-              > date_trunc('day', sqlc.arg('as_of')::timestamptz AT TIME ZONE 'UTC')
+          AND due_at >= sqlc.arg('day_end')::timestamptz
     ) AS upcoming,
     COUNT(*) FILTER (WHERE state = 'overdue') AS overdue,
     COUNT(*) FILTER (
         WHERE state = 'completed'
-          AND completed_at IS NOT NULL
-          AND date_trunc('day', completed_at AT TIME ZONE 'UTC')
-              = date_trunc('day', sqlc.arg('as_of')::timestamptz AT TIME ZONE 'UTC')
+          AND completed_at >= sqlc.arg('day_start')::timestamptz
+          AND completed_at < sqlc.arg('day_end')::timestamptz
     ) AS completed_today,
     COUNT(*) FILTER (WHERE state = 'pending') AS total_pending,
     COUNT(*) FILTER (WHERE state = 'in_progress') AS total_in_progress

@@ -401,7 +401,7 @@ func normaliseFollowUp(r ImportFollowUpRow, now time.Time) (parsedCall, []bulkim
 	return p, reasons
 }
 
-// readCallTime reads YYYY-MM-DD (10:00 India time) or YYYY-MM-DD HH:MM, or RFC 3339.
+// readCallTime reads YYYY-MM-DD (10:00 company time) or YYYY-MM-DD HH:MM, or RFC 3339.
 func readCallTime(s string) (at time.Time, dateOnly, ok bool) {
 	if d, ok := bulkimport.ParseDate(s); ok {
 		return time.Date(d.Year(), d.Month(), d.Day(), followUpClockHour, 0, 0, 0, companyZone).UTC(), true, true

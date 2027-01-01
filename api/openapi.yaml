@@ -6195,8 +6195,8 @@ paths:
         paginated with `cursor` and `page_size`.
         Every item carries its stock totals and earliest expiry
         (see `ProductDto`), read in the same statement as the page. Filters
-        narrow the result set and combine with AND. "Today" is the current
-        UTC date; a batch is expired when its expiry date is today or
+        narrow the result set and combine with AND. "Today" is the company\'s
+        business day; a batch is expired when its expiry date is today or
         earlier.
 
         Refusals this list adds to the shared ones: 400 `invalid_status_filter` (`status` is not active,

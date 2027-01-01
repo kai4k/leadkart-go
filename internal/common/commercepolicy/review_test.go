@@ -121,6 +121,10 @@ func TestApply_AnnualReturnFiledIsCappedAndDatesMakeSense(t *testing.T) {
 	if _, errs := applyAt(p, future); !slices.Contains(errs["tax.annual_return_filed"], commercepolicy.CodeInFuture) {
 		t.Fatalf("a filing date in the future: %v", errs)
 	}
+	tomorrow := changes(t, map[string]any{"tax.annual_return_filed": map[string]string{"2025-26": "2026-11-24"}})
+	if _, errs := applyAt(p, tomorrow); !slices.Contains(errs["tax.annual_return_filed"], commercepolicy.CodeInFuture) {
+		t.Fatalf("tomorrow is in the future: %v", errs)
+	}
 	big := map[string]string{}
 	for i := range 21 {
 		big[fmt.Sprintf("%d-%02d", 2000+i, (2001+i)%100)] = "2026-01-01"

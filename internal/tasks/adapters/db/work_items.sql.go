@@ -65,20 +65,18 @@ WITH scoped AS (
 SELECT
     COUNT(*) FILTER (
         WHERE state IN ('pending', 'in_progress', 'in_review')
-          AND date_trunc('day', due_at AT TIME ZONE 'UTC')
-              = date_trunc('day', $4::timestamptz AT TIME ZONE 'UTC')
+          AND due_at >= $4::timestamptz
+          AND due_at < $5::timestamptz
     ) AS today,
     COUNT(*) FILTER (
         WHERE state IN ('pending', 'in_progress', 'in_review')
-          AND date_trunc('day', due_at AT TIME ZONE 'UTC')
-              > date_trunc('day', $4::timestamptz AT TIME ZONE 'UTC')
+          AND due_at >= $5::timestamptz
     ) AS upcoming,
     COUNT(*) FILTER (WHERE state = 'overdue') AS overdue,
     COUNT(*) FILTER (
         WHERE state = 'completed'
-          AND completed_at IS NOT NULL
-          AND date_trunc('day', completed_at AT TIME ZONE 'UTC')
-              = date_trunc('day', $4::timestamptz AT TIME ZONE 'UTC')
+          AND completed_at >= $4::timestamptz
+          AND completed_at < $5::timestamptz
     ) AS completed_today,
     COUNT(*) FILTER (WHERE state = 'pending') AS total_pending,
     COUNT(*) FILTER (WHERE state = 'in_progress') AS total_in_progress
@@ -89,7 +87,8 @@ type DashboardCountsParams struct {
 	TenantID             pgtype.UUID
 	VisibleMembershipIds []pgtype.UUID
 	AlsoAssignedBy       pgtype.UUID
-	AsOf                 pgtype.Timestamptz
+	DayStart             pgtype.Timestamptz
+	DayEnd               pgtype.Timestamptz
 }
 
 type DashboardCountsRow struct {
@@ -103,10 +102,10 @@ type DashboardCountsRow struct {
 
 // Single-query CTE produces the BRD §6.8 dashboard counts:
 //
-//	today           — open tasks due on the same UTC day as as_of
-//	upcoming        — open tasks due after as_of's UTC day
+//	today           — open tasks due in [day_start, day_end), the company's day
+//	upcoming        — open tasks due at or after day_end
 //	overdue         — tasks in StateOverdue
-//	completed_today — tasks completed on the same UTC day as as_of
+//	completed_today — tasks completed in [day_start, day_end)
 //	total_pending   — tasks in StatePending
 //	total_in_progress — tasks in StateInProgress
 //
@@ -119,7 +118,8 @@ func (q *Queries) DashboardCounts(ctx context.Context, arg DashboardCountsParams
 		arg.TenantID,
 		arg.VisibleMembershipIds,
 		arg.AlsoAssignedBy,
-		arg.AsOf,
+		arg.DayStart,
+		arg.DayEnd,
 	)
 	var i DashboardCountsRow
 	err := row.Scan(

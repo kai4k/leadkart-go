@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -404,13 +405,13 @@ func checkReason(reason string, requiredForTax bool) (string, error) {
 const CodeInFuture = commercepolicy.CodeInFuture
 
 // confirmedOnCode returns the code a confirmation date breaks, or "". A date
-// after tomorrow (UTC) is in the future whatever the company's time zone.
+// after the company's today is in the future.
 func confirmedOnCode(date string, now time.Time) string {
 	if code := commercepolicy.CheckDate(date); code != "" {
 		return code
 	}
 	d, _ := time.Parse(commercepolicy.DateLayout, date)
-	if d.After(now.UTC().AddDate(0, 0, 1)) {
+	if d.After(expiry.BusinessDay(now, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes)) {
 		return CodeInFuture
 	}
 	return ""

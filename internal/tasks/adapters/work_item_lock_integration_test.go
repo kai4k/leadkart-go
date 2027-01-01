@@ -145,3 +145,25 @@ func TestWorkItemRepository_OtherTenantsTaskIsNotFound(t *testing.T) {
 	})
 	require.ErrorIs(t, err, workitem.ErrNotFound)
 }
+
+// The dashboard's "today" is the company's day, not the UTC day.
+func TestWorkItemRepository_DashboardDaysAreTheCompanysDays(t *testing.T) {
+	t.Parallel()
+	repo, tid, _, owner, _ := newLockFixture(t)
+	asOf := time.Date(2031, 3, 10, 4, 30, 0, 0, time.UTC) // 10:00 in the company's zone
+	add := func(due time.Time) {
+		w, err := workitem.NewManual(workitem.NewParams{
+			ID: workitem.ID(uuid.NewString()), TenantID: tid, Type: workitem.TypeFollowUp, Priority: workitem.PriorityMedium, Title: "Call",
+			AssignedToMembershipID: owner, AssignedByMembershipID: owner, CreatedByMembershipID: owner, DueAt: due, Now: asOf,
+		})
+		require.NoError(t, err)
+		require.NoError(t, repo.Add(t.Context(), w))
+	}
+	add(time.Date(2031, 3, 9, 20, 30, 0, 0, time.UTC))  // 02:00 on the 10th: today
+	add(time.Date(2031, 3, 10, 20, 30, 0, 0, time.UTC)) // 02:00 on the 11th: upcoming
+
+	got, err := repo.CountDashboard(t.Context(), tid, nil, "", asOf)
+	require.NoError(t, err)
+	require.Equal(t, 1, got.Today, "today")
+	require.Equal(t, 1, got.Upcoming, "upcoming")
+}
