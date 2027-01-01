@@ -64,7 +64,7 @@ func newProjectionRigOver(p *pgxpool.Pool) *projectionRig {
 	claimed := adapters.NewClaimedKeys(p, tx)
 	return &projectionRig{
 		tid: tenancy.ID(uuid.NewString()), tx: tx, rows: rows, claimed: claimed, actor: uuid.New(),
-		apply: newApplyHandler(p, tx, log), record: command.NewRecordChunkHandler(log.Chunks(), log),
+		apply: newApplyHandler(p, tx, log), record: command.NewRecordChunkHandler(log.Chunks(), log, adapters.NewOutboxEnqueuer()),
 	}
 }
 
@@ -92,7 +92,7 @@ func newApplyHandler(p *pgxpool.Pool, tx *pg.Transactor, log *adapters.ImportLog
 // newIngest is the shipped ingest the subscribers share, as cmd/worker wires it.
 func newIngest(t *testing.T, tx *pg.Transactor, log *adapters.ImportLogRepository) subscribers.ChunkIngest {
 	t.Helper()
-	return subscribers.NewChunkIngest(tx, newApplyHandler(importsPool(t), tx, log), command.NewRecordChunkHandler(log.Chunks(), log))
+	return subscribers.NewChunkIngest(tx, newApplyHandler(importsPool(t), tx, log), command.NewRecordChunkHandler(log.Chunks(), log, adapters.NewOutboxEnqueuer()))
 }
 
 // recordIn runs the record handler as the subscriber does: in a tenant transaction of its own opening.

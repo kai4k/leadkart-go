@@ -106,6 +106,7 @@ var selfServiceRoutes = map[string]string{
 	"GET /api/v1/tasks/work-items/{workItemId}/reviews":        "self: your own records need no permission (owner rule); the handler's scope adds others only with a read permission",
 	"GET /api/v1/notifications":                                "self: the caller's own inbox (owner rule)",
 	"GET /api/v1/notifications/unread-count":                   "self: the caller's own inbox (owner rule)",
+	"GET /api/v1/notifications/preferences":                    "self: the caller's own notification settings (owner rule)",
 	// Own figures (REJECT scope).
 	"GET /api/v1/analytics/activity-targets":              "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",
 	"GET /api/v1/analytics/leaderboards":                  "self: your own figures need no permission (owner rule); the handler's scope adds others only with view_team or tenant.admin",

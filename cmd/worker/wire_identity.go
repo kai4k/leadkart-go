@@ -46,6 +46,10 @@ func wireIdentity(deps hostDeps, workers *river.Workers, signingKey string, resu
 	)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register retention purge worker: %w", err)
 	}
+	if err := river.AddWorkerSafely(workers, identityjobs.NewDrugLicenceExpiryScanWorker(
+		adapters.NewDrugLicenceExpiryRepository(tx), logger, time.Now)); err != nil {
+		return moduleWiring{}, fmt.Errorf("register drug licence expiry scan worker: %w", err)
+	}
 	return moduleWiring{
 		handlers: handlers,
 		periodics: []*river.PeriodicJob{
@@ -57,6 +61,11 @@ func wireIdentity(deps hostDeps, workers *river.Workers, signingKey string, resu
 				&river.PeriodicJobOpts{RunOnStart: false},
 			),
 			jobs.RetentionPurgePeriodicJob(),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(24*time.Hour),
+				func() (river.JobArgs, *river.InsertOpts) { return identityjobs.DrugLicenceExpiryScanJob{}, nil },
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
 		},
 	}, nil
 }

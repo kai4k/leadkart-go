@@ -115,3 +115,14 @@ SET    state   = 'read',
 WHERE  tenant_id = $1
 AND    recipient_membership_id = $2
 AND    state = 'unread';
+
+-- name: UpsertPreference :exec
+INSERT INTO notifications.preferences (tenant_id, membership_id, category, muted, updated_at)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (tenant_id, membership_id, category)
+DO UPDATE SET muted = EXCLUDED.muted, updated_at = EXCLUDED.updated_at;
+
+-- name: ListMutedCategories :many
+SELECT category FROM notifications.preferences
+WHERE  tenant_id = $1 AND membership_id = $2 AND muted
+ORDER  BY category;

@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
+	"github.com/leadkart/leadkart-go/internal/imports/integrationevents"
 )
 
 // ErrMalformedChunk is returned for a chunk event the log cannot record (no tenant, no import or
@@ -36,14 +37,15 @@ type ChunkOutcome struct {
 type RecordChunkHandler struct {
 	ledger  importlog.ChunkLedger
 	entries importlog.Repository
+	outbox  OutboxEnqueuer
 }
 
 // NewRecordChunkHandler wires the handler.
-func NewRecordChunkHandler(ledger importlog.ChunkLedger, entries importlog.Repository) RecordChunkHandler {
-	if ledger == nil || entries == nil {
-		panic("imports command: NewRecordChunkHandler ledger and entries required")
+func NewRecordChunkHandler(ledger importlog.ChunkLedger, entries importlog.Repository, outbox OutboxEnqueuer) RecordChunkHandler {
+	if ledger == nil || entries == nil || outbox == nil {
+		panic("imports command: NewRecordChunkHandler ledger, entries and outbox required")
 	}
-	return RecordChunkHandler{ledger: ledger, entries: entries}
+	return RecordChunkHandler{ledger: ledger, entries: entries, outbox: outbox}
 }
 
 // Handle records o once. A malformed outcome is [ErrMalformedChunk] before anything is written.
@@ -66,14 +68,31 @@ func (h RecordChunkHandler) Handle(ctx context.Context, o ChunkOutcome) error {
 	if err != nil || !added {
 		return err
 	}
-	err = h.entries.UpdateByID(ctx, o.TenantID, id, func(e *importlog.Entry) (bool, error) {
+	if err := h.record(ctx, o, id, string(kind), chunk); err != nil {
+		return err
+	}
+	if !chunk.Committed || !chunk.Last || chunk.Retry {
+		return nil
+	}
+	tenant, err := uuid.Parse(o.TenantID.String())
+	if err != nil {
+		return fmt.Errorf("%w: tenant %q is not a uuid", ErrMalformedChunk, o.TenantID)
+	}
+	return h.outbox.EnqueueInTx(ctx, integrationevents.ImportFinishedV1{TenantIDClaim: tenant, ImportID: f.ImportID,
+		Kind: string(kind), FileName: f.FileName, ActorMembershipID: f.ActorMembershipID, OccurredAtUTC: f.At})
+}
+
+// record adds the chunk to its import's line, opening the line on the first.
+func (h RecordChunkHandler) record(ctx context.Context, o ChunkOutcome, id importlog.ID, kind string, chunk importlog.Chunk) error {
+	f := o.Facts
+	err := h.entries.UpdateByID(ctx, o.TenantID, id, func(e *importlog.Entry) (bool, error) {
 		e.Record(chunk)
 		return true, nil
 	})
 	if !errors.Is(err, importlog.ErrNotFound) {
 		return err
 	}
-	e, err := importlog.New(o.TenantID, id, string(kind), f.FileName, logActor(f.ActorMembershipID, f.OperatorPersonID), chunk)
+	e, err := importlog.New(o.TenantID, id, kind, f.FileName, logActor(f.ActorMembershipID, f.OperatorPersonID), chunk)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrMalformedChunk, err)
 	}

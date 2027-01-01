@@ -3,6 +3,7 @@ package notification
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -77,6 +78,13 @@ type Repository interface {
 	UpdateAllUnreadForRecipient(
 		ctx context.Context, tenantID tenancy.ID, recipient memberid.ID, readAt int64,
 	) (int64, error)
+
+	// UpdateByKeys records whether the member wants no more notices of this category, adding the row on the
+	// member's first choice.
+	UpdateByKeys(ctx context.Context, tenantID tenancy.ID, member memberid.ID, c Category, muted bool, at time.Time) error
+
+	// ListMuted returns the categories the member has switched off.
+	ListMuted(ctx context.Context, tenantID tenancy.ID, member memberid.ID) ([]Category, error)
 }
 
 // RepeatsAfterTheWindow reports whether a notice of this source type and category may legitimately reach the same

@@ -19,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog/importlogtest"
+	"github.com/leadkart/leadkart-go/internal/imports/integrationevents"
 )
 
 var (
@@ -38,12 +39,15 @@ func (u tenantUoW) WithinTenantTx(ctx context.Context, tenantID tenancy.ID, fn f
 
 type rig struct {
 	entries *importlogtest.FakeRepository
+	outbox  *commandtest.FakeOutbox
 }
 
-func newRig() *rig { return &rig{entries: importlogtest.NewFakeRepository()} }
+func newRig() *rig {
+	return &rig{entries: importlogtest.NewFakeRepository(), outbox: &commandtest.FakeOutbox{}}
+}
 
 func (r *rig) handler() command.RecordChunkHandler {
-	return command.NewRecordChunkHandler(r.entries.Chunks(), r.entries)
+	return command.NewRecordChunkHandler(r.entries.Chunks(), r.entries, r.outbox)
 }
 
 func facts(chunk uuid.UUID, created, failed int, last bool, when time.Time) bulkimport.ChunkFacts {
@@ -211,4 +215,19 @@ func TestRecordChunk_SharesTheChunkLedger(t *testing.T) {
 	require.Equal(t, 1, rows.Len(), "the redelivered chunk applied nothing more")
 	require.Equal(t, 1, r.entries.ChunkCount())
 	require.Equal(t, 1, r.entry(t).Failed(), "and recorded nothing more")
+}
+
+func TestRecordChunk_TheLastCommittedChunkAnnouncesTheFinishedImportOnce(t *testing.T) {
+	t.Parallel()
+	r := newRig()
+	h := r.handler()
+	first := command.ChunkOutcome{Facts: facts(uuid.New(), 500, 0, false, at), TenantID: tenantA, Committed: true}
+	last := command.ChunkOutcome{Facts: facts(uuid.New(), 12, 0, true, at.Add(time.Minute)), TenantID: tenantA, Committed: true}
+	for _, o := range []command.ChunkOutcome{first, last, last} {
+		require.NoError(t, h.Handle(t.Context(), o))
+	}
+	require.Equal(t, []integrationevents.Event{integrationevents.ImportFinishedV1{
+		TenantIDClaim: uuid.MustParse(tenantA.String()), ImportID: importID, Kind: "users", FileName: "team.xlsx",
+		ActorMembershipID: actor, OccurredAtUTC: at.Add(time.Minute),
+	}}, r.outbox.Events)
 }

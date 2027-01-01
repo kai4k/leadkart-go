@@ -22,3 +22,8 @@ type InboxLister interface {
 type UnreadCounter interface {
 	CountUnreadForRecipient(ctx context.Context, tenantID tenancy.ID, recipient memberid.ID) (int64, error)
 }
+
+// MutedCategoryLister reads the categories a member switched off.
+type MutedCategoryLister interface {
+	ListMuted(ctx context.Context, tenantID tenancy.ID, member memberid.ID) ([]notification.Category, error)
+}

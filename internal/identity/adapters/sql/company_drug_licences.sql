@@ -42,3 +42,10 @@ WHERE tenant_id = ANY(sqlc.arg(tenant_ids)::uuid[])
   AND active
   AND valid_from <= sqlc.arg(day)::date
   AND (valid_to IS NULL OR valid_to >= sqlc.arg(day)::date);
+
+-- name: ListExpiringDrugLicences :many
+-- Every company's active licences whose last valid day is in the window, for the daily notice.
+SELECT tenant_id, id, number, valid_to FROM identity.company_drug_licences
+WHERE active
+  AND valid_to BETWEEN sqlc.arg(from_day)::date AND sqlc.arg(to_day)::date
+ORDER BY tenant_id, valid_to, id;

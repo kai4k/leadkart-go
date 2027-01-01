@@ -29,11 +29,18 @@ var DedupWindow = 5 * time.Minute
 type FakeRepository struct {
 	Store         map[notification.ID]*notification.Notification
 	DrainedEvents []notification.Event
+	muted         map[mute]bool
+}
+
+type mute struct {
+	tenant   tenancy.ID
+	member   memberid.ID
+	category notification.Category
 }
 
 // NewFakeRepository constructs an empty fake.
 func NewFakeRepository() *FakeRepository {
-	return &FakeRepository{Store: make(map[notification.ID]*notification.Notification)}
+	return &FakeRepository{Store: make(map[notification.ID]*notification.Notification), muted: map[mute]bool{}}
 }
 
 // Compile-time interface conformance.
@@ -172,4 +179,21 @@ func (r *FakeRepository) UpdateAllUnreadForRecipient(
 		}
 	}
 	return affected, nil
+}
+
+// UpdateByKeys satisfies [notification.Repository].
+func (r *FakeRepository) UpdateByKeys(_ context.Context, tid tenancy.ID, member memberid.ID, c notification.Category, muted bool, _ time.Time) error {
+	r.muted[mute{tid, member, c}] = muted
+	return nil
+}
+
+// ListMuted satisfies [notification.Repository].
+func (r *FakeRepository) ListMuted(_ context.Context, tid tenancy.ID, member memberid.ID) ([]notification.Category, error) {
+	var out []notification.Category
+	for k, muted := range r.muted {
+		if muted && k.tenant == tid && k.member == member {
+			out = append(out, k.category)
+		}
+	}
+	return out, nil
 }

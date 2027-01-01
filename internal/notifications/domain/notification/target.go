@@ -65,6 +65,11 @@ const (
 	TargetDailyReport          = "daily_report"
 	TargetPerformanceReview    = "performance_review"
 	TargetMyDay                = "my_day"
+	// TargetReceipt is a customer's payment; TargetImport a finished import (the source type names its
+	// kind); TargetCompanyLicences the company's drug licences page.
+	TargetReceipt         = "receipt"
+	TargetImport          = "import"
+	TargetCompanyLicences = "company_licences"
 )
 
 // TargetKinds is the closed list of kinds (the OpenAPI enum).
@@ -75,6 +80,7 @@ func TargetKinds() []string {
 		TargetPurchaseBill, TargetTeam, TargetPermissionRequests, TargetAccount, TargetEmailChangeRequest,
 		TargetStaffEmailChangeRequest, TargetTeamMember, TargetOpeningReceivable, TargetOpeningPayable, TargetMarketplace, TargetJobWorkChallan, TargetExport,
 		TargetLeaveRequest, TargetAttendanceCorrection, TargetDailyReport, TargetPerformanceReview, TargetMyDay,
+		TargetReceipt, TargetImport, TargetCompanyLicences,
 	}
 }
 
@@ -110,6 +116,7 @@ var recordKinds = map[string]string{
 	"attendance_correction":          TargetAttendanceCorrection,
 	"daily_report":                   TargetDailyReport,
 	"performance_review":             TargetPerformanceReview,
+	"receipt":                        TargetReceipt,
 }
 
 // pageKinds maps a source type that points at a page, not a record, to its kind.
@@ -127,7 +134,11 @@ var pageKinds = map[string]string{
 	"mfa_recovery_code_used":         TargetAccount,
 	"marketplace_allowance":          TargetMarketplace,
 	"daily_report_due":               TargetMyDay,
+	"drug_licence_expiry":            TargetCompanyLicences,
 }
+
+// ImportDoneSourcePrefix opens the source type of a finished import, followed by the import's kind.
+const ImportDoneSourcePrefix = "import_done_"
 
 // TargetOf derives the target from a notification's source type and id; ok is false for a source the
 // web has no page for (a manual notice, or a type this list does not know yet).
@@ -136,6 +147,9 @@ func TargetOf(sourceType, sourceID string) (Target, bool) {
 		return Target{Kind: kind}, true
 	}
 	kind, ok := recordKinds[sourceType]
+	if strings.HasPrefix(sourceType, ImportDoneSourcePrefix) {
+		kind, ok = TargetImport, true
+	}
 	if !ok {
 		return Target{}, false
 	}

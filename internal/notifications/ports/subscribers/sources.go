@@ -1,5 +1,10 @@
 package subscribers
 
+import (
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
+)
+
 // Idempotent by subscriber-files: this file holds constants only, no handler; each
 // subscriber that uses them declares its own idempotency strategy.
 
@@ -70,11 +75,16 @@ const (
 	SourceDailyReport          = "daily_report"
 	SourceDailyReportDue       = "daily_report_due"
 	SourcePerformanceReview    = "performance_review"
+	// SourceReceipt is a customer's payment; SourceDrugLicenceExpiry the company's own licence lapsing
+	// (its source id opens with the licence). A finished import's is notification.ImportDoneSourcePrefix
+	// and the kind.
+	SourceReceipt           = "receipt"
+	SourceDrugLicenceExpiry = "drug_licence_expiry"
 )
 
 // SourceTypes is every source type the subscribers write.
 func SourceTypes() []string {
-	return []string{
+	types := []string{
 		SourceLead, SourceLeadBatch, SourceReminder, SourceWorkItem, SourceOrder, SourceTargetPlan, SourceApprovalRequest,
 		SourceInvoiceDueSoon, SourceInvoiceOverdue, SourceChequeBounced, SourceBatchExpiryTier, SourceBatchExpired,
 		SourceProductReorder, SourcePurchaseOrderOverdue, SourcePurchaseBillDue, SourcePurchaseJobWorkReturnDue, SourceHandoverAdmin, SourceHandoverLead,
@@ -83,5 +93,10 @@ func SourceTypes() []string {
 		SourceMembersAdded, SourceMemberSignedInElsewhere, SourceOpeningReceivableDueSoon, SourceOpeningReceivableOverdue,
 		SourcePurchaseOpeningPayableDue,
 		SourceLeaveRequest, SourceAttendanceCorrection, SourceDailyReport, SourceDailyReportDue, SourcePerformanceReview,
+		SourceReceipt, SourceDrugLicenceExpiry,
 	}
+	for _, k := range bulkimport.Kinds() {
+		types = append(types, notification.ImportDoneSourcePrefix+string(k))
+	}
+	return types
 }

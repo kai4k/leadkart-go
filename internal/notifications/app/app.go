@@ -21,10 +21,12 @@ type Commands struct {
 	MarkRead           command.MarkNotificationReadHandler
 	Dismiss            command.DismissNotificationHandler
 	MarkAllRead        command.MarkAllReadHandler
+	SetCategoryMuted   command.SetCategoryMutedHandler
 }
 
 // Queries aggregates all Notifications query handlers.
 type Queries struct {
-	ListInbox   query.ListInboxHandler
-	UnreadCount query.UnreadCountHandler
+	ListInbox           query.ListInboxHandler
+	UnreadCount         query.UnreadCountHandler
+	CategoryPreferences query.CategoryPreferencesHandler
 }

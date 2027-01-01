@@ -33,6 +33,24 @@ type NotificationTargetDto struct {
 	ID   string `json:"id,omitzero"`
 }
 
+// PreferenceDto is the caller's setting of one notification category. Mutable is false for the sign-in
+// safety notices, which always arrive.
+type PreferenceDto struct {
+	Category string `json:"category"`
+	Muted    bool   `json:"muted"`
+	Mutable  bool   `json:"mutable"`
+}
+
+// PreferencesResponse is the wire shape for GET /api/v1/notifications/preferences.
+type PreferencesResponse struct {
+	Items []PreferenceDto `json:"items"`
+}
+
+// SetPreferenceRequest is the body of PUT /api/v1/notifications/preferences/{categoryId}.
+type SetPreferenceRequest struct {
+	Muted *bool `json:"muted"`
+}
+
 // ListNotificationsResponse is the wire shape for GET /api/v1/notifications.
 type ListNotificationsResponse struct {
 	Items      []NotificationDto `json:"items"`
@@ -55,6 +73,7 @@ const (
 	errCodeInvalidCursor         = "invalid_cursor"
 	errCodeInvalidState          = "invalid_state"
 	errCodeInvalidCategory       = "invalid_category"
+	errCodeInvalidPreference     = "invalid_preference"
 	errCodeInvalidInclude        = "invalid_include"
 	errCodeInvalidNotificationID = "invalid_notification_id"
 	errCodeNotificationNotFound  = "notification_not_found"

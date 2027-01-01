@@ -404,6 +404,14 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Remedy:** none needed: the daily scan raises it again while it is true.
 - **Tell:** nobody.
 
+### notifications.subscribers.DrugLicenceExpiring
+
+- **Does:** on `identity.drug_licence_expiring.v1`, tells the company's administrators a drug licence is lapsing or has lapsed.
+- **Missed:** one inbox notice; the claim is about today, so a late one could be false.
+- **Check:** `SELECT id, number, valid_to FROM identity.company_drug_licences WHERE tenant_id = '<tenant>' AND id = '<licence_id>';`
+- **Remedy:** none needed: the daily licence scan raises it again while it is true.
+- **Tell:** nobody.
+
 ### notifications.subscribers.EmailChangeRequested
 
 - **Does:** on `identity.email_change_requested.v1`, tells everyone who may decide a sign-in email change that it waits.

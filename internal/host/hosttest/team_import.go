@@ -48,7 +48,7 @@ func runImportLogOver(t *testing.T, f HTTPFixture, wrapInbox func(importsinbox.R
 	}
 	apply := importscommand.NewApplyChunkHandler(repo.Chunks(), importsadapters.NewClaimedKeys(ap, atx), rows,
 		importsadapters.NewOutboxEnqueuer(), time.Now, log)
-	ingest := importssubscribers.NewChunkIngest(atx, apply, importscommand.NewRecordChunkHandler(repo.Chunks(), repo))
+	ingest := importssubscribers.NewChunkIngest(atx, apply, importscommand.NewRecordChunkHandler(repo.Chunks(), repo, importsadapters.NewOutboxEnqueuer()))
 	sub := importssubscribers.NewIdentityChunksSubscriber(ingest)
 	suppliers := importssubscribers.NewPurchaseChunksSubscriber(ingest)
 	catalog := importssubscribers.NewInventoryChunksSubscriber(ingest)

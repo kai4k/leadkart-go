@@ -206,7 +206,7 @@ func TestRecordChunk_AnotherCompanysImportIDOpensItsOwnLine(t *testing.T) {
 	e := newEntry(t, a, "users", t0, importlog.Actor{})
 	require.NoError(t, repo.Add(t.Context(), e))
 
-	h := command.NewRecordChunkHandler(repo.Chunks(), repo)
+	h := command.NewRecordChunkHandler(repo.Chunks(), repo, adapters.NewOutboxEnqueuer())
 	chunk := uuid.New()
 	require.NoError(t, recordIn(t, tx, h, command.ChunkOutcome{TenantID: b, Committed: true, Facts: bulkimport.ChunkFacts{
 		ImportID: uuid.MustParse(e.ID().String()), ChunkID: chunk, Kind: bulkimport.KindUsers, FileName: "b.csv", Created: 9, At: t0,
@@ -241,11 +241,11 @@ func TestRecordChunk_TheLedgerRowAndTheLineCommitTogether(t *testing.T) {
 		ImportID: importID, ChunkID: chunk, Kind: bulkimport.KindUsers, FileName: "team.csv", Created: 4, At: t0,
 	}}
 
-	err := recordIn(t, tx, command.NewRecordChunkHandler(repo.Chunks(), failingLines{repo}), o)
+	err := recordIn(t, tx, command.NewRecordChunkHandler(repo.Chunks(), failingLines{repo}, adapters.NewOutboxEnqueuer()), o)
 	require.ErrorIs(t, err, errLineWrite)
 	require.False(t, ledgerHolds(t, tx, tid, importlog.ID(importID.String()), chunk.String()), "the ledger kept a chunk whose line was never written")
 
-	require.NoError(t, recordIn(t, tx, command.NewRecordChunkHandler(repo.Chunks(), repo), o), "the redelivery")
+	require.NoError(t, recordIn(t, tx, command.NewRecordChunkHandler(repo.Chunks(), repo, adapters.NewOutboxEnqueuer()), o), "the redelivery")
 	got, err := repo.GetByID(t.Context(), tid, importlog.ID(importID.String()))
 	require.NoError(t, err)
 	require.Equal(t, 4, got.Created())

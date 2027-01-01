@@ -84,6 +84,7 @@ inventory.stock_counts: id tenant_id state started_by_membership_id started_at s
 inventory.stock_movements: id batch_id product_id tenant_id type quantity quantity_on_hand_after reason actor_membership_id source_reference occurred_at operator_person_id
 inventory.stock_requests = workflow step between modules; the business rows it changes are recorded
 notifications.notifications = personal preference or screen layout
+notifications.preferences = personal preference or screen layout
 orders.advance_refunds: id tenant_id number_seq customer_lead_id receipt_id order_id amount_paise method reference paid_on notes reverses_id reason created_at created_by_membership_id operator_person_id
 orders.approval_requests: id tenant_id kind quotation_id revision_number order_id invoice_id requested_value limit_at_request created_by_membership_id requester_rank reason state decided_by_membership_id decided_at decision_reason write_off_id created_at subject_ref customer_lead_id
 orders.cheque_allocations: tenant_id cheque_id order_id amount_paise created_by_membership_id

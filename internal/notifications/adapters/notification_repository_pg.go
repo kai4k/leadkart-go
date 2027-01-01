@@ -374,3 +374,52 @@ func withCutoff(p db.InsertNotificationOnceParams, cutoff time.Time) db.InsertNo
 		CreatedAt: p.CreatedAt, DedupCutoff: pgconv.PgRequiredTimestamp(cutoff),
 	}
 }
+
+// UpdateByKeys satisfies [notification.Repository].
+func (r *NotificationRepository) UpdateByKeys(ctx context.Context, tenantID tenancy.ID, member memberid.ID, c notification.Category, muted bool, at time.Time) error {
+	return r.runInTxForMember(ctx, tenantID, member, func(ctx context.Context, q *db.Queries, tid, mid pgtype.UUID) error {
+		if err := q.UpsertPreference(ctx, db.UpsertPreferenceParams{
+			TenantID: tid, MembershipID: mid, Category: c.String(), Muted: muted, UpdatedAt: pgconv.PgRequiredTimestamp(at),
+		}); err != nil {
+			return fmt.Errorf("notification repo: set muted: %w", err)
+		}
+		return nil
+	})
+}
+
+// ListMuted satisfies [notification.Repository].
+func (r *NotificationRepository) ListMuted(ctx context.Context, tenantID tenancy.ID, member memberid.ID) ([]notification.Category, error) {
+	var out []notification.Category
+	err := r.runInTxForMember(ctx, tenantID, member, func(ctx context.Context, q *db.Queries, tid, mid pgtype.UUID) error {
+		rows, err := q.ListMutedCategories(ctx, db.ListMutedCategoriesParams{TenantID: tid, MembershipID: mid})
+		if err != nil {
+			return fmt.Errorf("notification repo: list muted: %w", err)
+		}
+		for _, row := range rows {
+			out = append(out, notification.Category(row))
+		}
+		return nil
+	})
+	return out, err
+}
+
+// runInTxForMember runs fn on the ambient tx, or on a tenant tx of its own.
+func (r *NotificationRepository) runInTxForMember(ctx context.Context, tenantID tenancy.ID, member memberid.ID,
+	fn func(context.Context, *db.Queries, pgtype.UUID, pgtype.UUID) error,
+) error {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return fmt.Errorf("notification repo: parse tenant id: %w", err)
+	}
+	mid, err := uuid.Parse(member.String())
+	if err != nil {
+		return fmt.Errorf("notification repo: parse membership id: %w", err)
+	}
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		return fn(ctx, r.q.WithTx(tx), pgconv.PgUUID(tid), pgconv.PgUUID(mid))
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return run(ctx, tx)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, tenantID, run)
+}
