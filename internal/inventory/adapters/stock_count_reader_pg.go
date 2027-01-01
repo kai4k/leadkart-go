@@ -108,6 +108,6 @@ func stockCountView(row db.GetStockCountViewRow) query.StockCountView {
 		SubmittedBy: countMember(row.SubmittedByMembershipID).String(), SubmittedAt: pgconv.TimeFromPg(row.SubmittedAt),
 		PostedBy: countMember(row.PostedByMembershipID).String(), PostedAt: pgconv.TimeFromPg(row.PostedAt),
 		CancelledBy: countMember(row.CancelledByMembershipID).String(), CancelledAt: pgconv.TimeFromPg(row.CancelledAt),
-		ReturnReason: row.ReturnReason, LineCount: row.LineCount, CountedCount: row.CountedCount, DifferenceCount: row.DifferenceCount,
+		ReturnReason: row.ReturnReason, Version: row.Version, LineCount: row.LineCount, CountedCount: row.CountedCount, DifferenceCount: row.DifferenceCount,
 	}
 }

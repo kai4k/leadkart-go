@@ -527,6 +527,7 @@ func consignmentNoteToDto(v query.ConsignmentNoteView) ConsignmentNoteDto {
 		PendingRepack:         pendingRepackDtoOf(v.PendingRepack),
 		CreatedAt:             v.CreatedAt,
 		CreatedByMembershipID: v.CreatedByMembershipID,
+		Version:               v.Version,
 		InvoiceNumber:         v.InvoiceNumber,
 		EwayValuePaise:        v.EwayValuePaise,
 		EwayBill:              ewayBillDtoOf(v.EwayBill),

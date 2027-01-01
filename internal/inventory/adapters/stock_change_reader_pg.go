@@ -150,8 +150,8 @@ func stockChangeView(row db.GetStockChangeViewRow) query.StockChangeView {
 		ID: pgconv.UUIDFromPg(row.ID).String(), State: row.State, Type: row.Type, Direction: row.Direction,
 		Quantity: row.Quantity, Reason: row.Reason,
 		RequestedBy: pgconv.UUIDFromPg(row.RequestedByMembershipID).String(), RequestedAt: row.RequestedAt.Time,
-		DecisionReason: row.DecisionReason,
-		BatchID:        pgconv.UUIDFromPg(row.BatchID).String(), ExpiryDate: pgconv.TimeFromPgDate(row.ExpiryDate),
+		DecisionReason: row.DecisionReason, Version: row.Version,
+		BatchID: pgconv.UUIDFromPg(row.BatchID).String(), ExpiryDate: pgconv.TimeFromPgDate(row.ExpiryDate),
 		ProductID: pgconv.UUIDFromPg(row.ProductID).String(), ProductName: row.ProductName, SKU: row.Sku,
 	}
 	if row.DecidedByMembershipID.Valid {

@@ -54,6 +54,8 @@ type StockChangeProductDto struct {
 
 // StockChangeDto is one request to move stock by hand.
 type StockChangeDto struct {
+	// Version is the row's write count: a form keeps it to tell that the record changed.
+	Version   int64                 `json:"version"`
 	ID        string                `json:"id"`
 	State     string                `json:"state"`
 	Type      string                `json:"type"`
@@ -97,7 +99,7 @@ const (
 func stockChangeDto(ctx context.Context, v query.StockChangeView) StockChangeDto {
 	c, _ := authn.ClaimsFromContext(ctx)
 	d := StockChangeDto{
-		ID: v.ID, State: v.State, Type: v.Type, Direction: v.Direction, Quantity: v.Quantity, Reason: v.Reason,
+		ID: v.ID, Version: v.Version, State: v.State, Type: v.Type, Direction: v.Direction, Quantity: v.Quantity, Reason: v.Reason,
 		Batch:           StockChangeBatchDto{ID: v.BatchID, Number: v.BatchNumber},
 		Product:         StockChangeProductDto{ID: v.ProductID, Name: v.ProductName, SKU: v.SKU},
 		RequestedByName: v.RequestedByName, RequestedByMe: c != nil && c.MembershipID == v.RequestedBy, RequestedAt: v.RequestedAt,

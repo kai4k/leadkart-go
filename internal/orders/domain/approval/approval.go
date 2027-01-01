@@ -132,6 +132,7 @@ type Request struct {
 	decisionReason string
 	writeOffID     string
 	createdAt      time.Time
+	version        int64 // bumped by the database on every write
 
 	events []Event
 }
@@ -382,6 +383,9 @@ func (r *Request) WriteOffID() string { return r.writeOffID }
 // CreatedAt is when the request was raised.
 func (r *Request) CreatedAt() time.Time { return r.createdAt }
 
+// Version is the stored row's write count when it was read.
+func (r *Request) Version() int64 { return r.version }
+
 // Snapshot is the persistence DTO for [UnmarshalFromDB].
 type Snapshot struct {
 	ID             ID
@@ -399,6 +403,7 @@ type Snapshot struct {
 	DecisionReason string
 	WriteOffID     string
 	CreatedAt      time.Time
+	Version        int64
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
@@ -408,7 +413,7 @@ func UnmarshalFromDB(s Snapshot) *Request {
 		requestedValue: s.RequestedValue, limitAtRequest: s.LimitAtRequest,
 		requester: s.Requester, requesterRank: s.RequesterRank, reason: s.Reason, state: s.State,
 		decidedBy: s.DecidedBy, decidedAt: s.DecidedAt, decisionReason: s.DecisionReason,
-		writeOffID: s.WriteOffID, createdAt: s.CreatedAt,
+		writeOffID: s.WriteOffID, createdAt: s.CreatedAt, version: s.Version,
 	}
 }
 

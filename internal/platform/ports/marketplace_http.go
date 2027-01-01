@@ -241,7 +241,7 @@ func purchaseDtoOf(v query.PurchaseView) PurchaseDto {
 		ID: v.ID, LeadID: v.LeadID, State: v.State, PricingMode: nullable(v.PricingMode), ListPricePaisa: v.ListPricePaisa,
 		AmountPaisa: v.AmountPaisa, FailureCode: nullable(v.FailureCode), PurchasedAt: v.PurchasedAt.UTC(),
 		ConfirmedAt: v.ConfirmedAt, FailedAt: v.FailedAt, BuyerMembershipID: v.MembershipID,
-		CrmLeadID: nullable(v.CrmLeadID), CrmLinkedExisting: v.CrmLinkedExisting, Stalled: v.Stalled,
+		CrmLeadID: nullable(v.CrmLeadID), CrmLinkedExisting: v.CrmLinkedExisting, Stalled: v.Stalled, Version: v.Version,
 	}
 	if l := v.Lead; l != nil {
 		dto.Lead = &PurchaseLeadDto{MaskedName: l.MaskedName, City: l.City, District: l.District, State: l.State, Tier: l.Tier}

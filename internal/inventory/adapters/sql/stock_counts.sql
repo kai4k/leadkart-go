@@ -44,7 +44,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id') AND count_id = sqlc.arg('count_id') AND
 
 -- name: GetStockCountView :one
 SELECT c.id, c.state, c.started_by_membership_id, c.started_at, c.submitted_by_membership_id, c.submitted_at,
-       c.posted_by_membership_id, c.posted_at, c.cancelled_by_membership_id, c.cancelled_at, c.return_reason,
+       c.posted_by_membership_id, c.posted_at, c.cancelled_by_membership_id, c.cancelled_at, c.return_reason, c.version,
        n.line_count, n.counted_count, n.difference_count
 FROM   inventory.stock_counts c
 CROSS  JOIN LATERAL (
@@ -57,7 +57,7 @@ WHERE  c.tenant_id = sqlc.arg('tenant_id') AND c.id = sqlc.arg('id');
 -- name: ListStockCountViews :many
 -- Newest first. state '' = every state.
 SELECT c.id, c.state, c.started_by_membership_id, c.started_at, c.submitted_by_membership_id, c.submitted_at,
-       c.posted_by_membership_id, c.posted_at, c.cancelled_by_membership_id, c.cancelled_at, c.return_reason,
+       c.posted_by_membership_id, c.posted_at, c.cancelled_by_membership_id, c.cancelled_at, c.return_reason, c.version,
        n.line_count, n.counted_count, n.difference_count
 FROM   inventory.stock_counts c
 CROSS  JOIN LATERAL (

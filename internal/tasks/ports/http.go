@@ -597,6 +597,7 @@ func workItemToDto(v query.WorkItemView) WorkItemDto {
 		SourceEntityID:         v.SourceEntityID,
 		CreatedAt:              v.CreatedAt,
 		CreatedByMembershipID:  v.CreatedByMembershipID,
+		Version:                v.Version,
 		ReviewRequired:         v.ReviewRequired,
 		ReviewerMembershipID:   v.ReviewerMembershipID,
 		RemindBeforeMinutes:    v.RemindBeforeMinutes,

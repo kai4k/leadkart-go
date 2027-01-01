@@ -615,7 +615,7 @@ func (q *Queries) ListReceiptKeysOfScopeByDateDesc(ctx context.Context, arg List
 
 const listReceiptsByIDs = `-- name: ListReceiptsByIDs :many
 SELECT x.id, x.number_seq, x.customer_lead_id, x.amount_paise, x.on_account_paise, x.refunded_paise, x.method, x.reference,
-       x.received_on, x.order_id, x.earmark, x.earmark_reason, x.created_at, x.cancelled_at, x.pending_since,
+       x.received_on, x.order_id, x.earmark, x.earmark_reason, x.created_at, x.cancelled_at, x.pending_since, x.version,
        COALESCE(CASE WHEN x.order_id IS NOT NULL
              THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id)
         END, 0)::bigint AS order_number_seq,
@@ -628,7 +628,7 @@ SELECT x.id, x.number_seq, x.customer_lead_id, x.amount_paise, x.on_account_pais
              ELSE false
         END)::boolean AS order_effect_pending
 FROM (
-    SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.on_account_paise, r.refunded_paise, r.method, r.reference, r.received_on, r.order_id, r.earmark, r.earmark_reason, r.created_at, r.cancelled_at,
+    SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.on_account_paise, r.refunded_paise, r.method, r.reference, r.received_on, r.order_id, r.earmark, r.earmark_reason, r.created_at, r.cancelled_at, r.version,
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = $1 AND r.id = ANY($2::uuid[])) x
@@ -655,6 +655,7 @@ type ListReceiptsByIDsRow struct {
 	CreatedAt          pgtype.Timestamptz
 	CancelledAt        pgtype.Timestamptz
 	PendingSince       pgtype.Timestamptz
+	Version            int64
 	OrderNumberSeq     int64
 	OrderInvoicedAt    pgtype.Timestamptz
 	OrderEffectPending bool
@@ -689,6 +690,7 @@ func (q *Queries) ListReceiptsByIDs(ctx context.Context, arg ListReceiptsByIDsPa
 			&i.CreatedAt,
 			&i.CancelledAt,
 			&i.PendingSince,
+			&i.Version,
 			&i.OrderNumberSeq,
 			&i.OrderInvoicedAt,
 			&i.OrderEffectPending,

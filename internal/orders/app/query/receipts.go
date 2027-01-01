@@ -43,6 +43,8 @@ const (
 // invoice's money step applies it) since the invoice, or cancelled while its order's step is on its way since the
 // cancel. Pending is visible and never timed out (ADR 0086 §5).
 type ReceiptRowView struct {
+	// Version is the receipt's write count.
+	Version        int64
 	ID, Number     string
 	CustomerLeadID string
 	// CustomerName is the lead's contact name, filled from the lead directory ("" where none is wired or the lead is gone).
@@ -489,7 +491,7 @@ func receiptRowOf(r *receipt.Receipt) ReceiptRowView {
 	return ReceiptRowView{ID: r.ID().String(), Number: r.Number(), CustomerLeadID: r.CustomerLeadID(), AmountPaise: r.AmountPaise(),
 		OnAccountPaise: r.OnAccountPaise(), RefundedPaise: r.RefundedPaise(), Method: string(r.Method()), Reference: r.Reference(),
 		ReceivedOn: r.ReceivedOn(), OrderID: r.OrderID(), Earmark: string(r.Earmark()), EarmarkReason: string(r.EarmarkReason()),
-		CancelledAt: r.CancelledAt()}
+		CancelledAt: r.CancelledAt(), Version: r.Version()}
 }
 
 // ReceiptEffectView is a failed outcome of a receipt cancel's order step, on the order read: the receipt, why the step

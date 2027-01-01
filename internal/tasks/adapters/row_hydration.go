@@ -90,6 +90,7 @@ func snapshotFromColumns(row workItemColumns) (*workitem.WorkItem, error) {
 		Source:                 src,
 		LeadID:                 uuidStringOrEmpty(row.LeadID),
 		CreatedAt:              pgconv.TimeFromPg(row.CreatedAt),
+		Version:                row.Version,
 		CreatedByMembershipID:  uuidStringOrEmpty(row.CreatedByMembershipID),
 		ReviewRequired:         row.ReviewRequired,
 		ReviewerID:             uuidStringOrEmpty(row.ReviewerMembershipID),

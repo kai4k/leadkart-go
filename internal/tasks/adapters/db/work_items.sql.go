@@ -140,7 +140,7 @@ SELECT id, tenant_id, type, priority, state,
        due_at, completed_at, cancelled_at, cancellation_reason,
        batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id,
-       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
+       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date, version
 FROM   tasks.work_items
 WHERE  source_entity_type = $1
   AND  source_entity_id   = $2
@@ -182,6 +182,7 @@ type GetOpenWorkItemBySourceRow struct {
 	RemindedAt             pgtype.Timestamptz
 	SeriesID               pgtype.UUID
 	SeriesOccurrenceDate   pgtype.Date
+	Version                int64
 }
 
 func (q *Queries) GetOpenWorkItemBySource(ctx context.Context, arg GetOpenWorkItemBySourceParams) (GetOpenWorkItemBySourceRow, error) {
@@ -215,6 +216,7 @@ func (q *Queries) GetOpenWorkItemBySource(ctx context.Context, arg GetOpenWorkIt
 		&i.RemindedAt,
 		&i.SeriesID,
 		&i.SeriesOccurrenceDate,
+		&i.Version,
 	)
 	return i, err
 }
@@ -226,7 +228,7 @@ SELECT id, tenant_id, type, priority, state,
        due_at, completed_at, cancelled_at, cancellation_reason,
        batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id,
-       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
+       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date, version
 FROM   tasks.work_items
 WHERE  tenant_id = $1
   AND  id = $2
@@ -266,6 +268,7 @@ type GetWorkItemByIDRow struct {
 	RemindedAt             pgtype.Timestamptz
 	SeriesID               pgtype.UUID
 	SeriesOccurrenceDate   pgtype.Date
+	Version                int64
 }
 
 func (q *Queries) GetWorkItemByID(ctx context.Context, arg GetWorkItemByIDParams) (GetWorkItemByIDRow, error) {
@@ -299,6 +302,7 @@ func (q *Queries) GetWorkItemByID(ctx context.Context, arg GetWorkItemByIDParams
 		&i.RemindedAt,
 		&i.SeriesID,
 		&i.SeriesOccurrenceDate,
+		&i.Version,
 	)
 	return i, err
 }
@@ -310,7 +314,7 @@ SELECT id, tenant_id, type, priority, state,
        due_at, completed_at, cancelled_at, cancellation_reason,
        batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id,
-       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
+       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date, version
 FROM   tasks.work_items
 WHERE  tenant_id = $1
   AND  id = $2
@@ -351,6 +355,7 @@ type GetWorkItemByIDForUpdateRow struct {
 	RemindedAt             pgtype.Timestamptz
 	SeriesID               pgtype.UUID
 	SeriesOccurrenceDate   pgtype.Date
+	Version                int64
 }
 
 // The UpdateByID load path: the row is locked until the transaction ends, so two writers on one
@@ -387,6 +392,7 @@ func (q *Queries) GetWorkItemByIDForUpdate(ctx context.Context, arg GetWorkItemB
 		&i.RemindedAt,
 		&i.SeriesID,
 		&i.SeriesOccurrenceDate,
+		&i.Version,
 	)
 	return i, err
 }
@@ -495,7 +501,7 @@ SELECT id, tenant_id, type, priority, state,
        due_at, completed_at, cancelled_at, cancellation_reason,
        batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id,
-       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
+       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date, version
 FROM   tasks.work_items
 WHERE  tenant_id = $1
   AND  lead_id = $2::uuid
@@ -563,6 +569,7 @@ type ListLeadWorkItemsPageRow struct {
 	RemindedAt             pgtype.Timestamptz
 	SeriesID               pgtype.UUID
 	SeriesOccurrenceDate   pgtype.Date
+	Version                int64
 }
 
 // The tasks raised for ONE lead (the lead_id filter of the list, the lead-move and the web's lead page).
@@ -623,6 +630,7 @@ func (q *Queries) ListLeadWorkItemsPage(ctx context.Context, arg ListLeadWorkIte
 			&i.RemindedAt,
 			&i.SeriesID,
 			&i.SeriesOccurrenceDate,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -641,7 +649,7 @@ SELECT id, tenant_id, type, priority, state,
        due_at, completed_at, cancelled_at, cancellation_reason,
        batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id,
-       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
+       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date, version
 FROM   tasks.work_items
 WHERE  NOT is_deleted
   AND  state IN ('pending', 'in_progress')
@@ -685,6 +693,7 @@ type ListOverdueCandidatesRow struct {
 	RemindedAt             pgtype.Timestamptz
 	SeriesID               pgtype.UUID
 	SeriesOccurrenceDate   pgtype.Date
+	Version                int64
 }
 
 // Cross-tenant scan for the periodic overdue-scan job. The forwarder /
@@ -727,6 +736,7 @@ func (q *Queries) ListOverdueCandidates(ctx context.Context, arg ListOverdueCand
 			&i.RemindedAt,
 			&i.SeriesID,
 			&i.SeriesOccurrenceDate,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -745,7 +755,7 @@ SELECT id, tenant_id, type, priority, state,
        due_at, completed_at, cancelled_at, cancellation_reason,
        batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id,
-       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
+       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date, version
 FROM   tasks.work_items
 WHERE  tenant_id = $1
   AND  NOT is_deleted
@@ -813,6 +823,7 @@ type ListWorkItemsPageRow struct {
 	RemindedAt             pgtype.Timestamptz
 	SeriesID               pgtype.UUID
 	SeriesOccurrenceDate   pgtype.Date
+	Version                int64
 }
 
 // Cursor (keyset) pagination on (due_at, id) DESC per ADR 0038.
@@ -870,6 +881,7 @@ func (q *Queries) ListWorkItemsPage(ctx context.Context, arg ListWorkItemsPagePa
 			&i.RemindedAt,
 			&i.SeriesID,
 			&i.SeriesOccurrenceDate,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}

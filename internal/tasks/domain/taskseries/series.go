@@ -96,6 +96,7 @@ type Series struct {
 	def       Definition
 	createdBy string
 	createdAt time.Time
+	version   int64 // bumped by the database on every write
 	nextOn    time.Time
 	active    bool
 	pausedAt  time.Time
@@ -206,6 +207,9 @@ func (s *Series) CreatedBy() string { return s.createdBy }
 // CreatedAt returns when it was made.
 func (s *Series) CreatedAt() time.Time { return s.createdAt }
 
+// Version is the stored row's write count when it was read.
+func (s *Series) Version() int64 { return s.version }
+
 // NextOn returns the date of the next occurrence.
 func (s *Series) NextOn() time.Time { return s.nextOn }
 
@@ -232,6 +236,7 @@ type Snapshot struct {
 	Definition Definition
 	CreatedBy  string
 	CreatedAt  time.Time
+	Version    int64
 	NextOn     time.Time
 	Active     bool
 	PausedAt   time.Time
@@ -241,7 +246,7 @@ type Snapshot struct {
 // UnmarshalFromDB rebuilds a stored series without validating it.
 func UnmarshalFromDB(s Snapshot) *Series {
 	return &Series{
-		id: s.ID, tenantID: s.TenantID, def: s.Definition, createdBy: s.CreatedBy, createdAt: s.CreatedAt,
+		id: s.ID, tenantID: s.TenantID, def: s.Definition, createdBy: s.CreatedBy, createdAt: s.CreatedAt, version: s.Version,
 		nextOn: s.NextOn, active: s.Active, pausedAt: s.PausedAt, pausedBy: s.PausedBy,
 	}
 }

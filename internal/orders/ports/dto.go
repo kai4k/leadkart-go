@@ -188,6 +188,8 @@ type QuotationDto struct {
 
 // OrderDto is the wire shape returned by GET /orders/{id}.
 type OrderDto struct {
+	// Version is the row's write count: a form keeps it to tell that the record changed.
+	Version             int64         `json:"version"`
 	ID                  string        `json:"id"`
 	TenantID            string        `json:"tenant_id"`
 	NumberDisplay       string        `json:"number_display"`
@@ -1068,6 +1070,8 @@ type ListWriteOffsResponse struct {
 
 // ApprovalDto is one discount or write-off request, with the caller's say on it.
 type ApprovalDto struct {
+	// Version is the row's write count: a form keeps it to tell that the record changed.
+	Version        int64  `json:"version"`
 	ID             string `json:"id"`
 	Kind           string `json:"kind"`  // discount | write_off
 	State          string `json:"state"` // pending | approved | rejected | withdrawn | superseded
@@ -1159,6 +1163,8 @@ type CreatedNumberResponse struct {
 // while it waits past the saga's stall time (pending for its order's answer, held while its order is invoiced, or
 // cancelled while its order's step is on its way).
 type ReceiptRowDto struct {
+	// Version is the row's write count: a form keeps it to tell that the record changed.
+	Version        int64      `json:"version"`
 	ID             string     `json:"id"`
 	Number         string     `json:"number"`
 	CustomerLeadID string     `json:"customer_lead_id"`

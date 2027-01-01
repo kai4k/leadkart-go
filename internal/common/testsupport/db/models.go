@@ -492,6 +492,7 @@ type DispatchConsignmentNote struct {
 	TransporterName                 *string
 	EwayRecordedAt                  pgtype.Timestamptz
 	EwayRecordedBy                  *uuid.UUID
+	Version                         int64
 }
 
 // An order cancelled before its consignment note existed (apply credit plan 2 T8): a late create of that order's note lands failed. Recorded once under the order's note lock; never changed or deleted. Tenant-scoped, FORCE RLS.
@@ -1214,6 +1215,7 @@ type InventoryStockChangeRequest struct {
 	DecisionReason          string
 	MovementID              *uuid.UUID
 	TargetBatchID           *uuid.UUID
+	Version                 int64
 }
 
 // Physical stock counts. Never deleted; tenant-scoped, FORCE RLS.
@@ -1230,6 +1232,7 @@ type InventoryStockCount struct {
 	CancelledByMembershipID *uuid.UUID
 	CancelledAt             pgtype.Timestamptz
 	ReturnReason            string
+	Version                 int64
 }
 
 // One batch of a stock count: what was found and what the books held then. Tenant-scoped, FORCE RLS.
@@ -1343,6 +1346,7 @@ type OrdersApprovalRequest struct {
 	CreatedAt             pgtype.Timestamptz
 	SubjectRef            string
 	CustomerLeadID        uuid.UUID
+	Version               int64
 }
 
 // The cheque register: an instrument with a life (in_hand, deposited, cleared, bounced, returned) before it is money. A payment row is written at clearance, one per allocation.
@@ -1684,6 +1688,7 @@ type OrdersOrder struct {
 	StockRequestedByMembershipID       *uuid.UUID
 	StockShortfalls                    []byte
 	StockGap                           []byte
+	Version                            int64
 }
 
 // The batches Inventory holds for an order, one row per batch of a reservation request. A later reservation supersedes the earlier rows; never deleted.
@@ -2250,6 +2255,7 @@ type PlatformLeadPurchase struct {
 	ConfirmedAt           pgtype.Timestamptz
 	FailedAt              pgtype.Timestamptz
 	RequestedAt           pgtype.Timestamptz
+	Version               int64
 }
 
 // Per-tier marketplace config: default sale limit + base price. Readable by all (tier pricing display); writes platform-only. Per ADR 0065.
@@ -2755,6 +2761,7 @@ type TasksTaskSeries struct {
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
 	TitleKey              *string
+	Version               int64
 }
 
 // WorkItem aggregate per BRD §6.8. State machine: pending → in_progress → completed | overdue | cancelled. Auto-creation idempotency via (source_entity_type, source_entity_id) partial unique index. Bulk assignment via batch_id.
@@ -2790,6 +2797,7 @@ type TasksWorkItem struct {
 	RemindedAt           pgtype.Timestamptz
 	SeriesID             *uuid.UUID
 	SeriesOccurrenceDate pgtype.Date
+	Version              int64
 }
 
 // ADR 0076 A1. Append-only: one row per reassignment of a task (previous, new, by, reason, batch, when). Never updated, never deleted.

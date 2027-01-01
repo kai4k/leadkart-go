@@ -22,7 +22,7 @@ WHERE id = $1;
 -- Every purchase row of a lead (any state), read inside the lead's locked tx so the aggregate decides the sale limit
 -- and one-purchase-per-company on what it holds.
 SELECT id, lead_id, tenant_id, created_by_membership_id, state, pricing_mode, list_price_paisa, amount_paisa,
-       failure_code, assign_to_membership_id, purchased_at, requested_at, crm_lead_id, crm_linked_existing, confirmed_at, failed_at
+       failure_code, assign_to_membership_id, purchased_at, requested_at, crm_lead_id, crm_linked_existing, confirmed_at, failed_at, version
 FROM   platform.lead_purchases
 WHERE  lead_id = $1
 ORDER  BY purchased_at ASC, id ASC;
@@ -37,7 +37,7 @@ WHERE  code = $1;
 -- One purchase by id with the lead's public facts, read in a company's scope: RLS shows a company its own purchase rows and
 -- no other's, and the lead row only while the purchase did not fail (a failed purchase releases the lead: its facts are then NULL).
 SELECT lp.id, lp.lead_id, lp.tenant_id, lp.created_by_membership_id, lp.state, lp.pricing_mode, lp.list_price_paisa,
-       lp.amount_paisa, lp.failure_code, lp.purchased_at, lp.requested_at, lp.confirmed_at, lp.failed_at, lp.crm_lead_id, lp.crm_linked_existing,
+       lp.amount_paisa, lp.failure_code, lp.purchased_at, lp.requested_at, lp.confirmed_at, lp.failed_at, lp.crm_lead_id, lp.crm_linked_existing, lp.version,
        pl.masked_name AS lead_masked_name, pl.city AS lead_city, pl.district AS lead_district, pl.state_geo AS lead_state,
        pl.tier AS lead_tier
 FROM   platform.lead_purchases lp

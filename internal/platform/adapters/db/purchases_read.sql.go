@@ -14,7 +14,7 @@ import (
 const listTenantPurchasesNewest = `-- name: ListTenantPurchasesNewest :many
 
 SELECT lp.id, lp.lead_id, lp.tenant_id, lp.created_by_membership_id, lp.state, lp.pricing_mode, lp.list_price_paisa,
-       lp.amount_paisa, lp.failure_code, lp.purchased_at, lp.requested_at, lp.confirmed_at, lp.failed_at, lp.crm_lead_id, lp.crm_linked_existing,
+       lp.amount_paisa, lp.failure_code, lp.purchased_at, lp.requested_at, lp.confirmed_at, lp.failed_at, lp.crm_lead_id, lp.crm_linked_existing, lp.version,
        pl.masked_name AS lead_masked_name, pl.city AS lead_city, pl.district AS lead_district, pl.state_geo AS lead_state,
        pl.tier AS lead_tier
 FROM   platform.lead_purchases lp
@@ -64,6 +64,7 @@ type ListTenantPurchasesNewestRow struct {
 	FailedAt              pgtype.Timestamptz
 	CrmLeadID             pgtype.UUID
 	CrmLinkedExisting     bool
+	Version               int64
 	LeadMaskedName        *string
 	LeadCity              *string
 	LeadDistrict          *string
@@ -114,6 +115,7 @@ func (q *Queries) ListTenantPurchasesNewest(ctx context.Context, arg ListTenantP
 			&i.FailedAt,
 			&i.CrmLeadID,
 			&i.CrmLinkedExisting,
+			&i.Version,
 			&i.LeadMaskedName,
 			&i.LeadCity,
 			&i.LeadDistrict,
@@ -132,7 +134,7 @@ func (q *Queries) ListTenantPurchasesNewest(ctx context.Context, arg ListTenantP
 
 const listTenantPurchasesOldest = `-- name: ListTenantPurchasesOldest :many
 SELECT lp.id, lp.lead_id, lp.tenant_id, lp.created_by_membership_id, lp.state, lp.pricing_mode, lp.list_price_paisa,
-       lp.amount_paisa, lp.failure_code, lp.purchased_at, lp.requested_at, lp.confirmed_at, lp.failed_at, lp.crm_lead_id, lp.crm_linked_existing,
+       lp.amount_paisa, lp.failure_code, lp.purchased_at, lp.requested_at, lp.confirmed_at, lp.failed_at, lp.crm_lead_id, lp.crm_linked_existing, lp.version,
        pl.masked_name AS lead_masked_name, pl.city AS lead_city, pl.district AS lead_district, pl.state_geo AS lead_state,
        pl.tier AS lead_tier
 FROM   platform.lead_purchases lp
@@ -182,6 +184,7 @@ type ListTenantPurchasesOldestRow struct {
 	FailedAt              pgtype.Timestamptz
 	CrmLeadID             pgtype.UUID
 	CrmLinkedExisting     bool
+	Version               int64
 	LeadMaskedName        *string
 	LeadCity              *string
 	LeadDistrict          *string
@@ -227,6 +230,7 @@ func (q *Queries) ListTenantPurchasesOldest(ctx context.Context, arg ListTenantP
 			&i.FailedAt,
 			&i.CrmLeadID,
 			&i.CrmLinkedExisting,
+			&i.Version,
 			&i.LeadMaskedName,
 			&i.LeadCity,
 			&i.LeadDistrict,

@@ -61,7 +61,7 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by, version
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 `
@@ -111,6 +111,7 @@ func (q *Queries) GetConsignmentNoteByID(ctx context.Context, id pgtype.UUID) (D
 		&i.TransporterName,
 		&i.EwayRecordedAt,
 		&i.EwayRecordedBy,
+		&i.Version,
 	)
 	return i, err
 }
@@ -123,7 +124,7 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by, version
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 FOR UPDATE
@@ -176,6 +177,7 @@ func (q *Queries) GetConsignmentNoteByIDForUpdate(ctx context.Context, id pgtype
 		&i.TransporterName,
 		&i.EwayRecordedAt,
 		&i.EwayRecordedBy,
+		&i.Version,
 	)
 	return i, err
 }
@@ -188,7 +190,7 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by, version
 FROM   dispatch.consignment_notes
 WHERE  order_id = $1
 `
@@ -238,6 +240,7 @@ func (q *Queries) GetConsignmentNoteByOrderID(ctx context.Context, orderID pgtyp
 		&i.TransporterName,
 		&i.EwayRecordedAt,
 		&i.EwayRecordedBy,
+		&i.Version,
 	)
 	return i, err
 }
@@ -342,9 +345,9 @@ SELECT n.id, n.tenant_id, n.order_id, n.status, n.carrier_name, n.docket_number,
        n.dispatch_attempt_id, n.dispatch_requested_at, n.dispatch_requested_by, n.dispatch_failure_code, n.dispatch_failed_at,
        n.packed_at, n.withdrawn_at,
        n.pending_repack_packed_at, n.pending_repack_carrier_name, n.pending_repack_box_count, n.pending_repack_weight_grams,
-       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id, n.docket_number_key, n.invoice_number, n.eway_value_paise, n.eway_bill_number, n.eway_bill_date, n.eway_valid_until, n.vehicle_number, n.transporter_id, n.transporter_name, n.eway_recorded_at, n.eway_recorded_by
+       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id, n.docket_number_key, n.invoice_number, n.eway_value_paise, n.eway_bill_number, n.eway_bill_date, n.eway_valid_until, n.vehicle_number, n.transporter_id, n.transporter_name, n.eway_recorded_at, n.eway_recorded_by, n.version
 FROM   unnest($1::uuid[]) AS wanted(note_id)
-CROSS  JOIN LATERAL (SELECT id, tenant_id, order_id, status, carrier_name, docket_number, box_count, weight_grams, expected_delivery_at, dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason, created_at, created_by_membership_id, customer_lead_id, dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at, packed_at, withdrawn_at, pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams, pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by FROM dispatch.consignment_notes c
+CROSS  JOIN LATERAL (SELECT id, tenant_id, order_id, status, carrier_name, docket_number, box_count, weight_grams, expected_delivery_at, dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason, created_at, created_by_membership_id, customer_lead_id, dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at, packed_at, withdrawn_at, pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams, pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by, version FROM dispatch.consignment_notes c
                      WHERE  c.id = wanted.note_id AND c.tenant_id = $2
                      LIMIT  1) n
 `
@@ -407,6 +410,7 @@ func (q *Queries) ListConsignmentNotesByIDs(ctx context.Context, arg ListConsign
 			&i.TransporterName,
 			&i.EwayRecordedAt,
 			&i.EwayRecordedBy,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -426,7 +430,7 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by, version
 FROM  (SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
@@ -434,7 +438,7 @@ FROM  (SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key, invoice_number, eway_value_paise, eway_bill_number, eway_bill_date, eway_valid_until, vehicle_number, transporter_id, transporter_name, eway_recorded_at, eway_recorded_by, version
        FROM   dispatch.consignment_notes
        WHERE  tenant_id = $1
        AND    docket_number_key >= lower($2::text)
@@ -540,6 +544,7 @@ func (q *Queries) ListConsignmentNotesPageOfDocket(ctx context.Context, arg List
 			&i.TransporterName,
 			&i.EwayRecordedAt,
 			&i.EwayRecordedBy,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -559,7 +564,7 @@ SELECT n.id, n.tenant_id, n.order_id, n.status, n.carrier_name, n.docket_number,
        n.dispatch_attempt_id, n.dispatch_requested_at, n.dispatch_requested_by, n.dispatch_failure_code, n.dispatch_failed_at,
        n.packed_at, n.withdrawn_at,
        n.pending_repack_packed_at, n.pending_repack_carrier_name, n.pending_repack_box_count, n.pending_repack_weight_grams,
-       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id, n.docket_number_key, n.invoice_number, n.eway_value_paise, n.eway_bill_number, n.eway_bill_date, n.eway_valid_until, n.vehicle_number, n.transporter_id, n.transporter_name, n.eway_recorded_at, n.eway_recorded_by
+       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id, n.docket_number_key, n.invoice_number, n.eway_value_paise, n.eway_bill_number, n.eway_bill_date, n.eway_valid_until, n.vehicle_number, n.transporter_id, n.transporter_name, n.eway_recorded_at, n.eway_recorded_by, n.version
 FROM   (SELECT DISTINCT unnest($1::uuid[]) AS lead_id) l
 CROSS  JOIN LATERAL (
          SELECT c.id, c.tenant_id, c.order_id, c.status, c.carrier_name, c.docket_number,
@@ -569,7 +574,7 @@ CROSS  JOIN LATERAL (
                 c.dispatch_attempt_id, c.dispatch_requested_at, c.dispatch_requested_by, c.dispatch_failure_code, c.dispatch_failed_at,
                 c.packed_at, c.withdrawn_at,
                 c.pending_repack_packed_at, c.pending_repack_carrier_name, c.pending_repack_box_count, c.pending_repack_weight_grams,
-                c.pending_repack_expected_delivery_at, c.pending_repack_by_membership_id, c.docket_number_key, c.invoice_number, c.eway_value_paise, c.eway_bill_number, c.eway_bill_date, c.eway_valid_until, c.vehicle_number, c.transporter_id, c.transporter_name, c.eway_recorded_at, c.eway_recorded_by
+                c.pending_repack_expected_delivery_at, c.pending_repack_by_membership_id, c.docket_number_key, c.invoice_number, c.eway_value_paise, c.eway_bill_number, c.eway_bill_date, c.eway_valid_until, c.vehicle_number, c.transporter_id, c.transporter_name, c.eway_recorded_at, c.eway_recorded_by, c.version
          FROM   dispatch.consignment_notes c
          WHERE  c.tenant_id = $2
          AND    c.customer_lead_id = l.lead_id
@@ -688,6 +693,7 @@ func (q *Queries) ListConsignmentNotesPageOfLeads(ctx context.Context, arg ListC
 			&i.TransporterName,
 			&i.EwayRecordedAt,
 			&i.EwayRecordedBy,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}

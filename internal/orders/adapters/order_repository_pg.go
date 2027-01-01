@@ -402,6 +402,7 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		CompletedAt:           pgconv.TimePtrFromPg(row.CompletedAt),
 		CancelledAt:           pgconv.TimePtrFromPg(row.CancelledAt),
 		CancellationReason:    row.CancellationReason,
+		Version:               row.Version,
 		CreatedAt:             pgconv.TimeFromPg(row.CreatedAt),
 		CreatedByMembershipID: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		SellerMembershipID:    memberid.ID(pgconv.UUIDFromPg(row.SellerMembershipID).String()),

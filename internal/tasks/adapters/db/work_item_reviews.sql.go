@@ -94,7 +94,7 @@ SELECT id, tenant_id, type, priority, state,
        due_at, completed_at, cancelled_at, cancellation_reason,
        batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id,
-       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
+       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date, version
 FROM   tasks.work_items
 WHERE  due_at > $1::timestamptz
   AND  due_at <= $1::timestamptz + interval '1440 minutes'
@@ -140,6 +140,7 @@ type ListDueSoonRow struct {
 	RemindedAt             pgtype.Timestamptz
 	SeriesID               pgtype.UUID
 	SeriesOccurrenceDate   pgtype.Date
+	Version                int64
 }
 
 // The reminder scan (platform scope), over idx_tasks_work_items_remind. 1440 is the longest reminder.
@@ -180,6 +181,7 @@ func (q *Queries) ListDueSoon(ctx context.Context, arg ListDueSoonParams) ([]Lis
 			&i.RemindedAt,
 			&i.SeriesID,
 			&i.SeriesOccurrenceDate,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -198,7 +200,7 @@ SELECT id, tenant_id, type, priority, state,
        due_at, completed_at, cancelled_at, cancellation_reason,
        batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id,
-       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
+       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date, version
 FROM   tasks.work_items
 WHERE  tenant_id = $1::uuid
   AND  reviewer_membership_id = $2::uuid
@@ -264,6 +266,7 @@ type ListReviewQueueRow struct {
 	RemindedAt             pgtype.Timestamptz
 	SeriesID               pgtype.UUID
 	SeriesOccurrenceDate   pgtype.Date
+	Version                int64
 }
 
 // The to_review box: keyset on (due_at, id) ascending over idx_tasks_work_items_review.
@@ -319,6 +322,7 @@ func (q *Queries) ListReviewQueue(ctx context.Context, arg ListReviewQueueParams
 			&i.RemindedAt,
 			&i.SeriesID,
 			&i.SeriesOccurrenceDate,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}

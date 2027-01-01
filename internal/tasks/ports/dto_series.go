@@ -44,6 +44,8 @@ type TaskSeriesRequest struct {
 
 // TaskSeriesDto is one recurring task.
 type TaskSeriesDto struct {
+	// Version is the row's write count: a form keeps it to tell that the record changed.
+	Version                int64         `json:"version"`
 	SeriesID               string        `json:"series_id"`
 	Title                  string        `json:"title"`
 	Description            string        `json:"description,omitzero"`
@@ -89,7 +91,7 @@ func seriesToDto(s query.SeriesView) TaskSeriesDto {
 		ReviewerMembershipID: d.ReviewerID, Recurrence: rec, DueMinute: d.DueMinute,
 		StartsOn: d.StartsOn.Format(time.DateOnly), NextOn: s.NextOn.Format(time.DateOnly), Active: s.Active,
 		CreatedByMembershipID: s.CreatedBy, CreatedAt: s.CreatedAt, PausedAt: s.PausedAt,
-		PausedByMembershipID: s.PausedBy,
+		PausedByMembershipID: s.PausedBy, Version: s.Version,
 	}
 	if !d.EndsOn.IsZero() {
 		out.EndsOn = d.EndsOn.Format(time.DateOnly)

@@ -88,7 +88,7 @@ func (q *Queries) GetStockChangeForUpdate(ctx context.Context, arg GetStockChang
 
 const getStockChangeView = `-- name: GetStockChangeView :one
 SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
-       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason,
+       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason, r.version,
        b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
        p.id AS product_id, p.name AS product_name, p.sku,
        t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date
@@ -116,6 +116,7 @@ type GetStockChangeViewRow struct {
 	DecidedByMembershipID   pgtype.UUID
 	DecidedAt               pgtype.Timestamptz
 	DecisionReason          string
+	Version                 int64
 	BatchID                 pgtype.UUID
 	BatchNumber             *string
 	ExpiryDate              pgtype.Date
@@ -143,6 +144,7 @@ func (q *Queries) GetStockChangeView(ctx context.Context, arg GetStockChangeView
 		&i.DecidedByMembershipID,
 		&i.DecidedAt,
 		&i.DecisionReason,
+		&i.Version,
 		&i.BatchID,
 		&i.BatchNumber,
 		&i.ExpiryDate,
@@ -199,7 +201,7 @@ func (q *Queries) InsertStockChange(ctx context.Context, arg InsertStockChangePa
 
 const listMyStockChanges = `-- name: ListMyStockChanges :many
 SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
-       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason,
+       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason, r.version,
        b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
        p.id AS product_id, p.name AS product_name, p.sku,
        t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date
@@ -236,6 +238,7 @@ type ListMyStockChangesRow struct {
 	DecidedByMembershipID   pgtype.UUID
 	DecidedAt               pgtype.Timestamptz
 	DecisionReason          string
+	Version                 int64
 	BatchID                 pgtype.UUID
 	BatchNumber             *string
 	ExpiryDate              pgtype.Date
@@ -277,6 +280,7 @@ func (q *Queries) ListMyStockChanges(ctx context.Context, arg ListMyStockChanges
 			&i.DecidedByMembershipID,
 			&i.DecidedAt,
 			&i.DecisionReason,
+			&i.Version,
 			&i.BatchID,
 			&i.BatchNumber,
 			&i.ExpiryDate,
@@ -341,7 +345,7 @@ func (q *Queries) ListRebatchSources(ctx context.Context, arg ListRebatchSources
 
 const listStockChangeQueue = `-- name: ListStockChangeQueue :many
 SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
-       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason,
+       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason, r.version,
        b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
        p.id AS product_id, p.name AS product_name, p.sku,
        t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date
@@ -377,6 +381,7 @@ type ListStockChangeQueueRow struct {
 	DecidedByMembershipID   pgtype.UUID
 	DecidedAt               pgtype.Timestamptz
 	DecisionReason          string
+	Version                 int64
 	BatchID                 pgtype.UUID
 	BatchNumber             *string
 	ExpiryDate              pgtype.Date
@@ -417,6 +422,7 @@ func (q *Queries) ListStockChangeQueue(ctx context.Context, arg ListStockChangeQ
 			&i.DecidedByMembershipID,
 			&i.DecidedAt,
 			&i.DecisionReason,
+			&i.Version,
 			&i.BatchID,
 			&i.BatchNumber,
 			&i.ExpiryDate,

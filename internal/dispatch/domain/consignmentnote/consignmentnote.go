@@ -117,6 +117,7 @@ type ConsignmentNote struct {
 	// is applied when the attempt fails and kept as a record when it succeeds. nil when none.
 	pendingRepack         *Repack
 	createdAt             time.Time
+	version               int64 // bumped by the database on every write
 	createdByMembershipID memberid.ID
 	// The order's invoice as Orders issued it, copied in by the adapter (read only here), and the recorded e-way bill.
 	invoiceNumber  string
@@ -253,6 +254,7 @@ type Snapshot struct {
 	WithdrawnAt           *time.Time
 	PendingRepack         *Repack
 	CreatedAt             time.Time
+	Version               int64
 	CreatedByMembershipID memberid.ID
 	InvoiceNumber         string
 	EwayValuePaise        int64
@@ -262,30 +264,30 @@ type Snapshot struct {
 // UnmarshalFromDB rehydrates without re-validating.
 func UnmarshalFromDB(s Snapshot) *ConsignmentNote {
 	return &ConsignmentNote{
-		id:                    s.ID,
-		tenantID:              s.TenantID,
-		orderID:               s.OrderID,
-		customerLeadID:        s.CustomerLeadID,
-		status:                s.Status,
-		carrierName:           s.CarrierName,
-		docketNumber:          s.DocketNumber,
-		boxCount:              s.BoxCount,
-		weightGrams:           s.WeightGrams,
-		expectedDeliveryAt:    s.ExpectedDeliveryAt,
-		dispatchedAt:          s.DispatchedAt,
-		inTransitAt:           s.InTransitAt,
-		deliveredAt:           s.DeliveredAt,
-		failedAt:              s.FailedAt,
-		failureReason:         s.FailureReason,
-		dispatchAttemptID:     s.DispatchAttemptID,
-		dispatchRequestedAt:   s.DispatchRequestedAt,
-		dispatchRequestedBy:   s.DispatchRequestedBy,
-		dispatchFailureCode:   s.DispatchFailureCode,
-		dispatchFailedAt:      s.DispatchFailedAt,
-		packedAt:              s.PackedAt,
-		withdrawnAt:           s.WithdrawnAt,
-		pendingRepack:         s.PendingRepack,
-		createdAt:             s.CreatedAt,
+		id:                  s.ID,
+		tenantID:            s.TenantID,
+		orderID:             s.OrderID,
+		customerLeadID:      s.CustomerLeadID,
+		status:              s.Status,
+		carrierName:         s.CarrierName,
+		docketNumber:        s.DocketNumber,
+		boxCount:            s.BoxCount,
+		weightGrams:         s.WeightGrams,
+		expectedDeliveryAt:  s.ExpectedDeliveryAt,
+		dispatchedAt:        s.DispatchedAt,
+		inTransitAt:         s.InTransitAt,
+		deliveredAt:         s.DeliveredAt,
+		failedAt:            s.FailedAt,
+		failureReason:       s.FailureReason,
+		dispatchAttemptID:   s.DispatchAttemptID,
+		dispatchRequestedAt: s.DispatchRequestedAt,
+		dispatchRequestedBy: s.DispatchRequestedBy,
+		dispatchFailureCode: s.DispatchFailureCode,
+		dispatchFailedAt:    s.DispatchFailedAt,
+		packedAt:            s.PackedAt,
+		withdrawnAt:         s.WithdrawnAt,
+		pendingRepack:       s.PendingRepack,
+		createdAt:           s.CreatedAt, version: s.Version,
 		createdByMembershipID: s.CreatedByMembershipID,
 		invoiceNumber:         s.InvoiceNumber,
 		ewayValuePaise:        s.EwayValuePaise,
@@ -343,6 +345,9 @@ func (cn *ConsignmentNote) FailureReason() string { return cn.failureReason }
 
 // CreatedAt returns the row-creation timestamp.
 func (cn *ConsignmentNote) CreatedAt() time.Time { return cn.createdAt }
+
+// Version is the stored row's write count when it was read.
+func (cn *ConsignmentNote) Version() int64 { return cn.version }
 
 // PackedAt returns the pack of the order the note serves.
 func (cn *ConsignmentNote) PackedAt() time.Time { return cn.packedAt }

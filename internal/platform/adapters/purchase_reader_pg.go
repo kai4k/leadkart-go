@@ -129,7 +129,7 @@ func purchaseRecord(row db.ListTenantPurchasesNewestRow) query.PurchaseRecord {
 			TenantID:       platformlead.TenantID(pgconv.UUIDFromPg(row.TenantID).String()),
 			MembershipID:   unverifiedcontact.MembershipID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 			ListPricePaisa: row.ListPricePaisa, AmountPaisa: row.AmountPaisa, State: platformlead.PurchaseState(row.State),
-			FailureCode: row.FailureCode, PurchasedAt: pgconv.TimeFromPg(row.PurchasedAt), RequestedAt: pgconv.TimeFromPg(row.RequestedAt),
+			Version: row.Version, FailureCode: row.FailureCode, PurchasedAt: pgconv.TimeFromPg(row.PurchasedAt), RequestedAt: pgconv.TimeFromPg(row.RequestedAt),
 			ConfirmedAt: pgconv.TimePtrFromPg(row.ConfirmedAt), FailedAt: pgconv.TimePtrFromPg(row.FailedAt),
 		},
 		CrmLinkedExisting: row.CrmLinkedExisting,
