@@ -82,6 +82,9 @@ func seedRealisticPeople(t *testing.T, tid string) []string {
 	// the rows, their pages, their B-tree heights and their statistics go back with the test
 	sharedPG.Analyze(t, "identity.persons")
 	pgtest.SeedTail(t, owner, tail, "identity.tenant_memberships") // and analysed
+	// autovacuum marks a real table's pages all-visible, which is what prices an index-only scan
+	_, err := owner.Exec(ctx, `VACUUM identity.tenant_memberships`)
+	require.NoError(t, err)
 	memberIDs := make([]string, 0, 5)
 	for g := 1; g <= 5; g++ {
 		memberIDs = append(memberIDs, uuid.UUID(md5.Sum(fmt.Appendf(nil, "hm0-%d", g))).String()) // md5(text)::uuid
@@ -94,8 +97,8 @@ func seedRealisticPeople(t *testing.T, tid string) []string {
 // is set, and a sequential scan fails. The names are key probes of the asked members (every read of
 // the memberships is a probe of a unique key on the membership id, whichever one: APR-M7) and
 // primary-key probes of their persons (persons_pkey); the active count reads the company's own
-// members through idx_memberships_tenant (bounded by the company, never another company's) and
-// leaves the leavers out.
+// members through idx_memberships_tenant_active_joined (bounded by the company, never another
+// company's), which holds no leaver.
 func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -109,7 +112,7 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 		memberProbes bool
 	}{
 		"HomeMemberNames":   {indexes: []string{"persons_pkey"}, memberProbes: true},
-		"HomeActiveMembers": {indexes: []string{"idx_memberships_tenant"}},
+		"HomeActiveMembers": {indexes: []string{"idx_memberships_tenant_active_joined"}},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/identity_home_figures.sql", name)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
