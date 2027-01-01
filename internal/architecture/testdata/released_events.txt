@@ -178,6 +178,7 @@ crm.call_logged.v1 $ object required
 crm.call_logged.v1 call_id string required
 crm.call_logged.v1 callback_window_end_at string optional
 crm.call_logged.v1 callback_window_start_at string optional
+crm.call_logged.v1 connected boolean optional
 crm.call_logged.v1 lead_id string required
 crm.call_logged.v1 logged_by_membership_id string required
 crm.call_logged.v1 occurred_at_utc string required

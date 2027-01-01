@@ -17,7 +17,7 @@ type Kind string
 
 // The kinds. A kind the fold does not read is recorded for later metrics.
 const (
-	KindCall                  Kind = "call"                    // Ref lead, Detail outcome
+	KindCall                  Kind = "call"                    // Ref lead, Detail DetailConnected or empty
 	KindStageTouch            Kind = "stage_touch"             // Ref lead
 	KindAssigned              Kind = "lead_assigned"           // Member assignee, Ref and Party the lead
 	KindRegistered            Kind = "lead_registered"         // Ref and Party the lead, Detail source
@@ -51,6 +51,9 @@ const (
 
 // DetailTransfer marks a receipt that moves money between orders: it is not a collection.
 const DetailTransfer = "transfer"
+
+// DetailConnected marks a call that reached the person.
+const DetailConnected = "connected"
 
 // Fact is one thing that happened. (tenant, Kind, Key) is the source record's identity: recording it
 // again changes nothing. Empty ids mean "none".
