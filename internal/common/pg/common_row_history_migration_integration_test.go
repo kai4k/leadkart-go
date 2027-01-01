@@ -243,7 +243,7 @@ func TestRowHistoryIsReadOnlyAndPlatformOnly(t *testing.T) {
 // The Down refuses while history exists (ADR 0071) and leaves nothing behind once it is empty.
 func TestRowHistoryMigration_DownRefusesWithRows(t *testing.T) {
 	t.Parallel()
-	const kept, before = 20270101173756, 20270101000002
+	const kept, before = 20270102000108, 20270101000002
 	ctx, db, dir := openingMigrationDB(t, kept)
 	exec(ctx, t, db, insertPerson, uuid.NewString(), "a@example.test")
 

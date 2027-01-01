@@ -225,7 +225,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM common.row_history) THEN
-        RAISE EXCEPTION 'migration 20270101173748 down: change history exists (roll forward instead)';
+        RAISE EXCEPTION 'migration 20270102000100 down: change history exists (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END
