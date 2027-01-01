@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -629,6 +630,8 @@ func roleCatalogJSON(t *testing.T) []byte {
 		ImpliedByTenantAdmin []string            `json:"implied_by_tenant_admin"`
 		AdminTierOnly        []string            `json:"admin_tier_only"`
 		AdminTierRank        int                 `json:"admin_tier_rank"`
+		// Decisions are claims and what authn allows them, for the front-end's tests.
+		Decisions []decision `json:"decisions"`
 	}{PlatformEquivalents: map[string][]string{}, AdminTierRank: permission.AdminTierRank}
 	sorted := func(names []string) []string {
 		out := slices.Clone(names)
@@ -668,9 +671,94 @@ func roleCatalogJSON(t *testing.T) []byte {
 			}),
 		})
 	}
+	doc.Decisions = decisions()
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return append(out, '\n')
+}
+
+type decision struct {
+	Name          string   `json:"name"`
+	TenantSlug    string   `json:"tenant_slug"`
+	IsPlatform    bool     `json:"is_platform"`
+	IsSuperUser   bool     `json:"is_super_user"`
+	Impersonation bool     `json:"impersonation"`
+	Grants        []string `json:"permission"`
+	Rank          int      `json:"rank"`
+	Effective     []string `json:"effective_permissions"`
+}
+
+// decisions are the callers whose rules differ from "holds what was granted".
+func decisions() []decision {
+	p := permission.IdentityPermissions
+	var equivalents []string
+	for _, perm := range permission.All() {
+		equivalents = append(equivalents, permission.PlatformEquivalents(perm.Name())...)
+	}
+	slices.Sort(equivalents)
+	platform := authn.PlatformTenantSlug
+	out := []decision{
+		{Name: "company_super_user", TenantSlug: "acme", IsSuperUser: true},
+		{Name: "company_tenant_admin", TenantSlug: "acme", Grants: []string{p.Meta.TenantAdmin}, Rank: permission.AdminTierRank},
+		{Name: "impersonation_session", TenantSlug: "acme", Impersonation: true, Grants: []string{p.Meta.TenantAdmin}, Rank: permission.AdminTierRank},
+		{Name: "platform_super_user", TenantSlug: platform, IsPlatform: true, IsSuperUser: true},
+		{Name: "platform_operator_platform_grant", TenantSlug: platform, IsPlatform: true, Grants: slices.Compact(equivalents), Rank: permission.AdminTierRank},
+		{Name: "stale_admin_only_grant", TenantSlug: "acme", Grants: []string{p.Users.Create}, Rank: permission.AdminTierRank + 1},
+	}
+	for i, d := range out {
+		claims := &tokenclaims.Claims{
+			TenantID: "0190a000-0000-7000-8000-000000000001", TenantSlug: d.TenantSlug,
+			IsPlatform: d.IsPlatform, IsSuperUser: d.IsSuperUser, Permissions: d.Grants, Rank: &out[i].Rank,
+		}
+		if d.Impersonation {
+			claims.Act = &tokenclaims.ActClaim{Sub: "0190a000-0000-7000-8000-000000000002"}
+		}
+		out[i].Effective = authn.EffectivePermissions(claims)
+		if d.Grants == nil {
+			out[i].Grants = []string{}
+		}
+	}
+	return out
+}
+
+// The committed file carries claims-to-allowed vectors, so a change to the super-user,
+// operator or platform-managed rule reaches the front-end's tests.
+func TestRoleCatalogJSON_PublishesDecisionVectors(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../../../api/role-catalog.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Decisions []struct {
+			Name      string   `json:"name"`
+			Effective []string `json:"effective_permissions"`
+		} `json:"decisions"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	rolesManage := permission.IdentityPermissions.Roles.Manage
+	usersCreate := permission.IdentityPermissions.Users.Create
+	want := map[string]map[string]bool{
+		"company_super_user":               {usersCreate: true, rolesManage: false},
+		"company_tenant_admin":             {usersCreate: true, rolesManage: false},
+		"impersonation_session":            {usersCreate: true, rolesManage: true},
+		"platform_super_user":              {usersCreate: true, rolesManage: true},
+		"platform_operator_platform_grant": {rolesManage: true},
+		"stale_admin_only_grant":           {usersCreate: false},
+	}
+	for _, d := range doc.Decisions {
+		for name, allowed := range want[d.Name] {
+			if slices.Contains(d.Effective, name) != allowed {
+				t.Errorf("%s: %s allowed = %v, want %v", d.Name, name, !allowed, allowed)
+			}
+		}
+		delete(want, d.Name)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing decision vectors: %v", slices.Sorted(maps.Keys(want)))
+	}
 }
