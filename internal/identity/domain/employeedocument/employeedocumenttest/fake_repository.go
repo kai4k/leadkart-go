@@ -18,11 +18,20 @@ var _ employeedocument.Repository = (*FakeRepository)(nil)
 // NewFakeRepository returns an empty repository.
 func NewFakeRepository() *FakeRepository { return &FakeRepository{} }
 
-// Add refuses a file the company already attached.
+// Add refuses a file the company already attached, and a member's document past the limit.
 func (f *FakeRepository) Add(_ context.Context, d *employeedocument.Document) error {
 	s := d.State()
 	if slices.ContainsFunc(f.documents, func(o employeedocument.State) bool { return o.TenantID == s.TenantID && o.FileID == s.FileID }) {
 		return employeedocument.ErrFileAttached
+	}
+	held := 0
+	for _, o := range f.documents {
+		if o.TenantID == s.TenantID && o.Member == s.Member && o.ArchivedAt.IsZero() {
+			held++
+		}
+	}
+	if held >= employeedocument.MaxActive {
+		return employeedocument.ErrTooMany
 	}
 	f.documents = append(f.documents, s)
 	return nil
@@ -61,17 +70,6 @@ func (f *FakeRepository) ListByMember(_ context.Context, tenantID tenancy.ID, me
 		}
 	}
 	return out, nil
-}
-
-// CountActive counts the member's active documents.
-func (f *FakeRepository) CountActive(_ context.Context, tenantID tenancy.ID, member memberid.ID) (int, error) {
-	n := 0
-	for _, s := range f.documents {
-		if s.TenantID == tenantID && s.Member == member && s.ArchivedAt.IsZero() {
-			n++
-		}
-	}
-	return n, nil
 }
 
 func (f *FakeRepository) index(tenantID tenancy.ID, id employeedocument.ID) int {
