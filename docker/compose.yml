@@ -16,6 +16,8 @@
 # is host-side `air` against containerized PG+Redis. Container-side api
 # is for verifying production wiring + the Dockerfile HEALTHCHECK.
 
+name: leadkart
+
 services:
   postgres:
     image: postgres:19-alpine
@@ -27,7 +29,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - leadkart_pg_data:/var/lib/postgresql
+      - pg_data:/var/lib/postgresql
       # init.sql runs ONCE on first boot — provisions leadkart_app +
       # leadkart_test roles per the 3-roles doctrine in multi-tenancy.md.
       # Migrations rely on these roles existing.
@@ -44,7 +46,7 @@ services:
     ports:
       - "6379:6379"
     volumes:
-      - leadkart_redis_data:/data
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -279,5 +281,5 @@ services:
       - no-new-privileges:true
 
 volumes:
-  leadkart_pg_data:
-  leadkart_redis_data:
+  pg_data:
+  redis_data:

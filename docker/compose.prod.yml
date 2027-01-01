@@ -64,6 +64,8 @@ x-logging: &logging
     max-size: "50m"
     max-file: "5"
 
+name: leadkart
+
 services:
 
   # ---- PostgreSQL 19 --------------------------------------------------------

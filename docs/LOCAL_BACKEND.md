@@ -65,7 +65,7 @@ for Windows), from the api's request log:
 ```bash
 curl -s -o /dev/null -H 'X-Forwarded-For: 203.0.113.9' http://127.0.0.1:8080/openapi.yaml
 docker logs leadkart-api 2>&1 | grep remote_addr | tail -1
-docker network inspect docker_default --format '{{range .IPAM.Config}}{{.Subnet}} gw={{.Gateway}}{{end}}'
+docker network inspect leadkart_default --format '{{range .IPAM.Config}}{{.Subnet}} gw={{.Gateway}}{{end}}'
 ```
 
 ```
@@ -73,7 +73,7 @@ docker network inspect docker_default --format '{{range .IPAM.Config}}{{.Subnet}
 172.18.0.0/16 gw=172.18.0.1
 ```
 
-So on this machine the BFF reaches the api as **172.18.0.1** (the `docker_default` network
+So on this machine the BFF reaches the api as **172.18.0.1** (the `leadkart_default` network
 gateway; `localhost`, `127.0.0.1` and `[::1]` all arrive that way, because the connection
 goes through Docker's port publishing). `172.18.0.0/16` is whichever subnet Docker picked
 when it created the network, and `task docker:wipe` recreates the network, so it can
@@ -340,7 +340,7 @@ free again after `docker:down`.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `migrate` exits 1: `goose up: error: found 2 missing migrations before current version ...` | an old `docker_leadkart_pg_data` volume migrated by an older branch whose version numbers do not match | `task docker:wipe`, then up again |
+| `migrate` exits 1: `goose up: error: found 2 missing migrations before current version ...` | an old `leadkart_pg_data` volume migrated by an older branch whose version numbers do not match | `task docker:wipe`, then up again |
 | api restarts forever: `config: placeholder secret detected - refusing to boot: Postgres.DSN contains a placeholder marker` | an older checkout whose dev role password contained the word "placeholder" | update, then `task docker:wipe` (the role password is set only when the volume is first created) |
 | api cannot connect: `password authentication failed for user "leadkart_app"` | the volume was created before the role password changed | `task docker:wipe` |
 | appended lines vanished from `docker/.env` / the JWT key changed on every `task docker:up*` | an older Taskfile regenerated the file on every run (its skip check broke on brace syntax) | current `Taskfile.yml`; re-append your lines once |
@@ -360,7 +360,7 @@ free again after `docker:down`.
 ## 11. The test database
 
 Integration and end-to-end tests (`//go:build integration`) use one permanent Postgres
-server, `lk-testdb` (`docker/compose.testdb.yml`, its own compose project on `127.0.0.1:5433`,
+server, `leadkart-testdb` (`docker/compose.testdb.yml`, its own file in the `leadkart` project, on `127.0.0.1:5433`,
 test-only password written in the file). Unit tests never touch it.
 
 ```bash
