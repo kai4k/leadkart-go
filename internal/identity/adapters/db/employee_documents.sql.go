@@ -214,3 +214,13 @@ func (q *Queries) ListEmployeeDocuments(ctx context.Context, arg ListEmployeeDoc
 	}
 	return items, nil
 }
+
+const lockEmployeeDocuments = `-- name: LockEmployeeDocuments :exec
+SELECT pg_advisory_xact_lock(hashtextextended('identity.employee_documents:' || $1::uuid::text, 0))
+`
+
+// Serialises the adds of one member, so the limit holds under concurrent requests.
+func (q *Queries) LockEmployeeDocuments(ctx context.Context, membershipID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockEmployeeDocuments, membershipID)
+	return err
+}

@@ -81,14 +81,6 @@ func (h EmployeeDocumentCommands) Add(ctx context.Context, c AddEmployeeDocument
 	if err != nil {
 		return "", err
 	}
-	// shortcut: the count is not locked, so concurrent attaches can pass the limit by a few; lock the member if it must be exact.
-	n, err := h.repo.CountActive(ctx, c.TenantID, c.Member)
-	if err != nil {
-		return "", err
-	}
-	if n >= employeedocument.MaxActive {
-		return "", employeedocument.ErrTooMany
-	}
 	if err := h.repo.Add(ctx, d); err != nil {
 		return "", err
 	}
