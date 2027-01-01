@@ -3,6 +3,7 @@ package architecture_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -37,4 +38,19 @@ func TestArch_CaddyfileCoversTheLaunchGate(t *testing.T) {
 	// The api believes X-Forwarded-For from exactly the web app's fixed address.
 	assert.Contains(t, compose, "ipv4_address: 10.77.0.10")
 	assert.Contains(t, compose, `LEADKART_HTTP__TRUSTED_PROXIES: "10.77.0.10/32"`)
+}
+
+// edge-test.sh starts containers, which is allowed on GitHub Actions only, so it must stop anywhere
+// else before its first docker command. Checked by reading: running it to find out would start them.
+//
+// arch-test:no-negative-fixture (presence and order of one fixed line in one script)
+func TestArch_EdgeTestStartsContainersOnlyOnGitHubActions(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "ops", "edge-test.sh"))
+	require.NoError(t, err)
+	script := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	guard := strings.Index(script, "\n[[ ${GITHUB_ACTIONS:-} == true ]] || {")
+	docker := regexp.MustCompile(`(?m)^[^#\n]*\bdocker `).FindStringIndex(script)
+	require.NotNil(t, docker)
+	require.NotEqual(t, -1, guard, "edge-test.sh has no GitHub Actions guard")
+	assert.Less(t, guard, docker[0], "the guard comes before the first docker command")
 }
