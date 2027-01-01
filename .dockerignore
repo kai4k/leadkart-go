@@ -60,3 +60,7 @@ docs/
 
 # Goose / sqlc downloaded tools (in case `tool` directive caches locally)
 .tools/
+
+# Local code-graph output: hundreds of MB that every compose build would send again
+graphify-out/
+.superpowers/
