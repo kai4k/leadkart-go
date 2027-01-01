@@ -122,6 +122,22 @@ type CommonOutbox struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+// no-author: written only by the row_history triggers, which name the actor
+type CommonRowHistory struct {
+	ID            int64
+	TableName     string
+	RowKey        []byte
+	TenantID      *uuid.UUID
+	ActorID       string
+	ActOperatorID *string
+	CorrelationID *string
+	DbRole        string
+	ChangedAt     pgtype.Timestamptz
+	Operation     string
+	OldValues     []byte
+	NewValues     []byte
+}
+
 // no-author: bytes only; the row that points at a file (documents upload, export request, employee document) carries the author
 type CommonStoredFile struct {
 	TenantID    uuid.UUID

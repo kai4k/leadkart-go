@@ -53,6 +53,7 @@ var privilegeRevokingMigrations = []string{
 	"20261231900503_tasks_series.sql",
 	"20261231900507_identity_employee_documents_kept.sql",
 	"20261231901002_common_stored_files_kept.sql",
+	"20270101173756_common_row_history_kept.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -94,6 +95,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		"common.dead_letter":        {"SELECT", "INSERT"},
 		// A stored file is written once; only an export file is deleted (ADR 0098).
 		"common.stored_files": {"SELECT", "INSERT", "DELETE"},
+		// Change history is written by the row_history triggers only (PBI-89).
+		"common.row_history": {"SELECT"},
 		// A recurring series is paused, never deleted (PBI-31).
 		"tasks.task_series": {"SELECT", "INSERT", "UPDATE"},
 		// The policy history is append-only for the application (ADR 0070).
