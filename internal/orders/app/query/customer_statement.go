@@ -24,6 +24,8 @@ var (
 	ErrStatementFromAfterTo = errors.New("orders statement: from is after to")
 	// ErrStatementRangeTooLong refuses a range of more than a year.
 	ErrStatementRangeTooLong = errors.New("orders statement: the range is longer than a year")
+	// ErrStatementTooManyBills refuses a customer with more unpaid bills than one statement lists.
+	ErrStatementTooManyBills = errors.New("orders statement: too many unpaid bills")
 	// ErrStatementTooLong refuses a range with more entries than one statement holds: a partial statement would not add up.
 	ErrStatementTooLong = errors.New("orders statement: too many entries in the range")
 )
@@ -154,12 +156,15 @@ func (h GetCustomerStatementHandler) Handle(ctx context.Context, q GetCustomerSt
 		return none, ErrStatementRangeTooLong
 	}
 	facts, err := h.r.CustomerStatement(ctx, q.TenantID, q.CustomerLeadID,
-		StatementWindow{From: from, To: to, OffsetMinutes: offset, MaxLines: maxStatementEntries + 1, MaxBills: maxStatementBills})
+		StatementWindow{From: from, To: to, OffsetMinutes: offset, MaxLines: maxStatementEntries + 1, MaxBills: maxStatementBills + 1})
 	if err != nil {
 		return none, fmt.Errorf("orders get_customer_statement: %w", err)
 	}
 	if len(facts.Lines) > maxStatementEntries {
 		return none, ErrStatementTooLong
+	}
+	if len(facts.OpenBills) > maxStatementBills {
+		return none, ErrStatementTooManyBills
 	}
 	names, err := h.customers.contacts(ctx, q.TenantID, []string{q.CustomerLeadID})
 	if err != nil {

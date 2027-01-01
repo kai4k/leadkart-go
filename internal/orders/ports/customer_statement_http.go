@@ -49,6 +49,8 @@ func handleGetCustomerStatement(log *slog.Logger, a app.Application) http.Handle
 			statementFieldError(w, "to", "range_too_long")
 		case errors.Is(err, query.ErrStatementTooLong):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeStatementTooLong, "the range has too many entries; choose a shorter one")
+		case errors.Is(err, query.ErrStatementTooManyBills):
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeStatementTooLong, "the customer has too many unpaid bills to list on one statement")
 		case err != nil:
 			internal(w, log, r, "get customer statement", err)
 		default:

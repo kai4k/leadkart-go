@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -173,8 +174,11 @@ func (h PostGoodsReceiptHandler) judgeLines(ctx context.Context, cmd PostGoodsRe
 	if cmd.PurchaseOrderID != "" {
 		// an unlocked read, only for the rate a line without one takes from its order line; the transaction
 		// re-reads the order under its lock and refuses a missing or foreign one
-		if po, err := h.orders.GetByID(ctx, cmd.TenantID, purchaseorder.ID(cmd.PurchaseOrderID)); err == nil {
+		switch po, err := h.orders.GetByID(ctx, cmd.TenantID, purchaseorder.ID(cmd.PurchaseOrderID)); {
+		case err == nil:
 			poLines = po.Lines()
+		case !errors.Is(err, purchaseorder.ErrNotFound):
+			return nil, fmt.Errorf("post goods receipt: order rates: %w", err)
 		}
 	}
 	var asked []JudgedLine
