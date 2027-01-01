@@ -83,6 +83,7 @@ type RequestPermissionElevationResult struct {
 // RequestPermissionElevationHandler depends on the two repositories +
 // a clock. Per ADR 0047 — interfaces only, no pgx / concrete adapters.
 type RequestPermissionElevationHandler struct {
+	w            authorityWriter
 	requests     permissionrequest.Repository
 	memberships  membership.Repository
 	now          func() time.Time
@@ -96,6 +97,8 @@ type RequestPermissionElevationHandler struct {
 // `func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) }`;
 // tests inject a deterministic counter so the minted ID is pinnable.
 func NewRequestPermissionElevationHandler(
+	uow pg.UnitOfWork,
+	lock AuthorityLocker,
 	requests permissionrequest.Repository,
 	memberships membership.Repository,
 	now func() time.Time,
@@ -111,6 +114,7 @@ func NewRequestPermissionElevationHandler(
 		panic("command: NewRequestPermissionElevationHandler now required")
 	}
 	return RequestPermissionElevationHandler{
+		w:        newTenantLockWriter("NewRequestPermissionElevationHandler", uow, lock, now),
 		requests: requests, memberships: memberships, now: now, newRequestID: newRequestID,
 	}
 }
@@ -160,41 +164,48 @@ func (h RequestPermissionElevationHandler) Handle(
 		duration = permissionrequest.DefaultDurationDays
 	}
 
-	requester, err := h.memberships.GetByID(ctx, cmd.TenantID, cmd.RequesterMembershipID)
-	if err != nil {
-		if errors.Is(err, membership.ErrNotFound) {
-			return RequestPermissionElevationResult{}, ErrUserNotFound
-		}
-		return RequestPermissionElevationResult{},
-			fmt.Errorf("request_permission_elevation: load requester: %w", err)
-	}
-
+	// Under the tenant authority lock a departure cannot commit between the status read and the insert,
+	// so no request stays pending for a departed member.
+	var out RequestPermissionElevationResult
 	now := h.now()
-	req, err := permissionrequest.New(
-		h.newRequestID(),
-		requester.TenantID(),
-		requester.ID(),
-		cmd.Permission,
-		duration,
-		cmd.Reason,
-		now,
-	)
+	err := h.w.locked(ctx, cmd.TenantID, authority.Actor{}, now, func(ctx context.Context, _ authority.Actor) error {
+		requester, err := h.memberships.GetByID(ctx, cmd.TenantID, cmd.RequesterMembershipID)
+		if err != nil {
+			if errors.Is(err, membership.ErrNotFound) {
+				return ErrUserNotFound
+			}
+			return fmt.Errorf("request_permission_elevation: load requester: %w", err)
+		}
+		if requester.Status() != membership.StatusActive {
+			return ErrPermissionRequestRequesterInactive
+		}
+
+		req, err := permissionrequest.New(
+			h.newRequestID(),
+			requester.TenantID(),
+			requester.ID(),
+			cmd.Permission,
+			duration,
+			cmd.Reason,
+			now,
+		)
+		if err != nil {
+			return err
+		}
+
+		if err := h.requests.Add(ctx, req); err != nil {
+			if errors.Is(err, permissionrequest.ErrPendingRequestExists) {
+				return ErrPermissionRequestPendingExists
+			}
+			return fmt.Errorf("request_permission_elevation: persist: %w", err)
+		}
+		out = RequestPermissionElevationResult{RequestID: req.ID(), ApproverMembershipID: requester.ReportsTo()}
+		return nil
+	})
 	if err != nil {
 		return RequestPermissionElevationResult{}, err
 	}
-
-	if err := h.requests.Add(ctx, req); err != nil {
-		if errors.Is(err, permissionrequest.ErrPendingRequestExists) {
-			return RequestPermissionElevationResult{}, ErrPermissionRequestPendingExists
-		}
-		return RequestPermissionElevationResult{},
-			fmt.Errorf("request_permission_elevation: persist: %w", err)
-	}
-
-	return RequestPermissionElevationResult{
-		RequestID:            req.ID(),
-		ApproverMembershipID: requester.ReportsTo(),
-	}, nil
+	return out, nil
 }
 
 // ----- ApprovePermissionRequest --------------------------------------------

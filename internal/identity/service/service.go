@@ -351,7 +351,7 @@ func New(deps Deps) (Wiring, error) {
 				EndImpersonationSession: command.NewEndImpersonationSessionHandler(impersonationStore, tx, adapters.NewOutboxEnqueuer(), now),
 
 				// Permission-elevation approval workflow (ADR 0055).
-				RequestPermissionElevation: command.NewRequestPermissionElevationHandler(permissionRequests, memberships, now, newPermissionRequestID),
+				RequestPermissionElevation: command.NewRequestPermissionElevationHandler(tx, authorityLock, permissionRequests, memberships, now, newPermissionRequestID),
 				ApprovePermissionRequest:   command.NewApprovePermissionRequestHandler(tx, authorityLock, permissionRequests, memberships, roles, persons, logins, newStamp, now, newOverrideID),
 				DenyPermissionRequest:      command.NewDenyPermissionRequestHandler(tx, authorityLock, permissionRequests, memberships, roles, persons, now),
 				CancelPermissionRequest:    command.NewCancelPermissionRequestHandler(tx, authorityLock, permissionRequests, now),

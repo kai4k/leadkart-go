@@ -84,6 +84,9 @@ func handleCreatePermissionRequest(log *slog.Logger, a app.Application) http.Han
 		case errors.Is(err, command.ErrUserNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeUserNotFound, "")
 			return
+		case errors.Is(err, command.ErrPermissionRequestRequesterInactive):
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePermissionRequestRequesterInactive, "the requester can no longer receive the grant")
+			return
 		case errors.Is(err, command.ErrPermissionRequestPendingExists):
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePermissionRequestPendingExists,
 				"a pending request for this permission already exists")

@@ -149,7 +149,7 @@ func (r *PermissionRequestRepository) GetPendingForMembership(
 		return nil, fmt.Errorf("permreq repo: parse membership id %q: %w", m, err)
 	}
 	var out []*permissionrequest.Request
-	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		rows, err := q.ListPendingPermissionRequestsForMembership(ctx, pgconv.PgUUID(mid))
 		if err != nil {

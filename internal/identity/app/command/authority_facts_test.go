@@ -1888,7 +1888,7 @@ func TestPermissionRequest_ZeroActorDeniedBeforeLock(t *testing.T) {
 	if w.lock.calls != 0 {
 		t.Fatalf("lock taken %d times for a zero actor", w.lock.calls)
 	}
-	h := command.NewRequestPermissionElevationHandler(w.reqs, w.members, awClock, func() permissionrequest.ID { return permissionrequest.ID(awID(3999)) })
+	h := command.NewRequestPermissionElevationHandler(fakeUoW{}, command.AuthorityLocker(w.lock), w.reqs, w.members, awClock, func() permissionrequest.ID { return permissionrequest.ID(awID(3999)) })
 	if _, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{TenantID: awTenant, RequesterMembershipID: c.exec.ID(), Permission: permission.FromConstant(permission.IdentityPermissions.Crm.Leads.Read), Reason: "needed for the quarterly close"}); !errors.Is(err, authority.ErrNoAuthority) {
 		t.Errorf("submit with a zero actor: %v, want ErrNoAuthority", err)
 	}
@@ -1904,7 +1904,7 @@ func TestSubmit_ImpersonationSessionCannotSubmit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := command.NewRequestPermissionElevationHandler(w.reqs, w.members, awClock, func() permissionrequest.ID { return permissionrequest.ID(awID(3998)) })
+	h := command.NewRequestPermissionElevationHandler(fakeUoW{}, command.AuthorityLocker(w.lock), w.reqs, w.members, awClock, func() permissionrequest.ID { return permissionrequest.ID(awID(3998)) })
 	_, err = h.Handle(t.Context(), command.RequestPermissionElevationCommand{TenantID: awTenant, RequesterMembershipID: c.exec.ID(), Permission: permission.FromConstant(permission.IdentityPermissions.Crm.Leads.Read), Reason: "needed for the quarterly close", Actor: imp})
 	if !errors.Is(err, impersonationrefusal.Err) {
 		t.Fatalf("submit during impersonation: %v, want impersonationrefusal.Err", err)
@@ -2508,4 +2508,24 @@ type mobileTakenMembers struct{ membership.Repository }
 
 func (mobileTakenMembers) AddMany(context.Context, tenancy.ID, []*membership.Membership) error {
 	return membership.ErrMobileTaken
+}
+
+// A request filed as its author leaves must not stay pending for a departed member: filing takes the
+// tenant authority lock and reads the requester's status inside it (PBI-100).
+func TestSubmit_DepartedRequesterIsRefusedUnderTheAuthorityLock(t *testing.T) {
+	t.Parallel()
+	w := newPRWorld(t)
+	c := w.cast(t)
+	if err := c.exec.SwitchOff("left", testNow); err != nil {
+		t.Fatalf("deactivate: %v", err)
+	}
+	h := command.NewRequestPermissionElevationHandler(fakeUoW{}, command.AuthorityLocker(w.lock), w.reqs, w.members, awClock, func() permissionrequest.ID { return permissionrequest.ID(awID(3997)) })
+	_, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{TenantID: awTenant, RequesterMembershipID: c.exec.ID(), Permission: permission.FromConstant(permission.IdentityPermissions.Crm.Leads.Read), Reason: "needed for the quarterly close",
+		Actor: actorAs(t, c.exec.ID(), authority.RankUser)})
+	if !errors.Is(err, command.ErrPermissionRequestRequesterInactive) {
+		t.Fatalf("submit by a departed member: %v, want ErrPermissionRequestRequesterInactive", err)
+	}
+	if w.lock.calls != 1 {
+		t.Fatalf("lock taken %d times, want 1", w.lock.calls)
+	}
 }

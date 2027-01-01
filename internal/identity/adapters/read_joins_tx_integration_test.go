@@ -12,6 +12,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -85,5 +86,35 @@ func TestPersonRepository_GetByEmail_ReadsThroughTheSurroundingTx(t *testing.T) 
 	})
 	if !errors.Is(err, person.ErrNotFound) {
 		t.Fatalf("GetByEmail inside a tx on a one-connection pool = %v, want ErrNotFound at once (it must read through the tx, not wait for a second connection)", err)
+	}
+}
+
+// TestPermissionRequestRepository_GetPendingForMembership_ReadsThroughTheSurroundingTx: a departure
+// reads the waiting requests while it holds the tenant authority lock (PBI-100).
+func TestPermissionRequestRepository_GetPendingForMembership_ReadsThroughTheSurroundingTx(t *testing.T) {
+	t.Parallel()
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
+	if err != nil {
+		t.Fatalf("parse dsn: %v", err)
+	}
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	tx := pg.NewTransactor(pool)
+	requests := adapters.NewPermissionRequestRepository(pool, tx)
+	tid := tenancy.ID(ids.NewV7().String())
+	ctx, cancel := context.WithTimeout(tenancy.WithID(t.Context(), tid), 5*time.Second)
+	defer cancel()
+
+	err = tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		_, gerr := requests.GetPendingForMembership(ctx, tid, memberid.ID(ids.NewV7().String()))
+		return gerr
+	})
+	if err != nil {
+		t.Fatalf("GetPendingForMembership inside a tx on a one-connection pool = %v, want nil at once", err)
 	}
 }
