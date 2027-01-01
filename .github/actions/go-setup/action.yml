@@ -40,7 +40,7 @@ runs:
     # enables module + build cache scoped per-job; explicit actions/cache
     # on ~/.cache/go-build would let jobs SHARE the cache (~30-60s saving
     # per downstream job) — follow-up optimisation.
-    - uses: actions/setup-go@v6
+    - uses: actions/setup-go@v7
       with:
         go-version-file: go.mod
         cache: true

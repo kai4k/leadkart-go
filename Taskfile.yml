@@ -18,7 +18,7 @@ vars:
   COVER_OUT: coverage.out
   COVER_INT_OUT: coverage-integration.out
   BIN_DIR: bin
-  GO_LINT_VERSION: v2.12.2
+  GO_LINT_VERSION: v2.16.0
   # Spectral CLI version — PINNED, NOT @latest. `@latest` would re-fetch
   # whatever the npm registry serves at run time, which is the same
   # supply-chain anti-pattern govulncheck was deliberately moved off of
@@ -102,14 +102,12 @@ tasks:
     desc: Integration tests on the permanent test server (docker/compose.testdb.yml; requires Docker)
     env:
       LK_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
-    # Packages run in parallel (Go's default -p = GOMAXPROCS): every package shares
-    # the permanent server (internal/common/pgtest), which is built for
-    # concurrent binaries: template builds serialize on an advisory lock and
-    # the server's max_connections=1000 covers the pools of the packages in
-    # flight. A shared DB is also why the whole run is not one -p.
+    # -p 8: every package shares the one permanent server (internal/common/pgtest),
+    # and at Go's default (one package per core, 24 on a large laptop) the load
+    # pushed tests past their deadlines. 8 passes and is no slower.
     cmds:
       - task: testdb:up
-      - go test -shuffle=on -tags=integration -timeout=15m -coverprofile={{.COVER_INT_OUT}} ./...
+      - go test -p 8 -shuffle=on -tags=integration -timeout=15m -coverprofile={{.COVER_INT_OUT}} ./...
 
 
   # ---- CI-flavored variants — wrap the above in gotestsum + JUnit XML.
@@ -141,7 +139,7 @@ tasks:
       # No -race: CI's shards carry it (ci:test:int:shard), the local box has no
       # gcc, and the race pass has its own target (ci:race).
       - task: testdb:up
-      - go tool gotestsum --junitfile=junit-integration.xml --format=testname -- -shuffle=on -tags=integration -timeout=15m -coverprofile={{.COVER_INT_OUT}} ./...
+      - go tool gotestsum --junitfile=junit-integration.xml --format=testname -- -p 8 -shuffle=on -tags=integration -timeout=15m -coverprofile={{.COVER_INT_OUT}} ./...
 
   ci:test:int:shard:
     desc: |
