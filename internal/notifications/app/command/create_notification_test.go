@@ -51,10 +51,10 @@ func TestCreateNotification_PersistsAndIsDedupedOnReplay(t *testing.T) {
 	require.True(t, res.Created)
 	require.Len(t, repo.Store, 1)
 
-	// Replay of the same source event within the dedup window → no new row.
+	// Replay of the same source event → no new row.
 	res2, err := h.Handle(t.Context(), sourcedCmd(tid, recipient, entityID))
 	require.NoError(t, err)
-	require.False(t, res2.Created, "dedup window must suppress the replay")
+	require.False(t, res2.Created, "the replay writes nothing")
 	require.Len(t, repo.Store, 1)
 }
 

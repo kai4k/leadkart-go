@@ -18,11 +18,6 @@ import (
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
-// Idempotent by dedup-window: both handlers route through CreateNotification →
-// repository.Add, whose time-windowed dedup probe (recipient, source request, category) suppresses a
-// re-delivered event (ErrDuplicateInDedupWindow → success); the router IdempotencyMiddleware is the
-// primary dedup.
-
 // Handler names for the approvals notices — CI-stable. DO NOT rename.
 const (
 	HandlerApprovalRequested = "notifications.subscribers.ApprovalRequested"
@@ -47,7 +42,7 @@ func NewApprovalSubscriber(create command.CreateNotificationHandler, approvers c
 }
 
 // ApprovalHandlers registers the two approvals notices. Replay-safe: a request raised and a decision
-// taken stay true, and the dedup window keeps a double delivery to one row.
+// taken stay true, and one notice per source keeps a double delivery to one row.
 func ApprovalHandlers(s *ApprovalSubscriber) []cqrs.EventHandler {
 	return []cqrs.EventHandler{
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerApprovalRequested, s.HandleRequested)),

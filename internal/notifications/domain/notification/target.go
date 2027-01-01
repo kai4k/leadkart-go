@@ -7,7 +7,7 @@ import (
 
 // Target is the record a notification is about, structured for the web (INB-C2): Kind names the page
 // family and ID the record, so the web maps kind to its own route and never parses Go's source keys
-// (several carry a date or a tier for the dedup window: `productID:2026-11-30`, `batchID:90`).
+// (several carry a date or a tier to tell two notices apart: `productID:2026-11-30`, `batchID:90`).
 //
 // ID is set where the record's own id may stand in a URL (web rule 10: records such as a lead, an
 // order, an invoice), and for [TargetTeamMember], whose member id the web opens as page state, never in
@@ -89,7 +89,7 @@ func TargetKinds() []string {
 var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // recordKinds maps a source type whose source id opens with the record's id (optionally followed by
-// ":" and a dedup suffix) to its target kind.
+// ":" and a suffix) to its target kind.
 var recordKinds = map[string]string{
 	"lead":                           TargetLead,
 	"lead_batch":                     TargetLeadBatch,

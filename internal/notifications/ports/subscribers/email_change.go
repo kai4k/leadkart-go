@@ -28,10 +28,7 @@ const (
 	maxEmailChangeApproverNotice = 20
 )
 
-// Idempotent by dedup-window: every handler routes through CreateNotification →
-// repository.Add, whose time-windowed dedup probe (recipient, category, source type and id)
-// suppresses a re-delivered event (ErrDuplicateInDedupWindow → success): the source id is the
-// change (person and instant) or the request, so two different changes never merge.
+// The source id is the change (person and instant) or the request, so two different changes never merge.
 
 // EmailChangeSubscriber tells people about sign-in emails (ADR 0078). LeadKart sends no email,
 // so the inbox is where a member learns that an admin changed their sign-in email or approved
