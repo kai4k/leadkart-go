@@ -319,13 +319,16 @@ func (q *Queries) ListClosedRemindersPageByLead(ctx context.Context, arg ListClo
 }
 
 const listConvertedLeadsForMatureScanAllTenants = `-- name: ListConvertedLeadsForMatureScanAllTenants :many
-SELECT id, tenant_id, assignee_membership_id, contact_name, converted_at
-FROM   crm.crm_leads
-WHERE  stage       = 'converted'
-  AND  converted_at IS NOT NULL
-  AND  converted_at < $1
-  AND  assignee_membership_id IS NOT NULL
-ORDER  BY tenant_id, converted_at ASC, id ASC
+SELECT l.id, l.tenant_id, l.assignee_membership_id, l.contact_name, l.converted_at
+FROM   crm.crm_leads l
+WHERE  l.stage       = 'converted'
+  AND  l.converted_at IS NOT NULL
+  AND  l.converted_at < $1
+  AND  l.assignee_membership_id IS NOT NULL
+  AND  NOT EXISTS (SELECT 1 FROM crm.reminders r
+                   WHERE r.tenant_id = l.tenant_id AND r.lead_id = l.id
+                     AND r.type = 'mature_lead' AND r.state = 'pending')
+ORDER  BY l.tenant_id, l.converted_at ASC, l.id ASC
 LIMIT  $2
 `
 
@@ -348,6 +351,7 @@ type ListConvertedLeadsForMatureScanAllTenantsRow struct {
 // runs once per day for the whole installation; using a single
 // platform-scoped query avoids a per-tenant tx round-trip when most
 // tenants have no qualifying leads.
+// A lead with a pending mature reminder needs no second one and takes no place under the limit.
 func (q *Queries) ListConvertedLeadsForMatureScanAllTenants(ctx context.Context, arg ListConvertedLeadsForMatureScanAllTenantsParams) ([]ListConvertedLeadsForMatureScanAllTenantsRow, error) {
 	rows, err := q.db.Query(ctx, listConvertedLeadsForMatureScanAllTenants, arg.ConvertedAt, arg.Limit)
 	if err != nil {
