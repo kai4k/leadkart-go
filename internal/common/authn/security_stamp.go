@@ -155,6 +155,11 @@ func RequireFreshStamp(verifier Verifier, validator StampValidator) func(http.Ha
 				writeForbidden(w, errCodePasswordChangeRequired, "password change required before using this endpoint")
 				return
 			}
+			r, err := resolvePlatformTenant(r)
+			if err != nil {
+				writeError(w, http.StatusServiceUnavailable, errCodeInternal, "authorization is temporarily unavailable")
+				return
+			}
 			// Only a caller whose token AND stamp are valid gets the operator
 			// X-Tenant-Id scope validated, looked up and audited (ADR 0068 D7).
 			scoped, ok := applyScope(w, r, c)

@@ -125,7 +125,6 @@ const platformTenantID = "0190a000-0000-7000-8000-0000000000bb"
 // from the resolver the composition root installed (the database), never from the token or the request.
 func TestAuthorityFrom_EveryActorKnowsThePlatformTenant(t *testing.T) {
 	t.Parallel()
-	resolver := func(context.Context) tenancy.ID { return platformTenantID }
 	cases := map[string]*tokenclaims.Claims{
 		"company member":        {TenantID: tenantA, TenantSlug: "acme", MembershipID: selfMem},
 		"company super user":    {TenantID: tenantA, TenantSlug: "acme", MembershipID: selfMem, IsSuperUser: true},
@@ -134,7 +133,7 @@ func TestAuthorityFrom_EveryActorKnowsThePlatformTenant(t *testing.T) {
 		"platform super user":   {TenantID: platformTenantID, TenantSlug: authn.PlatformTenantSlug, MembershipID: selfMem, IsSuperUser: true},
 	}
 	for name, c := range cases {
-		a := query.AuthorityFrom(authn.WithPlatformTenant(authn.WithClaims(t.Context(), c), resolver))
+		a := query.AuthorityFrom(authn.WithPlatformTenant(authn.WithClaims(t.Context(), c), platformTenantID))
 		if got := a.PlatformTenantID(); got != platformTenantID {
 			t.Errorf("%s: platform tenant id = %q, want %q", name, got, platformTenantID)
 		}
@@ -145,15 +144,14 @@ func TestAuthorityFrom_EveryActorKnowsThePlatformTenant(t *testing.T) {
 // a company token names none: the safe default is "every tenant is a company".
 func TestAuthorityFrom_PlatformTenantFallback(t *testing.T) {
 	t.Parallel()
-	unknown := func(context.Context) tenancy.ID { return "" }
 	company := &tokenclaims.Claims{TenantID: tenantA, TenantSlug: "acme", MembershipID: selfMem}
 	platform := &tokenclaims.Claims{TenantID: platformTenantID, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true, MembershipID: selfMem}
 	// G2q m3: a platform-slug token that is NOT an operator (a platform staff member, IsPlatform false):
 	// NewActor's own default (operator tenant) does not apply, so only the authn fallback names the id.
 	staff := &tokenclaims.Claims{TenantID: platformTenantID, TenantSlug: authn.PlatformTenantSlug, MembershipID: selfMem}
 	for name, ctx := range map[string]context.Context{
-		"no resolver":      t.Context(),
-		"resolver unknown": authn.WithPlatformTenant(t.Context(), unknown),
+		"not resolved":       t.Context(),
+		"no platform tenant": authn.WithPlatformTenant(t.Context(), ""),
 	} {
 		if got := query.AuthorityFrom(authn.WithClaims(ctx, staff)).PlatformTenantID(); got != platformTenantID {
 			t.Errorf("%s: platform staff token platform id = %q, want its own tenant", name, got)
@@ -178,7 +176,7 @@ func TestAuthorityFrom_CompanySuperUserInThePlatformTenantGetsThePlatformRule(t 
 	lift := authority.Overrides{Granted: []authority.Override{}, Revoked: []string{}}
 	c := &tokenclaims.Claims{TenantID: tenantA, TenantSlug: "acme", MembershipID: selfMem, IsSuperUser: true}
 
-	withDB := query.AuthorityFrom(authn.WithPlatformTenant(authn.WithClaims(t.Context(), c), func(context.Context) tenancy.ID { return platformTenantID }))
+	withDB := query.AuthorityFrom(authn.WithPlatformTenant(authn.WithClaims(t.Context(), c), platformTenantID))
 	if err := withDB.MayChangeOverrides(staff, lift); !errors.Is(err, authority.ErrGrantExceedsAuthority) {
 		t.Errorf("company super user lifts a managed revoke in the platform tenant: %v, want ErrGrantExceedsAuthority", err)
 	}

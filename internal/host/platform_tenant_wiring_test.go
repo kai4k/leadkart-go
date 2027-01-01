@@ -27,12 +27,12 @@ func TestPlatformTenantWiring_ResolverIdReachesTheActorOverHTTP(t *testing.T) {
 	t.Parallel()
 	f := hosttest.NewHTTPFixture(t)
 	resolve := ports.NewPlatformTenantResolver(slog.New(slog.NewTextHandler(io.Discard, nil)), f.App)
-	if got := resolve(t.Context()); got != "" {
-		t.Fatalf("before the platform tenant exists: %q", got)
+	if got, err := resolve(t.Context()); got != "" || err != nil {
+		t.Fatalf("before the platform tenant exists: %q, %v", got, err)
 	}
 	plat := f.RegisterPlatformTenant(t)
-	if got := resolve(t.Context()); string(got) != plat.TenantID {
-		t.Fatalf("resolver id = %q, want the registered platform tenant %q", got, plat.TenantID)
+	if got, err := resolve(t.Context()); string(got) != plat.TenantID || err != nil {
+		t.Fatalf("resolver id = %q, %v, want the registered platform tenant %q", got, err, plat.TenantID)
 	}
 
 	target := f.CreateMember(t, plat, "plat-target")

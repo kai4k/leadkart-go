@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync/atomic"
 
@@ -16,32 +17,28 @@ import (
 
 // NewPlatformTenantResolver adapts the GetTenantBySlug query to authn.PlatformTenantFunc: the id of the
 // tenant whose slug is "platform", read from the database. The platform tenant's id never changes, so a
-// found id is cached for the life of the process; a miss or an error is not cached (the tenant may be
-// created after start-up) and answers "" so callers fall back to what the token proves.
+// found id is cached for the life of the process. Not found is not cached (the tenant may be created
+// after start-up) and answers ""; any other lookup failure is logged and returned.
 func NewPlatformTenantResolver(log *slog.Logger, a app.Application) authn.PlatformTenantFunc {
 	var cached atomic.Pointer[tenancy.ID]
-	return func(ctx context.Context) tenancy.ID {
+	return func(ctx context.Context) (tenancy.ID, error) {
 		if id := cached.Load(); id != nil {
-			return *id
+			return *id, nil
 		}
 		s, err := slug.New(tenancy.PlatformSlug)
 		if err != nil {
-			return ""
+			return "", fmt.Errorf("platform tenant slug: %w", err)
 		}
 		v, err := a.Queries.GetTenantBySlug.Handle(ctx, query.GetTenantBySlugQuery{Slug: s})
-		if err != nil {
-			// "Not found" is the normal state before the platform tenant is registered; anything else
-			// is a lookup failure worth seeing (the actor degrades to the pre-G2p classification).
-			if !errors.Is(err, tenant.ErrNotFound) {
-				log.WarnContext(ctx, "platform tenant lookup failed", "err", err)
-			}
-			return ""
+		if errors.Is(err, tenant.ErrNotFound) {
+			return "", nil
 		}
-		if v.ID == "" {
-			return ""
+		if err != nil {
+			log.WarnContext(ctx, "platform tenant lookup failed", "err", err)
+			return "", fmt.Errorf("platform tenant lookup: %w", err)
 		}
 		id := tenancy.ID(v.ID)
 		cached.Store(&id)
-		return id
+		return id, nil
 	}
 }
