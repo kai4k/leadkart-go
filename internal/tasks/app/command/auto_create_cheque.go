@@ -88,8 +88,11 @@ func (h AutoCreateChequeFollowUpHandler) Handle(ctx context.Context, cmd AutoCre
 			return AutoCreateChequeFollowUpResult{}, fmt.Errorf("tasks auto_create_cheque: persist: %w", err)
 		}
 		existing, lookupErr := h.repo.GetOpenBySource(ctx, cmd.TenantID, cmd.SourceEntityType, cmd.ChequeID)
-		if lookupErr != nil || existing == nil {
-			return AutoCreateChequeFollowUpResult{AlreadyExisted: true}, nil //nolint:nilerr // the open task closed meanwhile: nothing to do
+		if errors.Is(lookupErr, workitem.ErrNotFound) {
+			return AutoCreateChequeFollowUpResult{AlreadyExisted: true}, nil // the open task closed meanwhile: nothing to do
+		}
+		if lookupErr != nil {
+			return AutoCreateChequeFollowUpResult{}, fmt.Errorf("tasks auto_create_cheque: lookup: %w", lookupErr)
 		}
 		if !cmd.ReplaceOnNewDue || existing.DueAt().Equal(cmd.DueAt) {
 			return AutoCreateChequeFollowUpResult{WorkItemID: existing.ID(), AlreadyExisted: true}, nil

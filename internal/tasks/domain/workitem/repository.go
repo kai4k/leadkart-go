@@ -63,7 +63,7 @@ type Repository interface {
 	// [ErrNotFound]. Read-only path; does not drain events.
 	GetByID(ctx context.Context, tenantID tenancy.ID, id ID) (*WorkItem, error)
 
-	// GetOpenBySource returns the OPEN (pending / in_progress) work
+	// GetOpenBySource returns the OPEN (see [State.IsOpen]) work
 	// item for the supplied source pair, or [ErrNotFound] when none
 	// exists in the tenant. Used by the auto-complete-by-source flow
 	// to find the matching CallbackReminder when a new CallLog logs
