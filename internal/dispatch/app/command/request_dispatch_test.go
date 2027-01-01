@@ -60,7 +60,7 @@ func TestRequestDispatch_ABlockingCompanyRefusesUntilTheEwayRuleIsMet(t *testing
 
 	record := command.NewRecordEwayBillHandler(repo, fixedNow)
 	require.NoError(t, record.Handle(t.Context(), command.RecordEwayBillCommand{TenantID: tID, ConsignmentNoteID: cnID, By: actor,
-		Bill: consignmentnote.EwayBill{Number: "123456789012", Date: fixedNow(), ValidUntil: fixedNow()}}))
+		Bill: consignmentnote.EwayBill{Number: "123456789012", Date: fixedNow().Truncate(24 * time.Hour), ValidUntil: fixedNow().Truncate(24 * time.Hour)}}))
 	require.NoError(t, blocking.Handle(t.Context(), requestCmd(tID, cnID, actor)))
 	requireStatus(t, repo, tID, cnID, consignmentnote.StatusDispatching)
 }

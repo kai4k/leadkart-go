@@ -7192,15 +7192,16 @@ paths:
         Rejections (409): insufficient_stock (an `outbound`, or an
         `adjustment` that takes units away, for more than the FREE units:
         on hand minus reserved minus quarantined), insufficient_quarantined
-        (`release_quarantine`, `write_off` or `return_to_maker` for more than is
-        set apart), batch_expired (`inbound`, `outbound` or `release_quarantine`
+        (`release_quarantine` or `write_off` for more than is
+        set apart), batch_expired (`release_quarantine`
         on a batch past its printed expiry month), conflict (concurrent
         modification after retry cap).
 
-        Accepted types: `inbound`, `outbound`, `quarantine`,
-        `release_quarantine` and `return_to_maker`. `write_off` and
-        `adjustment` need a second person: here they are 409
-        `approval_required`; ask with `POST /api/v1/inventory/adjustment-requests`.
+        Accepted types: `quarantine` and `release_quarantine`. `inbound`,
+        `outbound`, `write_off` and `adjustment` need a second person: here they
+        are 409 `approval_required`; ask with
+        `POST /api/v1/inventory/adjustment-requests`. Goods go back to a maker
+        on a purchase return, not here.
         `reservation` and `release` belong to the order saga; asking for
         them (or any other type) is `422 invalid_movement_type`, nothing
         written.
@@ -7224,11 +7225,11 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`approval_required` (a write-off or adjustment) / insufficient stock / batch expired / concurrency conflict"
+          description: "`approval_required` (stock in, stock out, a write-off or an adjustment) / insufficient stock / batch expired / concurrency conflict"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`invalid_movement_type` — type is not one of inbound, outbound, adjustment, quarantine, release_quarantine, write_off, return_to_maker (`reservation` and `release` are not public); `missing_field` — an `outbound` from a batch without its batch number or an expiry (an imported batch; the number is named first): the body names the batch and the field (`missing{kind, record_id, record_name, field, action}`), fill it first; otherwise validation (`validation_failed`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_movement_type` — type is not one of inbound, outbound, adjustment, quarantine, release_quarantine, write_off (`reservation`, `release` and `return_to_maker` are not public); otherwise validation (`validation_failed`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
     get:
       tags: [inventory]
@@ -7261,9 +7262,10 @@ paths:
   /api/v1/inventory/adjustment-requests:
     post:
       tags: [inventory]
-      summary: Ask to write stock off, adjust it or re-batch it
+      summary: Ask to take stock in or out, write it off, adjust it or re-batch it
       description: |
         Requires `inventory.stock.manage`. Records the request; no stock moves until another member approves it.
+        `type: inbound` and `outbound` are manual stock in and out; `outbound` takes free units only.
         `type: rebatch` moves free units to `target_batch_id`, an existing batch of the same product (add it first,
         with no stock). Units set apart or reserved must be released first. Units arriving in a batch past its
         printed expiry are quarantined. A debit note then names the new batch.
@@ -7290,7 +7292,7 @@ paths:
           $ref: '#/components/responses/CommandAlreadyApplied'
     get:
       tags: [inventory]
-      summary: List write-off and adjustment requests (cursor-paginated)
+      summary: List stock change requests (cursor-paginated)
       description: |
         Requires `inventory.stock.read`, `inventory.stock.manage` or `inventory.stock.approve`.
         `box=mine` (default) is the caller's own requests, newest first; `box=to_decide` is the pending
@@ -7313,7 +7315,7 @@ paths:
   /api/v1/inventory/adjustment-requests/{requestId}:
     get:
       tags: [inventory]
-      summary: Read one write-off or adjustment request
+      summary: Read one stock change request
       description: |
         Requires `inventory.stock.read`, `inventory.stock.manage` or `inventory.stock.approve`.
       parameters:
@@ -7331,7 +7333,7 @@ paths:
   /api/v1/inventory/adjustment-requests/{requestId}/approve:
     post:
       tags: [inventory]
-      summary: Approve a write-off or adjustment
+      summary: Approve a stock change
       description: |
         Requires `inventory.stock.approve`. Applies the movement in the same transaction; the ledger names the requester.
       parameters:
@@ -7348,12 +7350,12 @@ paths:
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '403': { description: "`forbidden`, or `own_request` (nobody decides their own request; only the requester cancels)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`request_not_pending`, `insufficient_stock`, `insufficient_quarantined` or a concurrency conflict; the request stays as it was", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`validation_failed`, or `missing_field` as for a movement", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`request_not_pending`, `insufficient_stock`, `insufficient_quarantined`, `batch_expired` (stock in or out of a batch past its printed expiry month) or a concurrency conflict; the request stays as it was", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`, or `missing_field` for an `outbound` from a batch without its batch number or an expiry (an imported batch; the number is named first): the body names the batch and the field (`missing{kind, record_id, record_name, field, action}`), fill it first", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
   /api/v1/inventory/adjustment-requests/{requestId}/reject:
     post:
       tags: [inventory]
-      summary: Reject a write-off or adjustment
+      summary: Reject a stock change
       description: |
         Requires `inventory.stock.approve`. No stock moves.
       parameters:
@@ -9775,7 +9777,7 @@ paths:
     put:
       tags: [dispatch]
       summary: Record or replace a consignment note's e-way bill
-      description: 'The number, dates and vehicle of the e-way bill generated on the government portal. Needs `dispatch.consignment_notes.manage`. Allowed until the note is delivered, failed or withdrawn.'
+      description: 'The number, dates and vehicle of the e-way bill generated on the government portal. Needs `dispatch.consignment_notes.manage`. Allowed until the note is delivered, failed or withdrawn. A bill dated after the company''s business day, or no longer valid on it, is refused (422).'
       parameters:
         - { $ref: '#/components/parameters/ConsignmentNoteId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -14206,7 +14208,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`invalid_state_transition` — the order is not `confirmed` (an order already `packed` answers 200 as it is: the pack is idempotent, the first pack's carrier, boxes and moment stay, and nothing is published). `order_stock_expired` — the order holds units on a batch past its printed expiry month (judged on the company's business day): expired stock is never sold, so the order stays `confirmed`, nothing is published (no invoice, no consignment note) and it can be cancelled, which releases the hold. `order_stock_not_held` — Inventory has not answered `held` for the order yet, or answered `short`: nothing is published and no number is taken."
+          description: "`invalid_state_transition` — the order is not `confirmed` (an order already `packed` answers 200 as it is: the pack is idempotent, the first pack's carrier, boxes and moment stay, and nothing is published). `order_stock_expired` — the order holds units on a batch inside the company's no-sale window or past its printed expiry (judged on the company's business day): such stock is never sold, so the order stays `confirmed` and nothing is published (no invoice, no consignment note). Ask for other batches (`POST .../stock-reservations`) or cancel the order. `order_stock_not_held` — Inventory has not answered `held` for the order yet, or answered `short`: nothing is published and no number is taken."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -14217,7 +14219,7 @@ paths:
     post:
       tags: [orders]
       summary: Ask Inventory again to hold a short order
-      description: For a `confirmed` order whose stock is not held. A `short` order asks under a new request (after a goods receipt); an `awaiting` order sends the same request again (the Try again of `stock.stalled`; nothing is held twice). Inventory answers later, `held` or `short`.
+      description: For a `confirmed` or `packed` order whose stock is not held or may no longer be sold. A `short` order asks under a new request (after a goods receipt), and so does one holding stock inside the no-sale window, whose hold is released for other batches; an `awaiting` order sends the same request again (the Try again of `stock.stalled`; nothing is held twice). Inventory answers later, `held` or `short`.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - { $ref: '#/components/parameters/XCommandIdRequired' }
@@ -14235,7 +14237,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`order_stock_not_short` — the order is not `confirmed` with stock state `short` or `awaiting` (held, or past confirmation)."
+          description: "`order_stock_not_short` — nothing to ask for again: the held stock may be sold, or the order is not `confirmed` or `packed`."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -14284,7 +14286,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`invoice_already_exists` — the order is invoiced already. `order_not_packed` — the order is not packed (and has no invoice): it went back to quotation, or was cancelled, after its pack; pack it again to invoice it. `order_stock_expired` — a held batch is past its printed expiry. `order_stock_not_held` — nothing is held for the packed order; no number is taken. `number_series_full` — the company's invoice series has no number left this financial year within 16 characters (CGST Rule 46(b)): nothing is issued and the order stays `packed`; a shorter `doc.invoice_prefix` leaves room for more. Otherwise `invalid_state_transition`."
+          description: "`invoice_already_exists` — the order is invoiced already. `order_not_packed` — the order is not packed (and has no invoice): it went back to quotation, or was cancelled, after its pack; pack it again to invoice it. `order_stock_expired` — a held batch is inside the company's no-sale window or past its printed expiry; ask for other batches (`POST .../stock-reservations`) or cancel. `order_stock_not_held` — nothing is held for the packed order; no number is taken. `number_series_full` — the company's invoice series has no number left this financial year within 16 characters (CGST Rule 46(b)): nothing is issued and the order stays `packed`; a shorter `doc.invoice_prefix` leaves room for more. Otherwise `invalid_state_transition`."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -26940,7 +26942,7 @@ components:
       type: object
       required: [type, quantity, reason]
       properties:
-        type:             { type: string, enum: [inbound, outbound, quarantine, release_quarantine, return_to_maker], description: 'Request-only enum: the types a caller may log directly (`write_off` and `adjustment` are 409 `approval_required`: use `/inventory/adjustment-requests`). `quarantine` sets free units apart as "Not for sale" (never available or shippable); `release_quarantine` returns them (refused once the printed expiry month is over); `write_off` and `return_to_maker` take quarantined units out of on hand (write-off: destroyed or disposed of; return to the maker: sent back to the manufacturer; both are state changes: the batch and every ledger row stay; 409 `insufficient_quarantined` when asked for more than is set apart; both are allowed past the printed expiry). `outbound` is refused once the batch is past its PRINTED expiry (409 `batch_expired`): expired stock is never shipped, whoever reserved it. `reservation` and `release` belong to the order saga; they appear in the movement ledger READ shape (`MovementDto.type`) but are refused here with 422 invalid_movement_type, like any other value.' }
+        type:             { type: string, enum: [inbound, outbound, quarantine, release_quarantine], description: 'Request-only enum: the types a caller may log directly (`inbound`, `outbound`, `write_off` and `adjustment` are 409 `approval_required`: use `/inventory/adjustment-requests`). `quarantine` sets free units apart as "Not for sale" (never available or shippable); `release_quarantine` returns them (refused once the printed expiry month is over); An approved `write_off` takes quarantined units out of on hand (destroyed or disposed of; the batch and every ledger row stay; allowed past the printed expiry). `reservation` and `release` belong to the order saga; they appear in the movement ledger READ shape (`MovementDto.type`) but are refused here with 422 invalid_movement_type, like any other value.' }
         quantity:         { type: integer, format: int64, minimum: 1, description: 'Positive magnitude; direction implicit in type.' }
         reason:           { type: string, minLength: 1, maxLength: 500 }
         source_reference: { type: string, maxLength: 200 }
@@ -26950,7 +26952,7 @@ components:
       required: [batch_id, type, quantity, reason]
       properties:
         batch_id:  { type: string, format: uuid }
-        type:      { type: string, enum: [write_off, adjustment, rebatch] }
+        type:      { type: string, enum: [inbound, outbound, write_off, adjustment, rebatch] }
         direction: { type: string, enum: [up, down], description: 'Required for an adjustment, refused otherwise.' }
         target_batch_id: { type: string, format: uuid, description: 'Required for a rebatch, refused otherwise.' }
         quantity:  { type: integer, format: int64, minimum: 1 }
@@ -26974,7 +26976,7 @@ components:
       properties:
         id:        { type: string, format: uuid }
         state:     { type: string, enum: [pending, approved, rejected, withdrawn] }
-        type:      { type: string, enum: [write_off, adjustment, rebatch] }
+        type:      { type: string, enum: [inbound, outbound, write_off, adjustment, rebatch] }
         direction: { type: string, enum: [up, down] }
         quantity:  { type: integer, format: int64, minimum: 1 }
         reason:    { type: string }
@@ -27105,12 +27107,11 @@ components:
 
     LogMovementResponse:
       type: object
-      required: [movement_id, quantity_on_hand_after, quantity_quarantined_after, warnings]
+      required: [movement_id, quantity_on_hand_after, quantity_quarantined_after]
       properties:
         movement_id:               { type: string, format: uuid }
         quantity_on_hand_after:    { type: integer, format: int64, minimum: 0 }
         quantity_quarantined_after: { type: integer, format: int64, minimum: 0 }
-        warnings:                  { type: array, items: { type: string, enum: [past_sellable_cutoff] } }
 
     ListMovementsResponse:
       type: object

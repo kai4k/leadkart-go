@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
@@ -70,7 +72,8 @@ func (b EwayBill) normalized() (EwayBill, error) {
 	return b, nil
 }
 
-// RecordEwayBill records or replaces the note's e-way bill.
+// RecordEwayBill records or replaces the note's e-way bill. A bill dated after the business day at now, or no longer
+// valid on it, is refused.
 func (cn *ConsignmentNote) RecordEwayBill(b EwayBill, by memberid.ID, now time.Time) error {
 	switch cn.status {
 	case StatusDelivered, StatusFailed, StatusWithdrawn:
@@ -82,6 +85,13 @@ func (cn *ConsignmentNote) RecordEwayBill(b EwayBill, by memberid.ID, now time.T
 	b, err := b.normalized()
 	if err != nil {
 		return err
+	}
+	today := expiry.BusinessDay(now, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes)
+	switch {
+	case b.Date.After(today):
+		return fmt.Errorf("%w: the e-way bill is dated in the future", ErrInvalid)
+	case b.ValidUntil.Before(today):
+		return fmt.Errorf("%w: the e-way bill has expired", ErrInvalid)
 	}
 	b.RecordedAt, b.RecordedBy = now, by
 	cn.ewayBill = &b

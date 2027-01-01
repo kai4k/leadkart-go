@@ -705,10 +705,10 @@ func handleLogStockMovement(log *slog.Logger, a app.Application) http.Handler {
 		}
 		// Reservation and release are the order saga's bookkeeping, applied by
 		// the order-event handlers; a person must not forge or drop an
-		// order's hold here. Only the three manual types are public.
+		// order's hold here.
 		if !isPublicMovementType(batch.MovementType(req.Type)) {
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidMovementType,
-				"type must be one of inbound, outbound, adjustment, quarantine, release_quarantine, write_off, return_to_maker")
+				"type must be one of inbound, outbound, adjustment, quarantine, release_quarantine, write_off")
 			return
 		}
 		out, err := a.Commands.LogStockMovement.Handle(r.Context(), command.LogStockMovementCommand{
@@ -761,7 +761,6 @@ func handleLogStockMovement(log *slog.Logger, a app.Application) http.Handler {
 			MovementID:               out.MovementID.String(),
 			QuantityOnHandAfter:      out.QuantityOnHandAfter,
 			QuantityQuarantinedAfter: out.QuantityQuarantinedAfter,
-			Warnings:                 nonNil(out.Warnings),
 		})
 	})
 }
@@ -1076,7 +1075,7 @@ func nonNil(in []string) []string {
 func isPublicMovementType(t batch.MovementType) bool {
 	switch t {
 	case batch.MovementInbound, batch.MovementOutbound, batch.MovementAdjustment,
-		batch.MovementQuarantine, batch.MovementReleaseQuarantine, batch.MovementWriteOff, batch.MovementReturnToMaker:
+		batch.MovementQuarantine, batch.MovementReleaseQuarantine, batch.MovementWriteOff:
 		return true
 	default:
 		return false

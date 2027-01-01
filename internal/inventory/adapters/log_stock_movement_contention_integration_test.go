@@ -28,8 +28,8 @@ import (
 )
 
 // TestLogStockMovement_Concurrent_NoLostUpdate fires N goroutines against
-// the same batch and asserts final on-hand equals the sum of all inbound
-// quantities. BatchRepository.UpdateByID serializes writers via
+// the same batch and asserts the quarantined total equals the sum of all
+// quarantined quantities. BatchRepository.UpdateByID serializes writers via
 // SELECT ... FOR UPDATE; ErrConcurrencyConflict is unreachable in
 // production (Postgres §13.3.2 + Stripe ledger + DDIA Ch.7).
 func TestLogStockMovement_Concurrent_NoLostUpdate(t *testing.T) {
@@ -60,18 +60,20 @@ func TestLogStockMovement_Concurrent_NoLostUpdate(t *testing.T) {
 			ManufacturerName: "A", ManufacturingLicenceNumber: "ML-1",
 			MRPPaise: 100, PurchasePricePaise: 50,
 		}, fixedNow)
+	const (
+		racers        = 8
+		perRacerQty   = 10
+		expectedFinal = racers * perRacerQty
+	)
+	if err := b.ApplyMovement(batch.MovementInbound, expectedFinal, fixedNow, fixedNow); err != nil {
+		t.Fatalf("stock the batch: %v", err)
+	}
 	if err := batches.Add(ctx, b); err != nil {
 		t.Fatalf("Add batch: %v", err)
 	}
 
 	// 8 racers: enough to stress lock acquisition; without DB
 	// serialization this produces lost updates on most runners.
-	const (
-		racers        = 8
-		perRacerQty   = 10
-		expectedFinal = racers * perRacerQty
-	)
-
 	// totalEntries proves no retry path fires: exactly one tx per Handle.
 	// A future accidental reintroduction of optimistic-retry would bump this.
 	var totalEntries atomic.Int64
@@ -94,9 +96,9 @@ func TestLogStockMovement_Concurrent_NoLostUpdate(t *testing.T) {
 				TenantID:          tid,
 				BatchID:           b.ID(),
 				ActorMembershipID: actor,
-				Type:              batch.MovementInbound,
+				Type:              batch.MovementQuarantine,
 				Quantity:          perRacerQty,
-				Reason:            "race-inbound",
+				Reason:            "race-quarantine",
 			})
 			errs <- err
 		}()
@@ -117,14 +119,14 @@ func TestLogStockMovement_Concurrent_NoLostUpdate(t *testing.T) {
 		t.Fatalf("UoW entries: got %d want %d (no retry path expected with FOR UPDATE)", got, racers)
 	}
 
-	// (c) final on-hand == sum of inbounds — lost updates surface as final < expected.
+	// (c) final quarantined == sum of the racers — lost updates surface as final < expected.
 	final, err := batches.GetByID(ctx, tid, b.ID())
 	if err != nil {
 		t.Fatalf("GetByID after race: %v", err)
 	}
-	if final.QuantityOnHand() != int64(expectedFinal) {
-		t.Fatalf("final on-hand: got %d want %d (lost-update — pessimistic lock failed to serialize)",
-			final.QuantityOnHand(), expectedFinal)
+	if final.QuantityQuarantined() != int64(expectedFinal) {
+		t.Fatalf("final quarantined: got %d want %d (lost-update — pessimistic lock failed to serialize)",
+			final.QuantityQuarantined(), expectedFinal)
 	}
 }
 

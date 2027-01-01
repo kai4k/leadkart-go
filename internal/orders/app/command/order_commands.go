@@ -420,7 +420,7 @@ func (h PackOrderHandler) Handle(ctx context.Context, cmd PackOrderCommand) erro
 	// company's business day. Asked outside the transaction: the answer comes from
 	// another module's read, and a second pooled connection taken inside a
 	// transaction is the pool-deadlock shape.
-	expired, err := h.stock.HoldsExpiredStock(ctx, cmd.TenantID, cmd.OrderID)
+	expired, err := h.stock.HoldsUnsellableStock(ctx, cmd.TenantID, cmd.OrderID)
 	if err != nil {
 		return fmt.Errorf("orders pack_order: check held stock expiry: %w", err)
 	}

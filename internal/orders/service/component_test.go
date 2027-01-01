@@ -508,7 +508,7 @@ func (fakeCatalog) CatalogPrices(_ context.Context, _ tenancy.ID, ids []string) 
 // fakeStock is Inventory's held stock: complete and in date.
 type fakeStock struct{}
 
-func (fakeStock) HoldsExpiredStock(context.Context, tenancy.ID, order.ID) (bool, error) {
+func (fakeStock) HoldsUnsellableStock(context.Context, tenancy.ID, order.ID) (bool, error) {
 	return false, nil
 }
 

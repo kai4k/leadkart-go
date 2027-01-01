@@ -40,7 +40,7 @@ type StockGap struct {
 var (
 	// ErrStockNotHeld is returned when a confirmed order is packed or invoiced while Inventory does not hold its stock.
 	ErrStockNotHeld = errors.New("order: the stock is not held")
-	// ErrStockNotShort is returned by [Order.RetryReservation] for an order that is not confirmed and short or awaiting.
+	// ErrStockNotShort is returned by [Order.RetryReservation] for an order whose stock is not to be asked for again.
 	ErrStockNotShort = errors.New("order: the order has no stock to ask for again")
 )
 
@@ -92,17 +92,20 @@ func (o *Order) awaitsStock(requestID string) bool {
 	return o.stock.state == StockAwaiting && requestID != "" && requestID == o.reservationRequestID
 }
 
-// RetryReservation asks Inventory again for the whole stock of a confirmed order that is not held: a short one under
-// newRequestID, typically after goods came in; one still awaiting its answer sends the same request again (Inventory
-// decides a request once, so nothing is held twice) and restarts the wait. Any other order is [ErrStockNotShort].
-func (o *Order) RetryReservation(newRequestID string, actor memberid.ID, now time.Time) error {
-	if o.state != StateConfirmed || (o.stock.state != StockShort && o.stock.state != StockAwaiting) {
+// RetryReservation asks Inventory again for the whole stock of a confirmed or packed order: a short one under
+// newRequestID, typically after goods came in; one whose held stock may no longer be sold (unsellable) also under
+// newRequestID, so Inventory releases it and picks other batches; one still awaiting its answer sends the same request
+// again (Inventory decides a request once, so nothing is held twice) and restarts the wait. Any other order is
+// [ErrStockNotShort].
+func (o *Order) RetryReservation(newRequestID string, actor memberid.ID, now time.Time, unsellable bool) error {
+	again := o.stock.state == StockShort || o.stock.state == StockAwaiting || (o.stock.state == StockHeld && unsellable)
+	if (o.state != StateConfirmed && o.state != StatePacked) || !again {
 		return ErrStockNotShort
 	}
 	if strings.TrimSpace(newRequestID) == "" || actor == "" || now.IsZero() {
 		return fmt.Errorf("%w: a request, an actor and a time are required", ErrInvalid)
 	}
-	if o.stock.state == StockShort {
+	if o.stock.state != StockAwaiting {
 		o.reservationRequestID = newRequestID
 	}
 	o.askStock(actor, now)

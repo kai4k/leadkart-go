@@ -179,20 +179,20 @@ func (r *StockMovementRepository) ListOutstandingReservationsForOrder(ctx contex
 	return out, err
 }
 
-// CountExpiredBatchesHeldByOrder counts the batches an order still holds units on
-// whose printed expiry month is over on the business day `today`. Joins the
+// CountUnsellableBatchesHeldByOrder counts the batches an order still holds units on
+// that expire before minSellable, the first expiry that may still be sold. Joins the
 // ambient tx when present, else opens its own tenant-scoped read tx. Satisfies
 // query.HeldStockReader.
-func (r *StockMovementRepository) CountExpiredBatchesHeldByOrder(ctx context.Context, tenantID tenancy.ID, orderRef string, today time.Time) (int64, error) {
+func (r *StockMovementRepository) CountUnsellableBatchesHeldByOrder(ctx context.Context, tenantID tenancy.ID, orderRef string, minSellable time.Time) (int64, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return 0, fmt.Errorf("movement repo: parse tenant id: %w", err)
 	}
 	ref := orderRef
 	run := func(ctx context.Context, tx pgx.Tx) (int64, error) {
-		return r.q.WithTx(tx).CountExpiredBatchesHeldByOrder(ctx, db.CountExpiredBatchesHeldByOrderParams{
+		return r.q.WithTx(tx).CountUnsellableBatchesHeldByOrder(ctx, db.CountUnsellableBatchesHeldByOrderParams{
 			TenantID:        pgconv.PgUUID(tid),
-			Today:           pgconv.PgDate(today),
+			MinSellable:     pgconv.PgDate(minSellable),
 			SourceReference: &ref,
 		})
 	}

@@ -1,5 +1,5 @@
-// Package stockchange is a request to write stock off or adjust it. Nothing moves until another
-// member approves it.
+// Package stockchange is a request to move stock by hand. Nothing moves until another member
+// approves it.
 package stockchange
 
 import (
@@ -47,8 +47,8 @@ const MaxReason = 500
 var ErrNotFound = errs.New(errs.KindNotFound, "stock_change", "stock change request not found")
 
 var (
-	// ErrApprovalRequired refuses a write-off or adjustment made directly.
-	ErrApprovalRequired = errs.New(errs.KindConflict, "stock_change", "a write-off or adjustment needs a second person: request it for approval")
+	// ErrApprovalRequired refuses a movement by hand that skips approval.
+	ErrApprovalRequired = errs.New(errs.KindConflict, "stock_change", "this stock movement needs a second person: request it for approval")
 	// ErrNotSameProduct refuses a re-batch onto another product's batch.
 	ErrNotSameProduct = errs.New(errs.KindInvalidInput, "stock_change", "the target batch must be of the same product")
 	// ErrInvalid is a request or decision that breaks a rule.
@@ -61,7 +61,7 @@ var (
 	ErrNotRequester = errs.New(errs.KindPermissionDenied, "stock_change", "only the requester can withdraw a request")
 )
 
-// Change is one request: a write-off, an adjustment, or a re-batch ([TypeRebatch]). Quantity is the
+// Change is one request: stock in, stock out, a write-off, an adjustment, or a re-batch ([TypeRebatch]). Quantity is the
 // positive magnitude; Direction is set for an adjustment only, TargetBatchID for a re-batch only.
 type Change struct{ s Snapshot }
 
@@ -90,14 +90,14 @@ type Snapshot struct {
 	TargetBatchID batch.ID
 }
 
-// New asks for a write-off, an adjustment or a re-batch.
+// New asks for stock in or out, a write-off, an adjustment or a re-batch.
 func New(s Snapshot, now time.Time) (*Change, error) {
 	s.Reason = strings.TrimSpace(s.Reason)
 	switch {
 	case s.ID == "" || s.TenantID.IsZero() || s.BatchID == "" || s.RequestedBy == "":
 		return nil, fmt.Errorf("%w: id, tenant, batch and requester are required", ErrInvalid)
-	case s.Type != batch.MovementWriteOff && s.Type != batch.MovementAdjustment && s.Type != TypeRebatch:
-		return nil, fmt.Errorf("%w: type must be write_off, adjustment or rebatch", ErrInvalid)
+	case !requestable(s.Type):
+		return nil, fmt.Errorf("%w: type must be inbound, outbound, write_off, adjustment or rebatch", ErrInvalid)
 	case (s.Type == TypeRebatch) != (s.TargetBatchID != ""):
 		return nil, fmt.Errorf("%w: a target batch is required for a rebatch, and only for it", ErrInvalid)
 	case s.TargetBatchID == s.BatchID:
@@ -113,6 +113,14 @@ func New(s Snapshot, now time.Time) (*Change, error) {
 	s.State, s.RequestedAt = Pending, now.UTC()
 	s.DecidedBy, s.DecidedAt, s.DecisionReason, s.MovementID = "", time.Time{}, "", ""
 	return &Change{s: s}, nil
+}
+
+func requestable(t batch.MovementType) bool {
+	switch t {
+	case batch.MovementInbound, batch.MovementOutbound, batch.MovementWriteOff, batch.MovementAdjustment, TypeRebatch:
+		return true
+	}
+	return false
 }
 
 // UnmarshalChangeFromDB rebuilds a stored request.

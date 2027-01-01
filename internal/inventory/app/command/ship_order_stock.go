@@ -29,7 +29,7 @@ type ProductQuantity struct {
 }
 
 // holdFault is a refusal of the shipment with what it found: the product the hold and the order
-// disagree on, the batch past its expiry. It wraps the sentinel, so errors.Is still answers.
+// disagree on, the batch no longer sellable. It wraps the sentinel, so errors.Is still answers.
 type holdFault struct {
 	err       error
 	productID string
@@ -59,8 +59,8 @@ type shipPlan struct {
 
 // plan locks the batches, THEN reads the hold (see lockedOrderHold), and judges it: held at all
 // ([ErrOrderStockNotHeld]), equal to what the order confirmed ([ErrOrderStockMismatch]), and every held
-// batch within its printed expiry on the company business day ([batch.ErrExpired]; a batch with no expiry is
-// a [completeness.MissingError]). Refusals are a [*holdFault] where they name a product or batch.
+// batch still sellable on the company business day ([batch.ErrExpired]: nothing ships inside the no-sale window
+// before the printed expiry; a batch with no expiry is a [completeness.MissingError]). Refusals are a [*holdFault] where they name a product or batch.
 func (s shipStep) plan(ctx context.Context, tenantID tenancy.ID, orderID string, expected []ProductQuantity) (shipPlan, error) {
 	outstanding, err := lockedOrderHold(ctx, s.batches, s.ledger, tenantID, orderID)
 	if err != nil {
@@ -72,8 +72,8 @@ func (s shipStep) plan(ctx context.Context, tenantID tenancy.ID, orderID string,
 	if err := holdEqualsConfirmed(outstanding, expected); err != nil {
 		return shipPlan{}, err
 	}
-	// The shipment is judged on the company business day: units reserved before the
-	// printed expiry cannot ship after it.
+	// The shipment is judged on the company business day: units reserved while the batch was
+	// sellable cannot ship once it is not.
 	w, err := saleWindow(ctx, s.policy, tenantID, s.now())
 	if err != nil {
 		return shipPlan{}, fmt.Errorf("ship order stock: %w", err)
@@ -87,7 +87,7 @@ func (s shipStep) plan(ctx context.Context, tenantID tenancy.ID, orderID string,
 			// Unreachable through a reservation (one is refused on such a batch), kept as the rule.
 			return shipPlan{}, gap
 		}
-		if w.IsPastPrintedExpiry(b.ExpiryDate()) {
+		if !w.IsSellable(b.ExpiryDate()) {
 			return shipPlan{}, &holdFault{err: fmt.Errorf("%w: batch %s", batch.ErrExpired, o.BatchID), productID: o.ProductID.String(), batchID: o.BatchID.String()}
 		}
 	}

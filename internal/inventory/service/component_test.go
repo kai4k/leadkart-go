@@ -228,8 +228,9 @@ func (c component) stockedBatch(t *testing.T, units int) (productID, batchID str
 		"manufacturer_name": "Acme", "manufacturing_licence_number": "ML-1",
 		"mrp_paise": 25000, "purchase_price_paise": 18000,
 	}, http.StatusCreated)["batch_id"].(string)
-	c.call(t, http.MethodPost, c.asker, "batches/"+batchID+"/movements",
-		map[string]any{"type": "inbound", "quantity": units, "reason": "opening stock"}, http.StatusCreated)
+	id, _ := c.call(t, http.MethodPost, c.asker, "adjustment-requests",
+		map[string]any{"batch_id": batchID, "type": "inbound", "quantity": units, "reason": "opening stock"}, http.StatusCreated)["id"].(string)
+	c.call(t, http.MethodPost, c.approver, "adjustment-requests/"+id+"/approve", nil, http.StatusOK)
 	return productID, batchID
 }
 

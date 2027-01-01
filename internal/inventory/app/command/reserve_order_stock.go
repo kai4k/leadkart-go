@@ -160,19 +160,27 @@ func (h ReserveOrderStockHandler) Handle(ctx context.Context, cmd ReserveOrderSt
 	if err != nil {
 		return ReserveOrderStockResult{}, fmt.Errorf("reserve order stock: %w", err)
 	}
-	plan, shortfalls, err := h.plan(ctx, cmd, w)
-	if err != nil {
-		return ReserveOrderStockResult{}, err
-	}
-	res := ReserveOrderStockResult{Reserved: true}
-	if len(shortfalls) > 0 {
-		// A batch waiting for its expiry or MRP is named in the answer.
-		gap, gerr := h.gapOf(ctx, cmd.TenantID, shortfalls, w.MinSellable)
-		res = ReserveOrderStockResult{Shortfalls: shortfalls, Gap: gap, GapUnknown: gerr}
-		err = h.refuseShort(ctx, cmd, shortfalls, gap, now)
-	} else {
-		err = h.apply(ctx, cmd, plan, now, w.Today)
-	}
+	release := releaseStep{batches: h.batches, movements: h.movements, ledger: h.ledger, now: h.now, newMovementID: h.newMovementID}
+	var res ReserveOrderStockResult
+	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		// A request replaces the hold the order still has (it asks for another batch because that one may not be
+		// sold any more); a first request finds none. Released first, so the plan sees those units.
+		if _, err := release.release(ctx, cmd.TenantID, cmd.OrderID, cmd.ActorMembershipID, "replaced by a new reservation request"); err != nil {
+			return err
+		}
+		plan, shortfalls, err := h.plan(ctx, cmd, w)
+		if err != nil {
+			return err
+		}
+		if len(shortfalls) > 0 {
+			// A batch waiting for its expiry or MRP is named in the answer.
+			gap, gerr := h.gapOf(ctx, cmd.TenantID, shortfalls, w.MinSellable)
+			res = ReserveOrderStockResult{Shortfalls: shortfalls, Gap: gap, GapUnknown: gerr}
+			return h.refuseShort(ctx, cmd, shortfalls, gap, now)
+		}
+		res = ReserveOrderStockResult{Reserved: true}
+		return h.apply(ctx, cmd, plan, now, w.Today)
+	})
 	if errors.Is(err, errAlreadyDecided) {
 		_, res, err = h.decided(ctx, cmd)
 		return res, err
@@ -240,7 +248,7 @@ func (h ReserveOrderStockHandler) record(ctx context.Context, cmd ReserveOrderSt
 	return h.enqueuer.EnqueueInTx(ctx, answer)
 }
 
-// refuseShort decides the request refused stock_short: nothing is reserved.
+// refuseShort decides the request refused stock_short, on the caller's transaction: nothing is reserved.
 func (h ReserveOrderStockHandler) refuseShort(ctx context.Context, cmd ReserveOrderStockCommand, shortfalls []integrationevents.ReservationShortfall, gap *completeness.MissingError, now time.Time) error {
 	orderID, tenantID, err := claimsOf(cmd)
 	if err != nil {
@@ -256,9 +264,7 @@ func (h ReserveOrderStockHandler) refuseShort(ctx context.Context, cmd ReserveOr
 	if gap != nil {
 		evt.Gap = &integrationevents.ReservationGap{BatchID: uuidOf(gap.RecordID), BatchNumber: gap.RecordName, Field: gap.Field}
 	}
-	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		return h.record(ctx, cmd, stockrequest.ReasonStockShort, evt, now)
-	})
+	return h.record(ctx, cmd, stockrequest.ReasonStockShort, evt, now)
 }
 
 // claimsOf is the command's order and company ids, as the answer carries them.
@@ -301,8 +307,8 @@ func reservedOf(cmd ReserveOrderStockCommand, plan []allocation, now time.Time) 
 	return out, nil
 }
 
-// plan computes the FEFO allocation for every line. Reads (no lock) outside the
-// reservation tx; the in-tx ApplyMovement guard re-validates against locked
+// plan computes the FEFO allocation for every line. Reads take no lock; the
+// ApplyMovement guard in apply re-validates against locked
 // state, so a TOCTOU race rolls back and redelivery re-plans. Returns either a
 // full plan (shortfalls empty) or the shortfalls (plan ignored). A batch whose
 // printed MRP is below the line's sale rate is never allocated (DPCO): its units
@@ -351,81 +357,79 @@ func (h ReserveOrderStockHandler) plan(ctx context.Context, cmd ReserveOrderStoc
 	return plan, nil, nil
 }
 
-// apply reserves every planned allocation and records the held answer in ONE tenant tx — all-or-nothing.
+// apply reserves every planned allocation and records the held answer on the caller's tenant tx — all-or-nothing.
 // Accepted exception to one aggregate, one lock per transaction: an order's batches are held together or not at all, so
 // several batch aggregates are locked here, always in batch-id order.
 func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderStockCommand, plan []allocation, now, today time.Time) error {
 	ref := cmd.OrderID
 	reason := truncateReason("order reservation: " + cmd.OrderID)
-	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		// The window is resolved AGAIN inside the transaction: the plan was made before it,
-		// and the business day or the company rule may have moved since (review S6). A batch
-		// that is no longer sellable is refused (the retry plans again and sees the shortfall).
-		w, werr := saleWindow(ctx, h.policy, cmd.TenantID, h.now())
-		if werr != nil {
-			return fmt.Errorf("reserve order stock: %w", werr)
-		}
-		today = w.Today
-		// Batch locks are taken in batch-id order, the order the release and the shipment use
-		// (lockedOrderHold), so a reserve and a dispatch sharing two batches queue instead of
-		// deadlocking. The plan is by line, then FEFO; a copy is sorted, the plan is not changed.
-		ordered := slices.Clone(plan)
-		slices.SortStableFunc(ordered, func(x, y allocation) int { return cmp.Compare(x.batchID, y.batchID) })
-		held := make(map[batch.ID]*batch.Batch, len(ordered))
-		for _, a := range ordered {
-			var loaded *batch.Batch
-			updErr := h.batches.UpdateByID(ctx, cmd.TenantID, a.batchID, func(b *batch.Batch) (bool, error) {
-				if gap := missingToSell(b); gap != nil {
-					return false, gap
-				}
-				if !w.IsSellable(b.ExpiryDate()) {
-					return false, fmt.Errorf("%w: batch %s is no longer sellable", batch.ErrExpired, a.batchID)
-				}
-				// DPCO, re-checked on the locked row: the printed MRP covers the sale rate.
-				if !(ReserveLine{UnitSalePaise: a.unitSalePaise}).mayAllocate(b) {
-					mrp, _ := b.MRPPaise()
-					return false, fmt.Errorf("%w: batch %s is printed at %d paise, below the sale rate %d", ErrSaleAboveMrp, a.batchID, mrp, a.unitSalePaise)
-				}
-				if merr := b.ApplyMovement(batch.MovementReservation, a.quantity, now, today); merr != nil {
-					return false, namedSaleGap(b, merr)
-				}
-				loaded = b
-				return true, nil
-			})
-			if updErr != nil {
-				return fmt.Errorf("reserve order stock: reserve batch %s: %w", a.batchID, updErr)
+	// The window is resolved AGAIN inside the transaction: the plan was made before it,
+	// and the business day or the company rule may have moved since (review S6). A batch
+	// that is no longer sellable is refused (the retry plans again and sees the shortfall).
+	w, werr := saleWindow(ctx, h.policy, cmd.TenantID, h.now())
+	if werr != nil {
+		return fmt.Errorf("reserve order stock: %w", werr)
+	}
+	today = w.Today
+	// Batch locks are taken in batch-id order, the order the release and the shipment use
+	// (lockedOrderHold), so a reserve and a dispatch sharing two batches queue instead of
+	// deadlocking. The plan is by line, then FEFO; a copy is sorted, the plan is not changed.
+	ordered := slices.Clone(plan)
+	slices.SortStableFunc(ordered, func(x, y allocation) int { return cmp.Compare(x.batchID, y.batchID) })
+	held := make(map[batch.ID]*batch.Batch, len(ordered))
+	for _, a := range ordered {
+		var loaded *batch.Batch
+		updErr := h.batches.UpdateByID(ctx, cmd.TenantID, a.batchID, func(b *batch.Batch) (bool, error) {
+			if gap := missingToSell(b); gap != nil {
+				return false, gap
 			}
-			m, merr := stockmovement.New(h.newMovementID(), stockmovement.Spec{
-				BatchID:             a.batchID,
-				ProductID:           a.productID,
-				TenantID:            cmd.TenantID,
-				Type:                batch.MovementReservation,
-				Quantity:            a.quantity,
-				QuantityOnHandAfter: loaded.QuantityOnHand(),
-				Reason:              reason,
-				ActorMembershipID:   cmd.ActorMembershipID,
-				SourceReference:     &ref,
-			}, now)
-			if merr != nil {
-				return fmt.Errorf("reserve order stock: construct movement: %w", merr)
+			if !w.IsSellable(b.ExpiryDate()) {
+				return false, fmt.Errorf("%w: batch %s is no longer sellable", batch.ErrExpired, a.batchID)
 			}
-			if aerr := h.movements.Add(ctx, m); aerr != nil {
-				return fmt.Errorf("reserve order stock: persist movement: %w", aerr)
+			// DPCO, re-checked on the locked row: the printed MRP covers the sale rate.
+			if !(ReserveLine{UnitSalePaise: a.unitSalePaise}).mayAllocate(b) {
+				mrp, _ := b.MRPPaise()
+				return false, fmt.Errorf("%w: batch %s is printed at %d paise, below the sale rate %d", ErrSaleAboveMrp, a.batchID, mrp, a.unitSalePaise)
 			}
-			held[a.batchID] = loaded
+			if merr := b.ApplyMovement(batch.MovementReservation, a.quantity, now, today); merr != nil {
+				return false, namedSaleGap(b, merr)
+			}
+			loaded = b
+			return true, nil
+		})
+		if updErr != nil {
+			return fmt.Errorf("reserve order stock: reserve batch %s: %w", a.batchID, updErr)
 		}
-		answered := slices.Clone(plan)
-		for i := range answered {
-			answered[i].held = held[answered[i].batchID]
+		m, merr := stockmovement.New(h.newMovementID(), stockmovement.Spec{
+			BatchID:             a.batchID,
+			ProductID:           a.productID,
+			TenantID:            cmd.TenantID,
+			Type:                batch.MovementReservation,
+			Quantity:            a.quantity,
+			QuantityOnHandAfter: loaded.QuantityOnHand(),
+			Reason:              reason,
+			ActorMembershipID:   cmd.ActorMembershipID,
+			SourceReference:     &ref,
+		}, now)
+		if merr != nil {
+			return fmt.Errorf("reserve order stock: construct movement: %w", merr)
 		}
-		answer, aerr := reservedOf(cmd, answered, now)
-		if aerr != nil {
-			return aerr
+		if aerr := h.movements.Add(ctx, m); aerr != nil {
+			return fmt.Errorf("reserve order stock: persist movement: %w", aerr)
 		}
-		// The request's key is the request id: a reserve decided meanwhile (a concurrent redelivery, or the reopen's
-		// void, which inserts the same key) conflicts here and the whole reserve rolls back.
-		return h.record(ctx, cmd, "", answer, now)
-	})
+		held[a.batchID] = loaded
+	}
+	answered := slices.Clone(plan)
+	for i := range answered {
+		answered[i].held = held[answered[i].batchID]
+	}
+	answer, aerr := reservedOf(cmd, answered, now)
+	if aerr != nil {
+		return aerr
+	}
+	// The request's key is the request id: a reserve decided meanwhile (a concurrent redelivery, or the reopen's
+	// void, which inserts the same key) conflicts here and the whole reserve rolls back.
+	return h.record(ctx, cmd, "", answer, now)
 }
 
 // gapOf names a batch that holds free units of the first short product that has one but lacks its

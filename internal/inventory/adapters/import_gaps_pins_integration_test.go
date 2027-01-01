@@ -25,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockchange"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
 
@@ -62,10 +63,8 @@ func TestOpeningStockGap_LandsCountsAndClearsOnAMovement(t *testing.T) {
 	require.Equal(t, int64(1), missing[completeness.KindBatch]["opening_stock"], "per product")
 	require.Equal(t, int64(2), totals[completeness.KindBatch].Incomplete, "per batch")
 
-	log := rig.logger(pool)
-	_, err = log.Handle(rig.ctx, command.LogStockMovementCommand{TenantID: rig.tid, BatchID: logged.ID(), ActorMembershipID: rig.actor,
+	rig.logged(t, pool, command.LogStockMovementCommand{TenantID: rig.tid, BatchID: logged.ID(), ActorMembershipID: rig.actor,
 		Type: batch.MovementInbound, Quantity: 196, Reason: "opening stock counted"})
-	require.NoError(t, err)
 	got, err = rig.batches.GetByID(rig.ctx, rig.tid, logged.ID())
 	require.NoError(t, err)
 	require.Empty(t, got.OpeningStockPending())
@@ -188,14 +187,12 @@ func TestNumberlessBatch_IsNamedByItsSourceKeyWhereABatchIsNamed(t *testing.T) {
 	soon := fullBatchSpec()
 	soon.ExpiryDate = monthEnd(2026, time.July)
 	b := rig.numberlessBatch(t, pid, key, soon, 0)
-	log := rig.logger(pool)
 	for _, m := range []struct {
 		typ batch.MovementType
 		qty int64
 	}{{batch.MovementInbound, 9}, {batch.MovementQuarantine, 2}} {
-		_, err := log.Handle(rig.ctx, command.LogStockMovementCommand{TenantID: rig.tid, BatchID: b.ID(), ActorMembershipID: rig.actor,
+		rig.logged(t, pool, command.LogStockMovementCommand{TenantID: rig.tid, BatchID: b.ID(), ActorMembershipID: rig.actor,
 			Type: m.typ, Quantity: m.qty, Reason: "count"})
-		require.NoError(t, err)
 	}
 
 	scan := adapters.NewAlertScanRepository(pool, pg.NewTransactor(pool))
@@ -221,9 +218,23 @@ func TestNumberlessBatch_IsNamedByItsSourceKeyWhereABatchIsNamed(t *testing.T) {
 	}
 }
 
-// logger is the logged-movement command over the rig's batches (POST .../movements).
-func (r *stockRig) logger(pool *pgxpool.Pool) command.LogStockMovementHandler {
+// logged moves stock as POST .../movements does, or, for stock in and out, as an approved request does.
+func (r *stockRig) logged(t *testing.T, pool *pgxpool.Pool, cmd command.LogStockMovementCommand) {
+	t.Helper()
 	tx := pg.NewTransactor(pool)
-	return command.NewLogStockMovementHandler(tx, r.batches, adapters.NewStockMovementRepository(pool, tx), policytest.Default(),
-		func() time.Time { return fixedNow }, func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) })
+	movements := adapters.NewStockMovementRepository(pool, tx)
+	now := func() time.Time { return fixedNow }
+	newMovementID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
+	if cmd.Type != batch.MovementInbound && cmd.Type != batch.MovementOutbound {
+		_, err := command.NewLogStockMovementHandler(tx, r.batches, movements, policytest.Default(), now, newMovementID).Handle(r.ctx, cmd)
+		require.NoError(t, err)
+		return
+	}
+	changes := adapters.NewStockChangeRepository(pool, tx)
+	id, err := command.NewRequestStockChangeHandler(r.batches, changes, now, func() stockchange.ID { return stockchange.ID(ids.NewV7().String()) }).
+		Handle(r.ctx, command.RequestStockChangeCommand{TenantID: cmd.TenantID, ActorID: cmd.ActorMembershipID, BatchID: cmd.BatchID,
+			Type: cmd.Type, Quantity: cmd.Quantity, Reason: cmd.Reason})
+	require.NoError(t, err)
+	require.NoError(t, command.NewDecideStockChangeHandler(tx, changes, r.batches, movements, policytest.Default(), now, newMovementID).
+		Handle(r.ctx, command.DecideStockChangeCommand{Decision: command.ApproveStockChange, TenantID: cmd.TenantID, ActorID: newMember(), ID: id}))
 }

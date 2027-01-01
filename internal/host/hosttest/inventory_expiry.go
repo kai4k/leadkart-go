@@ -22,11 +22,11 @@ func InvMove(t *testing.T, f HTTPFixture, tok, batchID, kind string, qty int) Ht
 	return InvMoveBody(t, f, tok, batchID, InvMovementBody(kind, qty, "http "+kind))
 }
 
-// InvMoveBody logs a movement. A write-off or adjustment needs two people, so tok asks and a new
-// Accounts Manager approves; success answers 201 like a direct movement, else the refusing response.
+// InvMoveBody logs a movement. Quarantine and its release are direct; the rest need two people, so tok
+// asks and a new Accounts Manager approves; success answers 201 like a direct movement, else the refusing response.
 func InvMoveBody(t *testing.T, f HTTPFixture, tok, batchID string, body map[string]any) HttpResp {
 	t.Helper()
-	if body["type"] != "write_off" && body["type"] != "adjustment" && body["type"] != "rebatch" {
+	if body["type"] == "quarantine" || body["type"] == "release_quarantine" {
 		return f.AuthedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+batchID+"/movements", tok, body)
 	}
 	body = maps.Clone(body)

@@ -118,16 +118,16 @@ HAVING COALESCE(SUM(
                ELSE 0
            END), 0) > 0;
 
--- name: CountExpiredBatchesHeldByOrder :one
--- How many batches the order still holds units on whose printed expiry month is
--- over on the business day (expiry_date is the last day of the printed month, so
--- "past" is expiry_date < today). Held = Σ reservation − Σ release > 0, the same
+-- name: CountUnsellableBatchesHeldByOrder :one
+-- How many batches the order still holds units on that may not be sold on the
+-- business day: expiry_date before min_sellable, the first expiry the company's
+-- no-sale window still allows (batch.SaleWindow). Held = Σ reservation − Σ release > 0, the same
 -- rule as ListOutstandingReservationsForSource. Orders asks this before it lets
--- an order be packed: expired stock is never sold.
+-- an order be packed or invoiced: nothing leaves inside the no-sale window.
 SELECT count(*)::bigint
 FROM   inventory.batches b
 WHERE  b.tenant_id = $1
-AND    b.expiry_date < sqlc.arg(today)::date
+AND    b.expiry_date < sqlc.arg(min_sellable)::date
 AND    b.id IN (
            SELECT m.batch_id
            FROM   inventory.stock_movements m
@@ -146,7 +146,7 @@ AND    b.id IN (
 -- A batch the order still holds units on that misses a field the invoice prints (an imported batch),
 -- and that field: its batch number (owner 2026-12-14), else its printed MRP (the invoice checks the sale
 -- rate against it, Ruling 9). Orders asks this before it issues the invoice. Held is the rule of
--- CountExpiredBatchesHeldByOrder. At most one row, a missing number first, then the lowest batch number,
+-- CountUnsellableBatchesHeldByOrder. At most one row, a missing number first, then the lowest batch number,
 -- so the answer is stable.
 SELECT b.id, COALESCE(b.batch_number, b.source_key, '')::text AS batch_number,
        (CASE WHEN b.batch_number IS NULL THEN 'batch_number' ELSE 'mrp' END)::text AS missing_field

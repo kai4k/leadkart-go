@@ -19,8 +19,8 @@ type HeldStockExpiry struct {
 	Held inventoryquery.OrderHoldExpiryHandler
 }
 
-// HoldsExpiredStock answers Orders' question from Inventory's read.
-func (b HeldStockExpiry) HoldsExpiredStock(ctx context.Context, tenantID tenancy.ID, orderID order.ID) (bool, error) {
+// HoldsUnsellableStock answers Orders' question from Inventory's read.
+func (b HeldStockExpiry) HoldsUnsellableStock(ctx context.Context, tenantID tenancy.ID, orderID order.ID) (bool, error) {
 	return b.Held.Handle(ctx, inventoryquery.OrderHoldExpiryQuery{TenantID: tenantID, OrderID: orderID.String()})
 }
 

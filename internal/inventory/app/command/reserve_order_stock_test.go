@@ -609,3 +609,22 @@ func TestReserveOrderStock_RechecksSellabilityInsideTheTransaction(t *testing.T)
 	require.ErrorIs(t, err, batch.ErrExpired)
 	require.Zero(t, b.QuantityReserved())
 }
+
+// PBI-94: nothing ships inside the no-sale window. The default rule stops sales one month before the printed month:
+// at 24 May a May batch is not past its printed expiry, yet its held units cannot leave.
+func TestShipOrderStock_RefusesABatchInsideTheNoSaleWindow(t *testing.T) {
+	t.Parallel()
+	batches := newFakeBatchRepo()
+	movements := newFakeMovementRepo()
+	actor := newMembershipID(t)
+	p := seedProduct(t, newFakeProductRepo(), newTenantID(t), actor, "SKU-WINDOW")
+	b := seedBatchExpiryStock(t, batches, p, actor, "MAY", time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC), 10)
+	require.NoError(t, b.ApplyMovement(batch.MovementReservation, 10, fixedNow, fixedNow))
+	ledger := &fakeReservationLedger{outstanding: []stockmovement.OutstandingReservation{{BatchID: b.ID(), ProductID: p.ID(), Quantity: 10}}}
+	ship := command.NewShipOrderStockHandler(batches, movements, ledger, policytest.Default(), fixedClock, testNewMovementID)
+
+	_, err := ship.Handle(t.Context(), command.ShipOrderStockCommand{TenantID: p.TenantID(), OrderID: uuid.NewString(), ActorMembershipID: actor, Expected: []command.ProductQuantity{{ProductID: p.ID().String(), Quantity: 10}}})
+
+	require.ErrorIs(t, err, batch.ErrExpired)
+	require.Equal(t, int64(10), b.QuantityOnHand(), "nothing shipped")
+}

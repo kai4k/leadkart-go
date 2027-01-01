@@ -108,3 +108,39 @@ func TestStockChange_RebatchMovesStockToTheOtherBatch(t *testing.T) {
 	require.EqualValues(t, 10, right.QuantityOnHand())
 	require.Len(t, movements.Movements, 2)
 }
+
+// PBI-94: stock does not go in or out by hand until a second member approves it.
+func TestStockChange_ManualStockInAndOutNeedASecondMember(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name               string
+		movement           batch.MovementType
+		wantLedger, onHand int64
+	}{
+		{"stock in", batch.MovementInbound, 30, 130},
+		{"stock out", batch.MovementOutbound, -30, 70},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			batches, movements := newFakeBatchRepo(), newFakeMovementRepo()
+			tid, actor := newTenantID(t), newMembershipID(t)
+			p := seedProduct(t, newFakeProductRepo(), tid, actor, "INOUT")
+			b := seedBatch(t, batches, p, actor, "LOT-INOUT")
+			require.NoError(t, b.ApplyMovement(batch.MovementInbound, 100, fixedNow, fixedNow))
+			cmd := command.LogStockMovementCommand{TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor,
+				Type: tc.movement, Quantity: 30, Reason: "found on the shelf"}
+
+			direct := command.NewLogStockMovementHandler(&fakeUoW{}, batches, movements, policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
+			_, err := direct.Handle(t.Context(), cmd)
+			require.ErrorIs(t, err, stockchange.ErrApprovalRequired)
+			require.Empty(t, movements.Movements)
+
+			require.NoError(t, approved(t, batches, movements, cmd))
+			require.Len(t, movements.Movements, 1)
+			for _, m := range movements.Movements {
+				require.Equal(t, tc.wantLedger, m.Quantity())
+				require.Equal(t, tc.onHand, m.QuantityOnHandAfter())
+			}
+		})
+	}
+}

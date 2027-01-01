@@ -261,15 +261,15 @@ func TestReservationLifecycle_HeldStockExpiryIsAskedOnTheBusinessDay(t *testing.
 	lastDay := b.ExpiryDate()
 	firstOfNext := lastDay.AddDate(0, 0, 1)
 
-	n, err := movements.CountExpiredBatchesHeldByOrder(rig.ctx, rig.tid, orderID, lastDay)
+	n, err := movements.CountUnsellableBatchesHeldByOrder(rig.ctx, rig.tid, orderID, lastDay)
 	require.NoError(t, err)
 	require.Zero(t, n, "on the last day of the printed month the batch is not past it")
 
-	n, err = movements.CountExpiredBatchesHeldByOrder(rig.ctx, rig.tid, orderID, firstOfNext)
+	n, err = movements.CountUnsellableBatchesHeldByOrder(rig.ctx, rig.tid, orderID, firstOfNext)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), n, "the day after the printed month the held batch is expired")
 
-	n, err = movements.CountExpiredBatchesHeldByOrder(rig.ctx, rig.tid, uuid.NewString(), firstOfNext)
+	n, err = movements.CountUnsellableBatchesHeldByOrder(rig.ctx, rig.tid, uuid.NewString(), firstOfNext)
 	require.NoError(t, err)
 	require.Zero(t, n, "another order holds nothing")
 
@@ -277,7 +277,7 @@ func TestReservationLifecycle_HeldStockExpiryIsAskedOnTheBusinessDay(t *testing.
 		TenantID: rig.tid, OrderID: orderID, ActorMembershipID: rig.actor, Reason: "order cancelled",
 	})
 	require.NoError(t, err)
-	n, err = movements.CountExpiredBatchesHeldByOrder(rig.ctx, rig.tid, orderID, firstOfNext)
+	n, err = movements.CountUnsellableBatchesHeldByOrder(rig.ctx, rig.tid, orderID, firstOfNext)
 	require.NoError(t, err)
 	require.Zero(t, n, "a released hold is no longer held")
 }

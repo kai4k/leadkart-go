@@ -60,12 +60,12 @@ func (h *AutoInvoiceSubscriber) Handle(ctx context.Context, evt *integrationeven
 		// can change that. A repack publishes its own order_packed.
 		return nil
 	case errors.Is(err, order.ErrStockNotHeld):
-		// Inventory holds nothing for this order, which a retry cannot change: a packed order is always held, so this
-		// answers only a delivery that outlived its order's state.
+		// Inventory holds nothing for this order, which a retry of this delivery cannot change: the order was packed held,
+		// so its stock was since asked for again. A person invoices it on the manual route once it is held.
 		return nil
 	case errors.Is(err, order.ErrStockExpired):
-		// The held stock passed its printed expiry: retrying cannot change that. The
-		// order stays packed (cancellable) and this stays in the dead letters for a person.
+		// The held stock may no longer be sold: retrying cannot change that. The order stays packed (other batches can be
+		// asked for, or it is cancelled) and this stays in the dead letters for a person.
 		return messaging.NonRetryable(fmt.Errorf("orders auto-invoice: %w", err))
 	case errors.Is(err, completeness.ErrMissingField):
 		// The company, the buyer or a held batch misses a field invoicing needs: a retry cannot add

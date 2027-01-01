@@ -248,7 +248,7 @@ func (h InvoiceOrderHandler) check(ctx context.Context, cmd InvoiceOrderCommand,
 			Kind: completeness.KindBatch, RecordID: b.ID, RecordName: b.Number, Field: b.Field, Action: completeness.ActionInvoicing,
 		}
 	}
-	expired, err := h.stock.HoldsExpiredStock(ctx, cmd.TenantID, cmd.OrderID)
+	expired, err := h.stock.HoldsUnsellableStock(ctx, cmd.TenantID, cmd.OrderID)
 	if err != nil {
 		return parties{}, fmt.Errorf("check held stock expiry: %w", err)
 	}

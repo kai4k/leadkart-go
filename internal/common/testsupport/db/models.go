@@ -1180,7 +1180,7 @@ type InventoryProductStockFact struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
-// Write-off and adjustment requests awaiting a second person. Never deleted; tenant-scoped, FORCE RLS.
+// Manual stock movements awaiting a second person. Never deleted; tenant-scoped, FORCE RLS.
 type InventoryStockChangeRequest struct {
 	ID                      uuid.UUID
 	TenantID                uuid.UUID

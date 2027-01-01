@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -51,7 +52,7 @@ type StockChangeProductDto struct {
 	SKU  string `json:"sku"`
 }
 
-// StockChangeDto is one write-off or adjustment request.
+// StockChangeDto is one request to move stock by hand.
 type StockChangeDto struct {
 	ID        string                `json:"id"`
 	State     string                `json:"state"`
@@ -282,7 +283,12 @@ func writeStockChangeError(w http.ResponseWriter, r *http.Request, log *slog.Log
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, code, err.Error())
 		return
 	}
+	if completenesshttp.WriteProblem(w, err) { // stock out of a batch without its number or expiry
+		return
+	}
 	switch {
+	case errors.Is(err, batch.ErrExpired):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeBatchExpired, err.Error())
 	case errors.Is(err, stockchange.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "request not found")
 	case errors.Is(err, batch.ErrNotFound):

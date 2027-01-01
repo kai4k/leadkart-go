@@ -2,6 +2,13 @@ Asks Inventory again for a `short` order, or sends an unanswered (`awaiting`) re
 
 Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority.md); it is the one list of every API change on branch `fix/identity-authz-and-bff-security` that the BFF or the web UI has to act on. Status: as built at the end of the final fix round (after fix round 13). The contract itself is `api/openapi.yaml` (regenerate the web types from it); local setup is [docs/LOCAL_BACKEND.md](LOCAL_BACKEND.md). Codes in the `status / code` column are the `error` field of the JSON body; switch on it, never on the message (messages are fixed strings and may change).
 
+## Manual stock in and out need a second person (PBI-94)
+
+- `POST /api/v1/inventory/batches/{batchId}/movements` takes only `quarantine` and `release_quarantine`. `inbound` and `outbound` answer 409 `approval_required`: ask with `POST /api/v1/inventory/adjustment-requests` (same types, reason required); another member with `inventory.stock.approve` decides.
+- `return_to_maker` is no longer accepted (422 `invalid_movement_type`); goods go back on a purchase return. It still appears in the ledger.
+- `LogMovementResponse.warnings` is gone.
+- Approving can answer 409 `batch_expired` or 422 `missing_field`.
+
 ## Documents are printed by the web (PBI-85/86, ADR 0097)
 
 - `GET /api/v1/documents/{kindId}/{sourceId}` answers JSON (`PrintDocument`), not a PDF; `variant`, `disposition` and 503 `renderer_unavailable` are gone. The page draws it, prints it and saves it as PDF. Money is in paise; do no tax or total arithmetic.
@@ -309,7 +316,7 @@ A confirmed order is now packed and invoiced only once Inventory holds its stock
 | Change | Detail | Web must do |
 |---|---|---|
 | `POST .../orders/{orderId}/pack`, `POST .../orders/{orderId}/invoice` | 409 `order_stock_not_held` while the stock is awaited or short. No invoice number is taken. | Offer Pack only when the order's stock state is `held`; on the 409 refetch the order. |
-| `POST .../orders/{orderId}/stock-reservations` (new, `orders.orders.manage`, `X-Command-Id`, no body) | Asks Inventory again for a `short` order. 200 with the order, now `awaiting`; 409 `order_stock_not_short` otherwise. | Offer "Retry stock" on a short order, after goods are received, then poll the order. |
+| `POST .../orders/{orderId}/stock-reservations` (new, `orders.orders.manage`, `X-Command-Id`, no body) | Asks Inventory again for a `short` order, or (confirmed or packed) one holding stock inside the no-sale window, which releases that hold. 200 with the order, now `awaiting`; 409 `order_stock_not_short` otherwise. | Offer "Retry stock" on a short order, and "Pick another batch" after an `order_stock_expired` refusal, then poll the order. |
 
 ### Stock state and the short-orders filter (W1 sales rules)
 

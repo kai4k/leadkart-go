@@ -90,14 +90,14 @@ func TestOrder_RetryReservation(t *testing.T) {
 	request, next, actor := ids.NewV7().String(), ids.NewV7().String(), memberid.ID(ids.NewV7().String())
 	later := fixedNow().Add(time.Hour)
 	o := confirmedUnder(t, request)
-	require.NoError(t, o.RetryReservation(next, actor, later), "awaiting")
+	require.NoError(t, o.RetryReservation(next, actor, later, false), "awaiting")
 	require.Equal(t, request, o.ReservationRequestID(), "an unanswered request is sent again, not replaced")
 	require.Len(t, o.PullEvents(), 1)
 	require.True(t, o.StockShort(request, shortLine(), nil, fixedNow()))
-	require.ErrorIs(t, o.RetryReservation("", actor, later), order.ErrInvalid)
+	require.ErrorIs(t, o.RetryReservation("", actor, later, false), order.ErrInvalid)
 	require.Empty(t, o.PullEvents())
 
-	require.NoError(t, o.RetryReservation(next, actor, later))
+	require.NoError(t, o.RetryReservation(next, actor, later, false))
 
 	require.Equal(t, order.StockAwaiting, o.StockState())
 	require.Equal(t, next, o.ReservationRequestID())
@@ -110,7 +110,26 @@ func TestOrder_RetryReservation(t *testing.T) {
 	}}, o.PullEvents())
 	require.False(t, o.StockReserved(request, later), "the first request's late answer")
 	require.True(t, o.StockReserved(next, later))
-	require.ErrorIs(t, o.RetryReservation(ids.NewV7().String(), actor, later), order.ErrStockNotShort, "held stock is not asked for again")
+	require.ErrorIs(t, o.RetryReservation(ids.NewV7().String(), actor, later, false), order.ErrStockNotShort, "held stock is not asked for again")
+}
+
+// Held stock that may no longer be sold is asked for again under a new request, packed or not.
+func TestOrder_RetryReservation_ReplacesUnsellableHeldStock(t *testing.T) {
+	t.Parallel()
+	request, next, last, actor := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), memberid.ID(ids.NewV7().String())
+	o := confirmedUnder(t, request)
+	require.True(t, o.StockReserved(request, fixedNow()))
+	require.NoError(t, o.MarkPacked(actor, fixedNow()))
+	require.ErrorIs(t, o.RetryReservation(next, actor, fixedNow(), false), order.ErrStockNotShort, "sellable held stock")
+
+	require.NoError(t, o.RetryReservation(next, actor, fixedNow(), true))
+
+	require.Equal(t, order.StatePacked, o.State())
+	require.Equal(t, order.StockAwaiting, o.StockState())
+	require.Equal(t, next, o.ReservationRequestID())
+	require.True(t, o.StockShort(next, shortLine(), nil, fixedNow()))
+	require.NoError(t, o.RetryReservation(last, actor, fixedNow(), false), "a packed order that fell short asks again")
+	require.Equal(t, last, o.ReservationRequestID())
 }
 
 func TestOrder_PacksOnlyWithItsStockHeld(t *testing.T) {
