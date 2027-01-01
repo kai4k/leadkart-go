@@ -47,6 +47,11 @@ func TestNormalise_Money(t *testing.T) {
 		require.Equal(t, want, v, raw)
 		require.Empty(t, w)
 	}
+	// A comma that groups no thousands stays, for the server to refuse: "12,50" must not become 1250.
+	for _, raw := range []string{"12,50", "1,2,3", "12,34.5", "1.200,50"} {
+		v, _ := workbook.Normalise(col("MRP (₹)"), raw, false, "")
+		require.Equal(t, raw, v, raw)
+	}
 	v, _ := workbook.Normalise(col("MRP (₹)"), "52.5", true, "#,##0.00")
 	require.Equal(t, "52.5", v)
 	v, _ = workbook.Normalise(col("Open amount (₹)"), "-2500", true, "")

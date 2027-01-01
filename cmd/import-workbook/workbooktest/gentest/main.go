@@ -27,7 +27,7 @@ func main() {
 	flag.Parse()
 	size.Problems = *problems
 	f := workbooktest.Build(*seed, size)
-	if err := f.SaveAs(*out); err != nil {
+	if err := workbooktest.Save(f, *out); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "gentest: %v\n", err)
 		os.Exit(1)
 	}
