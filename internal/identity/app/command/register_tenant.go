@@ -178,16 +178,12 @@ func NewRegisterTenantHandler(
 //     connection).
 //  2. Pre-tx lookup of the owner's person by email.
 //  3. Single-tx persist of Tenant + Person (find-or-create) +
-//     Membership. An existing owner is locked and read again first. The
-//     owner membership's login gets the onboarding password, whoever the
-//     person is (ADR 0079 amendment, ADR 0078). All three integration events
-//     fire from one outbox batch — subscribers see a consistent
-//     post-onboarding state.
-//  4. Post-commit: idempotent default-role seeding + CompanyOwner
-//     assignment. Split from main tx because role.Repository.Add
-//     opens its own TxScopeTenant tx; each step is independently
-//     idempotent so partial failure is operator-recoverable per
-//     `messaging.md` "outbox pattern over distributed transactions".
+//     Membership + default roles + the owner's CompanyOwner assignment: a
+//     company exists whole or not at all. An existing owner is locked and
+//     read again first. The owner membership's login gets the onboarding
+//     password, whoever the person is (ADR 0079 amendment, ADR 0078). All
+//     integration events fire from one outbox batch — subscribers see a
+//     consistent post-onboarding state.
 func (h RegisterTenantHandler) Handle(
 	ctx context.Context,
 	cmd RegisterTenantCommand,
@@ -210,15 +206,12 @@ func (h RegisterTenantHandler) Handle(
 	if err != nil {
 		return RegisterTenantResult{}, err
 	}
-	if err := h.seedRolesAndAssignOwner(ctx, result, now); err != nil {
-		return RegisterTenantResult{}, err
-	}
 	return result, nil
 }
 
-// register looks the owner's address up and persists the company, its owner and the owner's
-// membership in one transaction; an owner who moved away from the address under their row lock
-// restarts it ([joinRetrying]).
+// register looks the owner's address up and persists the company, its owner, the owner's
+// membership and the default roles in one transaction; an owner who moved
+// away from the address under their row lock restarts it ([joinRetrying]).
 func (h RegisterTenantHandler) register(ctx context.Context, cmd RegisterTenantCommand, pwd person.PasswordHash, now time.Time) (RegisterTenantResult, error) {
 	// Pre-tx lookup of the owner's person by email; nil-existing = create-fresh path inside the
 	// tx.
@@ -256,9 +249,9 @@ func (h RegisterTenantHandler) hashAdminPassword(ctx context.Context, plain stri
 }
 
 // persistAggregatesInTx is the load-bearing single-tx step: Tenant +
-// Person (find-or-create) + Membership inserted atomically under
+// Person (find-or-create) + Membership + default roles written atomically under
 // TxScopePlatform (the new tenant has no current_tenant context yet).
-// All three aggregates' integration events drain to the outbox same-tx
+// The aggregates' integration events drain to the outbox same-tx
 // per ADR 0008.
 func (h RegisterTenantHandler) persistAggregatesInTx(
 	ctx context.Context,
@@ -322,7 +315,7 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 			return fmt.Errorf("register tenant: %w", err)
 		}
 		result = RegisterTenantResult{TenantID: t.ID(), PersonID: p.ID(), MembershipID: m.ID()}
-		return nil
+		return h.seedRolesAndAssignOwner(ctx, result, now)
 	})
 	if err != nil {
 		return RegisterTenantResult{}, err
@@ -383,12 +376,8 @@ func (h RegisterTenantHandler) createMembership(
 	return m, nil
 }
 
-// seedRolesAndAssignOwner is the post-commit step: idempotent default-
-// role seeding (each role.Repository.Add opens its own TxScopeTenant)
-// + assignment of CompanyOwner to the admin Membership. Per
-// `messaging.md` "outbox pattern over distributed transactions" —
-// partial failure is operator-recoverable: re-run onboarding with the
-// same TenantID, idempotent seed completes the work.
+// seedRolesAndAssignOwner seeds the default roles and assigns CompanyOwner
+// to the admin Membership; both repositories join the registration's tx.
 //
 // Catalog drift surfaces as a 500-class error (CompanyOwner missing
 // from the seeded list); operationally this means
