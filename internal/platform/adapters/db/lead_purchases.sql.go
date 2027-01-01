@@ -55,7 +55,7 @@ func (q *Queries) GetLeadIDByPurchase(ctx context.Context, id pgtype.UUID) (pgty
 
 const getLeadPurchase = `-- name: GetLeadPurchase :one
 SELECT lp.id, lp.lead_id, lp.tenant_id, lp.created_by_membership_id, lp.state, lp.pricing_mode, lp.list_price_paisa,
-       lp.amount_paisa, lp.failure_code, lp.purchased_at, lp.requested_at, lp.confirmed_at, lp.failed_at, lp.crm_lead_id, lp.crm_linked_existing,
+       lp.amount_paisa, lp.failure_code, lp.purchased_at, lp.requested_at, lp.confirmed_at, lp.failed_at, lp.crm_lead_id, lp.crm_linked_existing, lp.version,
        pl.masked_name AS lead_masked_name, pl.city AS lead_city, pl.district AS lead_district, pl.state_geo AS lead_state,
        pl.tier AS lead_tier
 FROM   platform.lead_purchases lp
@@ -79,6 +79,7 @@ type GetLeadPurchaseRow struct {
 	FailedAt              pgtype.Timestamptz
 	CrmLeadID             pgtype.UUID
 	CrmLinkedExisting     bool
+	Version               int64
 	LeadMaskedName        *string
 	LeadCity              *string
 	LeadDistrict          *string
@@ -107,6 +108,7 @@ func (q *Queries) GetLeadPurchase(ctx context.Context, id pgtype.UUID) (GetLeadP
 		&i.FailedAt,
 		&i.CrmLeadID,
 		&i.CrmLinkedExisting,
+		&i.Version,
 		&i.LeadMaskedName,
 		&i.LeadCity,
 		&i.LeadDistrict,
@@ -176,7 +178,7 @@ func (q *Queries) InsertLeadPurchase(ctx context.Context, arg InsertLeadPurchase
 
 const listLeadPurchases = `-- name: ListLeadPurchases :many
 SELECT id, lead_id, tenant_id, created_by_membership_id, state, pricing_mode, list_price_paisa, amount_paisa,
-       failure_code, assign_to_membership_id, purchased_at, requested_at, crm_lead_id, crm_linked_existing, confirmed_at, failed_at
+       failure_code, assign_to_membership_id, purchased_at, requested_at, crm_lead_id, crm_linked_existing, confirmed_at, failed_at, version
 FROM   platform.lead_purchases
 WHERE  lead_id = $1
 ORDER  BY purchased_at ASC, id ASC
@@ -199,6 +201,7 @@ type ListLeadPurchasesRow struct {
 	CrmLinkedExisting     bool
 	ConfirmedAt           pgtype.Timestamptz
 	FailedAt              pgtype.Timestamptz
+	Version               int64
 }
 
 // Every purchase row of a lead (any state), read inside the lead's locked tx so the aggregate decides the sale limit
@@ -229,6 +232,7 @@ func (q *Queries) ListLeadPurchases(ctx context.Context, leadID pgtype.UUID) ([]
 			&i.CrmLinkedExisting,
 			&i.ConfirmedAt,
 			&i.FailedAt,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}

@@ -51,6 +51,7 @@ type LeadPurchase struct {
 
 // PurchaseSnapshot is the persistence form of a purchase.
 type PurchaseSnapshot struct {
+	Version           int64 // bumped by the database on every write
 	ID                PurchaseID
 	LeadID            ID
 	TenantID          TenantID

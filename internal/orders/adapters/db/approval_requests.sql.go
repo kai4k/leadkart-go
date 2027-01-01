@@ -39,7 +39,7 @@ const getApprovalRequest = `-- name: GetApprovalRequest :one
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id = $1 AND id = $2
 `
@@ -73,6 +73,7 @@ func (q *Queries) GetApprovalRequest(ctx context.Context, arg GetApprovalRequest
 		&i.CreatedAt,
 		&i.SubjectRef,
 		&i.CustomerLeadID,
+		&i.Version,
 	)
 	return i, err
 }
@@ -81,7 +82,7 @@ const getApprovalRequestForUpdate = `-- name: GetApprovalRequestForUpdate :one
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id = $1 AND id = $2
 FOR    NO KEY UPDATE
@@ -119,6 +120,7 @@ func (q *Queries) GetApprovalRequestForUpdate(ctx context.Context, arg GetApprov
 		&i.CreatedAt,
 		&i.SubjectRef,
 		&i.CustomerLeadID,
+		&i.Version,
 	)
 	return i, err
 }
@@ -194,7 +196,7 @@ const latestRequestForRevision = `-- name: LatestRequestForRevision :many
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id       = $1
 AND    quotation_id    = $2
@@ -240,6 +242,7 @@ func (q *Queries) LatestRequestForRevision(ctx context.Context, arg LatestReques
 			&i.CreatedAt,
 			&i.SubjectRef,
 			&i.CustomerLeadID,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -255,7 +258,7 @@ const listDecidableApprovalRequests = `-- name: ListDecidableApprovalRequests :m
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id = $1
 AND    kind      = $2
@@ -327,6 +330,7 @@ func (q *Queries) ListDecidableApprovalRequests(ctx context.Context, arg ListDec
 			&i.CreatedAt,
 			&i.SubjectRef,
 			&i.CustomerLeadID,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -342,7 +346,7 @@ const listDecidableApprovalRequestsAsc = `-- name: ListDecidableApprovalRequests
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id = $1
 AND    kind      = $2
@@ -413,6 +417,7 @@ func (q *Queries) ListDecidableApprovalRequestsAsc(ctx context.Context, arg List
 			&i.CreatedAt,
 			&i.SubjectRef,
 			&i.CustomerLeadID,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -428,7 +433,7 @@ const listMyApprovalRequests = `-- name: ListMyApprovalRequests :many
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id                = $1
 AND    created_by_membership_id = $2
@@ -485,6 +490,7 @@ func (q *Queries) ListMyApprovalRequests(ctx context.Context, arg ListMyApproval
 			&i.CreatedAt,
 			&i.SubjectRef,
 			&i.CustomerLeadID,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -500,7 +506,7 @@ const listMyApprovalRequestsAsc = `-- name: ListMyApprovalRequestsAsc :many
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id                = $1
 AND    created_by_membership_id = $2
@@ -557,6 +563,7 @@ func (q *Queries) ListMyApprovalRequestsAsc(ctx context.Context, arg ListMyAppro
 			&i.CreatedAt,
 			&i.SubjectRef,
 			&i.CustomerLeadID,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -572,7 +579,7 @@ const oldestDecidableApprovalRequests = `-- name: OldestDecidableApprovalRequest
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id = $1
 AND    kind      = $2
@@ -639,6 +646,7 @@ func (q *Queries) OldestDecidableApprovalRequests(ctx context.Context, arg Oldes
 			&i.CreatedAt,
 			&i.SubjectRef,
 			&i.CustomerLeadID,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}

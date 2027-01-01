@@ -2816,3 +2816,8 @@ All under `/api/v1/people`; see `api/openapi.yaml` for bodies.
 
 - `api/role-catalog.json` (generated, freshness-tested): `roles` (the seeded tenant roles with `permissions` and `effective_permissions`), `permissions`, `platform_reserved`, `platform_equivalents`, `platform_managed_role`, `implied_by_tenant_admin` (with `admin_tier_only` and `admin_tier_rank`, the rules for what holding `tenant.admin` or a company-wide permission satisfies). The platform Super Admin role is created by `cmd/bootstrap`, not seeded, so it is not listed.
 - `api/openapi.yaml`: `x-impersonation-refused: true` on every operation refused under impersonation; `x-tenant-scope-reason-param: <path parameter>` on every operation that answers 400 `tenant_scope_reason_required` when that parameter names another tenant than the operator's. The same answer for another tenant in `X-Tenant-Id` applies to any route and has no flag.
+
+## Records a row action works on answer a `version` (PBI-97)
+
+- `OrderDto`, `ReceiptRowDto`, `ConsignmentNoteDto`, `ApprovalDto`, `TaskSeriesDto`, `WorkItemDto`, `StockChangeDto`, `StockCountDto` and `PurchaseDto` gain `version` (integer), which changes on every write of the record. Regenerate the web types, and drop a kept command id when the `version` of the record the screen read has changed (a deposit slip has `updated_at` for this).
+

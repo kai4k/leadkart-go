@@ -72,6 +72,7 @@ func taxViewOf(b quotation.TaxBasis, t quotation.Totals) TaxView {
 
 // OrderView is the read projection of an Order aggregate.
 type OrderView struct {
+	Version             int64
 	ID                  string
 	TenantID            string
 	NumberDisplay       string // SO-1042 (LB-8)
@@ -610,6 +611,7 @@ func OrderViewOf(o *order.Order) OrderView {
 		CancellationReason:   o.CancellationReason(),
 		CancelMoney:          string(o.CancelMoney()),
 		CreatedAt:            o.CreatedAt(),
+		Version:              o.Version(),
 		TokenKind:            string(ref.Kind),
 		TokenID:              ref.ID,
 	}

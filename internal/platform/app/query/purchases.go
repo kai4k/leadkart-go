@@ -24,6 +24,7 @@ type PurchaseLead struct {
 // PurchaseView is one purchase as its buyer reads it. Stalled is derived on every read, never stored (ADR 0086 §5): a
 // purchase that is still pending [messaging.SagaStallAfter] after it was requested.
 type PurchaseView struct {
+	Version           int64
 	ID                string
 	LeadID            string
 	TenantID          string
@@ -107,7 +108,7 @@ func (h GetPurchaseHandler) Handle(ctx context.Context, q GetPurchaseQuery) (Pur
 func purchaseViewOf(rec PurchaseRecord, now time.Time) PurchaseView {
 	s := rec.Purchase
 	v := PurchaseView{
-		ID: s.ID.String(), LeadID: s.LeadID.String(), TenantID: s.TenantID.String(), MembershipID: s.MembershipID.String(),
+		ID: s.ID.String(), LeadID: s.LeadID.String(), Version: s.Version, TenantID: s.TenantID.String(), MembershipID: s.MembershipID.String(),
 		State: string(s.State), PricingMode: s.PricingMode, ListPricePaisa: s.ListPricePaisa,
 		AmountPaisa: s.AmountPaisa, FailureCode: s.FailureCode, PurchasedAt: s.PurchasedAt, ConfirmedAt: s.ConfirmedAt, FailedAt: s.FailedAt,
 		CrmLeadID: rec.CrmLeadID, CrmLinkedExisting: rec.CrmLinkedExisting,

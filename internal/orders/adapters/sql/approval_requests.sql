@@ -19,7 +19,7 @@ INSERT INTO orders.approval_requests (
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
@@ -30,7 +30,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 FOR    NO KEY UPDATE;
@@ -68,7 +68,7 @@ SELECT EXISTS (
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id       = sqlc.arg('tenant_id')
 AND    quotation_id    = sqlc.arg('quotation_id')
@@ -82,7 +82,7 @@ LIMIT  1;
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id                = sqlc.arg('tenant_id')
 AND    created_by_membership_id = sqlc.arg('requester')
@@ -96,7 +96,7 @@ LIMIT  sqlc.arg('limit');
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id                = sqlc.arg('tenant_id')
 AND    created_by_membership_id = sqlc.arg('requester')
@@ -111,7 +111,7 @@ LIMIT  sqlc.arg('limit');
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    kind      = sqlc.arg('kind')
@@ -129,7 +129,7 @@ LIMIT  sqlc.arg('limit');
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    kind      = sqlc.arg('kind')
@@ -148,7 +148,7 @@ LIMIT  sqlc.arg('limit');
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
-       subject_ref, customer_lead_id
+       subject_ref, customer_lead_id, version
 FROM   orders.approval_requests
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    kind      = sqlc.arg('kind')

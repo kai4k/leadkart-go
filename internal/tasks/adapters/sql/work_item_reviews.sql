@@ -31,7 +31,7 @@ SELECT id, tenant_id, type, priority, state,
        due_at, completed_at, cancelled_at, cancellation_reason,
        batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id,
-       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
+       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date, version
 FROM   tasks.work_items
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  reviewer_membership_id = sqlc.arg('reviewer')::uuid
@@ -59,7 +59,7 @@ SELECT id, tenant_id, type, priority, state,
        due_at, completed_at, cancelled_at, cancellation_reason,
        batch_id, source_module, source_entity_type, source_entity_id, lead_id,
        created_at, created_by_membership_id,
-       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date
+       review_required, reviewer_membership_id, reviews, remind_before_minutes, reminded_at, series_id, series_occurrence_date, version
 FROM   tasks.work_items
 WHERE  due_at > sqlc.arg('as_of')::timestamptz
   AND  due_at <= sqlc.arg('as_of')::timestamptz + interval '1440 minutes'

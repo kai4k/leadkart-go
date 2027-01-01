@@ -59,6 +59,8 @@ type StockCountLineDto struct {
 
 // StockCountDto is one stock count. Lines is absent from the list.
 type StockCountDto struct {
+	// Version is the row's write count: a form keeps it to tell that the record changed.
+	Version         int64               `json:"version"`
 	ID              string              `json:"id"`
 	State           string              `json:"state"`
 	LineCount       int64               `json:"line_count"`
@@ -87,7 +89,7 @@ type ListStockCountsResponse struct {
 func stockCountDto(ctx context.Context, v query.StockCountView) StockCountDto {
 	c, _ := authn.ClaimsFromContext(ctx)
 	d := StockCountDto{
-		ID: v.ID, State: v.State, LineCount: v.LineCount, CountedCount: v.CountedCount, DifferenceCount: v.DifferenceCount,
+		ID: v.ID, Version: v.Version, State: v.State, LineCount: v.LineCount, CountedCount: v.CountedCount, DifferenceCount: v.DifferenceCount,
 		StartedByName: v.StartedByName, StartedAt: v.StartedAt,
 		SubmittedByName: v.SubmittedByName, SubmittedByMe: c != nil && v.SubmittedBy != "" && c.MembershipID == v.SubmittedBy, SubmittedAt: v.SubmittedAt,
 		PostedByName: v.PostedByName, PostedAt: v.PostedAt, CancelledByName: v.CancelledByName, CancelledAt: v.CancelledAt,

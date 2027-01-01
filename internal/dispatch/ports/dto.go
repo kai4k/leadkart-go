@@ -13,6 +13,8 @@ import "time"
 
 // ConsignmentNoteDto is the wire shape returned by the read endpoints.
 type ConsignmentNoteDto struct {
+	// Version is the row's write count: a form keeps it to tell that the record changed.
+	Version            int64      `json:"version"`
 	ID                 string     `json:"id"`
 	TenantID           string     `json:"tenant_id"`
 	OrderID            string     `json:"order_id"`

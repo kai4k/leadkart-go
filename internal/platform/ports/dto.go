@@ -211,6 +211,8 @@ type PurchaseLeadDto struct {
 // failure_code says why a failed purchase was refused (the account's code, for example allowance_exhausted); crm_lead_id
 // is null until the CRM reports the lead landed; stalled is derived on read: pending for at least the stall bound.
 type PurchaseDto struct {
+	// Version is the row's write count: a form keeps it to tell that the record changed.
+	Version           int64            `json:"version"`
 	ID                string           `json:"id"`
 	LeadID            string           `json:"lead_id"`
 	State             string           `json:"state"`

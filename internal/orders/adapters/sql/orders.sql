@@ -34,7 +34,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version
 FROM   orders.orders
 WHERE  id = $1;
 
@@ -54,7 +54,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id = ANY(sqlc.arg('ids')::uuid[])
@@ -79,7 +79,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version
 FROM   orders.orders
 WHERE  id = $1
 FOR NO KEY UPDATE;
@@ -169,7 +169,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))
@@ -203,7 +203,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))
@@ -237,7 +237,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))
@@ -271,7 +271,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))

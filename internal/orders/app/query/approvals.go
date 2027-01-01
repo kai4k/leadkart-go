@@ -46,6 +46,7 @@ const (
 
 // ApprovalView is the read model of one request, with the caller's say on it.
 type ApprovalView struct {
+	Version        int64
 	ID             string
 	Kind           string
 	State          string
@@ -418,7 +419,7 @@ func approvalView(r *approval.Request, facts approval.DecisionFacts, names map[s
 		RequestedValue: r.RequestedValue(), LimitAtRequest: r.LimitAtRequest(),
 		RequesterID: r.Requester().String(), RequesterName: names[r.Requester().String()],
 		Reason: r.Reason(), DecidedAt: r.DecidedAt(), DecisionReason: r.DecisionReason(),
-		WriteOffID: r.WriteOffID(), CreatedAt: r.CreatedAt(),
+		WriteOffID: r.WriteOffID(), CreatedAt: r.CreatedAt(), Version: r.Version(),
 		CanDecide:   r.CheckDecidable(facts.Decider(r)) == nil,
 		CanWithdraw: r.State() == approval.StatePending && r.Requester() == facts.Caller.MembershipID,
 	}

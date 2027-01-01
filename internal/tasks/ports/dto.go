@@ -13,6 +13,8 @@ import "time"
 
 // WorkItemDto is the wire shape returned by GET /api/v1/tasks/work-items/{id}.
 type WorkItemDto struct {
+	// Version is the row's write count: a form keeps it to tell that the record changed.
+	Version                int64     `json:"version"`
 	ID                     string    `json:"id"`
 	TenantID               string    `json:"tenant_id"`
 	Type                   string    `json:"type"`

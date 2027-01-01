@@ -337,7 +337,7 @@ func approvalFromRow(row db.OrdersApprovalRequest) *approval.Request {
 		Reason: row.Reason, State: approval.State(row.State),
 		DecidedBy: membershipPtrFromPg(row.DecidedByMembershipID), DecidedAt: pgconv.TimePtrFromPg(row.DecidedAt),
 		DecisionReason: row.DecisionReason, WriteOffID: stringFromPgUUID(row.WriteOffID),
-		CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
+		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), Version: row.Version,
 	})
 }
 

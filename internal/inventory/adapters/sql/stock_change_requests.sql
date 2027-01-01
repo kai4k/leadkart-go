@@ -22,7 +22,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: GetStockChangeView :one
 SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
-       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason,
+       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason, r.version,
        b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
        p.id AS product_id, p.name AS product_name, p.sku,
        t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date
@@ -35,7 +35,7 @@ WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.id = sqlc.arg('id');
 -- name: ListStockChangeQueue :many
 -- Pending requests another member made, oldest first.
 SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
-       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason,
+       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason, r.version,
        b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
        p.id AS product_id, p.name AS product_name, p.sku,
        t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date
@@ -53,7 +53,7 @@ LIMIT  sqlc.arg('limit');
 -- name: ListMyStockChanges :many
 -- The caller's own requests, newest first. state '' = every state.
 SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
-       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason,
+       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason, r.version,
        b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
        p.id AS product_id, p.name AS product_name, p.sku,
        t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date

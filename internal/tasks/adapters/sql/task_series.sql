@@ -15,14 +15,14 @@ INSERT INTO tasks.task_series (
 -- name: GetTaskSeries :one
 SELECT id, tenant_id, title, description, type, priority, assignee_membership_id, review_required, reviewer_membership_id,
        recurrence, weekdays, month_day, due_minute, starts_on, ends_on, next_on, active, paused_at, paused_by,
-       created_by_membership_id, created_at, updated_at, title_key
+       created_by_membership_id, created_at, updated_at, title_key, version
 FROM   tasks.task_series
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid AND id = sqlc.arg('id')::uuid;
 
 -- name: GetTaskSeriesForUpdate :one
 SELECT id, tenant_id, title, description, type, priority, assignee_membership_id, review_required, reviewer_membership_id,
        recurrence, weekdays, month_day, due_minute, starts_on, ends_on, next_on, active, paused_at, paused_by,
-       created_by_membership_id, created_at, updated_at, title_key
+       created_by_membership_id, created_at, updated_at, title_key, version
 FROM   tasks.task_series
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid AND id = sqlc.arg('id')::uuid
 FOR UPDATE;
@@ -42,7 +42,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid AND id = sqlc.arg('id')::uuid;
 -- Keyset on (next_on, id) over idx_tasks_series_next; the first page starts at -infinity.
 SELECT id, tenant_id, title, description, type, priority, assignee_membership_id, review_required, reviewer_membership_id,
        recurrence, weekdays, month_day, due_minute, starts_on, ends_on, next_on, active, paused_at, paused_by,
-       created_by_membership_id, created_at, updated_at, title_key
+       created_by_membership_id, created_at, updated_at, title_key, version
 FROM   tasks.task_series
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('active')::boolean IS NULL OR active = sqlc.narg('active')::boolean)
@@ -57,7 +57,7 @@ LIMIT  sqlc.arg('page_size')::int;
 -- Keyset on (title_key, id) over idx_tasks_series_title; the first page starts at ''.
 SELECT id, tenant_id, title, description, type, priority, assignee_membership_id, review_required, reviewer_membership_id,
        recurrence, weekdays, month_day, due_minute, starts_on, ends_on, next_on, active, paused_at, paused_by,
-       created_by_membership_id, created_at, updated_at, title_key
+       created_by_membership_id, created_at, updated_at, title_key, version
 FROM   tasks.task_series
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('active')::boolean IS NULL OR active = sqlc.narg('active')::boolean)
@@ -72,7 +72,7 @@ LIMIT  sqlc.arg('page_size')::int;
 -- The series scan (platform scope), over idx_tasks_series_due. as_of is the latest business day anywhere.
 SELECT id, tenant_id, title, description, type, priority, assignee_membership_id, review_required, reviewer_membership_id,
        recurrence, weekdays, month_day, due_minute, starts_on, ends_on, next_on, active, paused_at, paused_by,
-       created_by_membership_id, created_at, updated_at, title_key
+       created_by_membership_id, created_at, updated_at, title_key, version
 FROM   tasks.task_series
 WHERE  active
   AND  next_on <= sqlc.arg('as_of')::date

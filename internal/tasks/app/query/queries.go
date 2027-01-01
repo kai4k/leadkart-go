@@ -23,6 +23,7 @@ var ErrWorkItemNotFound = errors.New("tasks query: work item not found")
 // Strict CQRS (ADR 0067): query handlers return this flat view, never the
 // aggregate — the port maps it straight to the wire DTO.
 type WorkItemView struct {
+	Version                int64
 	ID                     string
 	TenantID               string
 	Type                   string
@@ -73,6 +74,7 @@ func newWorkItemView(w *workitem.WorkItem) WorkItemView {
 		SourceEntityID:         src.EntityID,
 		CreatedAt:              w.CreatedAt(),
 		CreatedByMembershipID:  w.CreatedByMembershipID(),
+		Version:                w.Version(),
 		ReviewRequired:         w.ReviewRequired(),
 		ReviewerMembershipID:   w.ReviewerID(),
 		RemindBeforeMinutes:    w.RemindBeforeMinutes(),

@@ -629,7 +629,7 @@ func approvalToDto(v query.ApprovalView) ApprovalDto {
 		OrderID: v.OrderID, InvoiceID: v.InvoiceID, CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName,
 		Value: v.RequestedValue, Limit: v.LimitAtRequest, RequesterID: v.RequesterID, RequesterName: v.RequesterName,
 		Reason: v.Reason, DecidedByID: v.DecidedByID, DecidedByName: v.DecidedByName, DecidedAt: v.DecidedAt,
-		DecisionReason: v.DecisionReason, WriteOffID: v.WriteOffID, CreatedAt: v.CreatedAt,
+		DecisionReason: v.DecisionReason, WriteOffID: v.WriteOffID, CreatedAt: v.CreatedAt, Version: v.Version,
 		CanDecide: v.CanDecide, CanWithdraw: v.CanWithdraw,
 	}
 }
@@ -671,7 +671,7 @@ func orderToDto(v query.OrderView) OrderDto {
 		InvoiceID: v.InvoiceID, ConsignmentNoteID: v.ConsignmentNoteID,
 		ConfirmedAt: v.ConfirmedAt, PackedAt: v.PackedAt, InvoicedAt: v.InvoicedAt,
 		DispatchedAt: v.DispatchedAt, DeliveredAt: v.DeliveredAt, CompletedAt: v.CompletedAt,
-		CancelledAt: v.CancelledAt, CancellationReason: v.CancellationReason, CreatedAt: v.CreatedAt,
+		CancelledAt: v.CancelledAt, CancellationReason: v.CancellationReason, CreatedAt: v.CreatedAt, Version: v.Version,
 	}
 }
 

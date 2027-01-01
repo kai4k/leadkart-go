@@ -267,7 +267,7 @@ func seriesFromRow(row db.TasksTaskSeries) *taskseries.Series {
 			DueMinute:  int(row.DueMinute),
 			StartsOn:   pgconv.TimeFromPgDate(row.StartsOn), EndsOn: pgconv.TimeFromPgDate(row.EndsOn),
 		},
-		CreatedBy: uuidText(row.CreatedByMembershipID), CreatedAt: row.CreatedAt.Time,
+		CreatedBy: uuidText(row.CreatedByMembershipID), CreatedAt: row.CreatedAt.Time, Version: row.Version,
 		NextOn: pgconv.TimeFromPgDate(row.NextOn), Active: row.Active,
 		PausedAt: row.PausedAt.Time, PausedBy: uuidText(row.PausedBy),
 	})

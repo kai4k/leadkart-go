@@ -12,6 +12,7 @@ import (
 
 // StockCountView is a stock count and how far it has got.
 type StockCountView struct {
+	Version      int64
 	ID           string
 	State        string
 	StartedBy    string

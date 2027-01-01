@@ -14,7 +14,7 @@ import (
 const getTaskSeries = `-- name: GetTaskSeries :one
 SELECT id, tenant_id, title, description, type, priority, assignee_membership_id, review_required, reviewer_membership_id,
        recurrence, weekdays, month_day, due_minute, starts_on, ends_on, next_on, active, paused_at, paused_by,
-       created_by_membership_id, created_at, updated_at, title_key
+       created_by_membership_id, created_at, updated_at, title_key, version
 FROM   tasks.task_series
 WHERE  tenant_id = $1::uuid AND id = $2::uuid
 `
@@ -51,6 +51,7 @@ func (q *Queries) GetTaskSeries(ctx context.Context, arg GetTaskSeriesParams) (T
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TitleKey,
+		&i.Version,
 	)
 	return i, err
 }
@@ -58,7 +59,7 @@ func (q *Queries) GetTaskSeries(ctx context.Context, arg GetTaskSeriesParams) (T
 const getTaskSeriesForUpdate = `-- name: GetTaskSeriesForUpdate :one
 SELECT id, tenant_id, title, description, type, priority, assignee_membership_id, review_required, reviewer_membership_id,
        recurrence, weekdays, month_day, due_minute, starts_on, ends_on, next_on, active, paused_at, paused_by,
-       created_by_membership_id, created_at, updated_at, title_key
+       created_by_membership_id, created_at, updated_at, title_key, version
 FROM   tasks.task_series
 WHERE  tenant_id = $1::uuid AND id = $2::uuid
 FOR UPDATE
@@ -96,6 +97,7 @@ func (q *Queries) GetTaskSeriesForUpdate(ctx context.Context, arg GetTaskSeriesF
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TitleKey,
+		&i.Version,
 	)
 	return i, err
 }
@@ -165,7 +167,7 @@ func (q *Queries) InsertTaskSeries(ctx context.Context, arg InsertTaskSeriesPara
 const listDueTaskSeries = `-- name: ListDueTaskSeries :many
 SELECT id, tenant_id, title, description, type, priority, assignee_membership_id, review_required, reviewer_membership_id,
        recurrence, weekdays, month_day, due_minute, starts_on, ends_on, next_on, active, paused_at, paused_by,
-       created_by_membership_id, created_at, updated_at, title_key
+       created_by_membership_id, created_at, updated_at, title_key, version
 FROM   tasks.task_series
 WHERE  active
   AND  next_on <= $1::date
@@ -213,6 +215,7 @@ func (q *Queries) ListDueTaskSeries(ctx context.Context, arg ListDueTaskSeriesPa
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TitleKey,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -227,7 +230,7 @@ func (q *Queries) ListDueTaskSeries(ctx context.Context, arg ListDueTaskSeriesPa
 const listTaskSeriesByNext = `-- name: ListTaskSeriesByNext :many
 SELECT id, tenant_id, title, description, type, priority, assignee_membership_id, review_required, reviewer_membership_id,
        recurrence, weekdays, month_day, due_minute, starts_on, ends_on, next_on, active, paused_at, paused_by,
-       created_by_membership_id, created_at, updated_at, title_key
+       created_by_membership_id, created_at, updated_at, title_key, version
 FROM   tasks.task_series
 WHERE  tenant_id = $1::uuid
   AND  ($2::boolean IS NULL OR active = $2::boolean)
@@ -293,6 +296,7 @@ func (q *Queries) ListTaskSeriesByNext(ctx context.Context, arg ListTaskSeriesBy
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TitleKey,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -307,7 +311,7 @@ func (q *Queries) ListTaskSeriesByNext(ctx context.Context, arg ListTaskSeriesBy
 const listTaskSeriesByTitle = `-- name: ListTaskSeriesByTitle :many
 SELECT id, tenant_id, title, description, type, priority, assignee_membership_id, review_required, reviewer_membership_id,
        recurrence, weekdays, month_day, due_minute, starts_on, ends_on, next_on, active, paused_at, paused_by,
-       created_by_membership_id, created_at, updated_at, title_key
+       created_by_membership_id, created_at, updated_at, title_key, version
 FROM   tasks.task_series
 WHERE  tenant_id = $1::uuid
   AND  ($2::boolean IS NULL OR active = $2::boolean)
@@ -373,6 +377,7 @@ func (q *Queries) ListTaskSeriesByTitle(ctx context.Context, arg ListTaskSeriesB
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TitleKey,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}

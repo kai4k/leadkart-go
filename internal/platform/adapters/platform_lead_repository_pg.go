@@ -160,6 +160,7 @@ func purchaseFromRow(p db.ListLeadPurchasesRow) *platformlead.LeadPurchase {
 		FailureCode:       p.FailureCode,
 		CrmLinkedExisting: p.CrmLinkedExisting,
 		AssignTo:          assignTo,
+		Version:           p.Version,
 		PurchasedAt:       pgconv.TimeFromPg(p.PurchasedAt),
 		RequestedAt:       pgconv.TimeFromPg(p.RequestedAt),
 		ConfirmedAt:       pgconv.TimePtrFromPg(p.ConfirmedAt),

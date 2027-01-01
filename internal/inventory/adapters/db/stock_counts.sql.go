@@ -57,7 +57,7 @@ func (q *Queries) GetStockCountForUpdate(ctx context.Context, arg GetStockCountF
 
 const getStockCountView = `-- name: GetStockCountView :one
 SELECT c.id, c.state, c.started_by_membership_id, c.started_at, c.submitted_by_membership_id, c.submitted_at,
-       c.posted_by_membership_id, c.posted_at, c.cancelled_by_membership_id, c.cancelled_at, c.return_reason,
+       c.posted_by_membership_id, c.posted_at, c.cancelled_by_membership_id, c.cancelled_at, c.return_reason, c.version,
        n.line_count, n.counted_count, n.difference_count
 FROM   inventory.stock_counts c
 CROSS  JOIN LATERAL (
@@ -85,6 +85,7 @@ type GetStockCountViewRow struct {
 	CancelledByMembershipID pgtype.UUID
 	CancelledAt             pgtype.Timestamptz
 	ReturnReason            string
+	Version                 int64
 	LineCount               int64
 	CountedCount            int64
 	DifferenceCount         int64
@@ -105,6 +106,7 @@ func (q *Queries) GetStockCountView(ctx context.Context, arg GetStockCountViewPa
 		&i.CancelledByMembershipID,
 		&i.CancelledAt,
 		&i.ReturnReason,
+		&i.Version,
 		&i.LineCount,
 		&i.CountedCount,
 		&i.DifferenceCount,
@@ -255,7 +257,7 @@ func (q *Queries) ListStockCountTallies(ctx context.Context, arg ListStockCountT
 
 const listStockCountViews = `-- name: ListStockCountViews :many
 SELECT c.id, c.state, c.started_by_membership_id, c.started_at, c.submitted_by_membership_id, c.submitted_at,
-       c.posted_by_membership_id, c.posted_at, c.cancelled_by_membership_id, c.cancelled_at, c.return_reason,
+       c.posted_by_membership_id, c.posted_at, c.cancelled_by_membership_id, c.cancelled_at, c.return_reason, c.version,
        n.line_count, n.counted_count, n.difference_count
 FROM   inventory.stock_counts c
 CROSS  JOIN LATERAL (
@@ -290,6 +292,7 @@ type ListStockCountViewsRow struct {
 	CancelledByMembershipID pgtype.UUID
 	CancelledAt             pgtype.Timestamptz
 	ReturnReason            string
+	Version                 int64
 	LineCount               int64
 	CountedCount            int64
 	DifferenceCount         int64
@@ -323,6 +326,7 @@ func (q *Queries) ListStockCountViews(ctx context.Context, arg ListStockCountVie
 			&i.CancelledByMembershipID,
 			&i.CancelledAt,
 			&i.ReturnReason,
+			&i.Version,
 			&i.LineCount,
 			&i.CountedCount,
 			&i.DifferenceCount,

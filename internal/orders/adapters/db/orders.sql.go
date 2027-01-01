@@ -26,7 +26,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version
 FROM   orders.orders
 WHERE  id = $1
 `
@@ -93,6 +93,7 @@ func (q *Queries) GetOrderByID(ctx context.Context, id pgtype.UUID) (OrdersOrder
 		&i.StockRequestedByMembershipID,
 		&i.StockShortfalls,
 		&i.StockGap,
+		&i.Version,
 	)
 	return i, err
 }
@@ -112,7 +113,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version
 FROM   orders.orders
 WHERE  id = $1
 FOR NO KEY UPDATE
@@ -184,6 +185,7 @@ func (q *Queries) GetOrderByIDForUpdate(ctx context.Context, id pgtype.UUID) (Or
 		&i.StockRequestedByMembershipID,
 		&i.StockShortfalls,
 		&i.StockGap,
+		&i.Version,
 	)
 	return i, err
 }
@@ -203,7 +205,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    id = ANY($2::uuid[])
@@ -284,6 +286,7 @@ func (q *Queries) GetOrdersByIDs(ctx context.Context, arg GetOrdersByIDsParams) 
 			&i.StockRequestedByMembershipID,
 			&i.StockShortfalls,
 			&i.StockGap,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -447,7 +450,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -573,6 +576,7 @@ func (q *Queries) ListOrdersByAmountAsc(ctx context.Context, arg ListOrdersByAmo
 			&i.StockRequestedByMembershipID,
 			&i.StockShortfalls,
 			&i.StockGap,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -599,7 +603,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -725,6 +729,7 @@ func (q *Queries) ListOrdersByAmountDesc(ctx context.Context, arg ListOrdersByAm
 			&i.StockRequestedByMembershipID,
 			&i.StockShortfalls,
 			&i.StockGap,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -751,7 +756,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -877,6 +882,7 @@ func (q *Queries) ListOrdersByPlacedAsc(ctx context.Context, arg ListOrdersByPla
 			&i.StockRequestedByMembershipID,
 			&i.StockShortfalls,
 			&i.StockGap,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -903,7 +909,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -1038,6 +1044,7 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 			&i.StockRequestedByMembershipID,
 			&i.StockShortfalls,
 			&i.StockGap,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}

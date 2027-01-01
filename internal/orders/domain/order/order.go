@@ -118,6 +118,7 @@ type Order struct {
 	cancelRequest CancelRequest
 
 	createdAt             time.Time
+	version               int64 // bumped by the database on every write
 	createdByMembershipID memberid.ID
 	// sellerMembershipID gets the sales credit for the order (sales targets): the customer
 	// lead's assignee when the order was created. Stored, never recomputed.
@@ -309,6 +310,7 @@ type Snapshot struct {
 	// CancelRequest is the cancel's request, zero when not cancelled.
 	CancelRequest         CancelRequest
 	CreatedAt             time.Time
+	Version               int64
 	CreatedByMembershipID memberid.ID
 	SellerMembershipID    memberid.ID
 	NumberSeq             int64
@@ -341,27 +343,27 @@ func UnmarshalFromDB(s Snapshot) *Order {
 	items := make([]quotation.LineItem, len(s.ConfirmedItems))
 	copy(items, s.ConfirmedItems)
 	return &Order{
-		id:                    s.ID,
-		tenantID:              s.TenantID,
-		approvedQuotationID:   s.ApprovedQuotationID,
-		customerLeadID:        s.CustomerLeadID,
-		state:                 s.State,
-		confirmedItems:        items,
-		taxBasis:              s.TaxBasis,
-		totals:                s.Totals,
-		invoiceID:             s.InvoiceID,
-		consignmentNoteID:     s.ConsignmentNoteID,
-		confirmedAt:           s.ConfirmedAt,
-		packedAt:              s.PackedAt,
-		invoicedAt:            s.InvoicedAt,
-		dispatchedAt:          s.DispatchedAt,
-		deliveredAt:           s.DeliveredAt,
-		completedAt:           s.CompletedAt,
-		cancelledAt:           s.CancelledAt,
-		cancellationReason:    s.CancellationReason,
-		cancelMoney:           s.CancelMoney,
-		cancelRequest:         s.CancelRequest,
-		createdAt:             s.CreatedAt,
+		id:                  s.ID,
+		tenantID:            s.TenantID,
+		approvedQuotationID: s.ApprovedQuotationID,
+		customerLeadID:      s.CustomerLeadID,
+		state:               s.State,
+		confirmedItems:      items,
+		taxBasis:            s.TaxBasis,
+		totals:              s.Totals,
+		invoiceID:           s.InvoiceID,
+		consignmentNoteID:   s.ConsignmentNoteID,
+		confirmedAt:         s.ConfirmedAt,
+		packedAt:            s.PackedAt,
+		invoicedAt:          s.InvoicedAt,
+		dispatchedAt:        s.DispatchedAt,
+		deliveredAt:         s.DeliveredAt,
+		completedAt:         s.CompletedAt,
+		cancelledAt:         s.CancelledAt,
+		cancellationReason:  s.CancellationReason,
+		cancelMoney:         s.CancelMoney,
+		cancelRequest:       s.CancelRequest,
+		createdAt:           s.CreatedAt, version: s.Version,
 		createdByMembershipID: s.CreatedByMembershipID,
 		sellerMembershipID:    s.SellerMembershipID,
 		numberSeq:             s.NumberSeq,
@@ -456,6 +458,9 @@ func (o *Order) ConsignmentNoteID() string { return o.consignmentNoteID }
 
 // CreatedAt returns the row-creation timestamp.
 func (o *Order) CreatedAt() time.Time { return o.createdAt }
+
+// Version is the stored row's write count when it was read.
+func (o *Order) Version() int64 { return o.version }
 
 // CreatedByMembershipID returns the actor who created the order.
 func (o *Order) CreatedByMembershipID() memberid.ID { return o.createdByMembershipID }

@@ -56,6 +56,7 @@ func TestWorkItemRepository_ReassignPersistsTheNewAssigner(t *testing.T) {
 	require.Equal(t, target, got.AssignedToMembershipID())
 	require.Equal(t, mover, got.AssignedByMembershipID())
 	require.Equal(t, owner, got.CreatedByMembershipID(), "created_by is the permanent stamp")
+	require.Equal(t, int64(1), got.Version(), "a screen must see the task changed")
 }
 
 // Review G4 scope I-3 and lifecycle I-2: UpdateByID loads the row FOR UPDATE. Two transactions on

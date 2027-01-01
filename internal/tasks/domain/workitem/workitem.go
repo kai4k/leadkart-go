@@ -113,6 +113,7 @@ type WorkItem struct {
 	leadID string
 
 	createdAt             time.Time
+	version               int64 // bumped by the database on every write
 	createdByMembershipID string
 
 	reviewRequired      bool
@@ -352,6 +353,7 @@ type Snapshot struct {
 	Source                 Source
 	LeadID                 string
 	CreatedAt              time.Time
+	Version                int64
 	CreatedByMembershipID  string
 	ReviewRequired         bool
 	ReviewerID             string
@@ -383,15 +385,15 @@ func UnmarshalFromDB(s Snapshot) *WorkItem {
 		batchID:                s.BatchID,
 		source:                 s.Source,
 		leadID:                 s.LeadID,
-		createdAt:              s.CreatedAt,
-		createdByMembershipID:  s.CreatedByMembershipID,
-		reviewRequired:         s.ReviewRequired,
-		reviewerID:             s.ReviewerID,
-		reviews:                s.Reviews,
-		remindBeforeMinutes:    s.RemindBeforeMinutes,
-		remindedAt:             s.RemindedAt,
-		seriesID:               s.SeriesID,
-		occurrenceDate:         s.OccurrenceDate,
+		createdAt:              s.CreatedAt, version: s.Version,
+		createdByMembershipID: s.CreatedByMembershipID,
+		reviewRequired:        s.ReviewRequired,
+		reviewerID:            s.ReviewerID,
+		reviews:               s.Reviews,
+		remindBeforeMinutes:   s.RemindBeforeMinutes,
+		remindedAt:            s.RemindedAt,
+		seriesID:              s.SeriesID,
+		occurrenceDate:        s.OccurrenceDate,
 	}
 }
 
@@ -452,6 +454,9 @@ func (w *WorkItem) Source() Source { return w.source }
 
 // CreatedAt returns the creation timestamp.
 func (w *WorkItem) CreatedAt() time.Time { return w.createdAt }
+
+// Version is the stored row's write count when it was read.
+func (w *WorkItem) Version() int64 { return w.version }
 
 // CreatedByMembershipID returns the actor who created the task.
 func (w *WorkItem) CreatedByMembershipID() string { return w.createdByMembershipID }

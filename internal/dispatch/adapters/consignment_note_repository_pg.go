@@ -276,6 +276,7 @@ func rowToConsignmentNote(row db.DispatchConsignmentNote) *consignmentnote.Consi
 		FailedAt:              pgconv.TimePtrFromPg(row.FailedAt),
 		FailureReason:         row.FailureReason,
 		CreatedAt:             pgconv.TimeFromPg(row.CreatedAt),
+		Version:               row.Version,
 		CreatedByMembershipID: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		DispatchAttemptID:     optionalUUIDString(row.DispatchAttemptID),
 		DispatchRequestedAt:   pgconv.TimePtrFromPg(row.DispatchRequestedAt),

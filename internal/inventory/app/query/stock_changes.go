@@ -12,6 +12,7 @@ import (
 
 // StockChangeView is a write-off or adjustment request with the batch and product it is about.
 type StockChangeView struct {
+	Version        int64
 	ID             string
 	State          string
 	Type           string

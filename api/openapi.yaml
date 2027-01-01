@@ -26339,8 +26339,9 @@ components:
 
     PurchaseDto:
       type: object
-      required: [id, lead_id, state, pricing_mode, list_price_paisa, amount_paisa, failure_code, purchased_at, confirmed_at, failed_at, buyer_membership_id, crm_lead_id, crm_linked_existing, lead, stalled]
+      required: [id, lead_id, state, pricing_mode, list_price_paisa, amount_paisa, failure_code, purchased_at, confirmed_at, failed_at, buyer_membership_id, crm_lead_id, crm_linked_existing, lead, stalled, version]
       properties:
+        version: { type: integer, format: int64, description: 'Counts the writes of the record: a changed value means it is no longer what was read.' }
         id:                       { type: string, format: uuid, description: 'Also the correlation id carried on the purchase events.' }
         lead_id:                  { type: string, format: uuid }
         state:                    { type: string, enum: [pending, confirmed, failed] }
@@ -27090,8 +27091,9 @@ components:
 
     StockChangeDto:
       type: object
-      required: [id, state, type, quantity, reason, batch, product, requested_by_name, requested_by_me, requested_at]
+      required: [id, state, type, quantity, reason, batch, product, requested_by_name, requested_by_me, requested_at, version]
       properties:
+        version: { type: integer, format: int64, description: 'Counts the writes of the record: a changed value means it is no longer what was read.' }
         id:        { type: string, format: uuid }
         state:     { type: string, enum: [pending, approved, rejected, withdrawn] }
         type:      { type: string, enum: [inbound, outbound, write_off, adjustment, rebatch] }
@@ -27191,8 +27193,9 @@ components:
 
     StockCountDto:
       type: object
-      required: [id, state, line_count, counted_count, difference_count, started_by_name, started_at, submitted_by_me]
+      required: [id, state, line_count, counted_count, difference_count, started_by_name, started_at, submitted_by_me, version]
       properties:
+        version: { type: integer, format: int64, description: 'Counts the writes of the record: a changed value means it is no longer what was read.' }
         id:                { type: string, format: uuid }
         state:             { type: string, enum: [open, submitted, posted, cancelled] }
         line_count:        { type: integer, format: int64 }
@@ -27250,8 +27253,9 @@ components:
     # ===== Tasks ===========================================================
     WorkItemDto:
       type: object
-      required: [id, tenant_id, type, priority, state, title, assigned_to_membership_id, assigned_by_membership_id, due_at, created_at, created_by_membership_id]
+      required: [id, tenant_id, type, priority, state, title, assigned_to_membership_id, assigned_by_membership_id, due_at, created_at, created_by_membership_id, version]
       properties:
+        version: { type: integer, format: int64, description: 'Counts the writes of the record: a changed value means it is no longer what was read.' }
         id:                        { type: string, format: uuid }
         tenant_id:                 { type: string, format: uuid }
         type:                      { type: string, enum: [manual, follow_up, custom] }
@@ -27353,8 +27357,9 @@ components:
 
     TaskSeriesDto:
       type: object
-      required: [series_id, title, type, priority, assigned_to_membership_id, review_required, recurrence, due_minute, starts_on, next_on, active, created_by_membership_id, created_at]
+      required: [series_id, title, type, priority, assigned_to_membership_id, review_required, recurrence, due_minute, starts_on, next_on, active, created_by_membership_id, created_at, version]
       properties:
+        version: { type: integer, format: int64, description: 'Counts the writes of the record: a changed value means it is no longer what was read.' }
         series_id:                 { type: string, format: uuid }
         title:                     { type: string, minLength: 1, maxLength: 200 }
         description:               { type: string }
@@ -27430,8 +27435,9 @@ components:
 
     ConsignmentNoteDto:
       type: object
-      required: [id, tenant_id, order_id, order_number_display, customer_name, status, carrier_name, box_count, weight_grams, packed_at, created_at, created_by_membership_id, eway_needed]
+      required: [id, tenant_id, order_id, order_number_display, customer_name, status, carrier_name, box_count, weight_grams, packed_at, created_at, created_by_membership_id, eway_needed, version]
       properties:
+        version: { type: integer, format: int64, description: 'Counts the writes of the record: a changed value means it is no longer what was read.' }
         id:                       { type: string, format: uuid }
         tenant_id:                { type: string, format: uuid }
         order_id:                 { type: string, format: uuid }
@@ -27825,8 +27831,9 @@ components:
     ApprovalDto:
       type: object
       description: A discount or write-off approval request, with the caller's say on it. `value` and `limit` (the requester's own limit when they asked) are basis points for a discount and paise for a write-off.
-      required: [id, kind, state, ref, customer_lead_id, customer_name, value, limit, requester_membership_id, requester_name, reason, created_at, can_decide, can_withdraw]
+      required: [id, kind, state, ref, customer_lead_id, customer_name, value, limit, requester_membership_id, requester_name, reason, created_at, can_decide, can_withdraw, version]
       properties:
+        version: { type: integer, format: int64, description: 'Counts the writes of the record: a changed value means it is no longer what was read.' }
         id:                       { type: string, format: uuid }
         kind:                     { type: string, enum: [discount, write_off] }
         state:                    { type: string, enum: [pending, approved, rejected, withdrawn, superseded] }
@@ -28542,8 +28549,9 @@ components:
 
     OrderDto:
       type: object
-      required: [id, tenant_id, number_display, approved_quotation_id, customer_lead_id, customer_name, state, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, created_at, stock_state]
+      required: [id, tenant_id, number_display, approved_quotation_id, customer_lead_id, customer_name, state, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, created_at, stock_state, version]
       properties:
+        version: { type: integer, format: int64, description: 'Counts the writes of the record: a changed value means it is no longer what was read.' }
         id:                    { type: string, format: uuid }
         tenant_id:             { type: string, format: uuid }
         number_display:        { type: string, example: 'SO-1042', description: 'LB-8: the company''s sales-order number, gap-free, never reset; its own sequence, not the quotation''s' }
@@ -28932,8 +28940,9 @@ components:
 
     ReceiptRowDto:
       type: object
-      required: [id, number, customer_lead_id, customer_name, amount_paise, on_account_paise, refunded_paise, method, reference, received_on, earmark, stalled]
+      required: [id, number, customer_lead_id, customer_name, amount_paise, on_account_paise, refunded_paise, method, reference, received_on, earmark, stalled, version]
       properties:
+        version: { type: integer, format: int64, description: 'Counts the writes of the record: a changed value means it is no longer what was read.' }
         id: { type: string, format: uuid }
         number: { type: string, example: 'RCT-0001' }
         customer_lead_id: { type: string, format: uuid }

@@ -26,12 +26,13 @@ type SeriesView struct {
 	Active     bool
 	PausedAt   time.Time
 	PausedBy   string
+	Version    int64
 }
 
 func seriesView(s *taskseries.Series) SeriesView {
 	return SeriesView{
 		ID: s.ID(), Definition: s.Definition(), CreatedBy: s.CreatedBy(), CreatedAt: s.CreatedAt(),
-		NextOn: s.NextOn(), Active: s.Active(), PausedAt: s.PausedAt(), PausedBy: s.PausedBy(),
+		NextOn: s.NextOn(), Active: s.Active(), PausedAt: s.PausedAt(), PausedBy: s.PausedBy(), Version: s.Version(),
 	}
 }
 
