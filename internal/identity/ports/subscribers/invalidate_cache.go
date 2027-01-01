@@ -2,7 +2,8 @@ package subscribers
 
 import (
 	"context"
-	"log/slog"
+	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 
@@ -27,50 +28,25 @@ type SecurityStampInvalidator interface {
 //
 // Single responsibility: cache eviction only. Refresh-token family
 // revocation runs as an INDEPENDENT subscriber
-// ([RevokeFamiliesOnSecurityChange]) against the same events. The
-// two concerns are intentionally split:
+// ([RevokeFamiliesOnSecurityChange]) against the same events.
 //
-//   - Cache eviction is an OPPORTUNISTIC fast-path optimisation. The
-//     30s SecurityStampCache TTL is the actual revocation contract
-//     (per Microsoft Learn "Hybrid cache library in ASP.NET Core" +
-//     `audit-checklist.md §12b`: "TTL is the safety contract;
-//     explicit invalidation is best-effort acceleration"). If
-//     Invalidate fails, the TTL still closes the window within 30s.
-//   - Family revocation is server-side state that downstream
-//     subscribers (SIEM, audit, refresh-token reuse detection)
-//     depend on. It MUST succeed.
-//
-// Post-cqrs (ADR 0067): the EventProcessor + WireAliasMarshaler own
-// topic routing + payload decode, so each handler is just the typed
-// business reaction — no event_type filter, no json.Unmarshal. The
-// handler stays idempotent (cache.Invalidate is unconditional Del), so
-// re-delivery / replay is harmless even though this concern does not
-// request Watermill retries (the TTL is the contract).
-//
-// Doctrine sources:
-//   - Microsoft Learn — HybridCache RemoveAsync semantics (best-effort).
-//   - Auth0 / Okta session-validation refresh window (~30s).
-//   - LeadKart `.NET .claude/rules/audit-checklist.md §12b`.
-//   - Three Dots Labs / Wolverine — one subscriber per concern.
+// The repository evicts right after its commit; this is the durable retry of
+// that eviction. A failed delete would leave a revoked token accepted until the
+// entry expires, so the error is returned: the router redelivers, and an event
+// that still fails is dead-lettered. cache.Invalidate is an unconditional Del,
+// so replay is harmless.
 type InvalidateSecurityStampCache struct {
 	stampCache SecurityStampInvalidator
-	log        *slog.Logger
 }
 
 // NewInvalidateSecurityStampCache wires the subscriber against the
 // shared cache facade. Production passes *adapters.SecurityStampCache;
 // tests pass a fake that implements [SecurityStampInvalidator].
-func NewInvalidateSecurityStampCache(
-	stampCache SecurityStampInvalidator,
-	log *slog.Logger,
-) *InvalidateSecurityStampCache {
+func NewInvalidateSecurityStampCache(stampCache SecurityStampInvalidator) *InvalidateSecurityStampCache {
 	if stampCache == nil {
 		panic("subscribers: NewInvalidateSecurityStampCache stampCache required")
 	}
-	if log == nil {
-		panic("subscribers: NewInvalidateSecurityStampCache log required")
-	}
-	return &InvalidateSecurityStampCache{stampCache: stampCache, log: log}
+	return &InvalidateSecurityStampCache{stampCache: stampCache}
 }
 
 // HandlePasswordChanged is the typed cqrs handler for
@@ -78,16 +54,14 @@ func NewInvalidateSecurityStampCache(
 func (h *InvalidateSecurityStampCache) HandlePasswordChanged(
 	ctx context.Context, evt *integrationevents.PersonPasswordChangedV1,
 ) error {
-	h.invalidate(ctx, evt.PersonID.String(), "password_changed")
-	return nil
+	return h.invalidate(ctx, evt.PersonID.String(), "password_changed")
 }
 
 // HandleGloballySuspended handles `identity.person_globally_suspended.v1`.
 func (h *InvalidateSecurityStampCache) HandleGloballySuspended(
 	ctx context.Context, evt *integrationevents.PersonGloballySuspendedV1,
 ) error {
-	h.invalidate(ctx, evt.PersonID.String(), "globally_suspended")
-	return nil
+	return h.invalidate(ctx, evt.PersonID.String(), "globally_suspended")
 }
 
 // HandleEmailChanged handles `identity.person_email_changed.v1`: the person's guard, and, when a
@@ -95,11 +69,11 @@ func (h *InvalidateSecurityStampCache) HandleGloballySuspended(
 func (h *InvalidateSecurityStampCache) HandleEmailChanged(
 	ctx context.Context, evt *integrationevents.PersonEmailChangedV1,
 ) error {
-	h.invalidate(ctx, evt.PersonID.String(), "email_changed")
+	err := h.invalidate(ctx, evt.PersonID.String(), "email_changed")
 	if evt.MovedToPersonID != uuid.Nil {
-		h.invalidate(ctx, evt.MovedToPersonID.String(), "email_changed")
+		err = errors.Join(err, h.invalidate(ctx, evt.MovedToPersonID.String(), "email_changed"))
 	}
-	return nil
+	return err
 }
 
 // HandleSecurityStampRotated handles `identity.person_security_stamp_rotated.v1`:
@@ -111,8 +85,7 @@ func (h *InvalidateSecurityStampCache) HandleEmailChanged(
 func (h *InvalidateSecurityStampCache) HandleSecurityStampRotated(
 	ctx context.Context, evt *integrationevents.PersonSecurityStampRotatedV1,
 ) error {
-	h.invalidate(ctx, evt.PersonID.String(), "stamp_rotated:"+evt.Reason)
-	return nil
+	return h.invalidate(ctx, evt.PersonID.String(), "stamp_rotated:"+evt.Reason)
 }
 
 // HandleSessionStarted handles `identity.person_session_started.v1`: the person signed
@@ -125,8 +98,7 @@ func (h *InvalidateSecurityStampCache) HandleSecurityStampRotated(
 func (h *InvalidateSecurityStampCache) HandleSessionStarted(
 	ctx context.Context, evt *integrationevents.PersonSessionStartedV1,
 ) error {
-	h.invalidate(ctx, evt.PersonID.String(), "session_started")
-	return nil
+	return h.invalidate(ctx, evt.PersonID.String(), "session_started")
 }
 
 // HandleSessionEnded handles `identity.person_session_ended.v1`: the person signed out
@@ -138,23 +110,15 @@ func (h *InvalidateSecurityStampCache) HandleSessionStarted(
 func (h *InvalidateSecurityStampCache) HandleSessionEnded(
 	ctx context.Context, evt *integrationevents.PersonSessionEndedV1,
 ) error {
-	h.invalidate(ctx, evt.PersonID.String(), "session_ended")
-	return nil
+	return h.invalidate(ctx, evt.PersonID.String(), "session_ended")
 }
 
-// invalidate is the shared cache-eviction body. Always succeeds from the
-// caller's view — see the type docstring for the "WARN-and-continue, TTL
-// is the contract" rationale.
+// invalidate is the shared cache-eviction body.
 func (h *InvalidateSecurityStampCache) invalidate(
 	ctx context.Context, personID, reason string,
-) {
-	pid := person.ID(personID)
-	if err := h.stampCache.Invalidate(ctx, pid); err != nil {
-		h.log.WarnContext(ctx, "security stamp cache invalidate failed (TTL fallback covers it)",
-			"person_id", personID,
-			"reason", reason,
-			"err", err,
-		)
-		return
+) error {
+	if err := h.stampCache.Invalidate(ctx, person.ID(personID)); err != nil {
+		return fmt.Errorf("evict session guard of person %s (%s): %w", personID, reason, err)
 	}
+	return nil
 }

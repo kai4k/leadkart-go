@@ -76,12 +76,12 @@ func Handlers(
 	if now == nil {
 		panic("subscribers: Handlers now required")
 	}
-	invalidate := NewInvalidateSecurityStampCache(stampCache, log)
+	invalidate := NewInvalidateSecurityStampCache(stampCache)
 	revoke := NewRevokeFamiliesOnSecurityChange(families, log, now)
 	siem := NewReuseDetectedSIEM(log)
 
 	return []cqrs.EventHandler{
-		// Cache-evict (opportunistic). Replay-safe: it only drops a cached stamp, so
+		// Cache-evict (durable retry of the repository's eviction). Replay-safe: it only drops a cached stamp, so
 		// delivering it late costs one reload and can never leave a wrong value behind.
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerInvalidateCacheOnPasswordChanged, invalidate.HandlePasswordChanged)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerInvalidateCacheOnGloballySuspended, invalidate.HandleGloballySuspended)),
