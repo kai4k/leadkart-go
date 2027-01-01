@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 )
@@ -115,7 +116,9 @@ type NewInput struct {
 	// OperatorPersonID is LeadKart's operator person when staff record the receipt inside the company's operator scope: then By is empty
 	// (the receipt has exactly one author, the member By or this person; the session membership is never the author).
 	OperatorPersonID string
-	Now              time.Time
+	// Parties are what the receipt prints of the company and the customer, as recorded now.
+	Parties invoice.Parties
+	Now     time.Time
 }
 
 // TransferInput is the input of [NewTransfer].
@@ -132,7 +135,9 @@ type TransferInput struct {
 	By          memberid.ID
 	// OperatorPersonID as in [NewInput].
 	OperatorPersonID string
-	Now              time.Time
+	// Parties as in [NewInput].
+	Parties invoice.Parties
+	Now     time.Time
 }
 
 // Receipt is the aggregate root.
@@ -163,6 +168,7 @@ type Receipt struct {
 	// cancelRequest is the cancel's word to the order, kept with the cancel so "Try again" sends the same; nil while the
 	// receipt stands.
 	cancelRequest *CancelRequest
+	parties       invoice.Parties
 	events        []Event
 }
 
@@ -191,7 +197,7 @@ func New(in NewInput) (*Receipt, error) {
 	if r.notes, err = fieldcheck.Text(ErrInvalid, "notes", in.Notes, MaxNotesChars, true); err != nil {
 		return nil, err
 	}
-	r.method, r.earmark = in.Method, EarmarkNone
+	r.method, r.earmark, r.parties = in.Method, EarmarkNone, in.Parties
 	if in.OrderID != "" {
 		if in.AppliedPaise != 0 {
 			return nil, fmt.Errorf("%w: %d applied", ErrEarmarkTakesNoApplications, in.AppliedPaise)
@@ -244,6 +250,7 @@ func NewTransfer(in TransferInput) (*Receipt, error) {
 		return nil, err
 	}
 	r.method, r.fromOrderID, r.earmark, r.onAccount = payment.MethodOrderTransfer, in.FromOrderID, EarmarkNone, in.AmountPaise
+	r.parties = in.Parties
 	r.recordEvent(r.recordedEvent("")) // a transfer is no token: no order steps move with it
 	return r, nil
 }
@@ -543,6 +550,7 @@ type Snapshot struct {
 	CancelledBy  creditapplication.Author
 	// CancelRequest is set with CancelledAt.
 	CancelRequest *CancelRequest
+	Parties       invoice.Parties
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
@@ -551,7 +559,8 @@ func UnmarshalFromDB(s Snapshot) *Receipt {
 		method: s.Method, fromOrderID: s.FromOrderID, reference: s.Reference, receivedOn: s.ReceivedOn, notes: s.Notes,
 		onAccount: s.OnAccountPaise, refunded: s.RefundedPaise, orderID: s.OrderID, earmark: s.Earmark, earmarkReason: s.EarmarkReason,
 		version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, tokenRequestedAt: copyTime(s.TokenRequestedAt), cancelledAt: copyTime(s.CancelledAt),
-		cancelReason: s.CancelReason, cancelledBy: s.CancelledBy, cancelRequest: s.CancelRequest.clone()}
+		cancelReason: s.CancelReason, cancelledBy: s.CancelledBy, cancelRequest: s.CancelRequest.clone(),
+		parties: s.Parties}
 }
 
 func copyTime(t *time.Time) *time.Time {
@@ -561,6 +570,9 @@ func copyTime(t *time.Time) *time.Time {
 	c := *t
 	return &c
 }
+
+// Parties returns the company and the customer as the receipt was issued.
+func (r *Receipt) Parties() invoice.Parties { return r.parties }
 
 // Version is the optimistic-concurrency token.
 func (r *Receipt) Version() int64 { return r.version }

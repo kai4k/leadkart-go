@@ -14,6 +14,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip/depositsliptest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 )
 
 type fakeBanks map[string]command.BankAccountInfo
@@ -24,6 +26,10 @@ func (f fakeBanks) BankAccount(_ context.Context, _ tenancy.ID, id string) (comm
 		return command.BankAccountInfo{}, command.ErrBankAccountNotFound
 	}
 	return b, nil
+}
+
+func (f fakeBanks) BankLines(context.Context, tenancy.ID, string) (invoice.Bank, error) {
+	return invoice.Bank{Name: "HDFC current", AccountNumber: "5678"}, nil
 }
 
 type slipRig struct {
@@ -45,7 +51,7 @@ func newSlipRig(t *testing.T) *slipRig {
 	banks := fakeBanks{r.bank: {Label: "HDFC current, HDFC Bank, ****5678", Active: true}, r.closedBank: {Label: "Old account", Active: false}}
 	r.create = command.NewCreateDepositSlipHandler(fakeUoW{}, &fakeMoneyLock{}, r.slips, r.cheques, banks, documentnumbertest.NewFakeAllocator(), clock, func() depositslip.ID { return depositslip.ID(uuid.NewString()) })
 	r.set = command.NewSetDepositSlipChequesHandler(fakeUoW{}, &fakeMoneyLock{}, r.slips, r.cheques, clock)
-	r.depositAll = command.NewDepositSlipHandler(fakeUoW{}, &fakeMoneyLock{}, r.slips, r.cheques, terms30(), clock)
+	r.depositAll = command.NewDepositSlipHandler(fakeUoW{}, &fakeMoneyLock{}, r.slips, r.cheques, invoicetest.Parties{}, banks, terms30(), clock)
 	r.clearAll = command.NewClearDepositSlipHandler(fakeUoW{}, r.slips, r.clear)
 	return r
 }

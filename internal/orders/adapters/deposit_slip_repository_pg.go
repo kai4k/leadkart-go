@@ -94,14 +94,19 @@ func (r *DepositSlipRepository) loadLines(ctx context.Context, q *db.Queries, ti
 	return out, nil
 }
 
-func rowToSlip(row db.OrdersDepositSlip, lines []depositslip.Line) *depositslip.Slip {
+func rowToSlip(row db.OrdersDepositSlip, lines []depositslip.Line) (*depositslip.Slip, error) {
+	printed, err := unmarshalPrinted(row.Seller, row.BankAccount)
+	if err != nil {
+		return nil, err
+	}
 	return depositslip.UnmarshalFromDB(depositslip.Snapshot{
-		ID: depositslip.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		Printed: printed,
+		ID:      depositslip.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, BankAccountID: pgconv.UUIDFromPg(row.BankAccountID).String(), BankLabel: row.BankLabel,
 		State: depositslip.State(row.State), DepositOn: dateOut(row.DepositOn), Lines: lines,
 		CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-	})
+	}), nil
 }
 
 func (r *DepositSlipRepository) writeLines(ctx context.Context, q *db.Queries, s *depositslip.Slip, tid, sid uuid.UUID, by uuid.UUID) error {
@@ -179,8 +184,8 @@ func (r *DepositSlipRepository) GetByID(ctx context.Context, tenantID tenancy.ID
 		if lerr != nil {
 			return lerr
 		}
-		out = rowToSlip(db.OrdersDepositSlip(row), lines)
-		return nil
+		out, lerr = rowToSlip(db.OrdersDepositSlip(row), lines)
+		return lerr
 	})
 	return out, err
 }
@@ -223,15 +228,22 @@ func (r *DepositSlipRepository) UpdateByID(ctx context.Context, tenantID tenancy
 		if lerr != nil {
 			return lerr
 		}
-		s := rowToSlip(db.OrdersDepositSlip(row), lines)
+		s, herr := rowToSlip(db.OrdersDepositSlip(row), lines)
+		if herr != nil {
+			return herr
+		}
 		persist, ferr := fn(s)
 		if ferr != nil || !persist {
 			return ferr
 		}
 		by := pgconv.UUIDFromPg(row.CreatedByMembershipID)
+		seller, account, merr := marshalPrinted(s.Printed())
+		if merr != nil {
+			return merr
+		}
 		if err := q.UpdateDepositSlip(ctx, db.UpdateDepositSlipParams{
 			TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(sid), State: string(s.State()), UpdatedAt: pgconv.PgRequiredTimestamp(s.UpdatedAt()),
-			DepositOn: slipDate(s),
+			DepositOn: slipDate(s), Seller: seller, BankAccount: account,
 		}); err != nil {
 			return fmt.Errorf("deposit slip repo: update: %w", err)
 		}

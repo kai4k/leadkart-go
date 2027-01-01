@@ -17,7 +17,7 @@ SELECT id, tenant_id, invoice_id,
        reason, amount_paise,
        issued_at, issued_by_membership_id,
        taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
-       opening_receivable_id
+       opening_receivable_id, seller, buyer
 FROM   orders.credit_notes
 WHERE  id = $1
 `
@@ -44,6 +44,8 @@ func (q *Queries) GetCreditNoteByID(ctx context.Context, id pgtype.UUID) (Orders
 		&i.RoundOffPaise,
 		&i.Lines,
 		&i.OpeningReceivableID,
+		&i.Seller,
+		&i.Buyer,
 	)
 	return i, err
 }
@@ -56,14 +58,14 @@ INSERT INTO orders.credit_notes (
     reason, amount_paise,
     issued_at, issued_by_membership_id,
     taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
-    opening_receivable_id
+    opening_receivable_id, seller, buyer
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6, $7,
     $8, $9,
     $10, $11,
     $12, $13, $14, $15, $16, $17,
-    $18
+    $18, $19, $20
 )
 `
 
@@ -86,6 +88,8 @@ type InsertCreditNoteParams struct {
 	RoundOffPaise        int64
 	Lines                []byte
 	OpeningReceivableID  pgtype.UUID
+	Seller               []byte
+	Buyer                []byte
 }
 
 // Orders module — CreditNote queries (BRD §A-014). Append-only. Tenant
@@ -110,6 +114,8 @@ func (q *Queries) InsertCreditNote(ctx context.Context, arg InsertCreditNotePara
 		arg.RoundOffPaise,
 		arg.Lines,
 		arg.OpeningReceivableID,
+		arg.Seller,
+		arg.Buyer,
 	)
 	return err
 }
@@ -120,7 +126,7 @@ SELECT id, tenant_id, invoice_id,
        reason, amount_paise,
        issued_at, issued_by_membership_id,
        taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
-       opening_receivable_id
+       opening_receivable_id, seller, buyer
 FROM   orders.credit_notes
 WHERE  tenant_id = $1
   AND  invoice_id = $2
@@ -163,6 +169,8 @@ func (q *Queries) ListCreditNotesByInvoice(ctx context.Context, arg ListCreditNo
 			&i.RoundOffPaise,
 			&i.Lines,
 			&i.OpeningReceivableID,
+			&i.Seller,
+			&i.Buyer,
 		); err != nil {
 			return nil, err
 		}
@@ -180,7 +188,7 @@ SELECT id, tenant_id, invoice_id,
        reason, amount_paise,
        issued_at, issued_by_membership_id,
        taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
-       opening_receivable_id
+       opening_receivable_id, seller, buyer
 FROM   orders.credit_notes
 WHERE  tenant_id = $1
   AND  opening_receivable_id = $2::uuid
@@ -221,6 +229,8 @@ func (q *Queries) ListCreditNotesByOpening(ctx context.Context, arg ListCreditNo
 			&i.RoundOffPaise,
 			&i.Lines,
 			&i.OpeningReceivableID,
+			&i.Seller,
+			&i.Buyer,
 		); err != nil {
 			return nil, err
 		}

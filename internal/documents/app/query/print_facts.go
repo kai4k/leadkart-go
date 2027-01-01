@@ -147,8 +147,10 @@ type BankAccountFacts struct {
 
 // DepositSlipFacts is one bank deposit slip.
 type DepositSlipFacts struct {
-	Number     string
-	Date       time.Time
+	Number string
+	Date   time.Time
+	// Seller is the company as the deposit recorded it; nil while the slip is a draft.
+	Seller     *SellerFacts
 	Account    BankAccountFacts
 	Cheques    []SlipChequeFacts
 	TotalPaise int64

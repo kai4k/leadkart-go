@@ -212,8 +212,16 @@ func insertCreditNoteParams(c *creditnote.CreditNote) (db.InsertCreditNoteParams
 	if err != nil {
 		return db.InsertCreditNoteParams{}, err
 	}
+	var seller, buyer []byte
+	if openingID.Valid {
+		if seller, buyer, err = marshalParties(c.Parties()); err != nil {
+			return db.InsertCreditNoteParams{}, err
+		}
+	}
 	n := c.Number()
 	return db.InsertCreditNoteParams{
+		Seller:               seller,
+		Buyer:                buyer,
 		TaxableValuePaise:    c.TaxablePaise(),
 		CgstPaise:            c.Tax().CGST,
 		SgstPaise:            c.Tax().SGST,
@@ -250,7 +258,15 @@ func creditNoteRowToAggregate(row db.OrdersCreditNote) (*creditnote.CreditNote, 
 	if row.OpeningReceivableID.Valid {
 		openingID = openingreceivable.ID(pgconv.UUIDFromPg(row.OpeningReceivableID).String())
 	}
+	var parties invoice.Parties
+	if openingID != "" {
+		// the customer's id stays on the bill; the note prints the names and addresses only
+		if parties, err = unmarshalParties(row.Seller, row.Buyer, ""); err != nil {
+			return nil, err
+		}
+	}
 	return creditnote.UnmarshalFromDB(creditnote.Snapshot{
+		Parties:   parties,
 		ID:        creditnote.ID(pgconv.UUIDFromPg(row.ID).String()),
 		TenantID:  tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		InvoiceID: invoiceID, OpeningReceivableID: openingID,

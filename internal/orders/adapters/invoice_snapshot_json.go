@@ -6,6 +6,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 )
 
@@ -76,17 +77,91 @@ type jsonTerms struct {
 
 type invoiceBlocks struct{ buyer, seller, payment, terms []byte }
 
-func marshalInvoiceBlocks(inv *invoice.Invoice) (invoiceBlocks, error) {
-	s := inv.Seller()
-	seller := jsonSeller{
+func jsonSellerOf(s invoice.Seller) jsonSeller {
+	out := jsonSeller{
 		LegalName: s.LegalName, DisplayName: s.DisplayName, Street: s.Street, City: s.City, District: s.District,
 		Pincode: s.Pincode, StateCode: s.StateCode, GSTIN: s.GSTIN, PAN: s.PAN, Phone: s.Phone, Email: s.Email,
 		Website: s.Website, Licences: make([]jsonLicence, len(s.Licences)), LogoFileID: s.LogoFileID,
 		SignatureFileID: s.SignatureFileID, SignatoryName: s.SignatoryName, SignatoryTitle: s.SignatoryTitle,
 	}
 	for i, l := range s.Licences {
-		seller.Licences[i] = jsonLicence(l)
+		out.Licences[i] = jsonLicence(l)
 	}
+	return out
+}
+
+func (s jsonSeller) seller() invoice.Seller {
+	var licences []invoice.Licence
+	for _, l := range s.Licences {
+		licences = append(licences, invoice.Licence(l))
+	}
+	return invoice.Seller{
+		LegalName: s.LegalName, DisplayName: s.DisplayName, Street: s.Street, City: s.City, District: s.District,
+		Pincode: s.Pincode, StateCode: s.StateCode, GSTIN: s.GSTIN, PAN: s.PAN, Phone: s.Phone, Email: s.Email,
+		Website: s.Website, Licences: licences, LogoFileID: s.LogoFileID, SignatureFileID: s.SignatureFileID,
+		SignatoryName: s.SignatoryName, SignatoryTitle: s.SignatoryTitle,
+	}
+}
+
+// marshalParties is the seller and buyer jsonb a receipt or a credit note keeps, in the invoice's shapes.
+func marshalParties(p invoice.Parties) (seller, buyer []byte, err error) {
+	if seller, err = json.Marshal(jsonSellerOf(p.Seller)); err != nil {
+		return nil, nil, fmt.Errorf("orders repo: marshal seller: %w", err)
+	}
+	if buyer, err = json.Marshal(jsonBuyer(p.Buyer)); err != nil {
+		return nil, nil, fmt.Errorf("orders repo: marshal buyer: %w", err)
+	}
+	return seller, buyer, nil
+}
+
+// marshalPrinted is a deposit slip's seller and account columns; both are NULL for a draft.
+func marshalPrinted(p *depositslip.Printed) (seller, account []byte, err error) {
+	if p == nil {
+		return nil, nil, nil
+	}
+	if seller, err = json.Marshal(jsonSellerOf(p.Seller)); err != nil {
+		return nil, nil, fmt.Errorf("orders repo: marshal seller: %w", err)
+	}
+	if account, err = json.Marshal(jsonBank(p.Account)); err != nil {
+		return nil, nil, fmt.Errorf("orders repo: marshal bank account: %w", err)
+	}
+	return seller, account, nil
+}
+
+func unmarshalPrinted(seller, account []byte) (*depositslip.Printed, error) {
+	if seller == nil {
+		return nil, nil //nolint:nilnil // a draft has nothing printed
+	}
+	var (
+		s jsonSeller
+		b jsonBank
+	)
+	if err := json.Unmarshal(seller, &s); err != nil {
+		return nil, fmt.Errorf("orders repo: unmarshal seller: %w", err)
+	}
+	if err := json.Unmarshal(account, &b); err != nil {
+		return nil, fmt.Errorf("orders repo: unmarshal bank account: %w", err)
+	}
+	return &depositslip.Printed{Seller: s.seller(), Account: invoice.Bank(b)}, nil
+}
+
+// unmarshalParties reads them back; leadID is the row's customer column, which the buyer jsonb leaves out.
+func unmarshalParties(seller, buyer []byte, leadID string) (invoice.Parties, error) {
+	var (
+		s jsonSeller
+		b jsonBuyer
+	)
+	if err := json.Unmarshal(seller, &s); err != nil {
+		return invoice.Parties{}, fmt.Errorf("orders repo: unmarshal seller: %w", err)
+	}
+	if err := json.Unmarshal(buyer, &b); err != nil {
+		return invoice.Parties{}, fmt.Errorf("orders repo: unmarshal buyer: %w", err)
+	}
+	b.LeadID = leadID
+	return invoice.Parties{Seller: s.seller(), Buyer: invoice.Buyer(b)}, nil
+}
+
+func marshalInvoiceBlocks(inv *invoice.Invoice) (invoiceBlocks, error) {
 	p := inv.Payment()
 	payment := jsonPayment{Bank: (*jsonBank)(p.Bank), UPIID: p.UPIID, ShowUPIQR: p.ShowUPIQR}
 	var out invoiceBlocks
@@ -94,7 +169,7 @@ func marshalInvoiceBlocks(inv *invoice.Invoice) (invoiceBlocks, error) {
 		into *[]byte
 		v    any
 	}{
-		{&out.buyer, jsonBuyer(inv.Buyer())}, {&out.seller, seller},
+		{&out.buyer, jsonBuyer(inv.Buyer())}, {&out.seller, jsonSellerOf(inv.Seller())},
 		{&out.payment, payment}, {&out.terms, jsonTerms(inv.Terms())},
 	} {
 		raw, err := json.Marshal(b.v)
@@ -130,18 +205,9 @@ func unmarshalInvoiceBlocks(row db.OrdersInvoice) (invoiceParts, error) {
 	}
 	// The plain columns are the record of who was billed; the jsonb adds the rest.
 	b.LeadID, b.Name, b.GSTIN = pgconv.UUIDFromPg(row.CustomerLeadID).String(), row.BuyerName, row.BuyerGstin
-	var licences []invoice.Licence
-	for _, l := range s.Licences {
-		licences = append(licences, invoice.Licence(l))
-	}
 	return invoiceParts{
-		buyer: invoice.Buyer(b),
-		seller: invoice.Seller{
-			LegalName: s.LegalName, DisplayName: s.DisplayName, Street: s.Street, City: s.City, District: s.District,
-			Pincode: s.Pincode, StateCode: s.StateCode, GSTIN: s.GSTIN, PAN: s.PAN, Phone: s.Phone, Email: s.Email,
-			Website: s.Website, Licences: licences, LogoFileID: s.LogoFileID, SignatureFileID: s.SignatureFileID,
-			SignatoryName: s.SignatoryName, SignatoryTitle: s.SignatoryTitle,
-		},
+		buyer:   invoice.Buyer(b),
+		seller:  s.seller(),
 		payment: invoice.Payment{Bank: (*invoice.Bank)(p.Bank), UPIID: p.UPIID, ShowUPIQR: p.ShowUPIQR},
 		terms:   invoice.Terms(t),
 	}, nil

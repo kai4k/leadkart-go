@@ -13,7 +13,7 @@ INSERT INTO orders.deposit_slips (
 
 -- name: GetDepositSlip :one
 SELECT id, tenant_id, number_seq, bank_account_id, bank_label, state, deposit_on,
-       created_by_membership_id, created_at, updated_at
+       created_by_membership_id, created_at, updated_at, seller, bank_account
 FROM   orders.deposit_slips
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
@@ -22,7 +22,7 @@ AND    id        = sqlc.arg('id');
 -- The slip row (N). FOR NO KEY UPDATE: UpdateDepositSlip writes the state and the deposit day only (never the key or
 -- number_seq), so a slip-cheque line naming the slip (FOR KEY SHARE) never waits for the slip's writer.
 SELECT id, tenant_id, number_seq, bank_account_id, bank_label, state, deposit_on,
-       created_by_membership_id, created_at, updated_at
+       created_by_membership_id, created_at, updated_at, seller, bank_account
 FROM   orders.deposit_slips
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id')
@@ -30,7 +30,8 @@ FOR    NO KEY UPDATE;
 
 -- name: UpdateDepositSlip :exec
 UPDATE orders.deposit_slips
-SET    state = sqlc.arg('state'), deposit_on = sqlc.narg('deposit_on'), updated_at = sqlc.arg('updated_at')
+SET    state = sqlc.arg('state'), deposit_on = sqlc.narg('deposit_on'), updated_at = sqlc.arg('updated_at'),
+       seller = sqlc.narg('seller')::jsonb, bank_account = sqlc.narg('bank_account')::jsonb
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
 

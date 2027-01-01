@@ -21,11 +21,13 @@ type DepositSlipView struct {
 	BankLabel     string
 	State         string
 	DepositOn     *time.Time
-	ChequeCount   int
-	TotalPaise    int64
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	Cheques       []DepositSlipChequeView
+	// Printed is what the slip was banked with; nil for a draft and in a list.
+	Printed     *depositslip.Printed
+	ChequeCount int
+	TotalPaise  int64
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	Cheques     []DepositSlipChequeView
 }
 
 // DepositSlipChequeView is a cheque on a slip, with what a printed slip shows of it.
@@ -158,7 +160,7 @@ func (h GetDepositSlipHandler) Handle(ctx context.Context, q GetDepositSlipQuery
 	}
 	return DepositSlipView{
 		ID: s.ID().String(), NumberDisplay: documentnumber.Format(documentnumber.KindDepositSlip, s.NumberSeq()), BankAccountID: s.BankAccountID(),
-		BankLabel: s.BankLabel(), State: string(s.State()), DepositOn: s.DepositOn(), ChequeCount: len(s.Lines()), TotalPaise: s.TotalPaise(),
+		BankLabel: s.BankLabel(), State: string(s.State()), DepositOn: s.DepositOn(), Printed: s.Printed(), ChequeCount: len(s.Lines()), TotalPaise: s.TotalPaise(),
 		CreatedAt: s.CreatedAt(), UpdatedAt: s.UpdatedAt(), Cheques: cheques,
 	}, nil
 }

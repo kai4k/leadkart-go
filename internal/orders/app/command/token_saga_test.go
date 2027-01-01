@@ -135,7 +135,7 @@ func (r *tokenRig) orderOf(t *testing.T, lead string) order.ID {
 }
 
 func (r *tokenRig) recordHandler() command.RecordReceiptHandler {
-	return command.NewRecordReceiptHandler(fakeUoW{}, r.money, r.orders, r.receipts, r.apps, r.ledger, r.numbers, fakeTerms{days: 30, offset: 330}, now,
+	return command.NewRecordReceiptHandler(fakeUoW{}, r.money, r.orders, r.receipts, r.apps, r.ledger, r.numbers, invoicetest.Parties{}, fakeTerms{days: 30, offset: 330}, now,
 		func() receipt.ID { return receipt.ID(uuid.NewString()) }, func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) })
 }
 

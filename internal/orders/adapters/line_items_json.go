@@ -83,6 +83,7 @@ type jsonTaxLine struct {
 type jsonCreditLine struct {
 	Line              int          `json:"line"`
 	ProductID         string       `json:"product_id"`
+	Description       string       `json:"description,omitempty"`
 	HSNCode           string       `json:"hsn_code"`
 	GSTRateBps        int32        `json:"gst_rate_bps"`
 	TaxableValuePaise int64        `json:"taxable_value_paise"`
@@ -102,7 +103,7 @@ func marshalCreditLines(lines []creditnote.Line) ([]byte, error) {
 	out := make([]jsonCreditLine, len(lines))
 	for i, l := range lines {
 		out[i] = jsonCreditLine{
-			Line: l.Line, ProductID: l.ProductID, HSNCode: l.HSN, GSTRateBps: l.GSTRateBps, TaxableValuePaise: l.TaxablePaise,
+			Line: l.Line, ProductID: l.ProductID, Description: l.Description, HSNCode: l.HSN, GSTRateBps: l.GSTRateBps, TaxableValuePaise: l.TaxablePaise,
 			CGSTPaise: l.Tax.CGST, SGSTPaise: l.Tax.SGST, IGSTPaise: l.Tax.IGST,
 		}
 		for _, r := range l.Returns {
@@ -124,7 +125,7 @@ func unmarshalCreditLines(raw []byte) ([]creditnote.Line, error) {
 	out := make([]creditnote.Line, len(in))
 	for i, j := range in {
 		out[i] = creditnote.Line{
-			Line: j.Line, ProductID: j.ProductID, HSN: j.HSNCode, GSTRateBps: j.GSTRateBps, TaxablePaise: j.TaxableValuePaise,
+			Line: j.Line, ProductID: j.ProductID, Description: j.Description, HSN: j.HSNCode, GSTRateBps: j.GSTRateBps, TaxablePaise: j.TaxableValuePaise,
 			Tax: quotation.Tax{CGST: j.CGSTPaise, SGST: j.SGSTPaise, IGST: j.IGSTPaise},
 		}
 		for _, r := range j.Returns {

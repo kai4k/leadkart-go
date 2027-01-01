@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque/chequetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -1070,7 +1071,7 @@ func TestRecordReceipt_ATokenForAnOrderCancelledWhileItWaitedIsRefused(t *testin
 	lock := &hookedLock{fakeMoneyLock: r.tokenRig.money, then: func() {
 		r.step(t, func(o *order.Order) error { return o.Cancel("customer withdrew", "", nil, r.by, "", now()) })
 	}}
-	h := command.NewRecordReceiptHandler(fakeUoW{}, lock, r.orders, r.receipts, r.apps, r.ledger, r.numbers, fakeTerms{days: 30, offset: 330}, now,
+	h := command.NewRecordReceiptHandler(fakeUoW{}, lock, r.orders, r.receipts, r.apps, r.ledger, r.numbers, invoicetest.Parties{}, fakeTerms{days: 30, offset: 330}, now,
 		func() receipt.ID { return receipt.ID(uuid.NewString()) }, func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) })
 	_, err := h.Handle(t.Context(), r.tokenCmd(30_000))
 	require.ErrorIs(t, err, order.ErrNotAwaitingToken)

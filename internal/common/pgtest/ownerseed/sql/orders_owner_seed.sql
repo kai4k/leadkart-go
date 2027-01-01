@@ -139,9 +139,9 @@ VALUES (sqlc.arg(id)::text::uuid, sqlc.arg(tenant_id)::text::uuid, sqlc.arg(orde
 -- name: OrdersIZInsertReceiptWithAuthors :exec
 -- The author CHECK (chk_orders_receipts_one_author) is the database's own guard behind the domain.
 INSERT INTO orders.receipts
-	(id, tenant_id, number_seq, customer_lead_id, amount_paise, method, reference, received_on, notes, on_account_paise, refunded_paise,
+	(seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, reference, received_on, notes, on_account_paise, refunded_paise,
 	 earmark, earmark_reason, version, created_at, created_by_membership_id, operator_person_id)
-VALUES (sqlc.arg(id)::text::uuid, sqlc.arg(tenant_id)::text::uuid, sqlc.arg(number_seq)::bigint, sqlc.arg(customer_lead_id)::text::uuid, 1000, 'upi', '', current_date, '', 1000, 0,
+VALUES ('{}', '{}', sqlc.arg(id)::text::uuid, sqlc.arg(tenant_id)::text::uuid, sqlc.arg(number_seq)::bigint, sqlc.arg(customer_lead_id)::text::uuid, 1000, 'upi', '', current_date, '', 1000, 0,
 	'none', '', 0, now(), sqlc.narg(membership_id)::text::uuid, sqlc.narg(operator_person_id)::text::uuid);
 
 -- name: OrdersIZSeedOmrOrders :exec
@@ -163,9 +163,9 @@ FROM generate_series(0, 29999) g;
 
 -- name: OrdersIZSeedOmrReceipts :exec
 -- receipt g: a third with no order, a third applied to theirs, a third pending, held or released by turns
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
         earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT md5(sqlc.arg(seed)::text || 'r' || g)::uuid, md5(sqlc.arg(seed)::text || (g % 5))::uuid, g + 1, md5(sqlc.arg(seed)::text || 'c' || (g % 400))::uuid, 100, 'upi',
+SELECT '{}', '{}', md5(sqlc.arg(seed)::text || 'r' || g)::uuid, md5(sqlc.arg(seed)::text || (g % 5))::uuid, g + 1, md5(sqlc.arg(seed)::text || 'c' || (g % 400))::uuid, 100, 'upi',
        current_date - (g % 300), 100,
        CASE WHEN g % 3 = 0 THEN NULL ELSE md5(sqlc.arg(seed)::text || 'ord' || (g % 30000))::uuid END,
        CASE WHEN g % 3 = 0 THEN 'none' WHEN g % 3 = 1 THEN 'applied' ELSE (ARRAY['pending', 'held', 'released'])[1 + (g / 3) % 3] END,
@@ -216,9 +216,9 @@ FROM generate_series(0, 89999, 5) g;
 
 -- name: OrdersIZSeedScopeReceipts :exec
 -- 100,000 receipts of 5,000 customers (md5('scope' || k), 20 each).
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
         earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, 9000 + g, md5('scope' || (g % 5000))::uuid, 100 + (g * 37) % 700, 'upi', current_date - (g % 400), 100 + (g * 37) % 700,
+SELECT '{}', '{}', gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, 9000 + g, md5('scope' || (g % 5000))::uuid, 100 + (g * 37) % 700, 'upi', current_date - (g % 400), 100 + (g * 37) % 700,
        'none', '', now() - (g || ' seconds')::interval, gen_random_uuid()
 FROM generate_series(0, 99999) g;
 
@@ -229,25 +229,25 @@ SELECT sqlc.arg(tenant_id)::text::uuid, md5('scope' || k)::uuid, 'auto', '', 1, 
 
 -- name: OrdersIZSeedSkewReceipts :exec
 -- 3,000 receipts of one customer and 7,363 of 199 others.
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
         earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, 50000 + g, md5('skew' || CASE WHEN g < 3000 THEN 0 ELSE 1 + (g - 3000) % 199 END)::uuid, 100 + (g * 37) % 900,
+SELECT '{}', '{}', gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, 50000 + g, md5('skew' || CASE WHEN g < 3000 THEN 0 ELSE 1 + (g - 3000) % 199 END)::uuid, 100 + (g * 37) % 900,
        CASE WHEN g % 4 = 0 THEN 'cash' ELSE 'upi' END, current_date - (g % 300), 100 + (g * 37) % 900, 'none', '', now() - (g || ' seconds')::interval, gen_random_uuid()
 FROM generate_series(0, 10362) g;
 
 -- name: OrdersIZSeedResidualReceipts :exec
 -- 20 customers of 60 receipts each, every third a cash one.
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
         earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, 20000 + g, md5('res' || (g % 20))::uuid, 100 + (g * 37) % 90, CASE WHEN g % 3 = 0 THEN 'cash' ELSE 'upi' END,
+SELECT '{}', '{}', gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, 20000 + g, md5('res' || (g % 20))::uuid, 100 + (g * 37) % 90, CASE WHEN g % 3 = 0 THEN 'cash' ELSE 'upi' END,
        current_date - (g % 25), 100 + (g * 37) % 90, 'none', '', now() - (g || ' minutes')::interval, gen_random_uuid()
 FROM generate_series(0, 1199) g;
 
 -- name: OrdersIZSeedWideReceipts :exec
 -- 1,200 receipts of 300 customers (ties in the sort keys on purpose).
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
         earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, 5000 + g, md5('wide' || (g % 300))::uuid, 100 + (g * 37) % 700, 'upi', current_date - (g % 40), 100 + (g * 37) % 700,
+SELECT '{}', '{}', gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, 5000 + g, md5('wide' || (g % 300))::uuid, 100 + (g * 37) % 700, 'upi', current_date - (g % 40), 100 + (g * 37) % 700,
        'none', '', now() - (g || ' minutes')::interval, gen_random_uuid()
 FROM generate_series(0, 1199) g;
 
@@ -262,9 +262,9 @@ WHERE tenant_id = sqlc.arg(tenant_id)::text::uuid AND method = 'cash' AND custom
 -- name: OrdersIZSeedSearchScopeReceipts :exec
 -- numbers 1000 to 2999; receipts 1000, 1001, 1002 are the scoped customer's: 1000 and 1001 are cash, 1002 is upi and cancelled,
 -- 1001 is earmarked to the order, 1000 is received on 2026-11-02, the rest of its three and the others on 2026-12-01
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
         order_id, earmark, earmark_reason, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
-SELECT gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, g, CASE WHEN g IN (1000, 1001, 1002) THEN sqlc.arg(scoped)::text::uuid ELSE sqlc.arg(other)::text::uuid END, 500,
+SELECT '{}', '{}', gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, g, CASE WHEN g IN (1000, 1001, 1002) THEN sqlc.arg(scoped)::text::uuid ELSE sqlc.arg(other)::text::uuid END, 500,
        CASE WHEN g IN (1000, 1001) THEN 'cash' ELSE 'upi' END,
        CASE WHEN g = 1000 THEN date '2026-11-02' ELSE date '2026-12-01' END, 500,
        CASE WHEN g IN (1001, 1500) THEN sqlc.arg(order_id)::text::uuid END, CASE WHEN g IN (1001, 1500) THEN 'pending' ELSE 'none' END, '',
@@ -275,9 +275,9 @@ FROM generate_series(1000, 2999) g;
 
 -- name: OrdersIZSeedBroadPrefixReceipts :exec
 -- 6,000 receipts RCT-10000000 .. and one RCT-1000, the oldest.
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
         earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, CASE WHEN g = 0 THEN 1000 ELSE 10000000 + g - 1 END, sqlc.arg(customer_lead_id)::text::uuid, 500, 'upi', current_date - (6000 - g) / 20, 500,
+SELECT '{}', '{}', gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, CASE WHEN g = 0 THEN 1000 ELSE 10000000 + g - 1 END, sqlc.arg(customer_lead_id)::text::uuid, 500, 'upi', current_date - (6000 - g) / 20, 500,
        'none', '', now() - ((6000 - g) || ' minutes')::interval, gen_random_uuid()
 FROM generate_series(0, 6000) g;
 
@@ -287,9 +287,9 @@ SELECT id::text AS id FROM orders.receipts WHERE tenant_id = sqlc.arg(tenant_id)
 -- name: OrdersIZSeedEarmarkedReceipts :exec
 -- receipt g of company g % 5: a third with no order; the rest each the one token of its own order (md5(seed || 'o' || g)),
 -- pending, held or released by the order's cancel by turns
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
 		on_account_paise, order_id, earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT md5(sqlc.arg(seed)::text || 'r' || g)::uuid, md5(sqlc.arg(seed)::text || (g % 5))::uuid, g + 1, md5(sqlc.arg(seed)::text || 'c' || (g % 400))::uuid, 100, 'upi',
+SELECT '{}', '{}', md5(sqlc.arg(seed)::text || 'r' || g)::uuid, md5(sqlc.arg(seed)::text || (g % 5))::uuid, g + 1, md5(sqlc.arg(seed)::text || 'c' || (g % 400))::uuid, 100, 'upi',
        current_date - (g % 300), 100,
        CASE WHEN g % 3 = 0 THEN NULL ELSE md5(sqlc.arg(seed)::text || 'o' || g)::uuid END,
        CASE WHEN g % 3 = 0 THEN 'none' ELSE (ARRAY['pending', 'held', 'released'])[1 + (g / 3) % 3] END,
@@ -299,9 +299,9 @@ FROM generate_series(0, 29999) g;
 
 -- name: OrdersIZSeedSnapshotReceipts :exec
 -- Five unapplied receipts, as the schema owner (foreign keys off: the snapshot, not the order graph, is under test).
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
         earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, 7000 + g, gen_random_uuid(), 500, 'upi', current_date - g, 500,
+SELECT '{}', '{}', gen_random_uuid(), sqlc.arg(tenant_id)::text::uuid, 7000 + g, gen_random_uuid(), 500, 'upi', current_date - g, 500,
        'none', '', now() - (g || ' minutes')::interval, gen_random_uuid()
 FROM generate_series(0, 4) g;
 

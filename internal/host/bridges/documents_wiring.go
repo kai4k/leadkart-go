@@ -109,7 +109,7 @@ func documentSales(tx *pg.Transactor, now func() time.Time) DocumentSales {
 		Invoices:    ordersquery.NewGetInvoiceHandler(orders, invoices, notes, leads),
 		Receivables: ordersquery.NewOrderReceivableHandler(ordersadapters.NewReceivableBalances(pool, tx)),
 		ByOrder:     ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, notes, leads),
-		CreditNotes: ordersquery.NewGetCreditNoteHandler(orders, invoices, notes, leads),
+		CreditNotes: ordersquery.NewGetCreditNoteHandler(orders, invoices, notes, ordersadapters.NewOpeningReceivableRepository(pool, tx), leads),
 		Receipts: ordersquery.NewGetReceiptHandler(receipts, ordersadapters.NewAdvanceRefundRepository(pool, tx),
 			ordersadapters.NewReceiptOrderEffectRepository(pool, tx), orders, leads,
 			ordersquery.NewReceiptCancelOfferHandler(applications, balances, ordersadapters.NewOrderMoney(pool, tx)),

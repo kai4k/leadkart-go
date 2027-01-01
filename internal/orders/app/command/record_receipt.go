@@ -60,6 +60,7 @@ type RecordReceiptHandler struct {
 	apps     creditapplication.Repository
 	balances creditapplication.BalanceReader
 	numbers  documentnumber.Allocator
+	parties  InvoicePartiesReader
 	advances AdvanceRulesReader
 	clock    businessClock
 	newID    func() receipt.ID
@@ -69,12 +70,12 @@ type RecordReceiptHandler struct {
 // NewRecordReceiptHandler wires the handler; orders answers a token receipt's order (an unlocked read), terms gives
 // the business day and the advance a token must meet, now, newID and newAppID are required.
 func NewRecordReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.Repository, receipts receipt.Repository,
-	apps creditapplication.Repository, balances creditapplication.BalanceReader, numbers documentnumber.Allocator, terms ReceiptRules,
+	apps creditapplication.Repository, balances creditapplication.BalanceReader, numbers documentnumber.Allocator, parties InvoicePartiesReader, terms ReceiptRules,
 	now func() time.Time, newID func() receipt.ID, newAppID func() creditapplication.ID) RecordReceiptHandler {
-	if uow == nil || money == nil || orders == nil || receipts == nil || apps == nil || balances == nil || numbers == nil || terms == nil || newID == nil || newAppID == nil {
-		panic("command: NewRecordReceiptHandler needs the unit of work, the money lock, the orders, the receipts, the applications, the balances, the numbers, the company's rules, newID and newAppID")
+	if uow == nil || money == nil || orders == nil || receipts == nil || apps == nil || balances == nil || numbers == nil || parties == nil || terms == nil || newID == nil || newAppID == nil {
+		panic("command: NewRecordReceiptHandler needs the unit of work, the money lock, the orders, the receipts, the applications, the balances, the numbers, the parties, the company's rules, newID and newAppID")
 	}
-	return RecordReceiptHandler{uow: uow, money: money, orders: orders, receipts: receipts, apps: apps, balances: balances, numbers: numbers,
+	return RecordReceiptHandler{uow: uow, money: money, orders: orders, receipts: receipts, apps: apps, balances: balances, numbers: numbers, parties: parties,
 		advances: terms, clock: newBusinessClock(terms, now), newID: newID, newAppID: newAppID}
 }
 
@@ -120,6 +121,10 @@ func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptComma
 	}
 	if err := receipt.CheckNew(in); err != nil {
 		return RecordReceiptResult{}, err
+	}
+	// other modules' reads, before the transaction
+	if in.Parties, err = readParties(ctx, h.parties, cmd.TenantID, cmd.CustomerLeadID, receivedOn); err != nil {
+		return RecordReceiptResult{}, fmt.Errorf("orders record_receipt: %w", err)
 	}
 	var out RecordReceiptResult
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {

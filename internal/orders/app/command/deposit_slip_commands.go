@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 )
 
 // ErrBankAccountNotFound is returned when a slip names a bank account the company does not have. Map to 422.
@@ -37,6 +38,8 @@ type BankAccountInfo struct {
 type BankAccountReader interface {
 	// BankAccount returns the account or [ErrBankAccountNotFound].
 	BankAccount(ctx context.Context, tenantID tenancy.ID, id string) (BankAccountInfo, error)
+	// BankLines returns the account as a deposit slip prints it, with its full number.
+	BankLines(ctx context.Context, tenantID tenancy.ID, id string) (invoice.Bank, error)
 }
 
 // slipLines locks the cheques a slip names, in id order (every writer locks cheques in id order, so two
@@ -249,26 +252,32 @@ type DepositSlipHandler struct {
 	money   MoneyLocker
 	slips   depositslip.Repository
 	cheques cheque.Repository
+	parties InvoicePartiesReader
+	banks   BankAccountReader
 	clock   businessClock
 }
 
 // NewDepositSlipHandler wires the handler.
-func NewDepositSlipHandler(uow pg.UnitOfWork, money MoneyLocker, slips depositslip.Repository, cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) DepositSlipHandler {
-	if money == nil {
-		panic("command: NewDepositSlipHandler needs the money lock")
+func NewDepositSlipHandler(uow pg.UnitOfWork, money MoneyLocker, slips depositslip.Repository, cheques cheque.Repository, parties InvoicePartiesReader, banks BankAccountReader, terms InvoiceTermsReader, now func() time.Time) DepositSlipHandler {
+	if money == nil || parties == nil || banks == nil {
+		panic("command: NewDepositSlipHandler money lock, parties and banks required")
 	}
-	return DepositSlipHandler{uow: uow, money: money, slips: slips, cheques: cheques, clock: newBusinessClock(terms, now)}
+	return DepositSlipHandler{uow: uow, money: money, slips: slips, cheques: cheques, parties: parties, banks: banks, clock: newBusinessClock(terms, now)}
 }
 
 // Handle deposits the slip. [depositslip.ErrNotDraft], [cheque.ErrNotDue] and [cheque.ErrStale] are the caller's answers.
 func (h DepositSlipHandler) Handle(ctx context.Context, cmd DepositSlipCommand) error {
-	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		on, err := h.clock.dayOr(ctx, cmd.TenantID, cmd.On)
-		if err != nil {
-			return err
-		}
+	on, err := h.clock.dayOr(ctx, cmd.TenantID, cmd.On)
+	if err != nil {
+		return fmt.Errorf("orders deposit_slip: %w", err)
+	}
+	printed, err := h.printed(ctx, cmd, on)
+	if err != nil {
+		return fmt.Errorf("orders deposit_slip: %w", err)
+	}
+	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		return h.slips.UpdateByID(ctx, cmd.TenantID, cmd.SlipID, func(s *depositslip.Slip) (bool, error) {
-			if err := s.Deposit(on, h.clock.now().UTC()); err != nil {
+			if err := s.Deposit(on, printed, h.clock.now().UTC()); err != nil {
 				return false, err
 			}
 			if err := lockSlipMoney(ctx, h.money, h.cheques, cmd.TenantID, lineIDs(s.Lines())); err != nil {
@@ -291,6 +300,24 @@ func (h DepositSlipHandler) Handle(ctx context.Context, cmd DepositSlipCommand) 
 		return fmt.Errorf("orders deposit_slip: %w", err)
 	}
 	return nil
+}
+
+// printed reads the company and the slip's account as day on prints them. Both come over their own connections, so
+// they are read before the transaction; a slip's account never changes.
+func (h DepositSlipHandler) printed(ctx context.Context, cmd DepositSlipCommand, on time.Time) (depositslip.Printed, error) {
+	s, err := h.slips.GetByID(ctx, cmd.TenantID, cmd.SlipID)
+	if err != nil {
+		return depositslip.Printed{}, err
+	}
+	account, err := h.banks.BankLines(ctx, cmd.TenantID, s.BankAccountID())
+	if err != nil {
+		return depositslip.Printed{}, fmt.Errorf("read the account: %w", err)
+	}
+	seller, err := h.parties.SellerBlock(ctx, cmd.TenantID, on)
+	if err != nil {
+		return depositslip.Printed{}, fmt.Errorf("read the company: %w", err)
+	}
+	return depositslip.Printed{Seller: seller, Account: account}, nil
 }
 
 // ClearDepositSlipCommand clears the whole slip but the named cheques (orders.cheques.reconcile).

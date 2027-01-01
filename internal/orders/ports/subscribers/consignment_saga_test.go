@@ -163,7 +163,7 @@ func newFixture(t *testing.T) *fixture {
 	settle := command.NewSettleOrderCancellationHandler(uow, &fakeMoneyLock{}, command.SettleOrderCancellationDeps{
 		Orders: f.orders, Settlements: f.settlements, Receipts: receipttest.NewFakeRepository(), Payments: paymenttest.NewFakeRepository(),
 		Refunds: advancerefundtest.NewFakeRepository(), Numbers: documentnumbertest.NewFakeAllocator(), OnOrder: invoicedOpen{f.orders},
-		Receivables: invoicedOpen{f.orders}, Terms: fakeTerms{},
+		Receivables: invoicedOpen{f.orders}, Terms: fakeTerms{}, Parties: invoicetest.Parties{},
 		Notes:        command.MintCreditNoteDeps{Events: &f.noteEvents, CreditNotes: f.notes, Invoices: f.invoices, Allocator: alloc, Now: now, NewCreditNoteID: newNoteID},
 		NewPaymentID: func() payment.ID { return payment.ID(uuid.NewString()) }, NewReceiptID: func() receipt.ID { return receipt.ID(uuid.NewString()) },
 		NewRefundID: func() advancerefund.ID { return advancerefund.ID(uuid.NewString()) },

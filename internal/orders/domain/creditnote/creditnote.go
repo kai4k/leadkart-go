@@ -124,6 +124,7 @@ type CreditNote struct {
 	credit             Credit
 	issuedAt           time.Time
 	issuedByMembership memberid.ID
+	parties            invoice.Parties
 }
 
 // NewInput is the ctor input.
@@ -140,6 +141,9 @@ type NewInput struct {
 	Credit             Credit
 	IssuedAt           time.Time
 	IssuedByMembership memberid.ID
+	// Parties are what a note against an opening bill prints of the company and the customer, as recorded now; a
+	// note against an invoice prints the invoice's.
+	Parties invoice.Parties
 }
 
 // New constructs a CreditNote. Validates every invariant.
@@ -194,6 +198,7 @@ func New(in NewInput) (*CreditNote, error) {
 		credit:             cloneCredit(in.Credit),
 		issuedAt:           in.IssuedAt,
 		issuedByMembership: in.IssuedByMembership,
+		parties:            in.Parties,
 	}, nil
 }
 
@@ -223,6 +228,7 @@ type Snapshot struct {
 	Credit              Credit
 	IssuedAt            time.Time
 	IssuedByMembership  memberid.ID
+	Parties             invoice.Parties
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating.
@@ -238,6 +244,7 @@ func UnmarshalFromDB(s Snapshot) *CreditNote {
 		credit:             cloneCredit(s.Credit),
 		issuedAt:           s.IssuedAt,
 		issuedByMembership: s.IssuedByMembership,
+		parties:            s.Parties,
 	}
 }
 
@@ -260,6 +267,9 @@ func (c *CreditNote) Number() invoicenumber.Number { return c.number }
 
 // Kind returns the discriminator (credit_note OR cancellation_note).
 func (c *CreditNote) Kind() invoicenumber.Kind { return c.kind }
+
+// Parties are the company and the customer of a note against an opening bill; zero for a note against an invoice.
+func (c *CreditNote) Parties() invoice.Parties { return c.parties }
 
 // Reason returns the operator-supplied reason.
 func (c *CreditNote) Reason() string { return c.reason }

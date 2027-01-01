@@ -53,7 +53,7 @@ func newSourcesFixture(t *testing.T) hosttest.HTTPFixture {
 		wiring.Issuer, wiring.StampValidator,
 		host.WithAudit(audit.NewWriter(pool, hosttest.SilentLogger(), time.Now), hosttest.SilentLogger(), otel.GetMeterProvider(), time.Now),
 		host.WithPurchase(host.WirePurchase(hosttest.DepsOf(pool, time.Now))),
-		host.WithDocuments(documents))))
+		host.WithDocuments(documents), host.WithBulkImports(wiring.BulkImport))))
 	t.Cleanup(srv.Close)
 	return hosttest.HTTPFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, App: wiring.App, Persons: wiring.Persons, Stamps: wiring.StampCache}
 }
@@ -100,32 +100,7 @@ func TestHTTP_DepositSlipDocument(t *testing.T) {
 	t.Parallel()
 	f := newSourcesFixture(t)
 	owner := f.RegisterAndLogin(t, "slip-print")
-	lead := f.SeedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
-	_, orderID := f.QuoteAndOrder(t, owner.AccessToken, lead)
-
-	banked := f.AuthedJSON(t, http.MethodPost, "/api/v1/company/bank-accounts", owner.AccessToken, companysettingsports.BankAccountRequest{
-		Name: "HDFC current", Bank: "HDFC Bank", Branch: "Andheri", IFSC: "HDFC0000123", AccountNumber: "50100012345678"})
-	f.WantStatus(t, "bank account", banked, http.StatusCreated)
-	var account companysettingsports.BankAccountDto
-	require.NoError(t, json.Unmarshal(banked.Body, &account))
-
-	day := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
-	var cheques []string
-	for _, number := range []string{"004601", "004602"} {
-		logged := f.AuthedJSON(t, http.MethodPost, "/api/v1/orders/cheques", owner.AccessToken, ordersports.RecordChequeRequest{
-			CustomerLeadID: lead, Number: number, DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos", AmountPaise: 25000,
-			ChequeDate: day, ReceivedOn: day, Allocations: []ordersports.ChequeAllocationDto{{OrderID: orderID, AmountPaise: 25000}},
-		})
-		f.WantStatus(t, "cheque "+number, logged, http.StatusCreated)
-		var cheque ordersports.ChequeDto
-		require.NoError(t, json.Unmarshal(logged.Body, &cheque))
-		cheques = append(cheques, cheque.ID)
-	}
-	made := f.AuthedJSON(t, http.MethodPost, "/api/v1/orders/deposit-slips", owner.AccessToken,
-		ordersports.CreateDepositSlipRequest{BankAccountID: account.ID, ChequeIDs: cheques})
-	f.WantStatus(t, "slip", made, http.StatusCreated)
-	var slip ordersports.DepositSlipDto
-	require.NoError(t, json.Unmarshal(made.Body, &slip))
+	slip, _ := draftDepositSlip(t, f, owner)
 
 	text := f.Printed(t, owner.AccessToken, "deposit-slip/"+slip.ID)
 	assert.Contains(t, text, "50100012345678", "the bank is given the whole account number")
@@ -199,4 +174,36 @@ func TestHTTP_SalesDocuments(t *testing.T) {
 		denied := f.AuthedJSON(t, http.MethodGet, "/api/v1/documents/"+path, nobody, nil)
 		f.WantStatus(t, "without its permission: "+path, denied, http.StatusForbidden)
 	}
+}
+
+// draftDepositSlip banks a company account and puts two of a customer's cheques on a slip for it.
+func draftDepositSlip(t *testing.T, f hosttest.HTTPFixture, owner hosttest.RegisteredTenant) (ordersports.DepositSlipDto, companysettingsports.BankAccountDto) {
+	t.Helper()
+	lead := f.SeedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
+	_, orderID := f.QuoteAndOrder(t, owner.AccessToken, lead)
+
+	banked := f.AuthedJSON(t, http.MethodPost, "/api/v1/company/bank-accounts", owner.AccessToken, companysettingsports.BankAccountRequest{
+		Name: "HDFC current", Bank: "HDFC Bank", Branch: "Andheri", IFSC: "HDFC0000123", AccountNumber: "50100012345678"})
+	f.WantStatus(t, "bank account", banked, http.StatusCreated)
+	var account companysettingsports.BankAccountDto
+	require.NoError(t, json.Unmarshal(banked.Body, &account))
+
+	day := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+	var cheques []string
+	for _, number := range []string{"004601", "004602"} {
+		logged := f.AuthedJSON(t, http.MethodPost, "/api/v1/orders/cheques", owner.AccessToken, ordersports.RecordChequeRequest{
+			CustomerLeadID: lead, Number: number, DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos", AmountPaise: 25000,
+			ChequeDate: day, ReceivedOn: day, Allocations: []ordersports.ChequeAllocationDto{{OrderID: orderID, AmountPaise: 25000}},
+		})
+		f.WantStatus(t, "cheque "+number, logged, http.StatusCreated)
+		var cheque ordersports.ChequeDto
+		require.NoError(t, json.Unmarshal(logged.Body, &cheque))
+		cheques = append(cheques, cheque.ID)
+	}
+	made := f.AuthedJSON(t, http.MethodPost, "/api/v1/orders/deposit-slips", owner.AccessToken,
+		ordersports.CreateDepositSlipRequest{BankAccountID: account.ID, ChequeIDs: cheques})
+	f.WantStatus(t, "slip", made, http.StatusCreated)
+	var slip ordersports.DepositSlipDto
+	require.NoError(t, json.Unmarshal(made.Body, &slip))
+	return slip, account
 }

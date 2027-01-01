@@ -9,6 +9,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 )
 
 // ErrCreditNoteNotFound is a credit note that does not exist, or one outside the caller's scope.
@@ -19,11 +21,16 @@ type CreditNoteFinder interface {
 	GetByID(ctx context.Context, tenantID tenancy.ID, id creditnote.ID) (*creditnote.CreditNote, error)
 }
 
+// OpeningBillFinder loads one bill from before the books began here.
+type OpeningBillFinder interface {
+	GetByID(ctx context.Context, tenantID tenancy.ID, id openingreceivable.ID) (*openingreceivable.OpeningReceivable, error)
+}
+
 // GetCreditNoteQuery selects one credit note by its id.
 type GetCreditNoteQuery struct {
 	TenantID     tenancy.ID
 	CreditNoteID creditnote.ID
-	// Scope is the caller's lead scope, judged on the order of the note's invoice.
+	// Scope is the caller's lead scope, judged on the order of the note's invoice, or the customer of its opening bill.
 	Scope leadscope.Scope
 }
 
@@ -31,11 +38,13 @@ type GetCreditNoteQuery struct {
 type CreditNoteDetailView struct {
 	CreditNoteView
 	Against CreditNoteAgainstView
+	// Parties are set on a note against an opening bill only; an invoice's note prints the invoice's.
+	Parties invoice.Parties
 }
 
 // CreditNoteAgainstView names the document a note credits.
 type CreditNoteAgainstView struct {
-	Kind   string // "invoice"
+	Kind   string // "invoice" or "opening_bill"
 	ID     string
 	Number string
 	Date   time.Time
@@ -46,15 +55,16 @@ type GetCreditNoteHandler struct {
 	orders   OrderLoader
 	invoices InvoiceFinder
 	notes    CreditNoteFinder
+	openings OpeningBillFinder
 	leads    LeadSource
 }
 
 // NewGetCreditNoteHandler wires the handler.
-func NewGetCreditNoteHandler(orders OrderLoader, invoices InvoiceFinder, notes CreditNoteFinder, leads LeadSource) GetCreditNoteHandler {
-	if orders == nil || invoices == nil || notes == nil || leads == nil {
-		panic("query: NewGetCreditNoteHandler orders, invoices, notes and leads required")
+func NewGetCreditNoteHandler(orders OrderLoader, invoices InvoiceFinder, notes CreditNoteFinder, openings OpeningBillFinder, leads LeadSource) GetCreditNoteHandler {
+	if orders == nil || invoices == nil || notes == nil || openings == nil || leads == nil {
+		panic("query: NewGetCreditNoteHandler orders, invoices, notes, openings and leads required")
 	}
-	return GetCreditNoteHandler{orders: orders, invoices: invoices, notes: notes, leads: leads}
+	return GetCreditNoteHandler{orders: orders, invoices: invoices, notes: notes, openings: openings, leads: leads}
 }
 
 // Handle returns the note, or [ErrCreditNoteNotFound] (no such note, or one outside the scope: the two are not told
@@ -67,8 +77,8 @@ func (h GetCreditNoteHandler) Handle(ctx context.Context, q GetCreditNoteQuery) 
 	if err != nil {
 		return nil, fmt.Errorf("orders get_credit_note: %w", err)
 	}
-	if cn.InvoiceID() == "" { // a note on an opening bill has no document of ours; it is read with the bill
-		return nil, ErrCreditNoteNotFound
+	if cn.InvoiceID() == "" {
+		return h.ofOpeningBill(ctx, q, cn)
 	}
 	inv, err := h.invoices.GetByID(ctx, q.TenantID, cn.InvoiceID())
 	if err != nil {
@@ -83,5 +93,24 @@ func (h GetCreditNoteHandler) Handle(ctx context.Context, q GetCreditNoteQuery) 
 	return &CreditNoteDetailView{
 		CreditNoteView: creditNoteView(inv.OrderID(), cn),
 		Against:        CreditNoteAgainstView{Kind: "invoice", ID: inv.ID().String(), Number: inv.Number().String(), Date: inv.IssuedAt()},
+	}, nil
+}
+
+func (h GetCreditNoteHandler) ofOpeningBill(ctx context.Context, q GetCreditNoteQuery, cn *creditnote.CreditNote) (*CreditNoteDetailView, error) {
+	bill, err := h.openings.GetByID(ctx, q.TenantID, cn.OpeningReceivableID())
+	if err != nil {
+		return nil, fmt.Errorf("orders get_credit_note: load opening bill: %w", err)
+	}
+	visible, err := leadVisible(ctx, q.Scope, h.leads, q.TenantID, bill.CustomerLeadID())
+	if err != nil {
+		return nil, fmt.Errorf("orders get_credit_note: %w", err)
+	}
+	if !visible {
+		return nil, ErrCreditNoteNotFound
+	}
+	return &CreditNoteDetailView{
+		CreditNoteView: creditNoteView("", cn),
+		Against:        CreditNoteAgainstView{Kind: "opening_bill", ID: string(bill.ID()), Number: bill.Number(), Date: bill.BillDate()},
+		Parties:        cn.Parties(),
 	}, nil
 }

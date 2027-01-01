@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable/openingreceivabletest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
@@ -117,7 +118,7 @@ func TestGetCreditNote(t *testing.T) {
 	orders, orderID := newScopedOrder(t, cnLead)
 	leads := &leadsFake{assignee: map[string]string{cnLead: scopeReport}}
 	invoices, notes := invoiceWithNotes(t, orderID, 1000)
-	h := query.NewGetCreditNoteHandler(orders, invoices, notes, leads)
+	h := query.NewGetCreditNoteHandler(orders, invoices, notes, openingreceivabletest.NewFakeRepository(), leads)
 	q := query.GetCreditNoteQuery{TenantID: scopeTenant, Scope: scopeOf(t, leadscope.Input{MembershipID: scopeReport})}
 	for k := range notes.Store {
 		q.CreditNoteID = k

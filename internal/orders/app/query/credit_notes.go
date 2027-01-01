@@ -34,8 +34,10 @@ type CreditNoteView struct {
 
 // CreditNoteLineView is one credited invoice line.
 type CreditNoteLineView struct {
-	Line              int
-	ProductID         string
+	Line      int
+	ProductID string
+	// Description is set on a line of a note against an opening bill only.
+	Description       string
 	HSNCode           string
 	GSTRateBps        int32
 	TaxableValuePaise int64
@@ -61,7 +63,7 @@ func creditNoteView(orderID order.ID, n *creditnote.CreditNote) CreditNoteView {
 			returns = append(returns, CreditNoteReturnView{BatchID: r.BatchID, Qty: r.Qty, Condition: string(r.Condition)})
 		}
 		lines = append(lines, CreditNoteLineView{
-			Line: l.Line, ProductID: l.ProductID, HSNCode: l.HSN, GSTRateBps: l.GSTRateBps, TaxableValuePaise: l.TaxablePaise,
+			Line: l.Line, ProductID: l.ProductID, Description: l.Description, HSNCode: l.HSN, GSTRateBps: l.GSTRateBps, TaxableValuePaise: l.TaxablePaise,
 			CGSTPaise: l.Tax.CGST, SGSTPaise: l.Tax.SGST, IGSTPaise: l.Tax.IGST,
 			Returns: returns,
 		})

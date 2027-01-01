@@ -48,6 +48,19 @@ type InvoicePartiesReader interface {
 	PrintTerms(ctx context.Context, tenantID tenancy.ID) (invoice.Payment, invoice.Terms, error)
 }
 
+// readParties reads both sides as a document dated day freezes them.
+func readParties(ctx context.Context, r InvoicePartiesReader, tenantID tenancy.ID, leadID string, day time.Time) (invoice.Parties, error) {
+	seller, err := r.SellerBlock(ctx, tenantID, day)
+	if err != nil {
+		return invoice.Parties{}, fmt.Errorf("read the company: %w", err)
+	}
+	buyer, err := r.BuyerBlock(ctx, tenantID, leadID)
+	if err != nil {
+		return invoice.Parties{}, fmt.Errorf("read the customer: %w", err)
+	}
+	return invoice.Parties{Seller: seller, Buyer: buyer}, nil
+}
+
 // InvoiceBatchReader reads the batches an order holds under its current stock reservation, by product.
 type InvoiceBatchReader interface {
 	CurrentBatches(ctx context.Context, tenantID tenancy.ID, orderID order.ID, reservationRequestID string) (map[string][]quotation.LineBatch, error)

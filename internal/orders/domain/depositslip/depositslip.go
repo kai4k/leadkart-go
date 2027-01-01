@@ -13,6 +13,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 )
 
 // ErrInvalid is the sentinel for a refused value. Map to HTTP 422.
@@ -48,6 +49,12 @@ type Line struct {
 	AmountPaise int64
 }
 
+// Printed is what a deposited slip prints of the company and its account, as they were when it was banked.
+type Printed struct {
+	Seller  invoice.Seller
+	Account invoice.Bank
+}
+
 // Slip is the aggregate root.
 type Slip struct {
 	id            ID
@@ -57,6 +64,7 @@ type Slip struct {
 	bankLabel     string
 	state         State
 	depositOn     *time.Time
+	printed       *Printed
 	lines         []Line
 	createdBy     memberid.ID
 	createdAt     time.Time
@@ -100,6 +108,7 @@ type Snapshot struct {
 	BankLabel     string
 	State         State
 	DepositOn     *time.Time
+	Printed       *Printed
 	Lines         []Line
 	CreatedBy     memberid.ID
 	CreatedAt     time.Time
@@ -110,7 +119,7 @@ type Snapshot struct {
 func UnmarshalFromDB(s Snapshot) *Slip {
 	return &Slip{
 		id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, bankAccountID: s.BankAccountID, bankLabel: s.BankLabel,
-		state: s.State, depositOn: s.DepositOn, lines: slices.Clone(s.Lines), createdBy: s.CreatedBy, createdAt: s.CreatedAt, updatedAt: s.UpdatedAt,
+		state: s.State, depositOn: s.DepositOn, printed: s.Printed, lines: slices.Clone(s.Lines), createdBy: s.CreatedBy, createdAt: s.CreatedAt, updatedAt: s.UpdatedAt,
 	}
 }
 
@@ -138,14 +147,17 @@ func (s *Slip) ReplaceCheques(lines []Line, now time.Time) error {
 }
 
 // Deposit puts the slip to the bank on day on (the business date): the caller deposits every cheque on it.
-func (s *Slip) Deposit(on, now time.Time) error {
+func (s *Slip) Deposit(on time.Time, printed Printed, now time.Time) error {
 	if s.state != StateDraft {
 		return ErrNotDraft
 	}
 	if len(s.lines) == 0 {
 		return fmt.Errorf("%w: a slip with no cheques cannot be deposited", ErrInvalid)
 	}
-	s.state, s.depositOn, s.updatedAt = StateDeposited, &on, now
+	if printed.Seller.LegalName == "" || printed.Account.AccountNumber == "" {
+		return fmt.Errorf("%w: the company and the account the slip prints are required", ErrInvalid)
+	}
+	s.state, s.depositOn, s.printed, s.updatedAt = StateDeposited, &on, &printed, now
 	return nil
 }
 
@@ -169,6 +181,9 @@ func (s *Slip) State() State { return s.state }
 
 // DepositOn is the day it went to the bank, nil for a draft.
 func (s *Slip) DepositOn() *time.Time { return s.depositOn }
+
+// Printed is what the slip was banked with, nil for a draft (which prints the live masters).
+func (s *Slip) Printed() *Printed { return s.printed }
 
 // Lines returns a copy of the cheques on the slip.
 func (s *Slip) Lines() []Line { return slices.Clone(s.lines) }

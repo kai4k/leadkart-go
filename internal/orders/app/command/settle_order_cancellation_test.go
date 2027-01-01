@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -45,7 +46,7 @@ func newSettleRig(t *testing.T) *settleRig {
 func (r *settleRig) settler() command.SettleOrderCancellationHandler {
 	return command.NewSettleOrderCancellationHandler(fakeUoW{}, r.tokenRig.money, command.SettleOrderCancellationDeps{
 		Orders: r.orders, Settlements: r.settlements, Receipts: r.receipts, Payments: r.payments, Refunds: r.refunds, Numbers: r.numbers,
-		OnOrder: r.money, Receivables: r.ledger, Terms: fakeTerms{days: 30, offset: 330},
+		OnOrder: r.money, Receivables: r.ledger, Terms: fakeTerms{days: 30, offset: 330}, Parties: invoicetest.Parties{},
 		Notes: command.MintCreditNoteDeps{Events: &r.noteEvents, CreditNotes: creditnotetest.NewFakeRepository(), Invoices: r.invoices,
 			Allocator: invoicenumbertest.NewFakeAllocator(), Now: now, NewCreditNoteID: func() creditnote.ID { return creditnote.ID(uuid.NewString()) }},
 		NewPaymentID: func() payment.ID { return payment.ID(uuid.NewString()) }, NewReceiptID: func() receipt.ID { return receipt.ID(uuid.NewString()) },

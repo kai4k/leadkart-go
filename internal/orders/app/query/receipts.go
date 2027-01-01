@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect"
@@ -314,6 +315,8 @@ type ReceiptView struct {
 	OrderEffect                 *OrderEffectView
 	FromOrderID                 string
 	FromOrderNumber             string
+	// Parties are the company and the customer as they stood when the receipt was recorded.
+	Parties invoice.Parties
 	// Cancel is what cancelling the receipt offers now: its refusal, the choices for its order and their money.
 	Cancel  ReceiptCancelView
 	Refunds []AdvanceRefundView
@@ -374,7 +377,7 @@ func (h GetReceiptHandler) Handle(ctx context.Context, q GetReceiptQuery) (Recei
 	v := ReceiptView{ReceiptRowView: receiptRowOf(r), Notes: r.Notes(), CancelReason: r.CancelReason(),
 		CancelledByMembershipID: r.CancelledBy().MembershipID.String(), CancelledByOperatorPersonID: r.CancelledBy().OperatorPersonID,
 		CreatedByMembershipID: r.CreatedBy().MembershipID.String(), CreatedByOperatorPersonID: r.CreatedBy().OperatorPersonID, CreatedAt: r.CreatedAt(),
-		FromOrderID: r.FromOrderID()}
+		FromOrderID: r.FromOrderID(), Parties: r.Parties()}
 	row := ReceiptRow{ReceiptRowView: v.ReceiptRowView, CreatedAt: r.CreatedAt(), PendingSince: requestSentAt(r)}
 	var o *order.Order
 	if r.OrderID() != "" {

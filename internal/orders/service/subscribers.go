@@ -98,7 +98,7 @@ func NewSubscribers(p Platform, n Neighbours) []cqrs.EventHandler {
 			Orders: ordersOrderRepo, Settlements: ordersadapters.NewCancelSettlementRepository(pool, tx), Receipts: ordersReceipts,
 			Payments: ordersadapters.NewPaymentRepository(pool, tx), Refunds: ordersadapters.NewAdvanceRefundRepository(pool, tx),
 			Numbers: ordersadapters.NewDocumentNumberAllocator(pool), OnOrder: ordersadapters.NewOrderMoney(pool, tx),
-			Receivables: ordersadapters.NewReceivableStore(pool, tx), Terms: ordersPolicyReplica,
+			Receivables: ordersadapters.NewReceivableStore(pool, tx), Terms: ordersPolicyReplica, Parties: n.InvoiceParties,
 			Notes: orderscommand.MintCreditNoteDeps{Events: ordersadapters.NewOutboxEnqueuer(), CreditNotes: ordersCreditNoteRepo, Invoices: ordersInvoiceRepo, Allocator: ordersAllocator,
 				Now: now, NewCreditNoteID: newOrdersCreditNoteID},
 			NewPaymentID: func() payment.ID { return payment.ID(ids.NewV7().String()) },

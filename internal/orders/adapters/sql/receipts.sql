@@ -8,14 +8,16 @@
 INSERT INTO orders.receipts (
     id, tenant_id, number_seq, customer_lead_id, amount_paise, method, from_order_id, reference, received_on, notes,
     on_account_paise, refunded_paise, order_id, earmark, earmark_reason, version, created_at, created_by_membership_id, operator_person_id,
-    cancelled_at, cancel_reason, cancelled_by_membership_id, cancelled_by_operator_person_id, cancel_order_request, cancel_requested_at
+    cancelled_at, cancel_reason, cancelled_by_membership_id, cancelled_by_operator_person_id, cancel_order_request, cancel_requested_at,
+    seller, buyer
 ) VALUES (
     sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('number_seq'), sqlc.arg('customer_lead_id'), sqlc.arg('amount_paise'),
     sqlc.arg('method'), sqlc.narg('from_order_id'), sqlc.arg('reference'), sqlc.arg('received_on'), sqlc.arg('notes'),
     sqlc.arg('on_account_paise'), sqlc.arg('refunded_paise'), sqlc.narg('order_id'), sqlc.arg('earmark'), sqlc.arg('earmark_reason'),
     sqlc.arg('version'), sqlc.arg('created_at'), sqlc.narg('created_by_membership_id'), sqlc.narg('operator_person_id'), sqlc.narg('cancelled_at'),
     sqlc.arg('cancel_reason'), sqlc.narg('cancelled_by_membership_id'), sqlc.narg('cancelled_by_operator_person_id'),
-    sqlc.narg('cancel_order_request')::jsonb, sqlc.narg('cancel_requested_at')
+    sqlc.narg('cancel_order_request')::jsonb, sqlc.narg('cancel_requested_at'),
+    sqlc.arg('seller')::jsonb, sqlc.arg('buyer')::jsonb
 );
 
 -- name: GetReceipt :one

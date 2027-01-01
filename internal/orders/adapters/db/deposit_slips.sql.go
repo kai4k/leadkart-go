@@ -29,7 +29,7 @@ func (q *Queries) DeleteDepositSlipCheques(ctx context.Context, arg DeleteDeposi
 
 const getDepositSlip = `-- name: GetDepositSlip :one
 SELECT id, tenant_id, number_seq, bank_account_id, bank_label, state, deposit_on,
-       created_by_membership_id, created_at, updated_at
+       created_by_membership_id, created_at, updated_at, seller, bank_account
 FROM   orders.deposit_slips
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -54,13 +54,15 @@ func (q *Queries) GetDepositSlip(ctx context.Context, arg GetDepositSlipParams) 
 		&i.CreatedByMembershipID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Seller,
+		&i.BankAccount,
 	)
 	return i, err
 }
 
 const getDepositSlipForUpdate = `-- name: GetDepositSlipForUpdate :one
 SELECT id, tenant_id, number_seq, bank_account_id, bank_label, state, deposit_on,
-       created_by_membership_id, created_at, updated_at
+       created_by_membership_id, created_at, updated_at, seller, bank_account
 FROM   orders.deposit_slips
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -88,6 +90,8 @@ func (q *Queries) GetDepositSlipForUpdate(ctx context.Context, arg GetDepositSli
 		&i.CreatedByMembershipID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Seller,
+		&i.BankAccount,
 	)
 	return i, err
 }
@@ -419,17 +423,20 @@ func (q *Queries) OpenSlipOfCheque(ctx context.Context, arg OpenSlipOfChequePara
 
 const updateDepositSlip = `-- name: UpdateDepositSlip :exec
 UPDATE orders.deposit_slips
-SET    state = $1, deposit_on = $2, updated_at = $3
-WHERE  tenant_id = $4
-AND    id        = $5
+SET    state = $1, deposit_on = $2, updated_at = $3,
+       seller = $4::jsonb, bank_account = $5::jsonb
+WHERE  tenant_id = $6
+AND    id        = $7
 `
 
 type UpdateDepositSlipParams struct {
-	State     string
-	DepositOn pgtype.Date
-	UpdatedAt pgtype.Timestamptz
-	TenantID  pgtype.UUID
-	ID        pgtype.UUID
+	State       string
+	DepositOn   pgtype.Date
+	UpdatedAt   pgtype.Timestamptz
+	Seller      []byte
+	BankAccount []byte
+	TenantID    pgtype.UUID
+	ID          pgtype.UUID
 }
 
 func (q *Queries) UpdateDepositSlip(ctx context.Context, arg UpdateDepositSlipParams) error {
@@ -437,6 +444,8 @@ func (q *Queries) UpdateDepositSlip(ctx context.Context, arg UpdateDepositSlipPa
 		arg.State,
 		arg.DepositOn,
 		arg.UpdatedAt,
+		arg.Seller,
+		arg.BankAccount,
 		arg.TenantID,
 		arg.ID,
 	)

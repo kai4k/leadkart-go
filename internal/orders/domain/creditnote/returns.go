@@ -97,6 +97,7 @@ func returnValue(full, units, before, now int64) int64 {
 type OpeningReturn struct {
 	ProductID        string
 	HSN              string
+	Description      string
 	GSTRateBps       int32
 	Return           Return
 	UnitTaxablePaise int64
@@ -136,7 +137,7 @@ func PriceOpening(asks []OpeningReturn, basis quotation.TaxBasis, rule quotation
 		}
 		tax := quotation.Tax{CGST: c, SGST: s, IGST: g}
 		out.Lines = append(out.Lines, Line{
-			Line: i, ProductID: a.ProductID, HSN: strings.TrimSpace(a.HSN), GSTRateBps: a.GSTRateBps,
+			Line: i, ProductID: a.ProductID, Description: a.Description, HSN: strings.TrimSpace(a.HSN), GSTRateBps: a.GSTRateBps,
 			TaxablePaise: taxable, Tax: tax, Returns: []Return{r},
 		})
 		out.TaxablePaise += taxable // each line is bounded by the tax rule, so the sum cannot wrap

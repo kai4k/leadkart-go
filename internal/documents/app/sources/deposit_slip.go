@@ -38,13 +38,21 @@ type DepositSlip struct {
 	Letterheads Letterheads
 }
 
+// letterhead is the company the deposit recorded, or today's while the slip is a draft.
+func (s DepositSlip) letterhead(ctx context.Context, tenantID tenancy.ID, slip query.DepositSlipFacts) (printdoc.Letterhead, error) {
+	if slip.Seller != nil {
+		return s.Letterheads.Snapshot(ctx, tenantID, *slip.Seller)
+	}
+	return s.Letterheads.Letterhead(ctx, tenantID, slip.Date)
+}
+
 // Load reads one slip.
 func (s DepositSlip) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Header, error) {
 	slip, err := load(ctx, q, s.Slips.DepositSlip)
 	if err != nil {
 		return nil, err
 	}
-	head, err := s.Letterheads.Letterhead(ctx, q.TenantID, slip.Date)
+	head, err := s.letterhead(ctx, q.TenantID, slip)
 	if err != nil {
 		return nil, err
 	}

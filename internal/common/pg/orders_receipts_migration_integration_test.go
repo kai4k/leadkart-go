@@ -37,6 +37,8 @@ func receiptsDB(t *testing.T) (context.Context, *sql.DB, *pgx.Conn) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	applyMigrations(t, dsn)
+	// insertReceipt also seeds the schema of ordersReceiptsKept, which has no party columns yet.
+	exec(t.Context(), t, db, `ALTER TABLE orders.receipts ALTER seller SET DEFAULT '{}', ALTER buyer SET DEFAULT '{}'`)
 	return t.Context(), db, appRoleConn(t, dsn)
 }
 
@@ -733,9 +735,9 @@ func TestOrdersCreditToApply_ReadsThePartialIndexes(t *testing.T) {
 	// fifty pending for an order), receivables (one in ten an overpaid invoice, one in twenty an opening credit, the
 	// rest owed or paid).
 	for _, s := range []string{
-		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id, earmark,
+		`INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id, earmark,
 		        created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
-		   SELECT md5($1::text || 'rct' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'lead' || (1 + g % 200))::uuid, 100, 'neft',
+		   SELECT '{}', '{}', md5($1::text || 'rct' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'lead' || (1 + g % 200))::uuid, 100, 'neft',
 		          current_date - (g % 300),
 		          CASE WHEN g % 10 = 0 OR g % 50 = 7 OR g % 25 = 3 THEN 100 ELSE 0 END,
 		          CASE WHEN g % 25 = 3 THEN md5($1::text || 'ord' || g)::uuid END,

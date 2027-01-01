@@ -240,7 +240,12 @@ func insertReceiptParams(rc *receipt.Receipt) (db.InsertReceiptParams, error) {
 	if err != nil {
 		return db.InsertReceiptParams{}, err
 	}
+	seller, buyer, err := marshalParties(rc.Parties())
+	if err != nil {
+		return db.InsertReceiptParams{}, err
+	}
 	p := db.InsertReceiptParams{
+		Seller: seller, Buyer: buyer,
 		ID: rid, TenantID: tid, NumberSeq: rc.NumberSeq(), AmountPaise: rc.AmountPaise(), Method: string(rc.Method()),
 		Reference: rc.Reference(), ReceivedOn: pgconv.PgDate(rc.ReceivedOn()), Notes: rc.Notes(), OnAccountPaise: rc.OnAccountPaise(),
 		RefundedPaise: rc.RefundedPaise(), Earmark: string(rc.Earmark()), EarmarkReason: string(rc.EarmarkReason()), Version: rc.Version(),
@@ -304,7 +309,11 @@ func receiptFromRow(row db.OrdersReceipt) (*receipt.Receipt, error) {
 	if err != nil {
 		return nil, err
 	}
-	return receipt.UnmarshalFromDB(receipt.Snapshot{CancelRequest: cancelRequest,
+	parties, err := unmarshalParties(row.Seller, row.Buyer, optionalID(row.CustomerLeadID))
+	if err != nil {
+		return nil, err
+	}
+	return receipt.UnmarshalFromDB(receipt.Snapshot{CancelRequest: cancelRequest, Parties: parties,
 		ID: receipt.ID(optionalID(row.ID)), TenantID: tenancy.ID(optionalID(row.TenantID)), NumberSeq: row.NumberSeq,
 		CustomerLeadID: optionalID(row.CustomerLeadID), AmountPaise: row.AmountPaise, Method: payment.Method(row.Method),
 		FromOrderID: optionalID(row.FromOrderID), Reference: row.Reference, ReceivedOn: pgconv.TimeFromPgDate(row.ReceivedOn), Notes: row.Notes,
