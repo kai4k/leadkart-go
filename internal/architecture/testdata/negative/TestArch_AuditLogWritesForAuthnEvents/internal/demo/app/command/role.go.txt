@@ -1,0 +1,4 @@
+package command
+
+// Role writes through a function of another file of its package.
+func Role() { writeRole() }
