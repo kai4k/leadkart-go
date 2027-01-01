@@ -28,15 +28,15 @@ WITH RECURSIVE walk AS (
             AND (NOT $12::boolean OR s.own_brand IS TRUE)
             AND (NOT $13::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) = 0)
             AND (NOT $15::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) < s.reorder_level))
             AND (NOT $16::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches eb
                             WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
                               AND eb.expiry_date >= $14::date AND eb.expiry_date <= $17::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.blocked_at IS NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
             AND (NOT $18::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches qb
                             WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
@@ -82,15 +82,15 @@ WITH RECURSIVE walk AS (
             AND (NOT $12::boolean OR s.own_brand IS TRUE)
             AND (NOT $13::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) = 0)
             AND (NOT $15::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) < s.reorder_level))
             AND (NOT $16::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches eb
                             WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
                               AND eb.expiry_date >= $14::date AND eb.expiry_date <= $17::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.blocked_at IS NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
             AND (NOT $18::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches qb
                             WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
@@ -264,15 +264,15 @@ WITH RECURSIVE walk AS (
             AND (NOT $12::boolean OR s.own_brand IS TRUE)
             AND (NOT $13::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) = 0)
             AND (NOT $15::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) < s.reorder_level))
             AND (NOT $16::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches eb
                             WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
                               AND eb.expiry_date >= $14::date AND eb.expiry_date <= $17::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.blocked_at IS NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
             AND (NOT $18::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches qb
                             WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
@@ -298,7 +298,7 @@ WITH RECURSIVE walk AS (
                  END
             AND NOT EXISTS (SELECT 1 FROM inventory.batches fb
                             WHERE fb.tenant_id = s.tenant_id AND fb.product_id = s.id
-                              AND fb.expiry_date >= $14::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0 AND fb.expiry_date < s.nearest_expiry)), false)::boolean AS matched
+                              AND fb.expiry_date >= $14::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.blocked_at IS NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0 AND fb.expiry_date < s.nearest_expiry)), false)::boolean AS matched
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
@@ -313,7 +313,7 @@ WITH RECURSIVE walk AS (
                                 WHERE  pr.tenant_id = b.tenant_id AND pr.id = b.product_id
                                 LIMIT  1
                             ) p
-                     WHERE  b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.quantity_on_hand - b.quantity_quarantined > 0
+                     WHERE  b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL AND b.quantity_on_hand - b.quantity_quarantined > 0
                  ) j
                  WHERE  tenant_id = $20::uuid AND nearest_expiry >= $14::date AND nearest_expiry <= CASE WHEN $16::boolean THEN $17::date ELSE 'infinity'::date END
                  AND    (nearest_expiry, id) > (c.nearest_expiry, c.id)
@@ -334,15 +334,15 @@ WITH RECURSIVE walk AS (
             AND (NOT $12::boolean OR s.own_brand IS TRUE)
             AND (NOT $13::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) = 0)
             AND (NOT $15::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) < s.reorder_level))
             AND (NOT $16::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches eb
                             WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
                               AND eb.expiry_date >= $14::date AND eb.expiry_date <= $17::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.blocked_at IS NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
             AND (NOT $18::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches qb
                             WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
@@ -368,7 +368,7 @@ WITH RECURSIVE walk AS (
                  END
             AND NOT EXISTS (SELECT 1 FROM inventory.batches fb
                             WHERE fb.tenant_id = s.tenant_id AND fb.product_id = s.id
-                              AND fb.expiry_date >= $14::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0 AND fb.expiry_date < s.nearest_expiry)), false)::boolean AS matched
+                              AND fb.expiry_date >= $14::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.blocked_at IS NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0 AND fb.expiry_date < s.nearest_expiry)), false)::boolean AS matched
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
@@ -383,7 +383,7 @@ WITH RECURSIVE walk AS (
                                 WHERE  pr.tenant_id = b.tenant_id AND pr.id = b.product_id
                                 LIMIT  1
                             ) p
-                     WHERE  b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.quantity_on_hand - b.quantity_quarantined > 0
+                     WHERE  b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL AND b.quantity_on_hand - b.quantity_quarantined > 0
                  ) j
                  WHERE  tenant_id = $20::uuid AND nearest_expiry >= $14::date AND nearest_expiry <= CASE WHEN $16::boolean THEN $17::date ELSE 'infinity'::date END
                  AND    (nearest_expiry, id) > (w.nearest_expiry, w.id)
@@ -533,15 +533,15 @@ WITH RECURSIVE walk AS (
             AND (NOT $11::boolean OR s.own_brand IS TRUE)
             AND (NOT $12::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $13::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
+                                    AND b.expiry_date >= $13::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) = 0)
             AND (NOT $14::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $13::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
+                                    AND b.expiry_date >= $13::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) < s.reorder_level))
             AND (NOT $15::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches eb
                             WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
                               AND eb.expiry_date >= $13::date AND eb.expiry_date <= $16::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.blocked_at IS NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
             AND (NOT $17::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches qb
                             WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
@@ -567,7 +567,7 @@ WITH RECURSIVE walk AS (
                  END
             AND NOT EXISTS (SELECT 1 FROM inventory.batches fb
                             WHERE fb.tenant_id = s.tenant_id AND fb.product_id = s.id
-                              AND fb.expiry_date >= $13::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0)), false)::boolean AS matched
+                              AND fb.expiry_date >= $13::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.blocked_at IS NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0)), false)::boolean AS matched
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
@@ -602,15 +602,15 @@ WITH RECURSIVE walk AS (
             AND (NOT $11::boolean OR s.own_brand IS TRUE)
             AND (NOT $12::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $13::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
+                                    AND b.expiry_date >= $13::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) = 0)
             AND (NOT $14::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $13::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
+                                    AND b.expiry_date >= $13::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) < s.reorder_level))
             AND (NOT $15::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches eb
                             WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
                               AND eb.expiry_date >= $13::date AND eb.expiry_date <= $16::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.blocked_at IS NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
             AND (NOT $17::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches qb
                             WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
@@ -636,7 +636,7 @@ WITH RECURSIVE walk AS (
                  END
             AND NOT EXISTS (SELECT 1 FROM inventory.batches fb
                             WHERE fb.tenant_id = s.tenant_id AND fb.product_id = s.id
-                              AND fb.expiry_date >= $13::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0)), false)::boolean AS matched
+                              AND fb.expiry_date >= $13::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.blocked_at IS NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0)), false)::boolean AS matched
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
@@ -798,15 +798,15 @@ WITH RECURSIVE walk AS (
             AND (NOT $12::boolean OR s.own_brand IS TRUE)
             AND (NOT $13::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) = 0)
             AND (NOT $15::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) < s.reorder_level))
             AND (NOT $16::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches eb
                             WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
                               AND eb.expiry_date >= $14::date AND eb.expiry_date <= $17::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.blocked_at IS NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
             AND (NOT $18::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches qb
                             WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
@@ -864,15 +864,15 @@ WITH RECURSIVE walk AS (
             AND (NOT $12::boolean OR s.own_brand IS TRUE)
             AND (NOT $13::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) = 0)
             AND (NOT $15::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) < s.reorder_level))
             AND (NOT $16::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches eb
                             WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
                               AND eb.expiry_date >= $14::date AND eb.expiry_date <= $17::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.blocked_at IS NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
             AND (NOT $18::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches qb
                             WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
@@ -1059,15 +1059,15 @@ WITH RECURSIVE walk AS (
             AND (NOT $12::boolean OR s.own_brand IS TRUE)
             AND (NOT $13::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) = 0)
             AND (NOT $15::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) < s.reorder_level))
             AND (NOT $16::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches eb
                             WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
                               AND eb.expiry_date >= $14::date AND eb.expiry_date <= $17::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.blocked_at IS NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
             AND (NOT $18::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches qb
                             WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
@@ -1125,15 +1125,15 @@ WITH RECURSIVE walk AS (
             AND (NOT $12::boolean OR s.own_brand IS TRUE)
             AND (NOT $13::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) = 0)
             AND (NOT $15::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) < s.reorder_level))
             AND (NOT $16::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches eb
                             WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
                               AND eb.expiry_date >= $14::date AND eb.expiry_date <= $17::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.blocked_at IS NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
             AND (NOT $18::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches qb
                             WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
@@ -1320,15 +1320,15 @@ WITH RECURSIVE walk AS (
             AND (NOT $12::boolean OR s.own_brand IS TRUE)
             AND (NOT $13::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) = 0)
             AND (NOT $15::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) < s.reorder_level))
             AND (NOT $16::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches eb
                             WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
                               AND eb.expiry_date >= $14::date AND eb.expiry_date <= $17::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.blocked_at IS NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
             AND (NOT $18::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches qb
                             WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
@@ -1386,15 +1386,15 @@ WITH RECURSIVE walk AS (
             AND (NOT $12::boolean OR s.own_brand IS TRUE)
             AND (NOT $13::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) = 0)
             AND (NOT $15::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
+                                    AND b.expiry_date >= $14::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0) < s.reorder_level))
             AND (NOT $16::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches eb
                             WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
                               AND eb.expiry_date >= $14::date AND eb.expiry_date <= $17::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.blocked_at IS NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
             AND (NOT $18::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches qb
                             WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))

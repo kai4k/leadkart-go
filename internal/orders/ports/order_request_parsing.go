@@ -475,13 +475,13 @@ func writeStockRefusal(w http.ResponseWriter, err error) bool {
 	var code, detail string
 	switch {
 	case errors.Is(err, order.ErrStockExpired):
-		code, detail = errCodeStockExpired, "the order holds stock that is too close to its expiry to sell; pick another batch, or cancel the order"
+		code, detail = errCodeStockExpired, "the order holds stock that is blocked or too close to its expiry to sell; pick another batch, or cancel the order"
 	case errors.Is(err, order.ErrStockReleasePending):
 		code, detail = errCodeOrderStockReleasePending, "the order's stock is still being released after it went back to quotation; try again in a moment"
 	case errors.Is(err, order.ErrStockNotHeld):
 		code, detail = errCodeOrderStockNotHeld, "the order's stock is not held; wait for the reservation, or ask for the stock again once goods are in"
 	case errors.Is(err, order.ErrStockNotShort):
-		code, detail = errCodeOrderStockNotShort, "only a confirmed or packed order that is short of stock, or holds stock too close to its expiry, can ask for it again"
+		code, detail = errCodeOrderStockNotShort, "only a confirmed or packed order that is short of stock, or holds stock that cannot be sold, can ask for it again"
 	default:
 		return false
 	}

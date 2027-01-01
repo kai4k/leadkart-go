@@ -144,6 +144,10 @@ func TestShipOrderForDispatch_RefusalsMoveNothing(t *testing.T) {
 		}},
 		"a held batch past its printed expiry": {want: stockrequest.ReasonOrderStockExpired, at: time.Date(2029, 6, 1, 0, 0, 0, 0, time.UTC),
 			edit: func(*requestRig, *batch.Batch, *command.ShipOrderForDispatchCommand) {}},
+		"a held batch blocked": {want: stockrequest.ReasonOrderStockExpired,
+			edit: func(r *requestRig, b *batch.Batch, _ *command.ShipOrderForDispatchCommand) {
+				require.NoError(t, b.Block(r.actor, "recall", fixedNow))
+			}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

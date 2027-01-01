@@ -1224,6 +1224,13 @@ imports.held_rows_released.v1 rows[].row_id string required
 imports.held_rows_released.v1 rows[].source_key string required
 imports.held_rows_released.v1 rows[].version integer required
 imports.held_rows_released.v1 tenant_id string required
+inventory.batch_blocked.v1 $ object required
+inventory.batch_blocked.v1 batch_id string required
+inventory.batch_blocked.v1 blocked_by_membership_id string required
+inventory.batch_blocked.v1 occurred_at_utc string required
+inventory.batch_blocked.v1 product_id string required
+inventory.batch_blocked.v1 reason string required
+inventory.batch_blocked.v1 tenant_id string required
 inventory.batch_corrected.v1 $ object required
 inventory.batch_corrected.v1 batch_id string required
 inventory.batch_corrected.v1 changed_fields array required
@@ -1265,6 +1272,13 @@ inventory.batch_filled.v1 filled_fields[] string required
 inventory.batch_filled.v1 occurred_at_utc string required
 inventory.batch_filled.v1 product_id string required
 inventory.batch_filled.v1 tenant_id string required
+inventory.batch_unblocked.v1 $ object required
+inventory.batch_unblocked.v1 batch_id string required
+inventory.batch_unblocked.v1 occurred_at_utc string required
+inventory.batch_unblocked.v1 product_id string required
+inventory.batch_unblocked.v1 reason string required
+inventory.batch_unblocked.v1 tenant_id string required
+inventory.batch_unblocked.v1 unblocked_by_membership_id string required
 inventory.batches_imported.v1 $ object required
 inventory.batches_imported.v1 actor_membership_id string optional
 inventory.batches_imported.v1 already_there integer optional

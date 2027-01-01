@@ -2,6 +2,14 @@ Asks Inventory again for a `short` order, or sends an unanswered (`awaiting`) re
 
 Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority.md); it is the one list of every API change on branch `fix/identity-authz-and-bff-security` that the BFF or the web UI has to act on. Status: as built at the end of the final fix round (after fix round 13). The contract itself is `api/openapi.yaml` (regenerate the web types from it); local setup is [docs/LOCAL_BACKEND.md](LOCAL_BACKEND.md). Codes in the `status / code` column are the `error` field of the JSON body; switch on it, never on the message (messages are fixed strings and may change).
 
+## Block (recall) a batch (PBI-95)
+
+- `POST /api/v1/inventory/batches/{batchId}/block` (gate `inventory.stock.block`) and `.../unblock` (gate `inventory.stock.unblock`), body `{reason}` (1-500), `X-Command-Id`. `200` the batch; `409 batch_blocked` / `batch_not_blocked` / `concurrency_conflict`; `422 validation_failed`.
+- `BatchDto` gains `blocked` (bool) and `block_reason`. A blocked batch is `sellable: false`, its free units are `quantity_unsellable`.
+- Releasing a blocked batch from quarantine (`movements`, or approving a request) answers 409 `batch_blocked`.
+- An order holding a blocked batch is refused at pack, invoice and dispatch with `order_stock_expired`: its copy must say "blocked or past its sale date".
+- Events `inventory.batch_blocked.v1`, `inventory.batch_unblocked.v1` (additive).
+
 ## Manual stock in and out need a second person (PBI-94)
 
 - `POST /api/v1/inventory/batches/{batchId}/movements` takes only `quarantine` and `release_quarantine`. `inbound` and `outbound` answer 409 `approval_required`: ask with `POST /api/v1/inventory/adjustment-requests` (same types, reason required); another member with `inventory.stock.approve` decides.

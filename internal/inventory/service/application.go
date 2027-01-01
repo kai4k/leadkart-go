@@ -64,6 +64,8 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours) app.App
 			EnterStockCount:    command.NewEnterStockCountHandler(tx, counts, batches),
 			DecideStockCount:   command.NewDecideStockCountHandler(tx, counts, batches, movements, policyReplica, now, newMovementID),
 			CorrectBatch:       command.NewCorrectBatchHandler(batches, policyReplica, now),
+			BlockBatch:         command.NewBlockBatchHandler(batches, now),
+			UnblockBatch:       command.NewUnblockBatchHandler(batches, now),
 			FillBatch:          command.NewFillBatchHandler(batches, policyReplica, now),
 		},
 		Queries: app.Queries{

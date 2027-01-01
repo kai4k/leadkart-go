@@ -14,6 +14,8 @@ var commandIDRoutes = []string{
 	"POST /api/v1/inventory/products/{productId}/batches",
 	"POST /api/v1/inventory/batches/{batchId}/movements",
 	"POST /api/v1/inventory/batches/{batchId}/corrections",
+	"POST /api/v1/inventory/batches/{batchId}/block",
+	"POST /api/v1/inventory/batches/{batchId}/unblock",
 	"POST /api/v1/inventory/adjustment-requests",
 	"POST /api/v1/inventory/adjustment-requests/{requestId}/approve",
 	"POST /api/v1/inventory/stock-counts/{countId}/approve",

@@ -628,3 +628,17 @@ func TestShipOrderStock_RefusesABatchInsideTheNoSaleWindow(t *testing.T) {
 	require.ErrorIs(t, err, batch.ErrExpired)
 	require.Equal(t, int64(10), b.QuantityOnHand(), "nothing shipped")
 }
+
+func TestReserveOrderStock_ABlockedBatchIsNotHeld(t *testing.T) {
+	t.Parallel()
+	r := newReserveRig(t)
+	b := seedBatchWithStock(t, r.batches, r.product, r.actor, "B1", 30)
+	require.NoError(t, b.Block(r.actor, "recall", fixedNow))
+
+	res, err := r.handler.Handle(t.Context(), r.command(r.product, 5))
+
+	require.NoError(t, err)
+	require.False(t, res.Reserved)
+	require.Len(t, res.Shortfalls, 1)
+	require.Zero(t, res.Shortfalls[0].AvailableQuantity)
+}

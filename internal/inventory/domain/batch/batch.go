@@ -247,6 +247,9 @@ type Batch struct {
 	// committedAt is when the batch was first reserved, sold or returned to its maker; zero until then.
 	// Set once, never cleared.
 	committedAt time.Time
+	// blockedAt and blockReason are set while the batch is blocked ([Batch.Block]).
+	blockedAt   time.Time
+	blockReason string
 	// createdBy is the member who created the record (by hand or by import); operatorPersonID the
 	// LeadKart staff person who imported it inside operator scope (ADR 0080). Exactly one is set.
 	createdBy        memberid.ID
@@ -468,7 +471,7 @@ func (b *Batch) QuantityQuarantined() int64 { return b.quantityQuarantined }
 func (b *Batch) Buckets(sellable bool) Buckets {
 	free := b.quantityOnHand - b.quantityReserved - b.quantityQuarantined
 	out := Buckets{OnHand: b.quantityOnHand, Reserved: b.quantityReserved, Quarantined: b.quantityQuarantined}
-	if sellable {
+	if sellable && !b.IsBlocked() {
 		out.Available = free
 	} else {
 		out.Unsellable = free
@@ -573,6 +576,9 @@ func afterMovement(b *Batch, movement MovementType, quantity int64, today time.T
 	}
 	if err := b.saleGap(movement); err != nil {
 		return stockLevels{}, err
+	}
+	if b.IsBlocked() && stoppedByBlock(movement) {
+		return stockLevels{}, fmt.Errorf("%w: batch %s", ErrBlocked, b.batchNumber)
 	}
 	printed := ""
 	if b.HasExpiry() {
@@ -857,6 +863,9 @@ type Snapshot struct {
 	OpeningStockPending string
 	// CommittedAt is zero for a batch not yet reserved, sold or returned to its maker.
 	CommittedAt time.Time
+	// BlockedAt is zero and BlockReason "" for a batch not blocked.
+	BlockedAt   time.Time
+	BlockReason string
 	// CreatedBy and OperatorPersonID are the author of an imported batch; both zero otherwise.
 	CreatedBy        memberid.ID
 	OperatorPersonID uuid.UUID
@@ -886,6 +895,8 @@ func UnmarshalFromDB(s Snapshot) *Batch {
 		pendingMakerKey:            s.PendingMakerKey,
 		openingStockPending:        s.OpeningStockPending,
 		committedAt:                utcOrZero(s.CommittedAt),
+		blockedAt:                  utcOrZero(s.BlockedAt),
+		blockReason:                s.BlockReason,
 		createdBy:                  s.CreatedBy,
 		operatorPersonID:           s.OperatorPersonID,
 		origin:                     s.Origin,

@@ -76,7 +76,7 @@ FROM (
            AND b.quantity_on_hand - b.quantity_quarantined > 0
            AND b.expiry_date >= sqlc.arg('min_sellable')::date
            AND b.mrp_paise IS NOT NULL
-           AND b.batch_number IS NOT NULL
+           AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL
     WHERE  p.tenant_id = sqlc.arg('tenant_id')
     AND    p.is_active
     AND    p.reorder_level > 0

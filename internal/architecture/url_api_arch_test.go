@@ -278,6 +278,8 @@ func checkRoutesUsePluralNouns(t *testing.T, root, ext string) []finding {
 		"relist":         true, // the act of putting it back (POST …/relist)
 		"merge":          true, // the act of merging a duplicate lead into this one
 		"undo-convert":   true, // the act of taking back a conversion
+		"block":          true, // the act of blocking (recalling) a batch (POST …/block), a verb-as-resource like /lift
+		"unblock":        true, // the act of lifting that block
 
 		// Action / verb endpoints.
 		"audit":             true,

@@ -17,7 +17,7 @@ SELECT count(*) FROM (
     FROM   inventory.batches s
     WHERE  s.tenant_id = $1::uuid
     AND    ($2::uuid IS NULL OR s.product_id = $2::uuid)
-    AND    ($3::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
+    AND    ($3::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL AND s.blocked_at IS NULL))
     AND    ($3::text <> 'quarantined' OR s.quantity_quarantined > 0)
     AND    (NOT $4::boolean OR s.quantity_on_hand > 0)
     AND    ($5::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim($5::text)))
@@ -60,7 +60,7 @@ func (q *Queries) CountBatchesCapped(ctx context.Context, arg CountBatchesCapped
 
 const listRegisterBatchesByIDs = `-- name: ListRegisterBatchesByIDs :many
 
-SELECT b.id, b.product_id, b.tenant_id, b.batch_number, b.manufacture_date, b.expiry_date, b.manufacturer_name, b.manufacturing_licence_number, b.mrp_paise, b.purchase_price_paise, b.quantity_on_hand, b.version, b.created_at, b.updated_at, b.created_by_membership_id, b.quantity_reserved, b.quantity_quarantined, b.supplier_id, b.operator_person_id, b.import_id, b.source_key, b.pending_maker_key, b.opening_stock_pending, b.batch_number_key, b.committed_at, b.replaced_by_batch_id, b.rebatch_in_transit, p.name AS product_name
+SELECT b.id, b.product_id, b.tenant_id, b.batch_number, b.manufacture_date, b.expiry_date, b.manufacturer_name, b.manufacturing_licence_number, b.mrp_paise, b.purchase_price_paise, b.quantity_on_hand, b.version, b.created_at, b.updated_at, b.created_by_membership_id, b.quantity_reserved, b.quantity_quarantined, b.supplier_id, b.operator_person_id, b.import_id, b.source_key, b.pending_maker_key, b.opening_stock_pending, b.batch_number_key, b.committed_at, b.replaced_by_batch_id, b.rebatch_in_transit, b.blocked_at, b.block_reason, p.name AS product_name
 FROM   inventory.batches b
 JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = b.tenant_id
 WHERE  b.tenant_id = $1::uuid
@@ -116,6 +116,8 @@ func (q *Queries) ListRegisterBatchesByIDs(ctx context.Context, arg ListRegister
 			&i.InventoryBatch.CommittedAt,
 			&i.InventoryBatch.ReplacedByBatchID,
 			&i.InventoryBatch.RebatchInTransit,
+			&i.InventoryBatch.BlockedAt,
+			&i.InventoryBatch.BlockReason,
 			&i.ProductName,
 		); err != nil {
 			return nil, err
@@ -131,18 +133,18 @@ func (q *Queries) ListRegisterBatchesByIDs(ctx context.Context, arg ListRegister
 const walkBatchesByExpiryAsc = `-- name: WalkBatchesByExpiryAsc :many
 
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.blocked_at, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $1::date AS expiry_date, $2::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, COALESCE((($3::uuid IS NULL OR s.product_id = $3::uuid)
-            AND ($4::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
+             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, s.blocked_at, COALESCE((($3::uuid IS NULL OR s.product_id = $3::uuid)
+            AND ($4::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL AND s.blocked_at IS NULL))
             AND ($4::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT $5::boolean OR s.quantity_on_hand > 0)
             AND ($6::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim($6::text)))
             AND ($7::text = ''
                  OR (s.batch_number_key >= $7::text AND s.batch_number_key < $7::text || chr(1114111)))), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise, blocked_at
                  FROM   inventory.batches
                  WHERE  tenant_id = $8::uuid
              AND    ($9::date IS NULL OR expiry_date >= $9::date)
@@ -151,18 +153,18 @@ WITH RECURSIVE walk AS (
                  ORDER  BY expiry_date ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.blocked_at, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, COALESCE((($3::uuid IS NULL OR s.product_id = $3::uuid)
-            AND ($4::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
+             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, s.blocked_at, COALESCE((($3::uuid IS NULL OR s.product_id = $3::uuid)
+            AND ($4::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL AND s.blocked_at IS NULL))
             AND ($4::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT $5::boolean OR s.quantity_on_hand > 0)
             AND ($6::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim($6::text)))
             AND ($7::text = ''
                  OR (s.batch_number_key >= $7::text AND s.batch_number_key < $7::text || chr(1114111)))), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise, blocked_at
                  FROM   inventory.batches
                  WHERE  tenant_id = $8::uuid
              AND    ($9::date IS NULL OR expiry_date >= $9::date)
@@ -173,9 +175,9 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN $11::boolean THEN $12::int + 1 ELSE $13::int END
     AND    w.m < $13::int
 )
-SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name, t.mrp_paise,
+SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name, t.mrp_paise, t.blocked_at,
        t.matched, (t.n = LEAST(t.total, $12::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.expiry_date, w.quantity_on_hand, w.created_at, w.product_id, w.quantity_quarantined, w.batch_number, w.batch_number_key, w.manufacturer_name, w.mrp_paise, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.expiry_date, w.quantity_on_hand, w.created_at, w.product_id, w.quantity_quarantined, w.batch_number, w.batch_number_key, w.manufacturer_name, w.mrp_paise, w.blocked_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $12::int AND (t.matched OR t.n = LEAST(t.total, $12::int))
 `
 
@@ -206,6 +208,7 @@ type WalkBatchesByExpiryAscRow struct {
 	BatchNumberKey      *string
 	ManufacturerName    *string
 	MrpPaise            *int64
+	BlockedAt           pgtype.Timestamptz
 	Matched             bool
 	IsLast              bool
 	Scanned             int64
@@ -249,6 +252,7 @@ func (q *Queries) WalkBatchesByExpiryAsc(ctx context.Context, arg WalkBatchesByE
 			&i.BatchNumberKey,
 			&i.ManufacturerName,
 			&i.MrpPaise,
+			&i.BlockedAt,
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,
@@ -266,18 +270,18 @@ func (q *Queries) WalkBatchesByExpiryAsc(ctx context.Context, arg WalkBatchesByE
 
 const walkBatchesByExpiryNullsAsc = `-- name: WalkBatchesByExpiryNullsAsc :many
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.blocked_at, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $1::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, COALESCE((($2::uuid IS NULL OR s.product_id = $2::uuid)
-            AND ($3::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
+             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, s.blocked_at, COALESCE((($2::uuid IS NULL OR s.product_id = $2::uuid)
+            AND ($3::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL AND s.blocked_at IS NULL))
             AND ($3::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT $4::boolean OR s.quantity_on_hand > 0)
             AND ($5::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim($5::text)))
             AND ($6::text = ''
                  OR (s.batch_number_key >= $6::text AND s.batch_number_key < $6::text || chr(1114111)))), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise, blocked_at
                  FROM   inventory.batches
                  WHERE  tenant_id = $7::uuid
              AND    ($8::date IS NULL OR expiry_date >= $8::date)
@@ -286,18 +290,18 @@ WITH RECURSIVE walk AS (
                  ORDER  BY id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.blocked_at, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, COALESCE((($2::uuid IS NULL OR s.product_id = $2::uuid)
-            AND ($3::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
+             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, s.blocked_at, COALESCE((($2::uuid IS NULL OR s.product_id = $2::uuid)
+            AND ($3::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL AND s.blocked_at IS NULL))
             AND ($3::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT $4::boolean OR s.quantity_on_hand > 0)
             AND ($5::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim($5::text)))
             AND ($6::text = ''
                  OR (s.batch_number_key >= $6::text AND s.batch_number_key < $6::text || chr(1114111)))), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise, blocked_at
                  FROM   inventory.batches
                  WHERE  tenant_id = $7::uuid
              AND    ($8::date IS NULL OR expiry_date >= $8::date)
@@ -308,9 +312,9 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN $10::boolean THEN $11::int + 1 ELSE $12::int END
     AND    w.m < $12::int
 )
-SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name, t.mrp_paise,
+SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name, t.mrp_paise, t.blocked_at,
        t.matched, (t.n = LEAST(t.total, $11::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.expiry_date, w.quantity_on_hand, w.created_at, w.product_id, w.quantity_quarantined, w.batch_number, w.batch_number_key, w.manufacturer_name, w.mrp_paise, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.expiry_date, w.quantity_on_hand, w.created_at, w.product_id, w.quantity_quarantined, w.batch_number, w.batch_number_key, w.manufacturer_name, w.mrp_paise, w.blocked_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $11::int AND (t.matched OR t.n = LEAST(t.total, $11::int))
 `
 
@@ -340,6 +344,7 @@ type WalkBatchesByExpiryNullsAscRow struct {
 	BatchNumberKey      *string
 	ManufacturerName    *string
 	MrpPaise            *int64
+	BlockedAt           pgtype.Timestamptz
 	Matched             bool
 	IsLast              bool
 	Scanned             int64
@@ -380,6 +385,7 @@ func (q *Queries) WalkBatchesByExpiryNullsAsc(ctx context.Context, arg WalkBatch
 			&i.BatchNumberKey,
 			&i.ManufacturerName,
 			&i.MrpPaise,
+			&i.BlockedAt,
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,
@@ -397,11 +403,11 @@ func (q *Queries) WalkBatchesByExpiryNullsAsc(ctx context.Context, arg WalkBatch
 
 const walkBatchesByQuantityDesc = `-- name: WalkBatchesByQuantityDesc :many
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.blocked_at, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $1::bigint AS quantity_on_hand, $2::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, COALESCE((($3::uuid IS NULL OR s.product_id = $3::uuid)
-            AND ($4::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
+             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, s.blocked_at, COALESCE((($3::uuid IS NULL OR s.product_id = $3::uuid)
+            AND ($4::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL AND s.blocked_at IS NULL))
             AND ($4::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT $5::boolean OR s.quantity_on_hand > 0)
             AND ($6::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim($6::text)))
@@ -410,18 +416,18 @@ WITH RECURSIVE walk AS (
             AND ($8::date IS NULL OR s.expiry_date >= $8::date)
             AND ($9::date IS NULL OR s.expiry_date <= $9::date)), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise, blocked_at
                  FROM   inventory.batches
                  WHERE  tenant_id = $10::uuid
                  AND    (quantity_on_hand, id) < (c.quantity_on_hand, c.id)
                  ORDER  BY quantity_on_hand DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.blocked_at, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, COALESCE((($3::uuid IS NULL OR s.product_id = $3::uuid)
-            AND ($4::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
+             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, s.blocked_at, COALESCE((($3::uuid IS NULL OR s.product_id = $3::uuid)
+            AND ($4::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL AND s.blocked_at IS NULL))
             AND ($4::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT $5::boolean OR s.quantity_on_hand > 0)
             AND ($6::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim($6::text)))
@@ -430,7 +436,7 @@ WITH RECURSIVE walk AS (
             AND ($8::date IS NULL OR s.expiry_date >= $8::date)
             AND ($9::date IS NULL OR s.expiry_date <= $9::date)), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise, blocked_at
                  FROM   inventory.batches
                  WHERE  tenant_id = $10::uuid
                  AND    (quantity_on_hand, id) < (w.quantity_on_hand, w.id)
@@ -439,9 +445,9 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN $11::boolean THEN $12::int + 1 ELSE $13::int END
     AND    w.m < $13::int
 )
-SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name, t.mrp_paise,
+SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name, t.mrp_paise, t.blocked_at,
        t.matched, (t.n = LEAST(t.total, $12::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.expiry_date, w.quantity_on_hand, w.created_at, w.product_id, w.quantity_quarantined, w.batch_number, w.batch_number_key, w.manufacturer_name, w.mrp_paise, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.expiry_date, w.quantity_on_hand, w.created_at, w.product_id, w.quantity_quarantined, w.batch_number, w.batch_number_key, w.manufacturer_name, w.mrp_paise, w.blocked_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $12::int AND (t.matched OR t.n = LEAST(t.total, $12::int))
 `
 
@@ -472,6 +478,7 @@ type WalkBatchesByQuantityDescRow struct {
 	BatchNumberKey      *string
 	ManufacturerName    *string
 	MrpPaise            *int64
+	BlockedAt           pgtype.Timestamptz
 	Matched             bool
 	IsLast              bool
 	Scanned             int64
@@ -513,6 +520,7 @@ func (q *Queries) WalkBatchesByQuantityDesc(ctx context.Context, arg WalkBatches
 			&i.BatchNumberKey,
 			&i.ManufacturerName,
 			&i.MrpPaise,
+			&i.BlockedAt,
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,
@@ -530,11 +538,11 @@ func (q *Queries) WalkBatchesByQuantityDesc(ctx context.Context, arg WalkBatches
 
 const walkBatchesByReceivedDesc = `-- name: WalkBatchesByReceivedDesc :many
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.blocked_at, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $1::timestamptz AS created_at, $2::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, COALESCE((($3::uuid IS NULL OR s.product_id = $3::uuid)
-            AND ($4::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
+             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, s.blocked_at, COALESCE((($3::uuid IS NULL OR s.product_id = $3::uuid)
+            AND ($4::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL AND s.blocked_at IS NULL))
             AND ($4::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT $5::boolean OR s.quantity_on_hand > 0)
             AND ($6::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim($6::text)))
@@ -543,18 +551,18 @@ WITH RECURSIVE walk AS (
             AND ($8::date IS NULL OR s.expiry_date >= $8::date)
             AND ($9::date IS NULL OR s.expiry_date <= $9::date)), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise, blocked_at
                  FROM   inventory.batches
                  WHERE  tenant_id = $10::uuid
                  AND    (created_at, id) < (c.created_at, c.id)
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.blocked_at, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, COALESCE((($3::uuid IS NULL OR s.product_id = $3::uuid)
-            AND ($4::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
+             SELECT s.id, s.expiry_date, s.quantity_on_hand, s.created_at, s.product_id, s.quantity_quarantined, s.batch_number, s.batch_number_key, s.manufacturer_name, s.mrp_paise, s.blocked_at, COALESCE((($3::uuid IS NULL OR s.product_id = $3::uuid)
+            AND ($4::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL AND s.blocked_at IS NULL))
             AND ($4::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT $5::boolean OR s.quantity_on_hand > 0)
             AND ($6::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim($6::text)))
@@ -563,7 +571,7 @@ WITH RECURSIVE walk AS (
             AND ($8::date IS NULL OR s.expiry_date >= $8::date)
             AND ($9::date IS NULL OR s.expiry_date <= $9::date)), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise, blocked_at
                  FROM   inventory.batches
                  WHERE  tenant_id = $10::uuid
                  AND    (created_at, id) < (w.created_at, w.id)
@@ -572,9 +580,9 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN $11::boolean THEN $12::int + 1 ELSE $13::int END
     AND    w.m < $13::int
 )
-SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name, t.mrp_paise,
+SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name, t.mrp_paise, t.blocked_at,
        t.matched, (t.n = LEAST(t.total, $12::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.expiry_date, w.quantity_on_hand, w.created_at, w.product_id, w.quantity_quarantined, w.batch_number, w.batch_number_key, w.manufacturer_name, w.mrp_paise, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.expiry_date, w.quantity_on_hand, w.created_at, w.product_id, w.quantity_quarantined, w.batch_number, w.batch_number_key, w.manufacturer_name, w.mrp_paise, w.blocked_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $12::int AND (t.matched OR t.n = LEAST(t.total, $12::int))
 `
 
@@ -605,6 +613,7 @@ type WalkBatchesByReceivedDescRow struct {
 	BatchNumberKey      *string
 	ManufacturerName    *string
 	MrpPaise            *int64
+	BlockedAt           pgtype.Timestamptz
 	Matched             bool
 	IsLast              bool
 	Scanned             int64
@@ -646,6 +655,7 @@ func (q *Queries) WalkBatchesByReceivedDesc(ctx context.Context, arg WalkBatches
 			&i.BatchNumberKey,
 			&i.ManufacturerName,
 			&i.MrpPaise,
+			&i.BlockedAt,
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,

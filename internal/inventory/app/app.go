@@ -37,6 +37,9 @@ type Commands struct {
 	DecideStockCount command.DecideStockCountHandler
 	// CorrectBatch changes printed details typed wrong on a batch not yet committed.
 	CorrectBatch command.CorrectBatchHandler
+	// BlockBatch and UnblockBatch stop a recalled batch and let it go again.
+	BlockBatch   command.BlockBatchHandler
+	UnblockBatch command.BlockBatchHandler
 	// FillBatch fills the printed fields an import left missing on a batch (fill-only).
 	FillBatch command.FillBatchHandler
 	// ImportProducts and ImportBatches land one chunk of a workbook import row by row (ADR 0081). Nil
