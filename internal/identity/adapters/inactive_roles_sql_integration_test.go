@@ -65,19 +65,15 @@ func TestInactiveRole_ConfersNothingInTheHolderAndSuperAdminReads(t *testing.T) 
 		t.Fatalf("Add member: %v", err)
 	}
 
-	count := func() (holderCount int, superAdmin bool) {
+	count := func() int {
 		ids, err := holders.ActiveMembershipsHoldingAny(t.Context(), tn.ID(), []string{perm})
 		if err != nil {
 			t.Fatalf("ActiveMembershipsHoldingAny: %v", err)
 		}
-		sa, err := memberships.ExistsActiveSuperAdmin(t.Context(), tn.ID())
-		if err != nil {
-			t.Fatalf("ExistsActiveSuperAdmin: %v", err)
-		}
-		return len(ids), sa
+		return len(ids)
 	}
-	if n, sa := count(); n != 1 || !sa {
-		t.Fatalf("control, active role: %d holders, super-admin %v; want 1 and true", n, sa)
+	if n := count(); n != 1 {
+		t.Fatalf("control, active role: %d holders, want 1", n)
 	}
 
 	if err := roles.UpdateByID(ctx, tn.ID(), r.ID(), func(loaded *role.Role) (bool, error) {
@@ -85,8 +81,8 @@ func TestInactiveRole_ConfersNothingInTheHolderAndSuperAdminReads(t *testing.T) 
 	}); err != nil {
 		t.Fatalf("deactivate: %v", err)
 	}
-	if n, sa := count(); n != 0 || sa {
-		t.Fatalf("inactive role: %d holders, super-admin %v; want 0 and false (it confers nothing)", n, sa)
+	if n := count(); n != 0 {
+		t.Fatalf("inactive role: %d holders, want 0 (it confers nothing)", n)
 	}
 }
 

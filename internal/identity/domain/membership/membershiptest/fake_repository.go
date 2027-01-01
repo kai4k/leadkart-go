@@ -490,28 +490,6 @@ func (f *FakeRepository) ListCurrentRefsForPersonInTx(_ context.Context, personI
 	return out, nil
 }
 
-// ExistsActiveSuperAdmin always returns false in the fake — the
-// Membership aggregate doesn't expose the role's is_super_admin flag
-// (that joins through identity.role_assignments + identity.roles in
-// the SQL adapter). Tests that depend on a true return value should
-// either:
-//
-//   - use a dedicated test double (a per-test override map keyed by
-//     tenancy.ID — see the `permissions` package's resolver test for
-//     prior art), or
-//   - run the test as an integration test against Postgres (the
-//     SQL adapter's ListSuperAdminMembershipsInTenant query is the
-//     source of truth).
-//
-// The conservative-false answer mirrors the empty-tenant case in
-// production — i.e. a tenant with no SuperAdmin role assignments. It
-// does NOT bypass the platform-tenant guard; the suspend
-// command consults this method via the SQL adapter at runtime.
-func (f *FakeRepository) ExistsActiveSuperAdmin(_ context.Context, _ tenancy.ID) (bool, error) {
-
-	return false, nil
-}
-
 // ListForTenantPageByStatus mirrors the SQL adapter for every [membership.StatusFilter].
 func (f *FakeRepository) ListForTenantPageByStatus(ctx context.Context, tenantID tenancy.ID, filter membership.StatusFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*membership.Membership, error) {
 	if filter == membership.FilterActive {

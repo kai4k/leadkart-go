@@ -349,9 +349,9 @@ func writeTenantMutationError(w http.ResponseWriter, log *slog.Logger, r *http.R
 			Detail: msgTenantVersionConflict, Error: ErrCodeTenantVersionConflict, Message: msgTenantVersionConflict,
 			CurrentVersion: &current,
 		})
-	case errors.Is(err, command.ErrPlatformTenantUndeletable):
+	case errors.Is(err, tenant.ErrPlatformTenant):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodePlatformTenantUndeletable,
-			"this tenant holds an active SuperAdmin role and cannot be suspended via the standard lifecycle API")
+			"the platform company cannot be suspended")
 	case errors.Is(err, tenant.ErrInvalid):
 		writeInvalid(w, ErrCodeTenantInvalid, err)
 	case errors.Is(err, gst.ErrInvalid):
