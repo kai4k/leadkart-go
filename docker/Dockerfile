@@ -217,8 +217,8 @@ ARG TARGETOS TARGETARCH
 RUN apk add --no-cache libcap \
  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH xcaddy build v2.11.9 \
       --with github.com/mholt/caddy-ratelimit@5625512f24f6f59d6f64fb3aafe5eecff0b286db \
-      --replace golang.org/x/net=golang.org/x/net@v0.64.0 \
-      --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.20.2 \
+      --replace golang.org/x/net=golang.org/x/net@v0.65.0 \
+      --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.21.0 \
       --output /out/caddy \
  && setcap cap_net_bind_service=+ep /out/caddy
 

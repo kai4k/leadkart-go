@@ -24,7 +24,7 @@ vars:
   # supply-chain anti-pattern govulncheck was deliberately moved off of
   # (see go.mod tool directive). Bumping is a deliberate PR — Dependabot
   # / Renovate flags new versions; humans review the changelog.
-  SPECTRAL_VERSION: '6.16.0'
+  SPECTRAL_VERSION: '6.17.1'
   # Migration runner connection — override per env: `DATABASE_URL=... task migrate:up`
   DATABASE_URL: '{{.DATABASE_URL | default "postgres://leadkart:leadkart_dev@localhost:5432/leadkart?sslmode=disable"}}'
   MIGRATIONS_DIR: migrations
