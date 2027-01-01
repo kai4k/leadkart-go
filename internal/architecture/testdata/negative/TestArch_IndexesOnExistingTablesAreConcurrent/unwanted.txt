@@ -1,0 +1,5 @@
+migrations/20270101000002_before_the_rule.sql:idx_events_old
+migrations/20270101000003_new_table.sql:idx_notes_body
+migrations/20270101000003_new_table.sql:idx_events_parent
+migrations/20270101000004_concurrent.sql:idx_events_ok
+migrations/20270101000004_concurrent.sql:no-transaction
