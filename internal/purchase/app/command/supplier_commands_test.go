@@ -53,8 +53,10 @@ func TestChangeSupplier_ReadsTheLiveGSTINsBeforeTheLock(t *testing.T) {
 
 	other := w.manufacturer(validGSTIN27)
 	_, err = h.Handle(ctx, command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: other, Change: command.SupplierUpdate,
-		Details: supplier.Details{Name: "Sun Remedies", Kind: supplier.KindManufacturer, GSTIN: " " + takenGSTIN + " ", PaymentTermsDays: 30,
-			DrugLicence: "KA-W-22B-12345", MfgLicence: "MFG/KA/123"}})
+		Edit: func(supplier.Details) supplier.Details {
+			return supplier.Details{Name: "Sun Remedies", Kind: supplier.KindManufacturer, GSTIN: " " + takenGSTIN + " ", PaymentTermsDays: 30,
+				DrugLicence: "KA-W-22B-12345", MfgLicence: "MFG/KA/123"}
+		}})
 	require.ErrorIs(t, err, supplier.ErrGSTINTaken, "the candidate GSTIN is judged as the aggregate would keep it")
 	require.False(t, repo.readInTx, "no read of the live GSTINs while the supplier's row is locked")
 }
@@ -66,7 +68,29 @@ func TestChangeSupplier_UpdateKeepingItsOwnGSTINIsNotAClash(t *testing.T) {
 	id := w.manufacturer(takenGSTIN)
 	_, err := command.NewChangeSupplierHandler(w.suppliers, clock).Handle(t.Context(), command.ChangeSupplierCommand{
 		TenantID: w.tenantID, SupplierID: id, Change: command.SupplierUpdate,
-		Details: supplier.Details{Name: "Renamed", Kind: supplier.KindManufacturer, GSTIN: takenGSTIN, PaymentTermsDays: 30,
-			DrugLicence: "KA-W-22B-12345", MfgLicence: "MFG/KA/123"}})
+		Edit: func(supplier.Details) supplier.Details {
+			return supplier.Details{Name: "Renamed", Kind: supplier.KindManufacturer, GSTIN: takenGSTIN, PaymentTermsDays: 30,
+				DrugLicence: "KA-W-22B-12345", MfgLicence: "MFG/KA/123"}
+		}})
 	require.NoError(t, err)
+}
+
+// A PATCH is merged onto the row as locked, not onto a copy the caller read earlier.
+func TestChangeSupplier_UpdateEditsTheStoredDetails(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.manufacturer(takenGSTIN)
+	h := command.NewChangeSupplierHandler(w.suppliers, clock)
+	for _, edit := range []func(*supplier.Details){
+		func(d *supplier.Details) { d.Phone = "9876500000" },
+		func(d *supplier.Details) { d.Address = "Peenya" },
+	} {
+		_, err := h.Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: id, Change: command.SupplierUpdate,
+			Edit: func(d supplier.Details) supplier.Details { edit(&d); return d }})
+		require.NoError(t, err)
+	}
+	got, err := w.suppliers.GetByID(t.Context(), w.tenantID, id)
+	require.NoError(t, err)
+	require.Equal(t, "9876500000", got.Details().Phone)
+	require.Equal(t, "Peenya", got.Details().Address)
 }

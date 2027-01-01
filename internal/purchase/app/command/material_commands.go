@@ -73,8 +73,8 @@ type ChangeMaterialCommand struct {
 	Actor      memberid.ID
 	MaterialID material.ID
 	Change     MaterialChange
-	// Details is the whole new set for [MaterialUpdate].
-	Details material.Details
+	// Edit applies the fields the caller sent to the stored details, for [MaterialUpdate].
+	Edit func(material.Details) material.Details
 	// Delta is the signed quantity of [MaterialAdjust]; Reason names why.
 	Delta  int64
 	Reason string
@@ -115,7 +115,7 @@ func (h ChangeMaterialHandler) Handle(ctx context.Context, cmd ChangeMaterialCom
 			var merr error
 			switch cmd.Change {
 			case MaterialUpdate:
-				merr = m.Update(cmd.Details, now)
+				merr = m.Update(cmd.Edit(m.Details()), now)
 			case MaterialDeactivate:
 				merr = m.Deactivate(now)
 			case MaterialReactivate:

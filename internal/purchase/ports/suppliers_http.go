@@ -133,13 +133,8 @@ func (s server) updateSupplier(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	cur, err := s.a.Queries.GetSupplier.Handle(r.Context(), query.GetSupplierQuery{TenantID: tid, SupplierID: supplier.ID(id)})
-	if err != nil {
-		s.fail(w, r, err, "update supplier")
-		return
-	}
-	_, err = s.a.Commands.ChangeSupplier.Handle(r.Context(), command.ChangeSupplierCommand{TenantID: tid, SupplierID: supplier.ID(id),
-		Change: command.SupplierUpdate, Details: detailsOf(req, cur.Supplier.Details())})
+	_, err := s.a.Commands.ChangeSupplier.Handle(r.Context(), command.ChangeSupplierCommand{TenantID: tid, SupplierID: supplier.ID(id),
+		Change: command.SupplierUpdate, Edit: func(d supplier.Details) supplier.Details { return detailsOf(req, d) }})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Suppliers.Read, "update supplier", err, func(ctx context.Context) (SupplierDto, error) {
 		return s.readSupplier(ctx, tid, id)
 	})

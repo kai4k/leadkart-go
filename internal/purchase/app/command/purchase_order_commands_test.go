@@ -176,7 +176,8 @@ func TestPurchaseOrder_AMedicineOnlyFromAKindThatSuppliesIt(t *testing.T) {
 	d := w.suppliers.Suppliers[supplier.ID(trader)].Details()
 	d.Kind = supplier.KindPacking
 	_, err = command.NewChangeSupplierHandler(w.suppliers, clock).Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID,
-		SupplierID: supplier.ID(trader), Change: command.SupplierUpdate, Details: d})
+		SupplierID: supplier.ID(trader), Change: command.SupplierUpdate,
+		Edit: func(supplier.Details) supplier.Details { return d }})
 	require.NoError(t, err)
 	_, err = change.Handle(t.Context(), command.ChangePurchaseOrderCommand{TenantID: w.tenantID, OrderID: draft.OrderID, Change: command.POPlace})
 	lineErr, ok = errors.AsType[*command.LineError](err)

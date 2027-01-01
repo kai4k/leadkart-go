@@ -301,7 +301,9 @@ func TestMoneyLock_AMoneyWriteNeverWaitsForASupplierEdit(t *testing.T) {
 		editDone <- b.tx.WithinTenantTx(ctx, tenancy.ID(b.tid), func(ctx context.Context) error {
 			_, err := command.NewChangeSupplierHandler(adapters.NewSupplierRepository(purchasePool(t), b.tx), time.Now).Handle(ctx,
 				command.ChangeSupplierCommand{TenantID: b.tid, SupplierID: b.supplier, Change: command.SupplierUpdate,
-					Details: supplier.Details{Name: "Carton Co renamed " + ids.NewV7().String()[:8], Kind: supplier.KindPacking, StateCode: "29", PaymentTermsDays: 45}})
+					Edit: func(supplier.Details) supplier.Details {
+						return supplier.Details{Name: "Carton Co renamed " + ids.NewV7().String()[:8], Kind: supplier.KindPacking, StateCode: "29", PaymentTermsDays: 45}
+					}})
 			if err != nil {
 				return err
 			}
