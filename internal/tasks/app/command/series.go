@@ -137,8 +137,10 @@ func (h ChangeSeriesHandler) Handle(ctx context.Context, cmd ChangeSeriesCommand
 	if err != nil {
 		return fmt.Errorf("tasks series change: %w", err)
 	}
-	// shortcut: the people checks run on the read above, outside the write; two edits at once keep the later one.
-	def, err := h.deps.people(ctx, cmd.TenantID, current.CreatedBy(), cmd.Edit(current.Definition()))
+	// The people are checked before the row lock (they are other reads); the lock then keeps whatever
+	// another edit stored, and refuses only if it moved the people that were checked.
+	want := cmd.Edit(current.Definition())
+	checked, err := h.deps.people(ctx, cmd.TenantID, current.CreatedBy(), want)
 	if err != nil {
 		return err
 	}
@@ -146,6 +148,11 @@ func (h ChangeSeriesHandler) Handle(ctx context.Context, cmd ChangeSeriesCommand
 		if err := cmd.Writer.check(s); err != nil {
 			return false, err
 		}
+		def := cmd.Edit(s.Definition())
+		if def.AssigneeID != want.AssigneeID || def.ReviewRequired != want.ReviewRequired || def.ReviewerID != want.ReviewerID {
+			return false, ErrSeriesChanged
+		}
+		def.ReviewerID = checked.ReviewerID
 		return true, s.Change(def, day)
 	})
 }

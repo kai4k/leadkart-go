@@ -2759,7 +2759,7 @@ plus `format`.
   `paused_by_membership_id`.
 - `GET /api/v1/tasks/series?active=&assignee=&sort=next:asc|title:asc` answers `{items, has_more, next_cursor, sort}`:
   series whose assignee is in the caller's reach, or that the caller made.
-- Errors: `series_not_found` 404; `invalid_type`, `no_weekdays`, `invalid_month_day`, `invalid_recurrence`,
+- Errors: `series_not_found` 404; `series_changed` 409 (PATCH: the assignee or reviewer changed meanwhile); `invalid_type`, `no_weekdays`, `invalid_month_day`, `invalid_recurrence`,
   `end_before_start`, `invalid_body`, `assignee_not_eligible`, `assignee_inactive` 422.
 - A scan every 15 minutes raises each due occurrence as a work item, once per series and day.
 

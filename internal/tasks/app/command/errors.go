@@ -27,3 +27,6 @@ var ErrInvalidAssignee = errors.New("tasks: assignee membership not active in te
 
 // ErrNotSeriesManager means the caller is neither the creator of the series nor a manager of its assignee.
 var ErrNotSeriesManager = errors.New("tasks: only the series creator or the assignee's manager may change it")
+
+// ErrSeriesChanged means the people on the series changed while an edit was being checked.
+var ErrSeriesChanged = errors.New("tasks: the series changed while it was being edited")

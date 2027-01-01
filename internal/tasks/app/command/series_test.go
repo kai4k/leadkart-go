@@ -58,3 +58,60 @@ func TestSeries_OnlyCreatorOrAnotherManagerWrites(t *testing.T) {
 		}), tc.err, name)
 	}
 }
+
+// editedAfterRead stores another person's edit right after the handler's unlocked read.
+type editedAfterRead struct {
+	*taskseriestest.FakeRepository
+	other func(*taskseries.Definition)
+}
+
+func (r editedAfterRead) GetByID(ctx context.Context, tenantID tenancy.ID, id taskseries.ID) (*taskseries.Series, error) {
+	s, err := r.FakeRepository.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	read := *s
+	err = r.UpdateByID(ctx, tenantID, id, func(s *taskseries.Series) (bool, error) {
+		def := s.Definition()
+		r.other(&def)
+		return true, s.Change(def, fixedNow)
+	})
+	return &read, err
+}
+
+func TestSeries_ChangeKeepsAnotherEditMadeAfterTheRead(t *testing.T) {
+	t.Parallel()
+	creator, assignee, successor := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	for name, tc := range map[string]struct {
+		other func(*taskseries.Definition)
+		err   error
+	}{
+		"another field":    {func(d *taskseries.Definition) { d.Title = "Count cold room" }, nil},
+		"the people on it": {func(d *taskseries.Definition) { d.AssigneeID = successor }, command.ErrSeriesChanged},
+	} {
+		tenantID := tenancy.ID(uuid.NewString())
+		s, err := taskseries.New(taskseries.NewParams{
+			ID: taskseries.ID(uuid.NewString()), TenantID: tenantID, CreatedBy: creator, BusinessDay: fixedNow, Now: fixedNow,
+			Definition: taskseries.Definition{
+				Title: "Count stock", Type: workitem.TypeManual, Priority: workitem.PriorityMedium, AssigneeID: assignee,
+				Recurrence: taskseries.Recurrence{Kind: taskseries.Daily}, DueMinute: 600, StartsOn: fixedNow,
+			},
+		})
+		require.NoError(t, err)
+		repo := taskseriestest.NewFakeRepository()
+		require.NoError(t, repo.Add(t.Context(), s))
+		change := command.NewChangeSeriesHandler(command.SeriesDeps{
+			Repo: editedAfterRead{repo, tc.other}, Members: newFakeMemberships(assignee, successor),
+			Offsets: zeroOffset{}, Now: func() time.Time { return fixedNow },
+		})
+		require.ErrorIs(t, change.Handle(t.Context(), command.ChangeSeriesCommand{
+			TenantID: tenantID, SeriesID: s.ID(), Writer: command.SeriesWriter{Actor: creator},
+			Edit: func(d taskseries.Definition) taskseries.Definition { d.DueMinute = 660; return d },
+		}), tc.err, name)
+		if tc.err == nil {
+			got := repo.ByID[s.ID()].Definition()
+			require.Equal(t, "Count cold room", got.Title, name)
+			require.Equal(t, 660, got.DueMinute, name)
+		}
+	}
+}
