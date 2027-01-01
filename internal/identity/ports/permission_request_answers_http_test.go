@@ -79,7 +79,7 @@ func TestPermissionRequestRefusals_StatusAndCode(t *testing.T) {
 	}
 
 	var a app.Application
-	a.Commands.RequestPermissionElevation = command.NewRequestPermissionElevationHandler(requests, mems, now,
+	a.Commands.RequestPermissionElevation = command.NewRequestPermissionElevationHandler(inlineUoW{}, bodyLock{}, requests, mems, now,
 		func() permissionrequest.ID { return permissionrequest.ID(uuid.Must(uuid.NewV7()).String()) })
 	a.Commands.CancelPermissionRequest = command.NewCancelPermissionRequestHandler(inlineUoW{}, bodyLock{}, requests, now)
 	a.Commands.DenyPermissionRequest = command.NewDenyPermissionRequestHandler(inlineUoW{}, bodyLock{}, requests, mems, roles, bodyPersons{}, now)

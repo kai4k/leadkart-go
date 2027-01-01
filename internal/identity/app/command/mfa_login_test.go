@@ -1730,7 +1730,7 @@ func TestRequestPermissionElevation_UsersCreateIsAskedOnlyAtTheAdministratorTier
 			reqs, mems := newFakePermissionRequestRepo(), newFakeMembershipRepoForPermReq()
 			requester := freshMembershipForPermReq(t)
 			_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
-			h := command.NewRequestPermissionElevationHandler(reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
+			h := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
 			_, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{
 				Actor:                 actorAs(t, requester.ID(), tc.rank, p.Meta.RequestPermissionElevation),
 				TenantID:              requester.TenantID(),

@@ -62,7 +62,7 @@ func TestRequestPermissionElevation_HappyPath(t *testing.T) {
 	_ = requester.PullEvents()
 	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
 
-	h := command.NewRequestPermissionElevationHandler(reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
+	h := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
 	out, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{
 		Actor:                 submitterActor(t),
 		TenantID:              requester.TenantID(),
@@ -85,7 +85,7 @@ func TestRequestPermissionElevation_NonExistentMembership(t *testing.T) {
 	t.Parallel()
 	reqs := newFakePermissionRequestRepo()
 	mems := newFakeMembershipRepoForPermReq()
-	h := command.NewRequestPermissionElevationHandler(reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
+	h := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
 
 	_, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{
 		Actor:                 submitterActor(t),
@@ -106,7 +106,7 @@ func TestRequestPermissionElevation_RejectsDuplicatePending(t *testing.T) {
 	mems := newFakeMembershipRepoForPermReq()
 	requester := freshMembershipForPermReq(t)
 	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
-	h := command.NewRequestPermissionElevationHandler(reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
+	h := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
 
 	cmd := command.RequestPermissionElevationCommand{
 		Actor:                 submitterActor(t),
@@ -138,7 +138,7 @@ func TestCancelPermissionRequest_OnlyRequesterCanCancel(t *testing.T) {
 	requester := freshMembershipForPermReq(t)
 	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
 
-	submitH := command.NewRequestPermissionElevationHandler(reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
+	submitH := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
 	out, _ := submitH.Handle(t.Context(), command.RequestPermissionElevationCommand{
 		Actor:                 submitterActor(t),
 		TenantID:              requester.TenantID(),
@@ -224,6 +224,7 @@ func TestRequestPermissionElevation_InputValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h := command.NewRequestPermissionElevationHandler(
+				fakeUoW{}, &fakeAuthorityLock{},
 				newFakePermissionRequestRepo(),
 				newFakeMembershipRepoForPermReq(),
 				fixedTimeFn(),
@@ -245,7 +246,7 @@ func TestRequestPermissionElevation_DefaultDurationApplied(t *testing.T) {
 	requester := freshMembershipForPermReq(t)
 	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
 
-	h := command.NewRequestPermissionElevationHandler(reqs, mems, fixedTimeFn(),
+	h := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(),
 		func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
 	out, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{
 		Actor:                 submitterActor(t),
@@ -333,7 +334,7 @@ func TestCancelPermissionRequest_NonPending(t *testing.T) {
 	requester := freshMembershipForPermReq(t)
 	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
 
-	submitH := command.NewRequestPermissionElevationHandler(reqs, mems, fixedTimeFn(),
+	submitH := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(),
 		func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
 	out, _ := submitH.Handle(t.Context(), command.RequestPermissionElevationCommand{
 		Actor:                 submitterActor(t),
@@ -371,7 +372,7 @@ func TestCancelPermissionRequest_TakesTheTenantAuthorityLock(t *testing.T) {
 	mems := newFakeMembershipRepoForPermReq()
 	requester := freshMembershipForPermReq(t)
 	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
-	submitH := command.NewRequestPermissionElevationHandler(reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
+	submitH := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
 	out, _ := submitH.Handle(t.Context(), command.RequestPermissionElevationCommand{
 		Actor: submitterActor(t), TenantID: requester.TenantID(), RequesterMembershipID: requester.ID(),
 		Permission: permission.FromConstant(permission.IdentityPermissions.Users.Update),
