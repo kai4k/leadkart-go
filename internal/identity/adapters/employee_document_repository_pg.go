@@ -64,7 +64,17 @@ func (r *EmployeeDocumentRepository) Add(ctx context.Context, d *employeedocumen
 		return err
 	}
 	return r.runInTx(ctx, s.TenantID, func(ctx context.Context, tx pgx.Tx, q *db.Queries, tenant pgtype.UUID) error {
-		err := q.InsertEmployeeDocument(ctx, db.InsertEmployeeDocumentParams{
+		if err := q.LockEmployeeDocumentsOfMember(ctx, member); err != nil {
+			return fmt.Errorf("employee document repo: lock: %w", err)
+		}
+		n, err := q.CountActiveEmployeeDocuments(ctx, db.CountActiveEmployeeDocumentsParams{TenantID: tenant, MembershipID: member})
+		if err != nil {
+			return fmt.Errorf("employee document repo: count: %w", err)
+		}
+		if n >= employeedocument.MaxActive {
+			return employeedocument.ErrTooMany
+		}
+		err = q.InsertEmployeeDocument(ctx, db.InsertEmployeeDocumentParams{
 			TenantID: tenant, ID: id, MembershipID: member, Kind: string(s.Kind), Title: s.Title, FileID: file,
 			ContentType: s.ContentType, SizeBytes: s.SizeBytes, UploadedByMembershipID: by,
 			UploadedByOperatorPersonID: operator, UploadedAt: pgconv.PgRequiredTimestamp(s.UploadedAt),
@@ -143,20 +153,6 @@ func (r *EmployeeDocumentRepository) ListByMember(ctx context.Context, tenantID 
 		return nil
 	})
 	return out, err
-}
-
-// CountActive counts the member's active documents.
-func (r *EmployeeDocumentRepository) CountActive(ctx context.Context, tenantID tenancy.ID, member memberid.ID) (int, error) {
-	memberUUID, err := pgconv.ParseUUID("membership_id", member.String())
-	if err != nil {
-		return 0, err
-	}
-	var n int64
-	err = r.runInTx(ctx, tenantID, func(ctx context.Context, _ pgx.Tx, q *db.Queries, tenant pgtype.UUID) error {
-		n, err = q.CountActiveEmployeeDocuments(ctx, db.CountActiveEmployeeDocumentsParams{TenantID: tenant, MembershipID: memberUUID})
-		return err
-	})
-	return int(n), err
 }
 
 func writeDocumentEvents(ctx context.Context, tx pgx.Tx, tenant pgtype.UUID, d *employeedocument.Document) error {

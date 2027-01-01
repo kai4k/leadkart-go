@@ -1,3 +1,7 @@
+-- name: LockEmployeeDocumentsOfMember :exec
+-- Held to the commit, so attaches to one member count one at a time.
+SELECT pg_advisory_xact_lock(hashtextextended('identity.employee_documents:' || sqlc.arg(membership_id)::uuid::text, 0));
+
 -- name: InsertEmployeeDocument :exec
 INSERT INTO identity.employee_documents (
     tenant_id, id, membership_id, kind, title, file_id, content_type, size_bytes,

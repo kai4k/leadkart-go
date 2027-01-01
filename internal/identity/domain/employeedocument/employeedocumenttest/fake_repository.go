@@ -24,6 +24,15 @@ func (f *FakeRepository) Add(_ context.Context, d *employeedocument.Document) er
 	if slices.ContainsFunc(f.documents, func(o employeedocument.State) bool { return o.TenantID == s.TenantID && o.FileID == s.FileID }) {
 		return employeedocument.ErrFileAttached
 	}
+	active := 0
+	for _, o := range f.documents {
+		if o.TenantID == s.TenantID && o.Member == s.Member && o.ArchivedAt.IsZero() {
+			active++
+		}
+	}
+	if active >= employeedocument.MaxActive {
+		return employeedocument.ErrTooMany
+	}
 	f.documents = append(f.documents, s)
 	return nil
 }
@@ -61,17 +70,6 @@ func (f *FakeRepository) ListByMember(_ context.Context, tenantID tenancy.ID, me
 		}
 	}
 	return out, nil
-}
-
-// CountActive counts the member's active documents.
-func (f *FakeRepository) CountActive(_ context.Context, tenantID tenancy.ID, member memberid.ID) (int, error) {
-	n := 0
-	for _, s := range f.documents {
-		if s.TenantID == tenantID && s.Member == member && s.ArchivedAt.IsZero() {
-			n++
-		}
-	}
-	return n, nil
 }
 
 func (f *FakeRepository) index(tenantID tenancy.ID, id employeedocument.ID) int {

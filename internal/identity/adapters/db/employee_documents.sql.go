@@ -214,3 +214,13 @@ func (q *Queries) ListEmployeeDocuments(ctx context.Context, arg ListEmployeeDoc
 	}
 	return items, nil
 }
+
+const lockEmployeeDocumentsOfMember = `-- name: LockEmployeeDocumentsOfMember :exec
+SELECT pg_advisory_xact_lock(hashtextextended('identity.employee_documents:' || $1::uuid::text, 0))
+`
+
+// Held to the commit, so attaches to one member count one at a time.
+func (q *Queries) LockEmployeeDocumentsOfMember(ctx context.Context, membershipID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockEmployeeDocumentsOfMember, membershipID)
+	return err
+}

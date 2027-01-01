@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -26,7 +27,11 @@ func ResealMfaFactors(ctx context.Context, r *MfaRepositoryPG, box mfa.SecretBox
 		if err := ctx.Err(); err != nil {
 			return moved, err
 		}
-		err := r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		err := r.tx.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+			tx, ok := pg.TxFromContext(ctx)
+			if !ok {
+				return errors.New("no active transaction")
+			}
 			return r.UpdateByID(ctx, id, func(f *mfa.Factor) (bool, error) {
 				from := f.KeyID()
 				changed, err := f.Reseal(box)

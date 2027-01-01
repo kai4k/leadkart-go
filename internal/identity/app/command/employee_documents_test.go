@@ -15,15 +15,14 @@ import (
 
 type documentsStub struct {
 	employeedocument.Repository
-	active int
-	added  *employeedocument.Document
-}
-
-func (s *documentsStub) CountActive(context.Context, tenancy.ID, memberid.ID) (int, error) {
-	return s.active, nil
+	full  bool
+	added *employeedocument.Document
 }
 
 func (s *documentsStub) Add(_ context.Context, d *employeedocument.Document) error {
+	if s.full {
+		return employeedocument.ErrTooMany
+	}
 	s.added = d
 	return nil
 }
@@ -53,7 +52,7 @@ func TestEmployeeDocuments_AddNeedsReachAndRoom(t *testing.T) {
 	if err := add(false, &documentsStub{}); !errors.Is(err, command.ErrUserNotFound) {
 		t.Fatalf("out of reach: %v", err)
 	}
-	if err := add(true, &documentsStub{active: employeedocument.MaxActive}); !errors.Is(err, employeedocument.ErrTooMany) {
+	if err := add(true, &documentsStub{full: true}); !errors.Is(err, employeedocument.ErrTooMany) {
 		t.Fatalf("full: %v", err)
 	}
 	repo := &documentsStub{}
