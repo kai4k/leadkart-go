@@ -1,0 +1,169 @@
+# Change history classification (PBI-89): every table is listed once.
+# Recorded:     schema.table: columns kept, then -columns left out. Generated columns are not listed.
+# Not recorded: schema.table = reason.
+# A new table or column fails TestRowHistoryClassification until it is listed here; a newly recorded
+# table also needs its row_history trigger in a migration.
+analytics.activity_targets = task or sales-target planning, not a financial record (decision 1)
+analytics.facts = copy or projection of recorded data, rebuilt by events
+common.admin_impersonation_audit = already a log or history table
+common.audit_log_entry = already a log or history table
+common.command_idempotency = queue, retry or dedupe plumbing; no business fact of its own
+common.command_keys = queue, retry or dedupe plumbing; no business fact of its own
+common.dead_letter = queue, retry or dedupe plumbing; no business fact of its own
+common.dead_letter_replay = queue, retry or dedupe plumbing; no business fact of its own
+common.outbox = queue, retry or dedupe plumbing; no business fact of its own
+common.row_history = the history itself
+common.stored_files = rendered file bytes, written once; the records they print are recorded
+companysettings.bank_accounts: id tenant_id name bank branch ifsc account_number active created_at updated_at created_by_membership_id
+companysettings.commerce_policy: tenant_id version policy updated_at updated_by_membership_id
+companysettings.document_settings: tenant_id logo_file_id phone email website signatory_name signatory_title signature_file_id print_bank_account_id upi_id show_upi_qr invoice_terms declaration jurisdiction copy_labels version updated_at created_by_membership_id updated_by_membership_id updated_by_operator_person_id
+companysettings.gst_rates: id tenant_id rate_bps label confirmed_by confirmed_on active created_at created_by_membership_id
+companysettings.policy_history = already a log or history table
+crm.assignment_history = already a log or history table
+crm.call_logs = CRM activity, not a financial record or master (decision 1)
+crm.crm_leads: id tenant_id source_purchase_id source_platform_lead_id stage temperature contact_name phone_e164 city district pincode business_type medicine_system order_value buy_timeline has_drug_licence has_gst gst_verified product_ranges dosage_forms extra_profile assignee_membership_id assigned_at converted_at converted_by_membership_id lost_at lost_by_membership_id lost_reason created_at created_by_membership_id assignment_version profile_updated_at profile_updated_by_membership_id state_code gstin address_line1 address_line2 drug_licence_numbers contact_person import_id operator_person_id source_key import_kind lost_reason_code channel campaign merged_into_id merged_at converted_from_stage conversion_undo_requested_at conversion_undo_failed_reason contacted_at interested_at negotiation_at -pending_owner_mobile -pending_owner_email -last_contacted_at -next_follow_up_at -pending_note -pending_follow_up_at
+crm.distribution_picks = CRM activity, not a financial record or master (decision 1)
+crm.distribution_rules = CRM activity, not a financial record or master (decision 1)
+crm.lead_contacts: id tenant_id lead_id name role phone_e164 email active created_at updated_at
+crm.lead_licences: tenant_id lead_id number forms valid_from valid_to active created_at updated_at
+crm.lead_notes = CRM activity, not a financial record or master (decision 1)
+crm.lead_purchase_links = CRM activity, not a financial record or master (decision 1)
+crm.reminder_assignment_history = already a log or history table
+crm.reminders = CRM activity, not a financial record or master (decision 1)
+dispatch.consignment_notes: id tenant_id order_id status carrier_name docket_number box_count weight_grams expected_delivery_at dispatched_at in_transit_at delivered_at failed_at failure_reason created_at created_by_membership_id customer_lead_id dispatch_attempt_id dispatch_requested_at dispatch_requested_by dispatch_failure_code dispatch_failed_at packed_at withdrawn_at invoice_number eway_value_paise eway_bill_number eway_bill_date eway_valid_until vehicle_number transporter_id transporter_name eway_recorded_at eway_recorded_by -pending_repack_packed_at -pending_repack_carrier_name -pending_repack_box_count -pending_repack_weight_grams -pending_repack_expected_delivery_at -pending_repack_by_membership_id
+dispatch.order_cancellations: tenant_id order_id reason cancelled_at created_by_membership_id
+dispatch.order_invoices = copy or projection of recorded data, rebuilt by events
+dispatch.order_reopens: tenant_id order_id reopened_at created_by_membership_id
+documents.files = file metadata, render cache, share link or export job (holds token hashes and claims)
+documents.share_links = file metadata, render cache, share link or export job (holds token hashes and claims)
+exports.requests = file metadata, render cache, share link or export job (holds token hashes and claims)
+home.member_layouts = personal preference or screen layout
+identity.auth_routing = login, session or MFA state; holds secrets or churns on every sign-in
+identity.company_drug_licences: tenant_id id forms number issuing_state_code valid_from valid_to active version created_at updated_at created_by_membership_id created_by_operator_person_id
+identity.email_change_requests = login, session or MFA state; holds secrets or churns on every sign-in
+identity.employee_documents = HR, not a financial record (decision 1)
+identity.impersonation_sessions = already a log or history table
+identity.login_device_failures = login, session or MFA state; holds secrets or churns on every sign-in
+identity.login_device_trust = login, session or MFA state; holds secrets or churns on every sign-in
+identity.login_phantom_failures = login, session or MFA state; holds secrets or churns on every sign-in
+identity.member_handover_results = already a log or history table
+identity.member_handover_retries = already a log or history table
+identity.member_handovers = already a log or history table
+identity.membership_logins = login, session or MFA state; holds secrets or churns on every sign-in
+identity.membership_permission_overrides: membership_id permission_name kind tenant_id updated_at expires_at
+identity.mfa_attempt_budgets = login, session or MFA state; holds secrets or churns on every sign-in
+identity.mfa_challenges = login, session or MFA state; holds secrets or churns on every sign-in
+identity.mfa_factors = login, session or MFA state; holds secrets or churns on every sign-in
+identity.mfa_recovery_codes = login, session or MFA state; holds secrets or churns on every sign-in
+identity.permission_requests: id tenant_id requester_membership_id permission_constant duration_days reason state approver_membership_id decided_at decision_reason granted_override_id expires_at created_at updated_at
+identity.person_preferences = personal preference or screen layout
+identity.persons: id email first_name last_name is_active created_at is_globally_suspended global_suspension_reason globally_suspended_at created_by_person_id -current_sessions
+identity.processed_messages = queue, retry or dedupe plumbing; no business fact of its own
+identity.refresh_token_families = login, session or MFA state; holds secrets or churns on every sign-in
+identity.refresh_tokens = login, session or MFA state; holds secrets or churns on every sign-in
+identity.reporting_line_history = already a log or history table
+identity.role_assignments: membership_id role_id tenant_id assigned_at created_by_membership_id
+identity.role_hierarchy_edges: id tenant_id child_role_id parent_role_id established_at established_by_membership_id reason removed_at removed_by_membership_id removal_reason
+identity.roles: id tenant_id name is_system_default is_super_admin hierarchy_level permissions created_at created_by_membership_id is_active
+identity.saved_view_defaults = personal preference or screen layout
+identity.saved_views = personal preference or screen layout
+identity.tenant_memberships: id person_id tenant_id status joined_at left_at designation department status_message reports_to created_by_membership_id import_id mobile mobile_set_by_admin joined_on employment_type
+identity.tenants: id slug legal_name display_name status created_at activated_at suspended_at gst_number pan_number admin_phone admin_address_street admin_address_city admin_address_district admin_address_state admin_address_state_code admin_address_pincode password_min_length password_require_uppercase password_require_lowercase password_require_digit password_require_symbol password_max_failed_attempts password_lockout_minutes locale time_zone date_format currency version
+imports.claimed_keys = queue, retry or dedupe plumbing; no business fact of its own
+imports.import_chunks = import staging; the imported rows land in recorded tables
+imports.import_log = import staging; the imported rows land in recorded tables
+imports.inbox_rows = import staging; the imported rows land in recorded tables
+inventory.alert_emissions = queue, retry or dedupe plumbing; no business fact of its own
+inventory.batches: id product_id tenant_id batch_number manufacture_date expiry_date manufacturer_name manufacturing_licence_number mrp_paise purchase_price_paise quantity_on_hand version created_at updated_at created_by_membership_id quantity_reserved quantity_quarantined supplier_id operator_person_id import_id source_key opening_stock_pending committed_at replaced_by_batch_id -pending_maker_key -rebatch_in_transit
+inventory.policy_replica = copy or projection of recorded data, rebuilt by events
+inventory.product_stock_facts = copy or projection of recorded data, rebuilt by events
+inventory.products: id tenant_id sku name dosage_form pack_size hsn_code gst_rate_bps manufacturer is_active created_at updated_at created_by_membership_id reorder_level expiry_alert_threshold_days product_category gst_rate_id default_sale_rate_paise generic_name composition storage_condition drug_schedule_class_id own_brand operator_person_id import_id source_key -pending_maker_key
+inventory.stock_change_requests: id tenant_id batch_id type direction quantity reason state requested_by_membership_id requested_at decided_by_membership_id decided_at decision_reason movement_id target_batch_id
+inventory.stock_count_lines: count_id batch_id tenant_id system_qty counted_qty counted_by_membership_id
+inventory.stock_counts: id tenant_id state started_by_membership_id started_at submitted_by_membership_id submitted_at posted_by_membership_id posted_at cancelled_by_membership_id cancelled_at return_reason
+inventory.stock_movements: id batch_id product_id tenant_id type quantity quantity_on_hand_after reason actor_membership_id source_reference occurred_at operator_person_id
+inventory.stock_requests = workflow step between modules; the business rows it changes are recorded
+notifications.notifications = personal preference or screen layout
+orders.advance_refunds: id tenant_id number_seq customer_lead_id receipt_id order_id amount_paise method reference paid_on notes reverses_id reason created_at created_by_membership_id operator_person_id
+orders.approval_requests: id tenant_id kind quotation_id revision_number order_id invoice_id requested_value limit_at_request created_by_membership_id requester_rank reason state decided_by_membership_id decided_at decision_reason write_off_id created_at subject_ref customer_lead_id
+orders.cheque_allocations: tenant_id cheque_id order_id amount_paise created_by_membership_id
+orders.cheque_returns: id tenant_id cheque_id presentation reason s138_eligible memo_received_on bank_charge_paise customer_charge_paise notice_sent_on notice_served_on settled_on complaint_filed_on created_by_membership_id recorded_at charged_order_id
+orders.cheques: id tenant_id customer_lead_id cheque_number drawee_bank drawee_key drawee_ifsc drawee_micr drawer_name amount_paise cheque_date received_on state presentations deposited_on cleared_on bounced_on returned_on returned_reason notes created_by_membership_id recorded_at updated_at
+orders.credit_applications: id tenant_id party_id source_kind source_id target_kind target_id amount_paise reverses_id reason applied_on created_at created_by_membership_id operator_person_id
+orders.credit_notes: id tenant_id invoice_id number_kind number_financial_year number_seq number_display reason amount_paise issued_at issued_by_membership_id taxable_value_paise cgst_paise sgst_paise igst_paise round_off_paise lines opening_receivable_id
+orders.customer_account_history = already a log or history table
+orders.customer_accounts: tenant_id customer_lead_id terms_days limit_paise hold hold_reason version created_by_membership_id updated_by_membership_id updated_at operator_person_id import_id source_key
+orders.customer_closures = copy or projection of recorded data, rebuilt by events
+orders.customer_licence_replica = copy or projection of recorded data, rebuilt by events
+orders.deposit_slip_cheques: tenant_id slip_id cheque_id amount_paise draft created_by_membership_id
+orders.deposit_slips: id tenant_id number_seq bank_account_id bank_label state deposit_on created_by_membership_id created_at updated_at
+orders.dispatch_requests = workflow step between modules; the business rows it changes are recorded
+orders.document_number_sequences = counter; the issued numbers are on the recorded documents
+orders.invoice_due_date_changes = already a log or history table
+orders.invoice_number_sequences = counter; the issued numbers are on the recorded documents
+orders.invoices: id tenant_id order_id number_kind number_financial_year number_seq number_display line_items tax_lines subtotal_paise tax_paise grand_total_paise issued_at issued_by_membership_id terms_days due_on company_state_code place_of_supply round_off_rule cgst_paise sgst_paise igst_paise round_off_paise issued_by_operator_person_id customer_lead_id buyer_name buyer_gstin seller_gstin buyer seller payment_details terms
+orders.opening_receivables: id tenant_id customer_lead_id kind number bill_date due_on terms_days bill_amount_paise open_paise import_id created_at created_by_membership_id operator_person_id source_key cancelled_at cancel_reason cancelled_by_membership_id cancel_operator_person_id
+orders.order_batch_allocations: tenant_id reservation_request_id order_id product_id batch_id quantity batch_number expiry_month manufactured_on mrp_paise reserved_at created_by_membership_id superseded_at
+orders.order_cancel_settlements: tenant_id order_id money kept_paise refunded_paise settled_at outcome failure_reason created_by_membership_id operator_person_id
+orders.order_token_answers: tenant_id receipt_id order_id outcome reason answered_at created_by_membership_id
+orders.orders: id tenant_id approved_quotation_id customer_lead_id state confirmed_items subtotal_paise tax_paise grand_total_paise invoice_id consignment_note_id confirmed_at packed_at invoiced_at dispatched_at delivered_at completed_at cancelled_at cancellation_reason created_at created_by_membership_id number_seq seller_membership_id credit_terms_days credit_override_by_membership_id credit_override_reason credit_override_at company_state_code place_of_supply round_off_rule cgst_paise sgst_paise igst_paise round_off_paise token_receipt_id token_payment_id reservation_request_id stock_release_request_id stock_release_requested_at cancel_money cancel_prior_state cancel_refund_method cancel_refund_reference cancel_refund_on cancelled_by_membership_id cancelled_by_operator_person_id cancel_requested_at stock_release_prior_state stock_release_reservation_request_id stock_release_reopened_at stock_release_reopened_by_membership_id advance_required_paise advance_waived stock_state stock_requested_at stock_requested_by_membership_id -stock_shortfalls -stock_gap
+orders.payment_reminder_log = already a log or history table
+orders.payments: id tenant_id order_id kind method amount_paise external_reference notes received_at recorded_at recorded_by_membership_id cheque_id cheque_presentation customer_lead_id
+orders.policy_replica = copy or projection of recorded data, rebuilt by events
+orders.quotations: id tenant_id customer_lead_id state revisions approved_at approved_by_membership_id rejected_at rejected_by_membership_id rejection_reason created_at created_by_membership_id number_seq credit_terms_days grand_total_paise
+orders.receipt_effect_dismissals: tenant_id receipt_id dismissed_at created_by_membership_id operator_person_id reason
+orders.receipt_order_effects: tenant_id receipt_id order_id status reason order_state occurred_at created_by_membership_id
+orders.receipts: id tenant_id number_seq customer_lead_id amount_paise method from_order_id reference received_on notes on_account_paise refunded_paise order_id earmark earmark_reason version created_at created_by_membership_id cancelled_at cancel_reason cancelled_by_membership_id cancelled_by_operator_person_id operator_person_id token_requested_at cancel_order_request cancel_requested_at
+orders.receivables = copy or projection of recorded data, rebuilt by events
+orders.sales_ledger = copy or projection of recorded data, rebuilt by events
+orders.scheme_customers: tenant_id scheme_id customers_version customer_lead_id
+orders.schemes: id tenant_id name product_id sku product_name buy_quantity free_quantity applies_to valid_from valid_to status version customers_version created_by_membership_id created_at updated_by_membership_id updated_at
+orders.target_plan_history = already a log or history table
+orders.target_plan_lines = task or sales-target planning, not a financial record (decision 1)
+orders.target_plans = task or sales-target planning, not a financial record (decision 1)
+orders.write_offs: id tenant_id order_id invoice_id number_seq amount_paise reason approval_request_id created_by_membership_id issued_at
+people.attendance_corrections = HR, not a financial record (decision 1)
+people.attendance_days = HR, not a financial record (decision 1)
+people.daily_reports = HR, not a financial record (decision 1)
+people.holidays = HR, not a financial record (decision 1)
+people.leave_accounts = HR, not a financial record (decision 1)
+people.leave_entries = HR, not a financial record (decision 1)
+people.leave_requests = HR, not a financial record (decision 1)
+people.leave_types = HR, not a financial record (decision 1)
+people.performance_reviews = HR, not a financial record (decision 1)
+people.report_due_sent = queue, retry or dedupe plumbing; no business fact of its own
+people.sign_ins = login, session or MFA state; holds secrets or churns on every sign-in
+people.workday_policies = HR, not a financial record (decision 1)
+platform.contact_uploads: id file_name row_count created_count uploaded_by_membership_id uploaded_at approval_tier approval_sale_limit approval_price_override_paisa approval_reason approved_by_membership_id approved_at
+platform.do_not_contact_numbers = telecalling and do-not-contact work, no money (decision 1)
+platform.lead_account_entries: id tenant_id kind purchase_id amount_paisa list_price_paisa balance_after_paisa allowance_used_after at code
+platform.lead_accounts: tenant_id company_name company_slug balance_paisa pricing_mode allowance_total allowance_used ends_on daily_cap used_on used_today version created_at updated_at entitlement_set_at entitlement_set_by_person_id
+platform.lead_discount_rule: only_row per_share_bps cap_bps updated_at updated_by
+platform.lead_purchases: id lead_id tenant_id created_by_membership_id amount_paisa purchased_at state pricing_mode list_price_paisa failure_code assign_to_membership_id crm_lead_id crm_linked_existing confirmed_at failed_at requested_at
+platform.lead_tiers: code default_sale_limit base_price_paisa created_at updated_at updated_by
+platform.platform_leads: id source_contact_id contact_name mobile_e164 email pincode city district state_geo street has_drug_licence has_gst gst_number gst_verified has_pan pan_number business_type medicine_system product_ranges dosage_forms order_value buy_timeline verified_at verified_by_membership_id created_at tier sale_limit listing_state base_price_paisa price_override_paisa purchase_count current_price_paisa order_value_rank last_verified_at verified_via consent_at consent_asked_by public_note unlisted_reason version dnc_version dnc_on -search_tokens -masked_name -masked_pincode
+platform.tenant_customer_phones = copy or projection of recorded data, rebuilt by events
+platform.unverified_contacts = telecalling and do-not-contact work, no money (decision 1)
+platform.verification_calls = already a log or history table
+purchase.alert_emissions = queue, retry or dedupe plumbing; no business fact of its own
+purchase.bill_receipts: tenant_id goods_receipt_id bill_id created_at created_by_membership_id
+purchase.bills: id tenant_id number_seq supplier_id invoice_no invoice_key fiscal_year bill_date due_on review itc_eligible supplier_state company_state lines taxable_paise cgst_paise sgst_paise igst_paise round_off_paise total_paise paid_paise debited_paise outstanding_paise variance_accepted_by_membership_id variance_accepted_at version created_at updated_at created_by_membership_id status cancel_reason cancelled_at cancelled_by_membership_id charges discount_paise charges_taxable_paise charges_exempt_paise tcs_paise
+purchase.credit_applications: id tenant_id party_id source_kind source_id target_kind target_id amount_paise reverses_id reason applied_on created_at created_by_membership_id operator_person_id
+purchase.debit_notes: id tenant_id number_seq supplier_id bill_id reason supplier_credit_ref lines taxable_paise cgst_paise sgst_paise igst_paise amount_paise version created_at created_by_membership_id status failure_code failure_batch_id failed_at requested_at unapplied_paise round_off_paise over_bill_paise
+purchase.document_counters = counter; the issued numbers are on the recorded documents
+purchase.goods_receipt_keys = queue, retry or dedupe plumbing; no business fact of its own
+purchase.goods_receipts: id tenant_id number_seq supplier_id purchase_order_id supplier_ref received_on billing notes lines version created_at created_by_membership_id status failure_code failure_line_no failure_field failure_field_code failed_at requested_at cancel_reason cancel_requested_at cancel_requested_by_membership_id cancel_attempt_id cancel_step cancel_materials_out cancel_failure_code cancel_failure_batch_id cancel_failure_batch_number cancel_failure_short_qty cancelled_at released_bill_ids
+purchase.item_last_purchases = copy or projection of recorded data, rebuilt by events
+purchase.jobwork_challans: id tenant_id number_seq job_worker_id challan_date purpose state lines receipts total_value_paise version created_at updated_at created_by_membership_id
+purchase.material_movements: id tenant_id material_id kind quantity on_hand_after reference occurred_at created_by_membership_id
+purchase.materials: id tenant_id name name_key unit hsn gst_rate_bps reorder_level quantity_on_hand is_active version created_at updated_at created_by_membership_id
+purchase.opening_payables: id tenant_id supplier_id kind number bill_date due_on terms_days bill_amount_paise open_paise paid_paise outstanding_paise import_id version created_at updated_at created_by_membership_id operator_person_id source_key applied_paise cancelled_at cancel_reason cancelled_by_membership_id cancel_operator_person_id
+purchase.policy_replica = copy or projection of recorded data, rebuilt by events
+purchase.purchase_orders: id tenant_id number_seq supplier_id state expected_on notes reason lines total_paise version created_at updated_at created_by_membership_id
+purchase.supplier_payments: id tenant_id number_seq supplier_id amount_paise method reference paid_on on_account_paise version created_at created_by_membership_id cancelled_at cancel_reason cancelled_by_membership_id cancelled_by_operator_person_id operator_person_id
+purchase.suppliers: id tenant_id name kind gstin pan state_code address phone email payment_terms_days msme_udyam msme_category drug_licence mfg_licence is_active version created_at updated_at created_by_membership_id operator_person_id import_id source_key
+shared.product_category_gst_defaults: category default_gst_rate_bps updated_at
+tasks.lead_owner = copy or projection of recorded data, rebuilt by events
+tasks.task_series = task or sales-target planning, not a financial record (decision 1)
+tasks.work_item_assignment_history = already a log or history table
+tasks.work_items = task or sales-target planning, not a financial record (decision 1)

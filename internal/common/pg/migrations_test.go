@@ -391,7 +391,9 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"common.dead_letter_replay":        {"SELECT", "INSERT"},
 		"common.dead_letter":               {"SELECT", "INSERT"},
 		"common.stored_files":              {"SELECT", "INSERT", "DELETE"},
-		"identity.reporting_line_history":  {"SELECT", "INSERT"},
+		// change history is written by the row_history triggers only (PBI-89)
+		"common.row_history":              {"SELECT"},
+		"identity.reporting_line_history": {"SELECT", "INSERT"},
 		// every reassignment of a task and of a reminder is kept, never edited (ADR 0076 A1, W7)
 		"tasks.work_item_assignment_history": {"SELECT", "INSERT"},
 		"crm.reminder_assignment_history":    {"SELECT", "INSERT"},

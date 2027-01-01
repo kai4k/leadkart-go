@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/actor"
 )
 
 // CorrelationIDHeader is the wire-stable header name. Mirrors the
@@ -14,9 +16,6 @@ import (
 // UUIDv7 — sortable, monotonic, suitable for cache keys + log
 // indexing.
 const CorrelationIDHeader = "X-Correlation-ID"
-
-// correlationCtxKey is the unexported tag for [WithCorrelationID].
-type correlationCtxKey struct{}
 
 // correlationClientKey marks a correlation id the client supplied (not minted here).
 type correlationClientKey struct{}
@@ -33,17 +32,14 @@ func CorrelationIDFromClient(ctx context.Context) bool {
 // [Correlation] middleware and by tests that need to inject a
 // synthetic value.
 func WithCorrelationID(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, correlationCtxKey{}, id)
+	return actor.WithCorrelation(ctx, id)
 }
 
 // CorrelationIDFromContext returns the correlation ID bound to ctx,
 // or empty string if none was set. Returns empty rather than ok-bool
 // because the only consumer (logger fields) wants a string anyway.
 func CorrelationIDFromContext(ctx context.Context) string {
-	if v, ok := ctx.Value(correlationCtxKey{}).(string); ok {
-		return v
-	}
-	return ""
+	return actor.CorrelationFromContext(ctx)
 }
 
 // Correlation reads the [CorrelationIDHeader] from the request; if

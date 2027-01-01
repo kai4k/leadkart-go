@@ -150,8 +150,8 @@ func PublishOutbox[E OutboxEvent](
 
 // stampOutboxMetadata adds the LeadKart envelope metadata to an outbound
 // outbox message from [PublishOutbox]'s OnPublish hook. event_type is set by
-// the marshaler; this adds tenant_id, occurred_at, the RFC 8693 act_* claim,
-// and the W3C trace context. ctx is read off the message (EventBus.Publish
+// the marshaler; this adds tenant_id, occurred_at, the actor, the correlation id,
+// the RFC 8693 act_* claim and the W3C trace context. ctx is read off the message (EventBus.Publish
 // stamps it before OnPublish). event is the originating event (typed E,
 // boxed) — used for its OccurredAt domain timestamp.
 func stampOutboxMetadata(msg *message.Message, tenantID uuid.UUID, event any) {
@@ -164,6 +164,9 @@ func stampOutboxMetadata(msg *message.Message, tenantID uuid.UUID, event any) {
 	}
 	if person, ok := actor.PersonFromContext(ctx); ok {
 		msg.Metadata.Set(HeaderActorID, person)
+	}
+	if id := actor.CorrelationFromContext(ctx); id != "" {
+		msg.Metadata.Set(HeaderCorrelationID, id)
 	}
 	if actOperatorID, actSessionID, actReason := outboxActClaim(ctx); actOperatorID != "" || actSessionID != "" || actReason != "" {
 		if actOperatorID != "" {

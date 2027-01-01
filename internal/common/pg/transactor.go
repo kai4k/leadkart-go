@@ -100,6 +100,9 @@ func (t *Transactor) withinTxPgxOpts(
 	if err := bindScope(ctx, tx, scope); err != nil {
 		return err
 	}
+	if err := setAuthorOnTx(ctx, tx); err != nil {
+		return err
+	}
 
 	hooks := &commitHooks{}
 	if err := fn(withCommitHooks(ctx, hooks), tx); err != nil {
@@ -180,6 +183,9 @@ func (t *Transactor) withinTenantTxOpts(
 	}()
 
 	if err := bind(ctx, tx, tenantID); err != nil {
+		return err
+	}
+	if err := setAuthorOnTx(ctx, tx); err != nil {
 		return err
 	}
 
