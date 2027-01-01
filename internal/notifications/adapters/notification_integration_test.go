@@ -57,16 +57,7 @@ func TestNotificationRepository_EveryCategoryIsStored(t *testing.T) {
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)
-	for _, c := range []notification.Category{
-		notification.CategoryLeadAssigned, notification.CategoryLeadConverted, notification.CategoryOrderConfirmed,
-		notification.CategoryOrderDelivered, notification.CategoryWorkItemAssigned, notification.CategoryWorkItemOverdue,
-		notification.CategoryStockExpiring, notification.CategoryStockBelowReorder, notification.CategoryReminder,
-		notification.CategoryMemberHandover, notification.CategoryTargetSet,
-		notification.CategoryApprovalRequested, notification.CategoryApprovalDecided,
-		notification.CategoryInvoiceDueSoon, notification.CategoryInvoiceOverdue, notification.CategoryChequeBounced,
-		notification.CategoryPurchaseOrderOverdue, notification.CategoryPurchaseBillDue, notification.CategoryPurchaseJobWorkReturnDue,
-		notification.CategoryEmailChange, notification.CategoryMembersAdded, notification.CategoryMemberSignedInElsewhere, notification.CategoryExport,
-	} {
+	for _, c := range notification.Categories() {
 		require.True(t, c.IsValid(), "%s is in the domain's catalogue", c)
 		n, err := notification.New(notification.NewInput{
 			ID: notification.ID(uuid.NewString()), TenantID: tid, RecipientMembershipID: memberid.ID(uuid.NewString()),
@@ -392,4 +383,23 @@ func TestNotificationRepository_AnotherCompanyAndAMissingRowFindNothing(t *testi
 	got, err := repo.GetByID(ctx, tid, n.ID())
 	require.NoError(t, err)
 	require.Equal(t, notification.StateUnread, got.State())
+}
+
+func TestNotificationRepository_MutedCategoriesArePerMemberAndReversible(t *testing.T) {
+	t.Parallel()
+	repo := newNotificationRepo(t)
+	tid := seedTenant(t, repoFixture(t))
+	ctx := tenantCtx(t, tid)
+	member, other := memberid.ID(uuid.NewString()), memberid.ID(uuid.NewString())
+
+	require.NoError(t, repo.UpdateByKeys(ctx, tid, member, notification.CategoryNewLead, true, fixedNow))
+	require.NoError(t, repo.UpdateByKeys(ctx, tid, member, notification.CategoryImportDone, true, fixedNow))
+	require.NoError(t, repo.UpdateByKeys(ctx, tid, member, notification.CategoryImportDone, false, fixedNow))
+
+	muted, err := repo.ListMuted(ctx, tid, member)
+	require.NoError(t, err)
+	require.Equal(t, []notification.Category{notification.CategoryNewLead}, muted)
+	muted, err = repo.ListMuted(ctx, tid, other)
+	require.NoError(t, err)
+	require.Empty(t, muted)
 }

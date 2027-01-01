@@ -210,6 +210,51 @@ func (q *Queries) ListCompanyDrugLicences(ctx context.Context, arg ListCompanyDr
 	return items, nil
 }
 
+const listExpiringDrugLicences = `-- name: ListExpiringDrugLicences :many
+SELECT tenant_id, id, number, valid_to FROM identity.company_drug_licences
+WHERE active
+  AND valid_to BETWEEN $1::date AND $2::date
+ORDER BY tenant_id, valid_to, id
+`
+
+type ListExpiringDrugLicencesParams struct {
+	FromDay pgtype.Date
+	ToDay   pgtype.Date
+}
+
+type ListExpiringDrugLicencesRow struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+	Number   string
+	ValidTo  pgtype.Date
+}
+
+// Every company's active licences whose last valid day is in the window, for the daily notice.
+func (q *Queries) ListExpiringDrugLicences(ctx context.Context, arg ListExpiringDrugLicencesParams) ([]ListExpiringDrugLicencesRow, error) {
+	rows, err := q.db.Query(ctx, listExpiringDrugLicences, arg.FromDay, arg.ToDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListExpiringDrugLicencesRow
+	for rows.Next() {
+		var i ListExpiringDrugLicencesRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ID,
+			&i.Number,
+			&i.ValidTo,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockCompanyDrugLicences = `-- name: LockCompanyDrugLicences :exec
 SELECT pg_advisory_xact_lock(hashtextextended('identity.company_drug_licences:' || $1::uuid::text, 0))
 `

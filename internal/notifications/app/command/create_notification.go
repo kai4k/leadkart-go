@@ -7,13 +7,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/leadkart/leadkart-go/internal/common/textlimit"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 )
 
@@ -35,7 +36,7 @@ type CreateNotificationCommand struct {
 
 // CreateNotificationResult reports the new id and whether a row was actually
 // written. Created=false is the idempotent dedup no-op (a same-source
-// notification to this recipient already exists in the window).
+// notification to this recipient already exists) or a muted category.
 type CreateNotificationResult struct {
 	NotificationID notification.ID
 	Created        bool
@@ -60,7 +61,8 @@ func NewCreateNotificationHandler(repo notification.Repository, now func() time.
 	return CreateNotificationHandler{repo: repo, now: now, newID: newID}
 }
 
-// Handle creates the notification, treating a dedup-window collision as success.
+// Handle creates the notification, treating a dedup-window collision as success. A category the recipient
+// muted writes nothing.
 func (h CreateNotificationHandler) Handle(ctx context.Context, cmd CreateNotificationCommand) (CreateNotificationResult, error) {
 	n, err := notification.New(notification.NewInput{
 		ID:                    h.newID(),
@@ -79,6 +81,13 @@ func (h CreateNotificationHandler) Handle(ctx context.Context, cmd CreateNotific
 	})
 	if err != nil {
 		return CreateNotificationResult{}, fmt.Errorf("create notification: %w", err)
+	}
+	muted, err := h.repo.ListMuted(ctx, cmd.TenantID, cmd.RecipientMembershipID)
+	if err != nil {
+		return CreateNotificationResult{}, fmt.Errorf("create notification: %w", err)
+	}
+	if slices.Contains(muted, cmd.Category) {
+		return CreateNotificationResult{NotificationID: n.ID()}, nil
 	}
 	if aerr := h.repo.Add(ctx, n); aerr != nil {
 		if errors.Is(aerr, notification.ErrDuplicateInDedupWindow) {

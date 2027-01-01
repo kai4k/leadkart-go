@@ -370,7 +370,8 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 // widgets are gated by the session's own permissions, its approvals are absent for a
 // session), and the two email-change-request reads (ADR 0078; read-only: the
 // synthetic member has no requests and the credential policy refuses a session, so
-// the approver queue is empty). Every OTHER route that acts on "the caller"
+// the approver queue is empty), and the notification settings (read-only; the synthetic
+// member muted nothing). Every OTHER route that acts on "the caller"
 // without a permission gate must be on the refusal list.
 var impersonationOpenSelfService = []string{
 	"GET /api/v1/analytics/activity-targets",
@@ -384,6 +385,7 @@ var impersonationOpenSelfService = []string{
 	"GET /api/v1/email-change-requests/{requestId}",
 	"GET /api/v1/home/summary",
 	"GET /api/v1/notifications",
+	"GET /api/v1/notifications/preferences",
 	"GET /api/v1/notifications/unread-count",
 	"GET /api/v1/people/attendance-corrections",
 	"GET /api/v1/people/attendance-corrections/{correctionId}",

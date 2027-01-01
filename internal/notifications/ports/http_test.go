@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"encoding/json"
 	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -8,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/notifications/app"
+	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/query"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification/notificationtest"
 	"github.com/stretchr/testify/require"
@@ -74,4 +76,37 @@ func TestPathIDParsers_Canonical(t *testing.T) {
 			t.Errorf("%s(nope): ok=%v status=%d, want false 400", tc.name, ok, rec.Code)
 		}
 	}
+}
+
+// PBI-50: a member switches a category off and reads it back; a sign-in safety notice cannot be switched off.
+func TestPreferences_MuteAndReadBack(t *testing.T) {
+	t.Parallel()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	repo := notificationtest.NewFakeRepository()
+	a := app.Application{
+		Commands: app.Commands{SetCategoryMuted: command.NewSetCategoryMutedHandler(repo, time.Now)},
+		Queries:  app.Queries{CategoryPreferences: query.NewCategoryPreferencesHandler(repo)},
+	}
+	tid := uuid.NewString()
+	ctx := tenancy.WithID(authn.WithClaims(t.Context(), &jwt.Claims{MembershipID: uuid.NewString(), TenantID: tid}), tenancy.ID(tid))
+	put := func(category, body string) int {
+		r := httptest.NewRequestWithContext(ctx, http.MethodPut, "/", strings.NewReader(body))
+		r.SetPathValue("categoryId", category)
+		rec := httptest.NewRecorder()
+		handleSetPreference(log, a).ServeHTTP(rec, r)
+		return rec.Code
+	}
+
+	require.Equal(t, http.StatusNoContent, put("new_lead", `{"muted":true}`))
+	require.Equal(t, http.StatusBadRequest, put("account_security", `{"muted":true}`))
+	require.Equal(t, http.StatusBadRequest, put("nonsense", `{"muted":true}`))
+	require.Equal(t, http.StatusBadRequest, put("new_lead", `{}`), "muted is required")
+
+	rec := httptest.NewRecorder()
+	handlePreferences(log, a).ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/", http.NoBody))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var out PreferencesResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	require.Contains(t, out.Items, PreferenceDto{Category: "new_lead", Muted: true, Mutable: true})
+	require.Contains(t, out.Items, PreferenceDto{Category: "account_security", Muted: false, Mutable: false})
 }

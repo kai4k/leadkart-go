@@ -15783,7 +15783,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance, purchase_job_work_return_due, export, leave_request, leave_decided, attendance_correction, attendance_correction_decided, daily_report_due, daily_report_returned, performance_review_shared, work_item_review, work_item_returned, work_item_due_soon]
+            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance, purchase_job_work_return_due, export, leave_request, leave_decided, attendance_correction, attendance_correction_decided, daily_report_due, daily_report_returned, performance_review_shared, work_item_review, work_item_returned, work_item_due_soon, licence_expiry, payment_received, import_done, new_lead]
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/PasswordChangeRequired' }
@@ -15808,6 +15808,48 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/UnreadCountResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/notifications/preferences:
+    get:
+      tags: [notifications]
+      summary: The caller's setting of every notification category
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '403': { $ref: '#/components/responses/PasswordChangeRequired' }
+        '200':
+          description: One row per category
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListNotificationPreferencesResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/notifications/preferences/{categoryId}:
+    put:
+      tags: [notifications]
+      summary: Switch one notification category off or on for the caller
+      description: |
+        Requires `notifications.inbox.manage`. A muted category writes no new notice for the caller.
+        The sign-in safety notices (`account_security`, `email_change`, `member_signed_in_elsewhere`)
+        cannot be muted: 400 `invalid_category`, as is an unknown category.
+      parameters:
+        - name: categoryId
+          in: path
+          required: true
+          schema: { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance, purchase_job_work_return_due, export, leave_request, leave_decided, attendance_correction, attendance_correction_decided, daily_report_due, daily_report_returned, performance_review_shared, work_item_review, work_item_returned, work_item_due_soon, licence_expiry, payment_received, import_done, new_lead] }
+        - { $ref: '#/components/parameters/XCommandId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetNotificationPreferenceRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '403': { $ref: '#/components/responses/PasswordChangeRequired' }
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -29974,12 +30016,32 @@ components:
         tax_amount_paise:    { type: integer, format: int64, minimum: 0, description: 'cgst_paise + sgst_paise + igst_paise' }
 
     # ===== Notifications ===================================================
+    ListNotificationPreferencesResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [category, muted, mutable]
+            properties:
+              category: { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance, purchase_job_work_return_due, export, leave_request, leave_decided, attendance_correction, attendance_correction_decided, daily_report_due, daily_report_returned, performance_review_shared, work_item_review, work_item_returned, work_item_due_soon, licence_expiry, payment_received, import_done, new_lead] }
+              muted:    { type: boolean }
+              mutable:  { type: boolean, description: 'false for the sign-in safety notices, which always arrive.' }
+
+    SetNotificationPreferenceRequest:
+      type: object
+      required: [muted]
+      properties:
+        muted: { type: boolean }
+
     NotificationDto:
       type: object
       required: [id, category, title, state, created_at]
       properties:
         id:                 { type: string, format: uuid }
-        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance, purchase_job_work_return_due, export, leave_request, leave_decided, attendance_correction, attendance_correction_decided, daily_report_due, daily_report_returned, performance_review_shared, work_item_review, work_item_returned, work_item_due_soon] }
+        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance, purchase_job_work_return_due, export, leave_request, leave_decided, attendance_correction, attendance_correction_decided, daily_report_due, daily_report_returned, performance_review_shared, work_item_review, work_item_returned, work_item_due_soon, licence_expiry, payment_received, import_done, new_lead] }
         title:              { type: string }
         body:               { type: string }
         state:              { type: string, enum: [unread, read, dismissed] }
@@ -30011,7 +30073,7 @@ components:
             Absent for a notice with no page (a manual one, or a source this list does not know yet).
           required: [kind]
           properties:
-            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests, account, email_change_request, staff_email_change_request, team_member, opening_receivable, opening_payable, marketplace, job_work_challan, export, leave_request, attendance_correction, daily_report, performance_review, my_day] }
+            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests, account, email_change_request, staff_email_change_request, team_member, opening_receivable, opening_payable, marketplace, job_work_challan, export, leave_request, attendance_correction, daily_report, performance_review, my_day, receipt, import, company_licences] }
             id:   { type: string, format: uuid }
         created_at:         { type: string, format: date-time }
         read_at:            { type: string, format: date-time }

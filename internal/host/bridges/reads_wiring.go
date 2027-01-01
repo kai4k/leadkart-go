@@ -229,6 +229,11 @@ func NewMarketplaceAlertRecipients(tx *pg.Transactor) MarketplaceAlertRecipients
 	return MarketplaceAlertRecipients{Holders: activeHolders(tx)}
 }
 
+// NewCompanyAlertRecipients binds the new-lead and drug-licence addressees to Identity's holders.
+func NewCompanyAlertRecipients(tx *pg.Transactor) CompanyAlertRecipients {
+	return CompanyAlertRecipients{Holders: activeHolders(tx)}
+}
+
 // NewInvoiceParties binds what an invoice freezes about its parties to the modules that record them.
 func NewInvoiceParties(tx *pg.Transactor) InvoiceParties {
 	pool := tx.Pool()

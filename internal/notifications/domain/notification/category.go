@@ -1,6 +1,9 @@
 package notification
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // Category tags the source-domain of a notification — used by the
 // dedup-key partial unique index + by the inbox UI for icon/colour
@@ -134,27 +137,48 @@ const (
 	CategoryWorkItemReview              Category = "work_item_review"
 	CategoryWorkItemReturned            Category = "work_item_returned"
 	CategoryWorkItemDueSoon             Category = "work_item_due_soon"
+
+	// PBI-50: a company drug licence near or past its end date, a customer payment recorded, an import
+	// finished, and bought marketplace leads waiting for someone.
+	CategoryLicenceExpiry   Category = "licence_expiry"
+	CategoryPaymentReceived Category = "payment_received"
+	CategoryImportDone      Category = "import_done"
+	CategoryNewLead         Category = "new_lead"
 )
 
 // String returns the wire form.
 func (c Category) String() string { return string(c) }
 
+var categories = []Category{
+	CategoryLeadAssigned, CategoryLeadConverted, CategoryOrderConfirmed,
+	CategoryOrderDelivered, CategoryWorkItemAssigned, CategoryWorkItemOverdue,
+	CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder,
+	CategoryMemberHandover, CategoryTargetSet, CategoryApprovalRequested,
+	CategoryApprovalDecided, CategoryInvoiceDueSoon, CategoryInvoiceOverdue,
+	CategoryChequeBounced, CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue,
+	CategoryPurchaseJobWorkReturnDue, CategoryEmailChange, CategoryMembersAdded,
+	CategoryMemberSignedInElsewhere, CategoryAccountSecurity, CategoryMarketplaceAllowance,
+	CategoryExport, CategoryLeaveRequest, CategoryLeaveDecided,
+	CategoryAttendanceCorrection, CategoryAttendanceCorrectionDecided, CategoryDailyReportDue,
+	CategoryDailyReportReturned, CategoryPerformanceReviewShared, CategoryWorkItemReview,
+	CategoryWorkItemReturned, CategoryWorkItemDueSoon, CategoryLicenceExpiry,
+	CategoryPaymentReceived, CategoryImportDone, CategoryNewLead,
+}
+
+// Categories is the closed catalogue, in the order the preferences list shows it.
+func Categories() []Category { return slices.Clone(categories) }
+
 // IsValid reports whether c is in the closed catalogue.
-func (c Category) IsValid() bool {
+func (c Category) IsValid() bool { return slices.Contains(categories, c) }
+
+// Mutable reports whether a member may switch these notices off: notices about the safety of a sign-in
+// always arrive.
+func (c Category) Mutable() bool {
 	switch c {
-	case CategoryLeadAssigned, CategoryLeadConverted, CategoryOrderConfirmed,
-		CategoryOrderDelivered, CategoryWorkItemAssigned, CategoryWorkItemOverdue,
-		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder, CategoryMemberHandover,
-		CategoryTargetSet, CategoryApprovalRequested, CategoryApprovalDecided,
-		CategoryInvoiceDueSoon, CategoryInvoiceOverdue, CategoryChequeBounced,
-		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue, CategoryPurchaseJobWorkReturnDue, CategoryEmailChange, CategoryMembersAdded,
-		CategoryMemberSignedInElsewhere, CategoryAccountSecurity, CategoryMarketplaceAllowance, CategoryExport,
-		CategoryLeaveRequest, CategoryLeaveDecided, CategoryAttendanceCorrection, CategoryAttendanceCorrectionDecided,
-		CategoryDailyReportDue, CategoryDailyReportReturned, CategoryPerformanceReviewShared,
-		CategoryWorkItemReview, CategoryWorkItemReturned, CategoryWorkItemDueSoon:
-		return true
+	case CategoryAccountSecurity, CategoryEmailChange, CategoryMemberSignedInElsewhere:
+		return false
 	}
-	return false
+	return c.IsValid()
 }
 
 // ParseCategory turns an untrusted string into a Category or returns

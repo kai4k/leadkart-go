@@ -25,5 +25,7 @@ func wireNotifications(deps hostDeps) moduleWiring {
 		CompanyClock:         bridges.CrmBusinessDay{Policy: ordersadapters.NewPolicyReplicaRepository(pool, tx)},
 		LeadConverted:        bridges.NewLeadConvertedRecipients(tx, deps.Tree),
 		PeopleApprovers:      bridges.NewPeopleApprovers(tx),
+		LeadAssigners:        bridges.NewCompanyAlertRecipients(tx),
+		CompanyAdmins:        bridges.NewCompanyAlertRecipients(tx),
 	}, deps.Log)}
 }

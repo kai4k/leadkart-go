@@ -317,7 +317,7 @@ func TestImportLogRepository_PerRowChunkAndRetry(t *testing.T) {
 	t.Parallel()
 	repo, tx := newRepo(t)
 	tid := tenancy.ID(uuid.NewString())
-	h := command.NewRecordChunkHandler(repo.Chunks(), repo)
+	h := command.NewRecordChunkHandler(repo.Chunks(), repo, adapters.NewOutboxEnqueuer())
 	imp := uuid.New()
 	base := bulkimport.ChunkFacts{ImportID: imp, Kind: bulkimport.KindBatches, FileName: "import.xlsx", OperatorPersonID: uuid.New()}
 	commit, retry := base, base
