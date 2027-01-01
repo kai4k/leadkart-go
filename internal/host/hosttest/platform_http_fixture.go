@@ -100,7 +100,7 @@ func NewPlatformHTTP(t *testing.T) PlatformHTTP {
 			FailPurchase:            platformcommand.NewFailPurchaseHandler(leads, now),
 			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, bridges.NewLeadAccountCompany(tx), now),
 			ImportContacts:          platformcommand.NewImportContactsHandler(tx, contacts, uploads, platformadapters.NewMobileRegistry(pool), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
-			ApproveUpload:           platformcommand.NewApproveUploadHandler(tx, uploads, outboxEnq, now),
+			ApproveUpload:           platformcommand.NewApproveUploadHandler(tx, uploads, tiers, outboxEnq, now),
 			EditListing:             platformcommand.NewEditListingHandler(leads, tiers, now),
 			UnlistLead:              platformcommand.NewUnlistLeadHandler(leads, now),
 			RelistLead:              platformcommand.NewRelistLeadHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), leads, now),

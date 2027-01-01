@@ -29,7 +29,7 @@ func TestApproveUpload_Once(t *testing.T) {
 	t.Parallel()
 	uploads := platformtest.NewFakeContactUploadRepository()
 	outbox := platformtest.NewFakeOutbox()
-	h := command.NewApproveUploadHandler(platformtest.NewFakeUnitOfWork(uploads), uploads, outbox, nowFunc)
+	h := command.NewApproveUploadHandler(platformtest.NewFakeUnitOfWork(uploads), uploads, platformtest.NewFakeTierReader(), outbox, nowFunc)
 	id := seededUpload(t, uploads)
 	by := unverifiedcontact.MembershipID(ids.NewV7().String())
 	limit := 4
@@ -57,7 +57,7 @@ func TestApproveUpload_RefusesWhatIsWrong(t *testing.T) {
 	t.Parallel()
 	uploads := platformtest.NewFakeContactUploadRepository()
 	outbox := platformtest.NewFakeOutbox()
-	h := command.NewApproveUploadHandler(platformtest.NewFakeUnitOfWork(uploads), uploads, outbox, nowFunc)
+	h := command.NewApproveUploadHandler(platformtest.NewFakeUnitOfWork(uploads), uploads, platformtest.NewFakeTierReader(), outbox, nowFunc)
 	by := unverifiedcontact.MembershipID(ids.NewV7().String())
 
 	err := h.Handle(t.Context(), command.ApproveUploadCommand{UploadID: seededUpload(t, uploads), Tier: platformlead.TierStandard, Reason: " ", By: by})
@@ -68,4 +68,31 @@ func TestApproveUpload_RefusesWhatIsWrong(t *testing.T) {
 	err = h.Handle(t.Context(), command.ApproveUploadCommand{UploadID: contactupload.ID(ids.NewV7().String()), Tier: platformlead.TierStandard, Reason: "r", By: by})
 	require.ErrorIs(t, err, contactupload.ErrNotFound)
 	require.Empty(t, outbox.Events)
+}
+
+// The price and limit are the approval's: a tier changed before the job runs does not move them.
+func TestApproveUpload_ATierChangeAfterApprovalMovesNothing(t *testing.T) {
+	t.Parallel()
+	rig := newUploadRig(t)
+	contacts := rig.addContact(t, "+919800000001", rig.upload, nil)
+	uploads := platformtest.NewFakeContactUploadRepository()
+	outbox := platformtest.NewFakeOutbox()
+	h := command.NewApproveUploadHandler(platformtest.NewFakeUnitOfWork(uploads), uploads, rig.tiers, outbox, nowFunc)
+	u, err := contactupload.New(rig.upload, "april.xlsx", unverifiedcontact.MembershipID(ids.NewV7().String()), nowFunc())
+	require.NoError(t, err)
+	require.NoError(t, u.AddChunk(1, 1))
+	require.NoError(t, uploads.Add(t.Context(), u))
+	require.NoError(t, h.Handle(t.Context(), command.ApproveUploadCommand{UploadID: rig.upload, Tier: platformlead.TierStandard, Reason: "called", By: unverifiedcontact.MembershipID(ids.NewV7().String())}))
+	approved, ok := outbox.Events[0].(integrationevents.ContactUploadApprovedV1)
+	require.True(t, ok)
+
+	want := rig.tiers.Cfg
+	rig.tiers.Cfg.BasePricePaisa, rig.tiers.Cfg.DefaultSaleLimit = want.BasePricePaisa*2, want.DefaultSaleLimit+1
+	require.NoError(t, rig.h.Handle(t.Context(), approved))
+
+	require.Len(t, rig.outbox.Events, 1, "contact %s", contacts)
+	got, ok := rig.outbox.Events[0].(integrationevents.ContactVerifiedV1)
+	require.True(t, ok)
+	require.Equal(t, want.BasePricePaisa, got.BasePricePaisa)
+	require.Equal(t, want.DefaultSaleLimit, got.SaleLimit)
 }

@@ -193,7 +193,7 @@ func (f PlatformHTTP) StartPublishStep(t *testing.T) {
 	s := leadPurchaseStack(t, f.Pool)
 	verifyUpload := platformsubscribers.NewVerifyUploadContacts(platformcommand.NewVerifyUploadContactsHandler(
 		platformadapters.NewContactUploadReader(f.Pool, tx),
-		platformcommand.NewVerifyUploadContactHandler(tx, contacts, platformadapters.NewVerificationCallRepository(f.Pool, tx), platformadapters.NewLeadTierReader(f.Pool), platformadapters.NewOutboxEnqueuer(), time.Now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }), 2))
+		platformcommand.NewVerifyUploadContactHandler(tx, contacts, platformadapters.NewVerificationCallRepository(f.Pool, tx), platformadapters.NewOutboxEnqueuer(), time.Now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }), 2))
 	s.RunRouter(t, platformsubscribers.SupplyHandlers(publish, verifyUpload, platformsubscribers.NewReverifyLeadOnContactReverified(platformcommand.NewReverifyLeadHandler(leads))))
 }
 

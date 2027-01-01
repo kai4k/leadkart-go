@@ -95,7 +95,7 @@ func (r *ContactUploadRepository) UpdateByID(ctx context.Context, id contactuplo
 				v := int32(*a.SaleLimit) //nolint:gosec // G115: 1 to 50, checked by the aggregate
 				p.ApprovalSaleLimit = &v
 			}
-			p.ApprovalPriceOverridePaisa = a.PriceOverridePaisa
+			p.ApprovalPriceOverridePaisa, p.ApprovalBasePricePaisa = a.PriceOverridePaisa, &a.BasePricePaisa
 			p.ApprovedByMembershipID, p.ApprovedAt = pgconv.PgUUID(by), pgconv.PgRequiredTimestamp(a.At)
 		}
 		if err := q.UpdateContactUpload(ctx, p); err != nil {
@@ -145,6 +145,9 @@ func uploadFromRow(row db.PlatformContactUpload) *contactupload.Upload {
 		if row.ApprovalSaleLimit != nil {
 			v := int(*row.ApprovalSaleLimit)
 			a.SaleLimit = &v
+		}
+		if row.ApprovalBasePricePaisa != nil {
+			a.BasePricePaisa = *row.ApprovalBasePricePaisa
 		}
 		s.Approval = a
 	}

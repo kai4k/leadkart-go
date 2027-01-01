@@ -178,7 +178,7 @@ func TestImportContacts_AnApprovedUploadTakesNoMoreChunks(t *testing.T) {
 	_, err := rig.h.Handle(t.Context(), rig.chunk(false, importRow("+919811100041")))
 	require.NoError(t, err)
 	require.NoError(t, rig.uploads.UpdateByID(t.Context(), contactupload.ID(rig.importID.String()), func(u *contactupload.Upload) (bool, error) {
-		return true, u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, Reason: "ok"}, rig.by, nowFunc())
+		return true, u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, Reason: "ok"}, platformtest.NewFakeTierReader().Cfg, rig.by, nowFunc())
 	}))
 	_, err = rig.h.Handle(t.Context(), rig.chunk(false, importRow("+919811100042")))
 	require.ErrorIs(t, err, contactupload.ErrAlreadyApproved)

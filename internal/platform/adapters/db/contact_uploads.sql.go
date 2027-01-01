@@ -64,7 +64,7 @@ func (q *Queries) CountUploadContactStates(ctx context.Context, ids []pgtype.UUI
 
 const getContactUploadByID = `-- name: GetContactUploadByID :one
 SELECT id, file_name, row_count, created_count, uploaded_by_membership_id, uploaded_at,
-       approval_tier, approval_sale_limit, approval_price_override_paisa, approval_reason, approved_by_membership_id, approved_at
+       approval_tier, approval_sale_limit, approval_price_override_paisa, approval_reason, approved_by_membership_id, approved_at, approval_base_price_paisa
 FROM   platform.contact_uploads
 WHERE  id = $1
 `
@@ -85,13 +85,14 @@ func (q *Queries) GetContactUploadByID(ctx context.Context, id pgtype.UUID) (Pla
 		&i.ApprovalReason,
 		&i.ApprovedByMembershipID,
 		&i.ApprovedAt,
+		&i.ApprovalBasePricePaisa,
 	)
 	return i, err
 }
 
 const getContactUploadByIDForUpdate = `-- name: GetContactUploadByIDForUpdate :one
 SELECT id, file_name, row_count, created_count, uploaded_by_membership_id, uploaded_at,
-       approval_tier, approval_sale_limit, approval_price_override_paisa, approval_reason, approved_by_membership_id, approved_at
+       approval_tier, approval_sale_limit, approval_price_override_paisa, approval_reason, approved_by_membership_id, approved_at, approval_base_price_paisa
 FROM   platform.contact_uploads
 WHERE  id = $1
 FOR UPDATE
@@ -114,6 +115,7 @@ func (q *Queries) GetContactUploadByIDForUpdate(ctx context.Context, id pgtype.U
 		&i.ApprovalReason,
 		&i.ApprovedByMembershipID,
 		&i.ApprovedAt,
+		&i.ApprovalBasePricePaisa,
 	)
 	return i, err
 }
@@ -148,7 +150,7 @@ func (q *Queries) InsertContactUpload(ctx context.Context, arg InsertContactUplo
 
 const listContactUploadsNewest = `-- name: ListContactUploadsNewest :many
 SELECT id, file_name, row_count, created_count, uploaded_by_membership_id, uploaded_at,
-       approval_tier, approval_sale_limit, approval_price_override_paisa, approval_reason, approved_by_membership_id, approved_at
+       approval_tier, approval_sale_limit, approval_price_override_paisa, approval_reason, approved_by_membership_id, approved_at, approval_base_price_paisa
 FROM   platform.contact_uploads
 WHERE  (uploaded_at, id) < ($1::timestamptz, $2::uuid)
 ORDER  BY uploaded_at DESC, id DESC
@@ -184,6 +186,7 @@ func (q *Queries) ListContactUploadsNewest(ctx context.Context, arg ListContactU
 			&i.ApprovalReason,
 			&i.ApprovedByMembershipID,
 			&i.ApprovedAt,
+			&i.ApprovalBasePricePaisa,
 		); err != nil {
 			return nil, err
 		}
@@ -197,7 +200,7 @@ func (q *Queries) ListContactUploadsNewest(ctx context.Context, arg ListContactU
 
 const listContactUploadsOldest = `-- name: ListContactUploadsOldest :many
 SELECT id, file_name, row_count, created_count, uploaded_by_membership_id, uploaded_at,
-       approval_tier, approval_sale_limit, approval_price_override_paisa, approval_reason, approved_by_membership_id, approved_at
+       approval_tier, approval_sale_limit, approval_price_override_paisa, approval_reason, approved_by_membership_id, approved_at, approval_base_price_paisa
 FROM   platform.contact_uploads
 WHERE  (uploaded_at, id) > ($1::timestamptz, $2::uuid)
 ORDER  BY uploaded_at ASC, id ASC
@@ -233,6 +236,7 @@ func (q *Queries) ListContactUploadsOldest(ctx context.Context, arg ListContactU
 			&i.ApprovalReason,
 			&i.ApprovedByMembershipID,
 			&i.ApprovedAt,
+			&i.ApprovalBasePricePaisa,
 		); err != nil {
 			return nil, err
 		}
@@ -329,7 +333,7 @@ const updateContactUpload = `-- name: UpdateContactUpload :exec
 UPDATE platform.contact_uploads SET
     row_count = $2, created_count = $3,
     approval_tier = $4, approval_sale_limit = $5, approval_price_override_paisa = $6, approval_reason = $7,
-    approved_by_membership_id = $8, approved_at = $9
+    approved_by_membership_id = $8, approved_at = $9, approval_base_price_paisa = $10
 WHERE id = $1
 `
 
@@ -343,6 +347,7 @@ type UpdateContactUploadParams struct {
 	ApprovalReason             *string
 	ApprovedByMembershipID     pgtype.UUID
 	ApprovedAt                 pgtype.Timestamptz
+	ApprovalBasePricePaisa     *int64
 }
 
 func (q *Queries) UpdateContactUpload(ctx context.Context, arg UpdateContactUploadParams) error {
@@ -356,6 +361,7 @@ func (q *Queries) UpdateContactUpload(ctx context.Context, arg UpdateContactUplo
 		arg.ApprovalReason,
 		arg.ApprovedByMembershipID,
 		arg.ApprovedAt,
+		arg.ApprovalBasePricePaisa,
 	)
 	return err
 }
