@@ -54,7 +54,7 @@ func TestWriteTenantMutationResult_MapsOutcomes(t *testing.T) {
 		{"invalid gstin", gst.ErrInvalid, http.StatusUnprocessableEntity, ErrCodeValidationFailed},
 		{"invalid pan", pan.ErrInvalid, http.StatusUnprocessableEntity, ErrCodeValidationFailed},
 		{"invalid phone", phone.ErrInvalid, http.StatusUnprocessableEntity, ErrCodeValidationFailed},
-		{"platform tenant", command.ErrPlatformTenantUndeletable, http.StatusUnprocessableEntity, ErrCodePlatformTenantUndeletable},
+		{"platform tenant", tenant.ErrPlatformTenant, http.StatusUnprocessableEntity, ErrCodePlatformTenantUndeletable},
 		{"unexpected", errors.New("boom"), http.StatusInternalServerError, ErrCodeInternalError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

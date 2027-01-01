@@ -15,9 +15,7 @@
 //     second membership of one Person in one tenant (mirrors the SQL
 //     unique index uq_memberships_person_tenant), joined_at
 //     ordering on ListForTenant, status='active' + tuple-comparison
-//     keyset on ListForTenantPage, active-only filter on
-//     ExistsActiveSuperAdmin (the fake answers conservatively false since
-//     it has no role-flag knowledge — see method doc).
+//     keyset on ListForTenantPage.
 //   - Single-test-owner pattern: each test creates its OWN
 //     FakeRepository via [NewFakeRepository] — no shared mutable state
 //     across tests. t.Parallel is naturally safe because no two tests
@@ -60,8 +58,7 @@ type FakeRepository struct {
 	// row-level soft-deleted; the aggregate carries a Status enum
 	// (Active / Inactive). Lookups by ID succeed for every row
 	// regardless of status — the contract method that filters is
-	// the `_active_only` variants (ListForTenantPage, ListActiveForPerson,
-	// ExistsActiveSuperAdmin).
+	// the `_active_only` variants (ListForTenantPage, ListActiveForPerson).
 	rows map[memberid.ID]*membership.Membership
 
 	// emails is the person → email the SQL adapter joins for ListByEmails; a test records it
@@ -488,28 +485,6 @@ func (f *FakeRepository) ListCurrentRefsForPersonInTx(_ context.Context, personI
 		return cmp.Compare(a.TenantID.String(), b.TenantID.String())
 	})
 	return out, nil
-}
-
-// ExistsActiveSuperAdmin always returns false in the fake — the
-// Membership aggregate doesn't expose the role's is_super_admin flag
-// (that joins through identity.role_assignments + identity.roles in
-// the SQL adapter). Tests that depend on a true return value should
-// either:
-//
-//   - use a dedicated test double (a per-test override map keyed by
-//     tenancy.ID — see the `permissions` package's resolver test for
-//     prior art), or
-//   - run the test as an integration test against Postgres (the
-//     SQL adapter's ListSuperAdminMembershipsInTenant query is the
-//     source of truth).
-//
-// The conservative-false answer mirrors the empty-tenant case in
-// production — i.e. a tenant with no SuperAdmin role assignments. It
-// does NOT bypass the platform-tenant guard; the suspend
-// command consults this method via the SQL adapter at runtime.
-func (f *FakeRepository) ExistsActiveSuperAdmin(_ context.Context, _ tenancy.ID) (bool, error) {
-
-	return false, nil
 }
 
 // ListForTenantPageByStatus mirrors the SQL adapter for every [membership.StatusFilter].

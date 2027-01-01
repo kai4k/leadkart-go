@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -18,30 +17,6 @@ import (
 // "wrong owner" + "doesn't exist" into a single error to defeat
 // tenant-id enumeration.
 var ErrTenantNotFound = errors.New("tenant: not found")
-
-// ErrPlatformTenantUndeletable is returned when the suspend command targets
-// a tenant that holds an active SuperAdmin role-holder. The platform
-// would lose its operator god-mode if accidentally suspended; this guard
-// short-circuits before any aggregate transition fires.
-//
-// Surfaces as HTTP 422 with a clear message — operators must first
-// move SuperAdmin role-holders off the tenant (or rotate to a
-// different platform tenant) before the suspension is permitted.
-var ErrPlatformTenantUndeletable = errors.New("tenant: cannot delete a tenant that holds an active SuperAdmin role")
-
-// ensureNotPlatformTenant runs the platform-tenant guard check before
-// the suspend transition. Returns ErrPlatformTenantUndeletable
-// if the supplied tenant has any active SuperAdmin role-holder.
-func ensureNotPlatformTenant(ctx context.Context, members membership.Repository, tid tenancy.ID) error {
-	has, err := members.ExistsActiveSuperAdmin(ctx, tid)
-	if err != nil {
-		return fmt.Errorf("platform-tenant guard: %w", err)
-	}
-	if has {
-		return ErrPlatformTenantUndeletable
-	}
-	return nil
-}
 
 // ----- SuspendTenant --------------------------------------------------------
 
@@ -55,36 +30,26 @@ type SuspendTenantCommand struct {
 
 // SuspendTenantHandler runs the suspend flow.
 type SuspendTenantHandler struct {
-	tenants     tenant.Repository
-	memberships membership.Repository
-	now         func() time.Time
+	tenants tenant.Repository
+	now     func() time.Time
 }
 
-// NewSuspendTenantHandler wires the handler. memberships is used to
-// run the platform-tenant guard before transitioning.
-// `now` is the explicit time source per the clock-injection refactor.
-// `now` is required.
-func NewSuspendTenantHandler(tenants tenant.Repository, memberships membership.Repository, now func() time.Time) SuspendTenantHandler {
+// NewSuspendTenantHandler wires the handler. `now` is the explicit time
+// source per the clock-injection refactor. Both are required.
+func NewSuspendTenantHandler(tenants tenant.Repository, now func() time.Time) SuspendTenantHandler {
 	if tenants == nil {
 		panic("command: NewSuspendTenantHandler tenants repository required")
-	}
-	if memberships == nil {
-		panic("command: NewSuspendTenantHandler memberships repository required")
 	}
 	if now == nil {
 		panic("command: NewSuspendTenantHandler now required")
 	}
-	return SuspendTenantHandler{tenants: tenants, memberships: memberships, now: now}
+	return SuspendTenantHandler{tenants: tenants, now: now}
 }
 
-// Handle dispatches to [Tenant.Suspend]. Refuses tenants holding any
-// active SuperAdmin role-holder per [ErrPlatformTenantUndeletable].
+// Handle dispatches to [Tenant.Suspend], which refuses the platform company.
 func (h SuspendTenantHandler) Handle(ctx context.Context, cmd SuspendTenantCommand) error {
 	if cmd.TenantID.IsZero() {
 		return errors.New("suspend_tenant: tenant id required")
-	}
-	if err := ensureNotPlatformTenant(ctx, h.memberships, cmd.TenantID); err != nil {
-		return err
 	}
 	now := h.now()
 	err := h.tenants.UpdateByID(ctx, cmd.TenantID, func(t *tenant.Tenant) (bool, error) {

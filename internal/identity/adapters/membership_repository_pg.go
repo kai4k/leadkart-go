@@ -738,33 +738,6 @@ func (r *MembershipRepository) ListForTenantPage(
 	return out, nil
 }
 
-// ExistsActiveSuperAdmin satisfies [membership.Repository]. Platform-scoped;
-// returns true when the tenant has at least one active Membership with
-// is_super_admin=true.
-func (r *MembershipRepository) ExistsActiveSuperAdmin(
-	ctx context.Context,
-	tenantID tenancy.ID,
-) (bool, error) {
-	tid, err := parseTenantIDForMembership(tenantID)
-	if err != nil {
-		return false, err
-	}
-	var found bool
-	err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
-		q := r.q.WithTx(tx)
-		rows, err := q.ListSuperAdminMembershipsInTenant(ctx, pgconv.PgUUID(tid))
-		if err != nil {
-			return fmt.Errorf("membership repo: list super-admin in tenant: %w", err)
-		}
-		found = len(rows) > 0
-		return nil
-	})
-	if err != nil {
-		return false, err
-	}
-	return found, nil
-}
-
 // ListAllForPerson satisfies [membership.Repository]. Platform-scoped
 // cross-tenant lookup — returns all Memberships (Active + Inactive).
 // Caller must be gated on Platform tier; the repo does not check.

@@ -177,6 +177,9 @@ func (t *Tenant) Version() int64 { return t.version }
 // version of the company that is no longer the current one (C5-1). Callers map it to 409.
 var ErrVersionConflict = errors.New("tenant: version conflict")
 
+// ErrPlatformTenant refuses suspending the platform company: the operators sign in through it.
+var ErrPlatformTenant = errors.New("tenant: the platform company cannot be suspended")
+
 // VersionConflictError carries the version the company is at now, so a stale form can re-read and
 // keep the person's edit.
 type VersionConflictError struct{ Current int64 }
@@ -312,8 +315,11 @@ func (t *Tenant) Activate(now time.Time) error {
 
 // Suspend transitions the tenant to [StatusSuspended]. reason must be
 // non-empty (audit requirement, data-retention.md). Idempotent if already
-// suspended.
+// suspended. The platform company is refused with [ErrPlatformTenant].
 func (t *Tenant) Suspend(reason string, now time.Time) error {
+	if t.slug.String() == tenancy.PlatformSlug {
+		return ErrPlatformTenant
+	}
 	reason = strings.TrimSpace(reason) // stored and emitted trimmed
 	if reason == "" {
 		return fmt.Errorf("%w: suspension reason required for audit", ErrInvalid)

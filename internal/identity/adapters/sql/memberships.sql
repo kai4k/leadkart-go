@@ -286,24 +286,6 @@ JOIN   identity.role_assignments   ra ON ra.membership_id = m.id
 WHERE  ra.role_id = $1
 ORDER  BY m.joined_at, m.id;
 
--- name: ListSuperAdminMembershipsInTenant :many
--- Returns the active Memberships in the supplied tenant that hold a
--- role flagged is_super_admin=true. Powers the platform-tenant
--- deletion guard (cmd 20260507000008): a tenant containing any
--- SuperAdmin role-holder cannot be soft-deleted via the standard
--- tenant lifecycle commands. Queryable in O(1) via the partial index
--- idx_roles_super_admin.
-SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at,
-       m.left_at, m.designation, m.department, m.status_message,
-       m.reports_to, m.created_by_membership_id, m.import_id, m.mobile, m.mobile_set_by_admin, m.joined_on, m.employment_type
-FROM   identity.tenant_memberships m
-JOIN   identity.role_assignments  ra ON ra.membership_id = m.id
-JOIN   identity.roles             r  ON r.id = ra.role_id
-WHERE  m.tenant_id     = $1
-  AND  m.status        = 'active'
-  AND  r.is_super_admin = true
-  AND  r.is_active;
-
 -- name: UpdateMembershipStatus :exec
 UPDATE identity.tenant_memberships
 SET    status  = $2,

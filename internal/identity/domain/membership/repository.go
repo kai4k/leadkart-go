@@ -189,19 +189,6 @@ type Repository interface {
 	// cross-tenant read uses [Repository.ListAllForPerson].
 	ListCurrentRefsForPersonInTx(ctx context.Context, personID person.ID) ([]Ref, error)
 
-	// ExistsActiveSuperAdmin reports whether the supplied tenant has any
-	// active Membership holding a role flagged is_super_admin=true.
-	//
-	// Backstop for the platform-tenant guard: tenants holding
-	// any SuperAdmin role-holder cannot be Suspended via the standard
-	// lifecycle commands — the platform would lose its god-mode operator
-	// surface if accidentally suspended.
-	//
-	// Cross-tenant query — runs under TxScopePlatform. Uses the partial
-	// index idx_roles_super_admin (O(1) where-clause) so the call is
-	// cheap enough to execute on every lifecycle command.
-	ExistsActiveSuperAdmin(ctx context.Context, tenantID tenancy.ID) (bool, error)
-
 	// GetByIDs returns the Memberships of the tenant with the given ids, any
 	// status, in no particular order; an id with no row in the tenant is absent
 	// (not an error). One read however many ids: the batched form of GetByID.

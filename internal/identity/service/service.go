@@ -305,7 +305,7 @@ func New(deps Deps) (Wiring, error) {
 				UpdateTenantAdminContact:       command.NewUpdateTenantAdminContactHandler(tenants, now),
 				UpdateTenantSettings:           command.NewUpdateTenantSettingsHandler(tenants, now),
 				UpdateTenantDisplayPreferences: command.NewUpdateTenantDisplayPreferencesHandler(tenants, now),
-				SuspendTenant:                  command.NewSuspendTenantHandler(tenants, memberships, now),
+				SuspendTenant:                  command.NewSuspendTenantHandler(tenants, now),
 				ActivateTenant:                 command.NewActivateTenantHandler(tenants, now),
 
 				UpdateUserProfile: command.NewUpdateUserProfileHandler(tx, authorityLock, memberships, roles, persons, now),

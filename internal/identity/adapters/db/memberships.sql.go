@@ -1711,62 +1711,6 @@ func (q *Queries) ListSignInCompaniesForPerson(ctx context.Context, personID pgt
 	return items, nil
 }
 
-const listSuperAdminMembershipsInTenant = `-- name: ListSuperAdminMembershipsInTenant :many
-SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at,
-       m.left_at, m.designation, m.department, m.status_message,
-       m.reports_to, m.created_by_membership_id, m.import_id, m.mobile, m.mobile_set_by_admin, m.joined_on, m.employment_type
-FROM   identity.tenant_memberships m
-JOIN   identity.role_assignments  ra ON ra.membership_id = m.id
-JOIN   identity.roles             r  ON r.id = ra.role_id
-WHERE  m.tenant_id     = $1
-  AND  m.status        = 'active'
-  AND  r.is_super_admin = true
-  AND  r.is_active
-`
-
-// Returns the active Memberships in the supplied tenant that hold a
-// role flagged is_super_admin=true. Powers the platform-tenant
-// deletion guard (cmd 20260507000008): a tenant containing any
-// SuperAdmin role-holder cannot be soft-deleted via the standard
-// tenant lifecycle commands. Queryable in O(1) via the partial index
-// idx_roles_super_admin.
-func (q *Queries) ListSuperAdminMembershipsInTenant(ctx context.Context, tenantID pgtype.UUID) ([]IdentityTenantMembership, error) {
-	rows, err := q.db.Query(ctx, listSuperAdminMembershipsInTenant, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []IdentityTenantMembership
-	for rows.Next() {
-		var i IdentityTenantMembership
-		if err := rows.Scan(
-			&i.ID,
-			&i.PersonID,
-			&i.TenantID,
-			&i.Status,
-			&i.JoinedAt,
-			&i.LeftAt,
-			&i.Designation,
-			&i.Department,
-			&i.StatusMessage,
-			&i.ReportsTo,
-			&i.CreatedByMembershipID,
-			&i.ImportID,
-			&i.Mobile,
-			&i.MobileSetByAdmin,
-			&i.JoinedOn,
-			&i.EmploymentType,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const searchCurrentMembersByName = `-- name: SearchCurrentMembersByName :many
 SELECT m.id AS membership_id, p.first_name, p.last_name, m.designation, m.status
 FROM   identity.tenant_memberships m
