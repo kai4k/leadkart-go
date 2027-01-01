@@ -414,14 +414,18 @@ FROM   purchase.materials
 WHERE  tenant_id = $1
 AND    is_active
 AND    reorder_level > 0
-AND    quantity_on_hand <= reorder_level
+AND    quantity_on_hand
+       + COALESCE(($2::bigint[])[array_position($3::uuid[], id)], 0)
+       < reorder_level
 ORDER  BY quantity_on_hand - reorder_level, id
-LIMIT  $2
+LIMIT  $4
 `
 
 type MaterialsBelowReorderParams struct {
-	TenantID pgtype.UUID
-	RowLimit int32
+	TenantID   pgtype.UUID
+	OnOrderQty []int64
+	OnOrderIds []pgtype.UUID
+	RowLimit   int32
 }
 
 type MaterialsBelowReorderRow struct {
@@ -431,9 +435,15 @@ type MaterialsBelowReorderRow struct {
 	ReorderLevel   int64
 }
 
-// Reorder suggestions: active packing material at or under its reorder level, the lowest first.
+// Reorder suggestions: active packing material under its reorder level once what is on order
+// (on_order_ids[i] has on_order_qty[i]) is counted, the lowest first: a covered item takes no slot.
 func (q *Queries) MaterialsBelowReorder(ctx context.Context, arg MaterialsBelowReorderParams) ([]MaterialsBelowReorderRow, error) {
-	rows, err := q.db.Query(ctx, materialsBelowReorder, arg.TenantID, arg.RowLimit)
+	rows, err := q.db.Query(ctx, materialsBelowReorder,
+		arg.TenantID,
+		arg.OnOrderQty,
+		arg.OnOrderIds,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -481,14 +491,12 @@ CROSS  JOIN LATERAL jsonb_array_elements(o.lines) AS l(e)
 WHERE  o.tenant_id = $1
 AND    o.state IN ('placed', 'part_received')
 AND    (l.e ->> 'kind') = $2::text
-AND    (l.e ->> 'item_id') = ANY ($3::text[])
 GROUP  BY 1
 `
 
 type OpenOrderQuantitiesParams struct {
 	TenantID pgtype.UUID
 	Kind     string
-	ItemIds  []string
 }
 
 type OpenOrderQuantitiesRow struct {
@@ -499,7 +507,7 @@ type OpenOrderQuantitiesRow struct {
 // Reorder suggestions: what is on order and not yet received, per item of one kind, over the open orders
 // only (placed or part received: idx_purchase_po_awaiting).
 func (q *Queries) OpenOrderQuantities(ctx context.Context, arg OpenOrderQuantitiesParams) ([]OpenOrderQuantitiesRow, error) {
-	rows, err := q.db.Query(ctx, openOrderQuantities, arg.TenantID, arg.Kind, arg.ItemIds)
+	rows, err := q.db.Query(ctx, openOrderQuantities, arg.TenantID, arg.Kind)
 	if err != nil {
 		return nil, err
 	}

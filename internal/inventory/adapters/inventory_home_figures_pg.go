@@ -103,8 +103,8 @@ func (h *HomeFacts) StockAlerts(ctx context.Context, tenantID tenancy.ID, today 
 // ProductsBelowReorder lists the active products under their reorder level, counting sellable units only
 // (on hand less quarantined, expiry not before the company's sellable bound at today): the same query as
 // the Home's low-stock alert, so Purchase's reorder suggestions and the alert can never disagree. The
-// lowest stock comes first, at most limit.
-func (h *HomeFacts) ProductsBelowReorder(ctx context.Context, tenantID tenancy.ID, today time.Time, limit int) ([]query.LowStockProduct, error) {
+// lowest stock comes first, at most limit. onOrder (units by product id) counts towards the level.
+func (h *HomeFacts) ProductsBelowReorder(ctx context.Context, tenantID tenancy.ID, today time.Time, onOrder map[string]int64, limit int) ([]query.LowStockProduct, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("inventory low stock: parse tenant id: %w", err)
@@ -115,9 +115,18 @@ func (h *HomeFacts) ProductsBelowReorder(ctx context.Context, tenantID tenancy.I
 	}
 	// policy-reads: expiry.stop_months_before
 	minSellable := expiry.MinSellableExpiry(today, pol.Policy.Expiry.StopMonthsBefore)
+	ids, qtys := make([]pgtype.UUID, 0, len(onOrder)), make([]int64, 0, len(onOrder))
+	for s, qty := range onOrder {
+		id, perr := uuid.Parse(s)
+		if perr != nil {
+			return nil, fmt.Errorf("inventory low stock: parse product id: %w", perr)
+		}
+		ids, qtys = append(ids, pgconv.PgUUID(id)), append(qtys, qty)
+	}
 	out := []query.LowStockProduct{}
 	err = h.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := h.q.WithTx(tx).HomeStockLow(ctx, db.HomeStockLowParams{TenantID: pgconv.PgUUID(tid), MinSellable: pgconv.PgDate(minSellable),
+			OnOrderIds: ids, OnOrderQty: qtys,
 			PerKind: int32(limit)}) //nolint:gosec // bounded by the caller (purchase query.ReorderLimit)
 		for _, row := range rows {
 			out = append(out, query.LowStockProduct{ProductID: pgID(row.ProductID), ProductName: row.ProductName, OnHand: row.StockOnHand, ReorderLevel: row.ReorderLevel})

@@ -48,8 +48,8 @@ type PurchaseLowStock struct {
 var _ purchasequery.LowStockReader = PurchaseLowStock{}
 
 // ProductsBelowReorder answers the products under their reorder level, sellable units only.
-func (b PurchaseLowStock) ProductsBelowReorder(ctx context.Context, tenantID tenancy.ID, today time.Time, limit int) ([]purchasequery.LowStockItem, error) {
-	rows, err := b.Query.Handle(ctx, inventoryquery.ProductsBelowReorderQuery{TenantID: tenantID, Today: today, Limit: limit})
+func (b PurchaseLowStock) ProductsBelowReorder(ctx context.Context, tenantID tenancy.ID, today time.Time, onOrder map[string]int64, limit int) ([]purchasequery.LowStockItem, error) {
+	rows, err := b.Query.Handle(ctx, inventoryquery.ProductsBelowReorderQuery{TenantID: tenantID, Today: today, OnOrder: onOrder, Limit: limit})
 	if err != nil {
 		return nil, err
 	}

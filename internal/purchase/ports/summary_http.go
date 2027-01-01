@@ -49,6 +49,8 @@ type ReorderSuggestionDto struct {
 // ReorderSuggestionsResponse is the body of GET /purchase/reorder-suggestions.
 type ReorderSuggestionsResponse struct {
 	Items []ReorderSuggestionDto `json:"items"`
+	// Truncated: more items of a kind need ordering than one answer lists.
+	Truncated bool `json:"truncated"`
 }
 
 // reorderSuggestions answers GET /api/v1/purchase/reorder-suggestions: products (sellable stock, the
@@ -68,8 +70,8 @@ func (s server) reorderSuggestions(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err, "reorder suggestions")
 		return
 	}
-	out := ReorderSuggestionsResponse{Items: make([]ReorderSuggestionDto, 0, len(rows))}
-	for _, x := range rows {
+	out := ReorderSuggestionsResponse{Items: make([]ReorderSuggestionDto, 0, len(rows.Items)), Truncated: rows.Truncated}
+	for _, x := range rows.Items {
 		d := ReorderSuggestionDto{Kind: x.Kind, ItemID: x.ItemID, Name: x.Name, OnHand: x.OnHand, ReorderLevel: x.ReorderLevel,
 			OnOrder: x.OnOrder, SuggestedQty: x.SuggestedQty}
 		if x.Last != nil {

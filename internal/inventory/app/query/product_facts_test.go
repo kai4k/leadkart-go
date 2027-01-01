@@ -27,7 +27,7 @@ func (f *factsFake) ProductNames(context.Context, tenancy.ID, []string) ([]query
 	return f.names, nil
 }
 
-func (f *factsFake) ProductsBelowReorder(_ context.Context, _ tenancy.ID, today time.Time, limit int) ([]query.LowStockProduct, error) {
+func (f *factsFake) ProductsBelowReorder(_ context.Context, _ tenancy.ID, today time.Time, _ map[string]int64, limit int) ([]query.LowStockProduct, error) {
 	f.today, f.limit = today, limit
 	return f.low, nil
 }

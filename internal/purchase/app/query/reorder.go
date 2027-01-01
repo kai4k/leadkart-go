@@ -30,17 +30,18 @@ type LastPurchase struct {
 	ReceivedOn   time.Time
 }
 
-// LowStockReader answers the products under their reorder level, counting sellable stock only (the
-// Inventory rule of its own low-stock alert). Bound at the composition root to Inventory's reader.
+// LowStockReader answers the products under their reorder level once onOrder (units on open orders, by
+// product) is counted as stock, sellable stock only (the Inventory rule of its own low-stock alert), the
+// lowest first, at most limit. Bound at the composition root to Inventory's reader.
 type LowStockReader interface {
-	ProductsBelowReorder(ctx context.Context, tenantID tenancy.ID, today time.Time, limit int) ([]LowStockItem, error)
+	ProductsBelowReorder(ctx context.Context, tenantID tenancy.ID, today time.Time, onOrder map[string]int64, limit int) ([]LowStockItem, error)
 }
 
-// ReorderReader is Purchase's side of the suggestions: packing material at or under its reorder level, what
-// is on order and not yet received, and the last purchase of each item.
+// ReorderReader is Purchase's side of the suggestions: packing material under its reorder level once what
+// is on order is counted, what is on order and not yet received, and the last purchase of each item.
 type ReorderReader interface {
-	MaterialsBelowReorder(ctx context.Context, tenantID tenancy.ID, limit int) ([]LowStockItem, error)
-	OpenOrderQty(ctx context.Context, tenantID tenancy.ID, kind string, itemIDs []string) (map[string]int64, error)
+	MaterialsBelowReorder(ctx context.Context, tenantID tenancy.ID, onOrder map[string]int64, limit int) ([]LowStockItem, error)
+	OpenOrderQty(ctx context.Context, tenantID tenancy.ID, kind string) (map[string]int64, error)
 	LastPurchases(ctx context.Context, tenantID tenancy.ID, kind string, itemIDs []string) (map[string]LastPurchase, error)
 }
 
@@ -66,6 +67,12 @@ type ReorderSuggestionsQuery struct {
 // ReorderLimit bounds each kind of the suggestions (the lowest stock first).
 const ReorderLimit = 100
 
+// ReorderSuggestions is what to order; Truncated says a kind had more than [ReorderLimit] items.
+type ReorderSuggestions struct {
+	Items     []ReorderSuggestion
+	Truncated bool
+}
+
 // ReorderSuggestionsHandler lists what to order (MARG's "order to party" from reorder levels).
 type ReorderSuggestionsHandler struct {
 	stock LowStockReader
@@ -78,48 +85,51 @@ func NewReorderSuggestionsHandler(stock LowStockReader, r ReorderReader) Reorder
 }
 
 // Handle returns the products, then the packing material, still under their reorder level once the open
-// orders are counted.
-func (h ReorderSuggestionsHandler) Handle(ctx context.Context, q ReorderSuggestionsQuery) ([]ReorderSuggestion, error) {
-	products, err := h.stock.ProductsBelowReorder(ctx, q.TenantID, q.Today, ReorderLimit)
-	if err != nil {
-		return nil, fmt.Errorf("purchase query: products below reorder: %w", err)
+// orders are counted. The open orders are read first, so a covered item takes none of the limit.
+func (h ReorderSuggestionsHandler) Handle(ctx context.Context, q ReorderSuggestionsQuery) (ReorderSuggestions, error) {
+	out := ReorderSuggestions{Items: []ReorderSuggestion{}}
+	for _, kind := range []string{ReorderKindProduct, ReorderKindMaterial} {
+		open, err := h.r.OpenOrderQty(ctx, q.TenantID, kind)
+		if err != nil {
+			return ReorderSuggestions{}, fmt.Errorf("purchase query: open order quantities: %w", err)
+		}
+		var items []LowStockItem
+		if kind == ReorderKindProduct {
+			items, err = h.stock.ProductsBelowReorder(ctx, q.TenantID, q.Today, open, ReorderLimit+1)
+		} else {
+			items, err = h.r.MaterialsBelowReorder(ctx, q.TenantID, open, ReorderLimit+1)
+		}
+		if err != nil {
+			return ReorderSuggestions{}, fmt.Errorf("purchase query: %ss below reorder: %w", kind, err)
+		}
+		if len(items) > ReorderLimit {
+			items, out.Truncated = items[:ReorderLimit], true
+		}
+		more, err := h.suggest(ctx, q.TenantID, kind, items, open)
+		if err != nil {
+			return ReorderSuggestions{}, err
+		}
+		out.Items = append(out.Items, more...)
 	}
-	materials, err := h.r.MaterialsBelowReorder(ctx, q.TenantID, ReorderLimit)
-	if err != nil {
-		return nil, fmt.Errorf("purchase query: materials below reorder: %w", err)
-	}
-	out, err := h.suggest(ctx, q.TenantID, ReorderKindProduct, products)
-	if err != nil {
-		return nil, err
-	}
-	more, err := h.suggest(ctx, q.TenantID, ReorderKindMaterial, materials)
-	return append(out, more...), err
+	return out, nil
 }
 
-func (h ReorderSuggestionsHandler) suggest(ctx context.Context, tenantID tenancy.ID, kind string, items []LowStockItem) ([]ReorderSuggestion, error) {
-	out := []ReorderSuggestion{}
+func (h ReorderSuggestionsHandler) suggest(ctx context.Context, tenantID tenancy.ID, kind string, items []LowStockItem, open map[string]int64) ([]ReorderSuggestion, error) {
 	if len(items) == 0 {
-		return out, nil
+		return nil, nil
 	}
 	ids := make([]string, 0, len(items))
 	for _, it := range items {
 		ids = append(ids, it.ItemID)
 	}
-	open, err := h.r.OpenOrderQty(ctx, tenantID, kind, ids)
-	if err != nil {
-		return nil, fmt.Errorf("purchase query: open order quantities: %w", err)
-	}
 	last, err := h.r.LastPurchases(ctx, tenantID, kind, ids)
 	if err != nil {
 		return nil, fmt.Errorf("purchase query: last purchases: %w", err)
 	}
+	out := make([]ReorderSuggestion, 0, len(items))
 	for _, it := range items {
-		need := it.ReorderLevel - it.OnHand - open[it.ItemID]
-		if need <= 0 {
-			continue // already on order
-		}
 		s := ReorderSuggestion{Kind: kind, ItemID: it.ItemID, Name: it.Name, OnHand: it.OnHand, ReorderLevel: it.ReorderLevel,
-			OnOrder: open[it.ItemID], SuggestedQty: need}
+			OnOrder: open[it.ItemID], SuggestedQty: it.ReorderLevel - it.OnHand - open[it.ItemID]}
 		if lp, ok := last[it.ItemID]; ok {
 			s.Last = &lp
 		}
