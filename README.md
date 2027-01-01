@@ -14,9 +14,9 @@ For the wave-by-wave delivery history (Phase 1.5 + Waves 1–9), see [`CLAUDE.md
 
 | Concern | Choice | Why |
 |---|---|---|
-| Language | Go 1.26+ | ADR 0034 |
+| Language | Go 1.27+ | ADR 0034 |
 | Architecture | Modular monolith + Hexagonal (TDL Wild Workouts canon) | ADR 0001, 0002 |
-| Persistence | Postgres + sqlc (pinned v1.31.1) + pgx/v5 | ADR 0004 |
+| Persistence | Postgres + sqlc (pinned v1.32.0) + pgx/v5 | ADR 0004 |
 | Migrations | goose | ADR 0005 |
 | Multi-tenancy | Postgres RLS + `SET LOCAL app.tenant_id` via pgxpool `AfterAcquire` | ADR 0006 |
 | HTTP | stdlib `net/http` ServeMux 1.22+ | ADR 0007 |
@@ -39,7 +39,7 @@ For the wave-by-wave delivery history (Phase 1.5 + Waves 1–9), see [`CLAUDE.md
 
 ## Local development
 
-Requirements: Go 1.26+, Docker Desktop, [Task](https://taskfile.dev/installation/), [Node 22+](https://nodejs.org/) (for `task ci:openapi` Spectral lint), [Air](https://github.com/air-verse/air) for hot reload.
+Requirements: Go 1.27+, Docker Desktop, [Task](https://taskfile.dev/installation/), [Node 26+](https://nodejs.org/) (for `task ci:openapi` Spectral lint), [Air](https://github.com/air-verse/air) for hot reload.
 
 ```bash
 # Start Postgres + Redis

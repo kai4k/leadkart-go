@@ -41,7 +41,7 @@
 # avoids physically copying the build context for every layer.
 # ============================================================================
 
-ARG GO_VERSION=1.26
+ARG GO_VERSION=1.27
 
 # ===========================================================================
 # Stage 1 — Build (shared across all final targets)

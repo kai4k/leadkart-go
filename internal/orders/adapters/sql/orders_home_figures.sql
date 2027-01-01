@@ -157,22 +157,19 @@ ORDER  BY 1;
 -- received_on; a payment's received_at as whole days since day_zero, the first instant of the business day first_day),
 -- then the instant (a receipt's creation, a payment's received_at), then the id. A receipt's instant within its day is its id: receipt ids are UUIDv7 minted with created_at, so the arm orders by (received_on, id), the one index idx_orders_receipts_tenant_date serves (owner, AC3b fix wave). Each arm walks its index in that
 -- order, bounded in its own subquery (ORDER BY + LIMIT): the payments through idx_orders_payments_tenant_received
--- (newest first, then a primary-key lookup of each of the few orders for its customer: a load-bearing fence pinned by
--- the Home plan gate, as with a plain join the planner may drive from the company's orders and sort all of its
--- payments), the receipts through idx_orders_receipts_tenant_date backwards. The merge sorts at most 2 x row_limit
+-- (newest first; a payment names its order's customer, migration 20261217010015), the receipts through idx_orders_receipts_tenant_date backwards. The merge sorts at most 2 x row_limit
 -- rows. day_index counts from first_day; the reader turns it back into the date.
 SELECT x.id, x.customer_lead_id, x.amount_paise, x.day_index, x.at
 FROM (
-    SELECT p.id, o.customer_lead_id, p.amount_paise,
+    SELECT p.id, p.customer_lead_id, p.amount_paise,
            (floor(extract(epoch FROM (p.received_at - sqlc.arg('day_zero')::timestamptz)) / 86400))::int AS day_index,
            p.received_at AS at
-    FROM   (SELECT w.id, w.tenant_id, w.order_id, w.amount_paise, w.received_at
+    FROM   (SELECT w.id, w.customer_lead_id, w.amount_paise, w.received_at
             FROM   orders.payments w
             WHERE  w.tenant_id = sqlc.arg('tenant_id')
             AND    w.kind NOT IN ('refund', 'cheque_return', 'transfer_out')
             ORDER  BY w.received_at DESC, w.id DESC
             LIMIT  sqlc.arg('row_limit')) p
-    JOIN   orders.orders o ON o.tenant_id = p.tenant_id AND o.id = p.order_id
     UNION ALL
     SELECT c.id, c.customer_lead_id, c.amount_paise, (c.received_on - sqlc.arg('first_day')::date)::int AS day_index, c.created_at AS at
     FROM   (SELECT w.id, w.customer_lead_id, w.amount_paise, w.received_on, w.created_at

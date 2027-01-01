@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
-	semconv "go.opentelemetry.io/otel/semconv/v1.27.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
@@ -88,7 +88,7 @@ func TraceContextMiddleware(h message.HandlerFunc) message.HandlerFunc {
 		ctx, span := tracer.Start(parentCtx, spanName,
 			trace.WithSpanKind(trace.SpanKindConsumer),
 			trace.WithAttributes(
-				semconv.MessagingSystemKey.String("watermill"),
+				semconv.MessagingSystemNameKey.String("watermill"),
 				semconv.MessagingOperationTypeProcess,
 				semconv.MessagingDestinationName(eventType),
 				semconv.MessagingMessageID(msg.UUID),

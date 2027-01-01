@@ -134,7 +134,7 @@ func TestArch_ProdComposeImagesAreReleased(t *testing.T) {
 func TestMeta_ProdComposeImagesGateDetects(t *testing.T) {
 	const composeDoc = `
 services:
-  postgres: {image: "postgres:17-alpine"}
+  postgres: {image: "postgres:19-alpine"}
   api: {image: "${API_IMAGE:-ghcr.io/leadkart/leadkart-go-api:latest}"}
   worker: {image: "${WORKER_IMAGE:-ghcr.io/leadkart/leadkart-go-worker:latest}"}
   odd: {image: "${IMAGE_REGISTRY:?}/leadkart-go-reports:${LEADKART_RELEASE:?set it}"}

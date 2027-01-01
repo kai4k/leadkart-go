@@ -18,17 +18,16 @@
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     container_name: leadkart-postgres
     environment:
       POSTGRES_USER: leadkart
       POSTGRES_PASSWORD: leadkart_dev
       POSTGRES_DB: leadkart
-      PGDATA: /var/lib/postgresql/data/pgdata
     ports:
       - "5432:5432"
     volumes:
-      - leadkart_pg_data:/var/lib/postgresql/data
+      - leadkart_pg_data:/var/lib/postgresql
       # init.sql runs ONCE on first boot — provisions leadkart_app +
       # leadkart_test roles per the 3-roles doctrine in multi-tenancy.md.
       # Migrations rely on these roles existing.
@@ -40,7 +39,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: redis:8.12-alpine
     container_name: leadkart-redis
     ports:
       - "6379:6379"

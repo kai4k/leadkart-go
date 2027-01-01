@@ -46,7 +46,7 @@ FROM   purchase.credit_applications a
 WHERE  a.tenant_id   = sqlc.arg('tenant_id')
 AND    a.source_id   = sqlc.arg('source_id')
 AND    a.reverses_id IS NULL
-AND    NOT EXISTS (SELECT 1 FROM purchase.credit_applications r WHERE r.tenant_id = a.tenant_id AND r.reverses_id = a.id)
+AND    (SELECT r.id FROM purchase.credit_applications r WHERE r.tenant_id = a.tenant_id AND r.reverses_id = a.id) IS NULL
 ORDER  BY a.id;
 
 -- The credit-application lists (GET /purchase/credit-applications): a supplier's entries, a source's or a target's,

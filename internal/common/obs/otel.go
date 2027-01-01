@@ -32,7 +32,7 @@ import (
 	// crash-loop). OTel-Go SDK v1.47.x imports semconv/v1.43.0 (checked on the v1.47.0 upgrade; see
 	// go.opentelemetry.io/otel/sdk/resource/builtin.go). Bump in lockstep
 	// with go.mod's go.opentelemetry.io/otel/sdk version on each refresh.
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 

@@ -66,9 +66,9 @@ x-logging: &logging
 
 services:
 
-  # ---- PostgreSQL 17 --------------------------------------------------------
+  # ---- PostgreSQL 19 --------------------------------------------------------
   postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     container_name: leadkart-postgres
     restart: unless-stopped
     ports:
@@ -80,7 +80,7 @@ services:
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
       POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD}  # read by init.sql
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
       # init.sql provisions leadkart_app + leadkart_test roles per the
       # 3-roles doctrine in multi-tenancy.md. Mounted into the standard
       # /docker-entrypoint-initdb.d/ — runs on first boot only.
@@ -112,11 +112,11 @@ services:
           memory: 1G
           cpus: "1.0"
 
-  # ---- Redis 7 --------------------------------------------------------------
+  # ---- Redis 8 --------------------------------------------------------------
   # AUTH-protected + AOF persistence + LRU eviction at 128MB. Redis is a cache
   # (plus short-lived claim keys) with a TTL on every key; it holds no sessions.
   redis:
-    image: redis:7-alpine
+    image: redis:8.12-alpine
     container_name: leadkart-redis
     restart: unless-stopped
     ports:
