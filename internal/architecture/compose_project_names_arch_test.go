@@ -15,7 +15,7 @@ func TestArch_ComposeProjectsAreNamed(t *testing.T) {
 	for file, want := range map[string]string{
 		"compose.yml":        "leadkart",
 		"compose.prod.yml":   "leadkart",
-		"compose.testdb.yml": "leadkart-testdb",
+		"compose.testdb.yml": "leadkart",
 	} {
 		var doc struct {
 			Name string `yaml:"name"`

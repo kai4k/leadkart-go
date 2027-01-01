@@ -1,12 +1,12 @@
 # The permanent services of integration and end-to-end tests, locally and in CI: `task testdb:up` to
-# start, `task testdb:reset` to wipe. No test starts a container of its own. It is its own compose
-# project, not part of the app stack, and stays up between runs, so the migrated database template the
-# tests copy is built only when the migrations change (internal/common/pgtest/template.go). Unit tests
-# never use it.
+# start, `task testdb:reset` to wipe. No test starts a container of its own. It shares the app stack's
+# project name, so both show as one group, but has its own file: stopping or wiping the app leaves it
+# running, and the migrated database template the tests copy is built only when the migrations change
+# (internal/common/pgtest/template.go). Unit tests never use it.
 #
 # Nothing here is worth keeping and nothing here is a secret: durability is off, and the password is a
 # test-only value the harness also hardcodes. It listens on this machine only.
-name: leadkart-testdb
+name: leadkart
 
 services:
   leadkart-testdb:
@@ -35,7 +35,7 @@ services:
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
-      - data:/var/lib/postgresql
+      - testdb_data:/var/lib/postgresql
     healthcheck:
       # -h: over TCP, which the temporary server of the first start does not serve.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "leadkart", "-d", "leadkart_test"]
@@ -44,4 +44,4 @@ services:
       retries: 30
 
 volumes:
-  data:
+  testdb_data:

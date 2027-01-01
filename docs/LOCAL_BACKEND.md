@@ -360,7 +360,7 @@ free again after `docker:down`.
 ## 11. The test database
 
 Integration and end-to-end tests (`//go:build integration`) use one permanent Postgres
-server, `leadkart-testdb` (`docker/compose.testdb.yml`, its own compose project on `127.0.0.1:5433`,
+server, `leadkart-testdb` (`docker/compose.testdb.yml`, its own file in the `leadkart` project, on `127.0.0.1:5433`,
 test-only password written in the file). Unit tests never touch it.
 
 ```bash
