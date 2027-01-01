@@ -21,8 +21,12 @@ package architecture_test
 import (
 	"fmt"
 	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -522,8 +526,8 @@ func checkEveryProblemDetailHasType(t *testing.T, root, _ string) []finding {
 // ----------------------------------------------------------------------------
 //
 // Login / logout / permission-change handlers write audit log entries.
-// Heuristic: handler body calls `audit.Writer.Write` / `auditWriter.Write`
-// OR emits an integration event the AuditMiddleware consumes.
+// Heuristic: the handler file calls something that writes audit, outbox or events (a comment
+// or a string that only names one does not count).
 //
 // Per ADR 0027: the outbox doubles as the audit log. Every state-
 // mutating handler emits at least one integration event — so the
@@ -548,20 +552,13 @@ func checkAuditLogWritesForAuthnEvents(t *testing.T, root, ext string) []finding
 
 	for _, mod := range fxaModules(root) {
 		dir := filepath.Join(filepath.Join(root, "internal"), mod, "app", "command")
+		writers := auditWriters(t, ext, dir)
 		fxaWalk(t, ext, dir, false, func(path string, src []byte) {
 			slashPath := pathToSlash(path)
 			if !authzFileRE.MatchString(slashPath) {
 				return
 			}
-			text := string(src)
-			if strings.Contains(text, "PullEvents") ||
-				strings.Contains(text, "outbox") ||
-				strings.Contains(text, "Outbox") ||
-				strings.Contains(text, "audit") ||
-				strings.Contains(text, "Audit") ||
-				strings.Contains(text, "recordEvent") ||
-				strings.Contains(text, "UpdateByID") || // event drain happens via repo
-				strings.Contains(text, "Revoke(") {
+			if slices.ContainsFunc(parseFuncs(t, path, src), func(fn *ast.FuncDecl) bool { return writers[fn.Name.Name] }) {
 				return
 			}
 			violations = append(violations, violation{file: path})
@@ -571,5 +568,57 @@ func checkAuditLogWritesForAuthnEvents(t *testing.T, root, ext string) []finding
 	for _, v := range violations {
 		out = append(out, finding{key: fxaKey(root, v.file), msg: v.file + " — no audit/outbox/event surface"})
 	}
+	return out
+}
+
+var auditSurfaceRE = regexp.MustCompile(`PullEvents|[Oo]utbox|[Aa]udit|recordEvent|Enqueue|UpdateByID|Revoke$`)
+
+// auditWriters is every function of dir that writes audit or events, by name: it calls such a surface
+// itself, or calls a function of dir that does.
+func auditWriters(t *testing.T, ext, dir string) map[string]bool {
+	t.Helper()
+	calls := map[string][]string{} // a function's name -> the callee expressions in its body
+	fxaWalk(t, ext, dir, false, func(path string, src []byte) {
+		for _, fn := range parseFuncs(t, path, src) {
+			calls[fn.Name.Name] = append(calls[fn.Name.Name], calleesOf(fn)...)
+		}
+	})
+	writers := map[string]bool{}
+	for grew := true; grew; {
+		grew = false
+		for name, callees := range calls {
+			if !writers[name] && slices.ContainsFunc(callees, func(c string) bool {
+				return auditSurfaceRE.MatchString(c) || writers[c[strings.LastIndex(c, ".")+1:]]
+			}) {
+				writers[name], grew = true, true
+			}
+		}
+	}
+	return writers
+}
+
+func parseFuncs(t *testing.T, path string, src []byte) []*ast.FuncDecl {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), path, src, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	var out []*ast.FuncDecl
+	for _, d := range f.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil {
+			out = append(out, fn)
+		}
+	}
+	return out
+}
+
+func calleesOf(fn *ast.FuncDecl) []string {
+	var out []string
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			out = append(out, types.ExprString(call.Fun))
+		}
+		return true
+	})
 	return out
 }
