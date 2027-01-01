@@ -1,0 +1,8 @@
+migrations/20270101000005_locking.sql:idx_events_locking
+migrations/20270101000005_locking.sql:idx_events_old
+migrations/20270101000005_locking.sql:app.events
+migrations/20270101000005_locking.sql:idx_events_in_tx
+migrations/20270101000005_locking.sql:no-transaction
+migrations/20270101000006_unsafe_retry.sql:idx_events_kept
+migrations/20270101000006_unsafe_retry.sql:idx_events_ok
+migrations/20270101000006_unsafe_retry.sql:no-transaction
