@@ -71,7 +71,7 @@ const (
 // String returns the wire form.
 func (o Outcome) String() string { return string(o) }
 
-// Connected reports whether the outcome means the person was spoken to; analytics counts the same set.
+// Connected reports whether the outcome means the person was spoken to.
 func (o Outcome) Connected() bool {
 	switch o {
 	case OutcomeConnected, OutcomeInterested, OutcomeNotInterested, OutcomeCallbackRequested, OutcomeConverted:

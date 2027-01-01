@@ -65,8 +65,12 @@ func booking(orderID, reservationRequestID string, when time.Time) string {
 
 // CallLogged records a call.
 func (s *FactsSubscriber) CallLogged(ctx context.Context, e *crmevents.CrmCallLoggedV1) error {
-	return s.save(ctx, e.TenantIDClaim, activity.Fact{Kind: activity.KindCall, Key: e.CallID.String(), At: e.OccurredAtUTC,
-		MemberID: id(e.LoggedByMembershipID), RefID: id(e.LeadID), Detail: e.Outcome})
+	f := activity.Fact{Kind: activity.KindCall, Key: e.CallID.String(), At: e.OccurredAtUTC,
+		MemberID: id(e.LoggedByMembershipID), RefID: id(e.LeadID)}
+	if e.Connected {
+		f.Detail = activity.DetailConnected
+	}
+	return s.save(ctx, e.TenantIDClaim, f)
 }
 
 // StageChanged records that the member worked the lead.

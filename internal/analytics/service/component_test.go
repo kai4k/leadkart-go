@@ -158,7 +158,7 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 	// two calls in the same days of December and one after them, which a month still running leaves out
 	decemberCall := func(d int) any {
 		return &crmevents.CrmCallLoggedV1{
-			TenantIDClaim: company, CallID: uuid.New(), LeadID: uuid.New(), Outcome: "connected", LoggedByMembershipID: rep,
+			TenantIDClaim: company, CallID: uuid.New(), LeadID: uuid.New(), Outcome: "connected", Connected: true, LoggedByMembershipID: rep,
 			OccurredAtUTC: time.Date(2026, 12, d, 6, 0, 0, 0, time.UTC),
 		}
 	}
@@ -173,7 +173,7 @@ func TestComponent_RepActivity_CountsOnceWhateverTheOrder_AndTargetsFollowReach(
 	events := []any{
 		decemberCall(5), decemberCall(6), decemberCall(25),
 		&crmevents.CrmCallLoggedV1{
-			TenantIDClaim: company, CallID: uuid.New(), LeadID: lead, Outcome: "connected", LoggedByMembershipID: rep, OccurredAtUTC: day(4),
+			TenantIDClaim: company, CallID: uuid.New(), LeadID: lead, Outcome: "connected", Connected: true, LoggedByMembershipID: rep, OccurredAtUTC: day(4),
 		},
 		&ordersevents.QuotationCreatedV1{
 			TenantIDClaim: company, QuotationID: uuid.NewString(), CustomerLeadID: lead.String(), CreatedByMembershipID: rep.String(), CreatedAtUTC: day(5),
