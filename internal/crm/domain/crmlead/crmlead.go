@@ -402,7 +402,7 @@ func NewFromPurchaseSnapshot(id ID, tenantID tenancy.ID, s PurchaseSnapshot, now
 		HasGst:         s.HasGst,
 		ProductRanges:  s.ProductRanges,
 		DosageForms:    s.DosageForms,
-		AddressLine1:   snapshotStreet(s.Street),
+		AddressLine1:   strings.TrimSpace(s.Street),
 		GSTIN:          snapshotGSTIN(s.GstNumber),
 		Extra: ExtraProfile{
 			PanNumber: s.PanNumber,
