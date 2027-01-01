@@ -1,5 +1,5 @@
 // Package company holds what Purchase states about the company it buys for: its tax identity as a
-// purchase document or the ITC-04 return needs it.
+// purchase document or the ITC-04 return needs it, and the parties a document was issued with.
 package company
 
 import (

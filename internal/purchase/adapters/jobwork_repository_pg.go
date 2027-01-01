@@ -57,11 +57,15 @@ func (r *JobWorkRepository) Add(ctx context.Context, c *jobwork.Challan) error {
 		if err != nil {
 			return err
 		}
+		seller, jobWorker, err := marshalParties(c.Parties())
+		if err != nil {
+			return err
+		}
 		if err := r.q.WithTx(tx).InsertJobworkChallan(ctx, db.InsertJobworkChallanParams{
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: c.NumberSeq(), JobWorkerID: pgconv.PgUUID(worker),
 			ChallanDate: pgconv.PgDate(c.ChallanDate()), Purpose: c.Purpose(), State: string(c.State()), Lines: lines, Receipts: receipts,
 			TotalValuePaise: c.TotalValue(), Version: c.Version(), CreatedAt: pgconv.PgRequiredTimestamp(c.CreatedAt()),
-			UpdatedAt: pgconv.PgRequiredTimestamp(c.UpdatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
+			UpdatedAt: pgconv.PgRequiredTimestamp(c.UpdatedAt()), CreatedByMembershipID: pgconv.PgUUID(by), Seller: seller, JobWorker: jobWorker,
 		}); err != nil {
 			return fmt.Errorf("job work repo: insert: %w", err)
 		}
@@ -137,7 +141,11 @@ func rowToChallan(row db.PurchaseJobworkChallan) (*jobwork.Challan, error) {
 	if err := json.Unmarshal(row.Receipts, &receipts); err != nil {
 		return nil, fmt.Errorf("job work repo: receipts: %w", err)
 	}
-	return jobwork.UnmarshalFromDB(jobwork.Snapshot{
+	parties, err := partiesFrom(row.Seller, row.JobWorker)
+	if err != nil {
+		return nil, fmt.Errorf("job work repo: %w", err)
+	}
+	return jobwork.UnmarshalFromDB(jobwork.Snapshot{Parties: parties,
 		ID: jobwork.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, JobWorkerID: pgconv.UUIDFromPg(row.JobWorkerID).String(), ChallanDate: pgconv.TimeFromPgDate(row.ChallanDate),
 		Purpose: row.Purpose, State: jobwork.State(row.State), Lines: lines, Receipts: receipts, TotalValue: row.TotalValuePaise,

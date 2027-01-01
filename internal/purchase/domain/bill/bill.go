@@ -33,6 +33,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
@@ -187,11 +188,14 @@ type NewInput struct {
 	Charges           []ChargeInput
 	// TCSPaise is the tax the supplier collected at source on this invoice.
 	TCSPaise int64
+	// Supplier is the supplier as the bill was entered.
+	Supplier company.Supplier
 	Now      time.Time
 }
 
 // Bill is the aggregate root.
 type Bill struct {
+	supplier           company.Supplier
 	id                 ID
 	tenantID           tenancy.ID
 	numberSeq          int64
@@ -397,7 +401,7 @@ func New(in NewInput) (*Bill, error) {
 	if a.held {
 		review = ReviewNeedsReview
 	}
-	b := &Bill{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, invoiceNo: no, invoiceKey: key,
+	b := &Bill{supplier: in.Supplier, id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, invoiceNo: no, invoiceKey: key,
 		fiscalYear: FiscalYear(in.BillDate), billDate: in.BillDate.UTC(),
 		dueOn:  DueOn(in.BillDate.UTC(), in.Terms.PaymentTermsDays, in.Terms.MSMECapped),
 		review: review, itcEligible: in.ITCEligible && in.Terms.SupplierRegistered,
@@ -569,17 +573,21 @@ type Snapshot struct {
 	CreatedBy          memberid.ID
 	Status             Status
 	Cancellation       Cancellation
+	Supplier           company.Supplier
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *Bill {
-	return &Bill{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, invoiceNo: s.InvoiceNo,
+	return &Bill{supplier: s.Supplier, id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, invoiceNo: s.InvoiceNo,
 		invoiceKey: s.InvoiceKey, fiscalYear: s.FiscalYear, billDate: s.BillDate, dueOn: s.DueOn, review: s.Review,
 		itcEligible: s.ITCEligible, supplierState: s.SupplierState, companyState: s.CompanyState, lines: s.Lines, tax: s.Tax,
 		taxable: s.Taxable, roundOff: s.RoundOff, charges: s.Charges, discount: s.Discount, chargesTaxable: s.ChargesTaxable, chargesExempt: s.ChargesExempt, tcs: s.TCS, paid: s.Paid, debited: s.Debited, outstanding: s.Outstanding,
 		varianceAcceptedBy: s.VarianceAcceptedBy, varianceAcceptedAt: s.VarianceAcceptedAt, version: s.Version,
 		createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, createdBy: s.CreatedBy, status: s.Status, cancellation: s.Cancellation}
 }
+
+// Supplier is the supplier as the bill was entered.
+func (b *Bill) Supplier() company.Supplier { return b.supplier }
 
 // ID returns the primary key.
 func (b *Bill) ID() ID { return b.id }

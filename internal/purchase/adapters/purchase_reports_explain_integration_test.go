@@ -32,17 +32,17 @@ func purchaseReportSeed(t *testing.T) uuid.UUID {
 		`INSERT INTO purchase.suppliers (id, tenant_id, name, kind, state_code, created_at, updated_at, created_by_membership_id)
 		 SELECT md5('prs' || g)::uuid, md5('pr' || (g % 5))::uuid, 'Supplier ' || g, 'other', '27', now(), now(), gen_random_uuid()
 		 FROM generate_series(0, 999) g`,
-		`INSERT INTO purchase.bills (id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
+		`INSERT INTO purchase.bills (supplier, id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
 			supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, outstanding_paise,
 			created_at, updated_at, created_by_membership_id)
-		 SELECT md5('prb' || g)::uuid, md5('pr' || (g % 5))::uuid, g, md5('prs' || (g % 1000))::uuid, 'I' || g, 'I' || g, '2026-27',
+		 SELECT '{}'::jsonb, md5('prb' || g)::uuid, md5('pr' || (g % 5))::uuid, g, md5('prs' || (g % 1000))::uuid, 'I' || g, 'I' || g, '2026-27',
 		        (now() - (g || ' minutes')::interval)::date, current_date + 30, 'ok', '27', '29',
 		        '[{"gst_rate_bps": 500, "taxable_paise": 100, "cgst_paise": 0, "sgst_paise": 0, "igst_paise": 5}]'::jsonb,
 		        100, 0, 0, 5, 105, 105, now(), now(), gen_random_uuid()
 		 FROM generate_series(1, 150000) g`,
-		`INSERT INTO purchase.debit_notes (id, tenant_id, number_seq, supplier_id, bill_id, reason, lines, taxable_paise, igst_paise,
+		`INSERT INTO purchase.debit_notes (seller, supplier, id, tenant_id, number_seq, supplier_id, bill_id, reason, lines, taxable_paise, igst_paise,
 			amount_paise, created_at, created_by_membership_id, status, requested_at)
-		 SELECT gen_random_uuid(), md5('pr' || (g % 5))::uuid, g, md5('prs' || (g % 1000))::uuid, md5('prb' || g)::uuid, 'damaged',
+		 SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pr' || (g % 5))::uuid, g, md5('prs' || (g % 1000))::uuid, md5('prb' || g)::uuid, 'damaged',
 		        '[{"gst_rate_bps": 500, "taxable_paise": 100, "cgst_paise": 0, "sgst_paise": 0, "igst_paise": 5}]'::jsonb,
 		        100, 5, 105, now() - (g || ' minutes')::interval, gen_random_uuid(), 'issued', now()
 		 FROM generate_series(1, 150000) g`,

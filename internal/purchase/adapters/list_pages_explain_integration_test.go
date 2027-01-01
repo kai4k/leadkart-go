@@ -92,8 +92,8 @@ func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, 'Material ' || g, 'material ' || g, 'nos', 0,
 		          now() - (g || ' minutes')::interval, now(), gen_random_uuid()
 		   FROM generate_series(1, 6000) g`,
-		`INSERT INTO purchase.purchase_orders (id, tenant_id, number_seq, supplier_id, state, expected_on, lines, total_paise, version, created_at, updated_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, ` + supplier + `,
+		`INSERT INTO purchase.purchase_orders (seller, supplier, id, tenant_id, number_seq, supplier_id, state, expected_on, lines, total_paise, version, created_at, updated_at, created_by_membership_id)
+		   SELECT CASE WHEN g % 1000 = 10 OR (g / 5) % 4 <> 0 THEN '{}'::jsonb END, CASE WHEN g % 1000 = 10 OR (g / 5) % 4 <> 0 THEN '{}'::jsonb END, gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, ` + supplier + `,
 		          CASE WHEN g % 1000 = 10 THEN 'cancelled' ELSE (ARRAY['draft','placed','part_received','received'])[1 + (g / 5) % 4] END,
 		          current_date + (g % 30), '[]'::jsonb, 100, 0, now() - (g || ' minutes')::interval, now(), gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
@@ -103,9 +103,9 @@ func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 		          jsonb_build_array(jsonb_build_object('item_id', md5('item' || (g % 400))::uuid::text, 'kind', 'product', 'rate_paise', 100)), 0,
 		          now() - (g || ' minutes')::interval, gen_random_uuid(), 'received', now()
 		   FROM generate_series(1, 30000) g`,
-		`INSERT INTO purchase.bills (id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review, supplier_state, company_state,
+		`INSERT INTO purchase.bills (supplier, id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review, supplier_state, company_state,
 		        lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, ` + supplier + `, 'INV' || g, 'INV' || g, '2026-27', current_date, current_date + (g % 90) - 30, 'ok', '29', '29',
+		   SELECT '{}'::jsonb, gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, ` + supplier + `, 'INV' || g, 'INV' || g, '2026-27', current_date, current_date + (g % 90) - 30, 'ok', '29', '29',
 		          '[]'::jsonb, 100, 0, 0, 0, 100, CASE WHEN (g / 5) % 10 = 0 THEN 100 ELSE 0 END, 0, CASE WHEN (g / 5) % 10 = 0 THEN 0 ELSE 100 END, 0,
 		          now() - (g || ' minutes')::interval, now(), gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
@@ -123,12 +123,12 @@ func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 		          now() - (g || ' minutes')::interval, gen_random_uuid(),
 		          CASE WHEN g % 50 = 7 THEN now() END, CASE WHEN g % 50 = 7 THEN 'entered twice' ELSE '' END, CASE WHEN g % 50 = 7 THEN gen_random_uuid() END
 		   FROM generate_series(1, 30000) g`,
-		`INSERT INTO purchase.debit_notes (id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id, status, requested_at)
-		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, ` + supplier + `, 'short', '[]'::jsonb, 100, 100,
+		`INSERT INTO purchase.debit_notes (seller, supplier, id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id, status, requested_at)
+		   SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, ` + supplier + `, 'short', '[]'::jsonb, 100, 100,
 		          now() - (g || ' minutes')::interval, gen_random_uuid(), 'issued', now()
 		   FROM generate_series(1, 30000) g`,
-		`INSERT INTO purchase.jobwork_challans (id, tenant_id, number_seq, job_worker_id, challan_date, state, lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, ` + supplier + `, current_date - (g % 730), (ARRAY['open','closed'])[1 + (g / 5) % 2], '[]'::jsonb, 100, 0,
+		`INSERT INTO purchase.jobwork_challans (seller, job_worker, id, tenant_id, number_seq, job_worker_id, challan_date, state, lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
+		   SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, ` + supplier + `, current_date - (g % 730), (ARRAY['open','closed'])[1 + (g / 5) % 2], '[]'::jsonb, 100, 0,
 		          now() - (g || ' minutes')::interval, now() - ((g % 730) || ' days')::interval, gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
 		// what each company owed at the cut-over: one in ten an advance (a difference, one per supplier), one in
@@ -399,7 +399,7 @@ var namesItsSupplier = []string{
 	"ListGoodsReceiptsPage", "ListGoodsReceiptsPageOfSuppliers", "ListGoodsReceiptsToBillPage", "ListGoodsReceiptsToBillPageOfSuppliers",
 	"ListBillsPage", "ListBillsPageOfSuppliers",
 	"ListDebitNotesPage", "ListDebitNotesPageOfSuppliers", "ListJobworkChallansPage", "ListJobworkChallansPageOfSuppliers",
-	"ListPayablesPage", "ListPayablesPageOfSupplier", "Itc04Sent", "Itc04ReceivedRows", "LastPurchasesOfItems",
+	"ListPayablesPage", "ListPayablesPageOfSupplier", "LastPurchasesOfItems",
 }
 
 // tenantPolicy is the row-level security policy's check, a Filter on every read of a purchase table: it
@@ -580,9 +580,9 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 	for _, s := range []string{
 		`INSERT INTO purchase.suppliers (id, tenant_id, name, kind, state_code, is_active, version, created_at, updated_at, created_by_membership_id)
 		   SELECT md5('pw' || g)::uuid, md5('pw0')::uuid, 'Walk ' || g, 'other', '29', true, 0, now(), now(), gen_random_uuid() FROM generate_series(0, 2) g`,
-		`INSERT INTO purchase.bills (id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review, supplier_state, company_state,
+		`INSERT INTO purchase.bills (supplier, id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review, supplier_state, company_state,
 		        lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, 'W' || g, 'W' || g, '2026-27', ` + day + ` - 30, ` + day + ` + (g % 40) - 20, 'ok', '29', '29',
+		   SELECT '{}'::jsonb, gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, 'W' || g, 'W' || g, '2026-27', ` + day + ` - 30, ` + day + ` + (g % 40) - 20, 'ok', '29', '29',
 		          '[]'::jsonb, 100, 0, 0, 0, 100, CASE WHEN g % 4 = 0 THEN 100 ELSE 0 END, 0, CASE WHEN g % 4 = 0 THEN 0 ELSE 100 END, 0,
 		          ` + at + `, now(), gen_random_uuid()
 		   FROM generate_series(1, 150) g`,
@@ -593,9 +593,9 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 		          CASE WHEN g % 7 = 4 THEN ` + at + ` END, CASE WHEN g % 7 = 4 THEN 'entered twice' ELSE '' END, CASE WHEN g % 7 = 4 THEN gen_random_uuid() END
 		   FROM generate_series(1, 150) g`,
 		// every status: issued, pending against a bill, pending without one, failed (the statement keeps the first two)
-		`INSERT INTO purchase.debit_notes (id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id,
+		`INSERT INTO purchase.debit_notes (seller, supplier, id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id,
 		        status, bill_id, failure_code, failed_at, requested_at)
-		   SELECT gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, 'short', '[]'::jsonb, 100, 100, ` + at + `, gen_random_uuid(),
+		   SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, 'short', '[]'::jsonb, 100, 100, ` + at + `, gen_random_uuid(),
 		          (ARRAY['issued','pending','pending','failed'])[1 + (g / 3) % 4], CASE WHEN (g / 3) % 4 = 1 THEN gen_random_uuid() END,
 		          CASE WHEN (g / 3) % 4 = 3 THEN 'stock' ELSE '' END, CASE WHEN (g / 3) % 4 = 3 THEN ` + at + ` END, ` + at + `
 		   FROM generate_series(1, 150) g`,
@@ -607,8 +607,8 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 		          (ARRAY['received','received','pending','failed'])[1 + (g / 3) % 4], CASE WHEN (g / 3) % 4 = 3 THEN 'stock' ELSE '' END,
 		          CASE WHEN (g / 3) % 4 = 3 THEN ` + at + ` END, ` + at + `
 		   FROM generate_series(1, 150) g`,
-		`INSERT INTO purchase.purchase_orders (id, tenant_id, number_seq, supplier_id, state, expected_on, lines, total_paise, version, created_at, updated_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, (ARRAY['draft','placed','part_received','received','cancelled'])[1 + (g / 3) % 5],
+		`INSERT INTO purchase.purchase_orders (seller, supplier, id, tenant_id, number_seq, supplier_id, state, expected_on, lines, total_paise, version, created_at, updated_at, created_by_membership_id)
+		   SELECT CASE WHEN (g / 3) % 5 <> 0 THEN '{}'::jsonb END, CASE WHEN (g / 3) % 5 <> 0 THEN '{}'::jsonb END, gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, (ARRAY['draft','placed','part_received','received','cancelled'])[1 + (g / 3) % 5],
 		          ` + day + ` + g % 30, '[]'::jsonb, 100, 0, ` + at + `, now(), gen_random_uuid()
 		   FROM generate_series(1, 150) g`,
 		// every kind: a difference a supplier, advances on account, bills (one in four without its number, one in
@@ -622,8 +622,8 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 		          CASE WHEN g % 5 = 0 THEN 100 ELSE 0 END, CASE WHEN g <= 3 OR g % 10 = 1 THEN -100 WHEN g % 5 = 0 THEN 0 ELSE 100 END,
 		          md5('pwimport')::uuid, 0, ` + at + `, now(), gen_random_uuid()
 		   FROM generate_series(1, 300) g`,
-		`INSERT INTO purchase.jobwork_challans (id, tenant_id, number_seq, job_worker_id, challan_date, state, lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, current_date, (ARRAY['open','closed'])[1 + g % 2], '[]'::jsonb, 100, 0,
+		`INSERT INTO purchase.jobwork_challans (seller, job_worker, id, tenant_id, number_seq, job_worker_id, challan_date, state, lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
+		   SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, current_date, (ARRAY['open','closed'])[1 + g % 2], '[]'::jsonb, 100, 0,
 		          ` + at + `, now(), gen_random_uuid()
 		   FROM generate_series(1, 150) g`,
 	} {
@@ -780,26 +780,26 @@ func TestPurchaseSupplierSeeks_WalkAtDenserEstimates(t *testing.T) {
 		   SELECT md5('pd' || g)::uuid, md5('pd0')::uuid, 'Dense ' || g, 'other', '29', true, 0, now(), now(), gen_random_uuid() FROM generate_series(0, 999) g
 		 UNION ALL
 		   SELECT md5('pdx' || g)::uuid, md5('pdt' || (g % 50))::uuid, 'Other ' || g, 'other', '29', true, 0, now(), now(), gen_random_uuid() FROM generate_series(1, 20000) g`,
-		`INSERT INTO purchase.bills (id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review, supplier_state, company_state,
+		`INSERT INTO purchase.bills (supplier, id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review, supplier_state, company_state,
 		        lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 'D' || g, 'D' || g, '2026-27', ` + day + ` - 60, ` + day + ` - g % 30, 'ok', '29', '29',
+		   SELECT '{}'::jsonb, gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 'D' || g, 'D' || g, '2026-27', ` + day + ` - 60, ` + day + ` - g % 30, 'ok', '29', '29',
 		          '[]'::jsonb, 100, 0, 0, 0, 100, 0, 0, 100, 0, ` + at + `, now(), gen_random_uuid()` + docs,
 		`INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, paid_on, on_account_paise, created_at, created_by_membership_id)
 		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 100, 'neft', ` + day + `, 0, ` + at + `, gen_random_uuid()` + docs,
-		`INSERT INTO purchase.debit_notes (id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id, status, requested_at)
-		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 'short', '[]'::jsonb, 100, 100, ` + at + `, gen_random_uuid(), 'issued', ` + at + docs,
+		`INSERT INTO purchase.debit_notes (seller, supplier, id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id, status, requested_at)
+		   SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 'short', '[]'::jsonb, 100, 100, ` + at + `, gen_random_uuid(), 'issued', ` + at + docs,
 		`INSERT INTO purchase.goods_receipts (id, tenant_id, number_seq, supplier_id, supplier_ref, received_on, billing, lines, version, created_at, created_by_membership_id, status, requested_at)
 		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 'CH-' || g, ` + day + `, CASE WHEN ` + half + ` THEN 'unbilled' ELSE 'billed' END,
 		          jsonb_build_array(jsonb_build_object('item_id', md5('item' || g)::uuid::text, 'kind', 'product', 'rate_paise', 100)), 0, ` + at + `, gen_random_uuid(),
 		          'received', ` + at + docs,
-		`INSERT INTO purchase.purchase_orders (id, tenant_id, number_seq, supplier_id, state, expected_on, lines, total_paise, version, created_at, updated_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, CASE WHEN ` + half + ` THEN 'received' ELSE 'placed' END, ` + day + `, '[]'::jsonb, 100, 0, ` + at + `, now(), gen_random_uuid()` + docs,
+		`INSERT INTO purchase.purchase_orders (seller, supplier, id, tenant_id, number_seq, supplier_id, state, expected_on, lines, total_paise, version, created_at, updated_at, created_by_membership_id)
+		   SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, CASE WHEN ` + half + ` THEN 'received' ELSE 'placed' END, ` + day + `, '[]'::jsonb, 100, 0, ` + at + `, now(), gen_random_uuid()` + docs,
 		`INSERT INTO purchase.opening_payables (id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, open_paise, paid_paise, outstanding_paise,
 		        import_id, version, created_at, updated_at, created_by_membership_id)
 		   SELECT gen_random_uuid(), md5('pd0')::uuid, ` + sup + `, 'bill', CASE WHEN ` + half + ` THEN '' ELSE 'D' || g END, ` + day + ` - 60, ` + day + ` - g % 30, 30, 100, 0, 100,
 		          md5('pdimport')::uuid, 0, ` + at + `, now(), gen_random_uuid()` + docs,
-		`INSERT INTO purchase.jobwork_challans (id, tenant_id, number_seq, job_worker_id, challan_date, state, lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, ` + day + `, CASE WHEN ` + half + ` THEN 'open' ELSE 'closed' END, '[]'::jsonb, 100, 0, ` + at + `, now(), gen_random_uuid()` + docs,
+		`INSERT INTO purchase.jobwork_challans (seller, job_worker, id, tenant_id, number_seq, job_worker_id, challan_date, state, lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
+		   SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, ` + day + `, CASE WHEN ` + half + ` THEN 'open' ELSE 'closed' END, '[]'::jsonb, 100, 0, ` + at + `, now(), gen_random_uuid()` + docs,
 	} {
 		_, err = owner.Exec(ctx, s)
 		require.NoError(t, err)

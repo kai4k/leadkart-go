@@ -257,3 +257,8 @@ func NewInvoiceParties(tx *pg.Transactor) InvoiceParties {
 		Leads: crmquery.NewLeadPartyHandler(crmadapters.NewLeadReads(pool, tx)),
 	}
 }
+
+// NewPurchaseSeller binds what a purchase document freezes about the company.
+func NewPurchaseSeller(tx *pg.Transactor) PurchaseSeller {
+	return PurchaseSeller{Parties: NewInvoiceParties(tx)}
+}

@@ -57,9 +57,9 @@ func (q *Queries) InsertAlertEmissionOfKind(ctx context.Context, kind string) er
 }
 
 const insertJobWorkChallan = `-- name: InsertJobWorkChallan :exec
-INSERT INTO purchase.jobwork_challans (id, tenant_id, number_seq, job_worker_id, challan_date, state,
+INSERT INTO purchase.jobwork_challans (seller, job_worker, id, tenant_id, number_seq, job_worker_id, challan_date, state,
         lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
-VALUES ($1::text::uuid, $2::text::uuid, $3::bigint, $4::text::uuid,
+VALUES ('{}'::jsonb, '{}'::jsonb, $1::text::uuid, $2::text::uuid, $3::bigint, $4::text::uuid,
         $5::date, $6::text, '[]'::jsonb, 100, 0, now(), now(), gen_random_uuid())
 `
 
@@ -132,9 +132,9 @@ func (q *Queries) OpeningPayableImportKeys(ctx context.Context, seed string) (Op
 }
 
 const seedChallansOfOneCompany = `-- name: SeedChallansOfOneCompany :exec
-INSERT INTO purchase.jobwork_challans (id, tenant_id, number_seq, job_worker_id, challan_date, state,
+INSERT INTO purchase.jobwork_challans (seller, job_worker, id, tenant_id, number_seq, job_worker_id, challan_date, state,
         lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
-SELECT gen_random_uuid(), md5('jwd0')::uuid, g, md5('jwdsup' || g % 20)::uuid, current_date - g % 700,
+SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('jwd0')::uuid, g, md5('jwdsup' || g % 20)::uuid, current_date - g % 700,
        CASE WHEN g % 10 = 0 THEN 'open' ELSE 'closed' END, '[]'::jsonb, 100, 0, now(), now(), gen_random_uuid()
 FROM generate_series(1, 5000) g
 `

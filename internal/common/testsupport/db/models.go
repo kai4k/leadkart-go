@@ -2423,6 +2423,7 @@ type PurchaseBill struct {
 	ChargesTaxablePaise            int64
 	ChargesExemptPaise             int64
 	TcsPaise                       int64
+	Supplier                       []byte
 }
 
 // The receipts each bill covers, written with the bill (never changed). Serves a receipt's bills by primary key. Tenant-scoped, FORCE RLS.
@@ -2478,6 +2479,8 @@ type PurchaseDebitNote struct {
 	UnappliedPaise int64
 	RoundOffPaise  int64
 	OverBillPaise  int64
+	Seller         []byte
+	Supplier       []byte
 }
 
 type PurchaseDocumentCounter struct {
@@ -2563,6 +2566,8 @@ type PurchaseJobworkChallan struct {
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
 	CreatedByMembershipID uuid.UUID
+	Seller                []byte
+	JobWorker             []byte
 }
 
 type PurchaseMaterial struct {
@@ -2646,6 +2651,8 @@ type PurchasePurchaseOrder struct {
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
 	CreatedByMembershipID uuid.UUID
+	Seller                []byte
+	Supplier              []byte
 }
 
 type PurchaseSupplier struct {

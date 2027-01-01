@@ -40,7 +40,7 @@ func (q *Queries) CashPaidToSupplierOn(ctx context.Context, arg CashPaidToSuppli
 const getDebitNoteByID = `-- name: GetDebitNoteByID :one
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier
 FROM   purchase.debit_notes
 WHERE  id = $1
 `
@@ -73,6 +73,8 @@ func (q *Queries) GetDebitNoteByID(ctx context.Context, id pgtype.UUID) (Purchas
 		&i.UnappliedPaise,
 		&i.RoundOffPaise,
 		&i.OverBillPaise,
+		&i.Seller,
+		&i.Supplier,
 	)
 	return i, err
 }
@@ -80,7 +82,7 @@ func (q *Queries) GetDebitNoteByID(ctx context.Context, id pgtype.UUID) (Purchas
 const getDebitNoteByIDForUpdate = `-- name: GetDebitNoteByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier
 FROM   purchase.debit_notes
 WHERE  id = $1
 FOR UPDATE
@@ -114,6 +116,8 @@ func (q *Queries) GetDebitNoteByIDForUpdate(ctx context.Context, id pgtype.UUID)
 		&i.UnappliedPaise,
 		&i.RoundOffPaise,
 		&i.OverBillPaise,
+		&i.Seller,
+		&i.Supplier,
 	)
 	return i, err
 }
@@ -229,8 +233,8 @@ const insertDebitNote = `-- name: InsertDebitNote :exec
 INSERT INTO purchase.debit_notes (
     id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
     taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-    status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+    status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
 `
 
 type InsertDebitNoteParams struct {
@@ -258,6 +262,8 @@ type InsertDebitNoteParams struct {
 	UnappliedPaise        int64
 	RoundOffPaise         int64
 	OverBillPaise         int64
+	Seller                []byte
+	Supplier              []byte
 }
 
 func (q *Queries) InsertDebitNote(ctx context.Context, arg InsertDebitNoteParams) error {
@@ -286,6 +292,8 @@ func (q *Queries) InsertDebitNote(ctx context.Context, arg InsertDebitNoteParams
 		arg.UnappliedPaise,
 		arg.RoundOffPaise,
 		arg.OverBillPaise,
+		arg.Seller,
+		arg.Supplier,
 	)
 	return err
 }
@@ -528,7 +536,7 @@ func (q *Queries) ListDebitNotesPageOfSuppliers(ctx context.Context, arg ListDeb
 const listLiveDebitNotesOfSupplier = `-- name: ListLiveDebitNotesOfSupplier :many
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier
 FROM   purchase.debit_notes
 WHERE  tenant_id = $1 AND supplier_id = $2 AND status <> 'failed'
 ORDER  BY created_at, id
@@ -575,6 +583,8 @@ func (q *Queries) ListLiveDebitNotesOfSupplier(ctx context.Context, arg ListLive
 			&i.UnappliedPaise,
 			&i.RoundOffPaise,
 			&i.OverBillPaise,
+			&i.Seller,
+			&i.Supplier,
 		); err != nil {
 			return nil, err
 		}

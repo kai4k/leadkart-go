@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
 // Refusals of the cross-module steps and of the orchestration. Each maps to a wire code in ports.
@@ -154,4 +155,16 @@ func companyStateOf(ctx context.Context, r CompanyStateResolver, tenantID tenanc
 // hold (an unbound or failing reader answers another error: a route answers 500, a release is redelivered).
 type HeldRowReader interface {
 	HeldRow(ctx context.Context, tenantID tenancy.ID, rowID uuid.UUID) (bulkimport.HeldRowView, error)
+}
+
+// SellerReader answers the company as it prints itself, with the drug licences valid on day. It reads on a
+// connection of its own: call it before the transaction opens.
+type SellerReader interface {
+	Seller(ctx context.Context, tenantID tenancy.ID, day time.Time) (company.Seller, error)
+}
+
+// supplierParty is the supplier as a document records it.
+func supplierParty(d supplier.Details) company.Supplier {
+	return company.Supplier{Name: d.Name, Address: d.Address, StateCode: d.StateCode, GSTIN: d.GSTIN, PAN: d.PAN,
+		DrugLicence: d.DrugLicence, MfgLicence: d.MfgLicence, Phone: d.Phone, Email: d.Email}
 }

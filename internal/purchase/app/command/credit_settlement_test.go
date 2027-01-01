@@ -184,7 +184,7 @@ func TestIssueDebitNote_LocksTheSupplierFirst(t *testing.T) {
 	sup, b := w.billed()
 	log := &lockLog{}
 	h := command.NewIssueDebitNoteHandler(w.uow, recordingMoneyLock{log}, w.notes, recordingBills{w.bills, log}, w.receipts, w.suppliers,
-		fakeCompany{state: "29"}, w.quarantine, w.nums, clock, func() debitnote.ID { return debitnote.ID(newID()) })
+		fakeCompany{state: "29"}, w.quarantine, w.nums, fakeSeller{}, clock, func() debitnote.ID { return debitnote.ID(newID()) })
 
 	_, err := h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), BillID: b.String(),
 		Reason: debitnote.ReasonShort, Lines: []command.DebitNoteLine{{BillLineNo: 1, Qty: 2}}})

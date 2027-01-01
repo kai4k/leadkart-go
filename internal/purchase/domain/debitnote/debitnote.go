@@ -19,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
@@ -116,11 +117,13 @@ type NewInput struct {
 	RoundOffPaise int64
 	// OverBillPaise is what the named bill no longer owes of the note's amount: it becomes credit.
 	OverBillPaise int64
+	Parties       company.Parties
 	Now           time.Time
 }
 
 // DebitNote is the aggregate root.
 type DebitNote struct {
+	parties           company.Parties
 	id                ID
 	tenantID          tenancy.ID
 	numberSeq         int64
@@ -280,7 +283,7 @@ func New(in NewInput) (*DebitNote, error) {
 		return nil, err
 	}
 	now := in.Now.UTC()
-	d := &DebitNote{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, billID: in.BillID,
+	d := &DebitNote{parties: in.Parties, id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, billID: in.BillID,
 		reason: in.Reason, status: StatusIssued, lines: lines, roundOff: in.RoundOffPaise, overBill: in.OverBillPaise, createdAt: now, createdBy: in.Actor, requestedAt: now}
 	if err := d.checkRoundOff(); err != nil {
 		return nil, err
@@ -445,13 +448,17 @@ type Snapshot struct {
 	Version           int64
 	CreatedAt         time.Time
 	CreatedBy         memberid.ID
+	Parties           company.Parties
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *DebitNote {
-	return &DebitNote{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, billID: s.BillID,
+	return &DebitNote{parties: s.Parties, id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, billID: s.BillID,
 		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, roundOff: s.RoundOffPaise, unapplied: s.UnappliedPaise, overBill: s.OverBillPaise, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
 }
+
+// Parties are the company and supplier the note was issued with.
+func (d *DebitNote) Parties() company.Parties { return d.parties }
 
 // Version is the optimistic-concurrency token.
 func (d *DebitNote) Version() int64 { return d.version }

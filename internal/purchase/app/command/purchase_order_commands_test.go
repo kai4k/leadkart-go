@@ -48,7 +48,7 @@ func TestCreateMaterialHandler_NameIsUniquePerCompany(t *testing.T) {
 func (w *world) orderHandlers() (command.CreatePurchaseOrderHandler, command.ChangePurchaseOrderHandler) {
 	create := command.NewCreatePurchaseOrderHandler(w.uow, w.orders, w.suppliers, w.products, w.materials, w.nums, clock,
 		func() purchaseorder.ID { return purchaseorder.ID(newID()) })
-	change := command.NewChangePurchaseOrderHandler(w.uow, w.orders, w.suppliers, w.products, w.materials, clock)
+	change := command.NewChangePurchaseOrderHandler(w.uow, w.orders, w.suppliers, w.products, w.materials, fakeSeller{}, clock)
 	return create, change
 }
 

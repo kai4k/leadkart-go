@@ -41,7 +41,7 @@ func (s JobWorkChallan) Load(ctx context.Context, q printdoc.LoadQuery) (printdo
 	if err != nil {
 		return nil, err
 	}
-	head, err := s.Letterheads.Letterhead(ctx, q.TenantID, challan.Date)
+	head, err := s.Letterheads.Snapshot(ctx, q.TenantID, challan.Seller)
 	if err != nil {
 		return nil, err
 	}

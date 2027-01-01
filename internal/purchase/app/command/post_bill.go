@@ -141,7 +141,7 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 		d := sup.Details()
 		b, err := bill.New(bill.NewInput{ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor, SupplierID: cmd.SupplierID,
 			InvoiceNo: cmd.InvoiceNo, BillDate: cmd.BillDate, ITCEligible: cmd.ITCEligible, InvoiceTotalPaise: cmd.InvoiceTotalPaise,
-			Lines: lines, Charges: cmd.Charges, TCSPaise: cmd.TCSPaise, Now: h.now(), Terms: billTerms(d, companyState, limits)})
+			Lines: lines, Charges: cmd.Charges, TCSPaise: cmd.TCSPaise, Supplier: supplierParty(d), Now: h.now(), Terms: billTerms(d, companyState, limits)})
 		if err != nil {
 			return err
 		}

@@ -45,7 +45,7 @@ func (s PurchaseOrder) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc
 	if order.Draft {
 		return nil, printdoc.ErrSourceNotReady
 	}
-	head, err := s.Letterheads.Letterhead(ctx, q.TenantID, order.Date)
+	head, err := s.Letterheads.Snapshot(ctx, q.TenantID, order.Seller)
 	if err != nil {
 		return nil, err
 	}

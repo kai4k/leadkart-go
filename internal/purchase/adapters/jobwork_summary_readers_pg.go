@@ -98,13 +98,13 @@ func (r JobWorkReader) Itc04(ctx context.Context, tenantID tenancy.ID, from, to 
 		}
 		for _, x := range sent {
 			out.Sent = append(out.Sent, query.Itc04Sent{ChallanNo: docnumber.Format(docnumber.KindJobWork, x.NumberSeq), ChallanDate: pgconv.TimeFromPgDate(x.ChallanDate),
-				GSTIN: derefText(x.JobWorkerGstin), StateCode: x.JobWorkerState, JobWorker: x.JobWorkerName, LineNo: int(x.LineNo), Description: x.Description,
+				GSTIN: x.JobWorkerGstin, StateCode: x.JobWorkerState, JobWorker: x.JobWorkerName, LineNo: int(x.LineNo), Description: x.Description,
 				HSN: x.Hsn, UQC: x.Uqc, Qty: x.QtySent, ValuePaise: x.ValuePaise, GSTRateBps: int(x.GstRateBps), GoodsType: x.GoodsType})
 		}
 		back, qerr := q.Itc04ReceivedRows(ctx, db.Itc04ReceivedRowsParams{TenantID: tid, FromDate: pgconv.PgDate(from), ToDate: pgconv.PgDate(to), RowLimit: probe})
 		for _, x := range back {
 			out.Received = append(out.Received, query.Itc04Received{ChallanNo: docnumber.Format(docnumber.KindJobWork, x.NumberSeq), ChallanDate: pgconv.TimeFromPgDate(x.ChallanDate),
-				GSTIN: derefText(x.JobWorkerGstin), StateCode: x.JobWorkerState, JobWorker: x.JobWorkerName, ReceiptNo: int(x.ReceiptNo),
+				GSTIN: x.JobWorkerGstin, StateCode: x.JobWorkerState, JobWorker: x.JobWorkerName, ReceiptNo: int(x.ReceiptNo),
 				ReceivedOn: pgconv.TimeFromPg(x.ReceivedOn), ReceiptRef: x.ChallanRef, JobWorkerChallanDate: pgconv.TimeFromPg(x.JwChallanDate),
 				NatureOfJobWork: x.NatureOfJobWork, LineNo: int(x.LineNo), Description: x.Description,
 				HSN: x.Hsn, UQC: x.Uqc, QtyReturned: x.QtyReturned, QtyConsumed: x.QtyConsumed, QtyLost: x.QtyLost})

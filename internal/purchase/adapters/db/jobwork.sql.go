@@ -62,7 +62,7 @@ func (q *Queries) ChallanReturnAlertRows(ctx context.Context, arg ChallanReturnA
 
 const getJobworkChallanByID = `-- name: GetJobworkChallanByID :one
 SELECT id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
-       version, created_at, updated_at, created_by_membership_id
+       version, created_at, updated_at, created_by_membership_id, seller, job_worker
 FROM   purchase.jobwork_challans
 WHERE  id = $1
 `
@@ -85,13 +85,15 @@ func (q *Queries) GetJobworkChallanByID(ctx context.Context, id pgtype.UUID) (Pu
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CreatedByMembershipID,
+		&i.Seller,
+		&i.JobWorker,
 	)
 	return i, err
 }
 
 const getJobworkChallanByIDForUpdate = `-- name: GetJobworkChallanByIDForUpdate :one
 SELECT id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
-       version, created_at, updated_at, created_by_membership_id
+       version, created_at, updated_at, created_by_membership_id, seller, job_worker
 FROM   purchase.jobwork_challans
 WHERE  id = $1
 FOR UPDATE
@@ -115,6 +117,8 @@ func (q *Queries) GetJobworkChallanByIDForUpdate(ctx context.Context, id pgtype.
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CreatedByMembershipID,
+		&i.Seller,
+		&i.JobWorker,
 	)
 	return i, err
 }
@@ -123,8 +127,8 @@ const insertJobworkChallan = `-- name: InsertJobworkChallan :exec
 
 INSERT INTO purchase.jobwork_challans (
     id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
-    version, created_at, updated_at, created_by_membership_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+    version, created_at, updated_at, created_by_membership_id, seller, job_worker
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 `
 
 type InsertJobworkChallanParams struct {
@@ -142,6 +146,8 @@ type InsertJobworkChallanParams struct {
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	Seller                []byte
+	JobWorker             []byte
 }
 
 // Purchase module — job-work challans, balances with the job worker, and the ITC-04 reads.
@@ -161,6 +167,8 @@ func (q *Queries) InsertJobworkChallan(ctx context.Context, arg InsertJobworkCha
 		arg.CreatedAt,
 		arg.UpdatedAt,
 		arg.CreatedByMembershipID,
+		arg.Seller,
+		arg.JobWorker,
 	)
 	return err
 }
@@ -170,8 +178,8 @@ SELECT x.id, x.number_seq, x.challan_date, x.job_worker_id, x.job_worker_name, x
        x.receipt_no, x.received_on, x.challan_ref, x.jw_challan_date, x.nature_of_job_work,
        x.line_no, x.description, x.hsn, x.uqc, x.qty_returned, x.qty_consumed, x.qty_lost
 FROM (
-    SELECT c.id, c.number_seq, c.challan_date, c.job_worker_id, s.name AS job_worker_name, s.gstin AS job_worker_gstin,
-           s.state_code AS job_worker_state,
+    SELECT c.id, c.number_seq, c.challan_date, c.job_worker_id, (c.job_worker->>'name')::text AS job_worker_name, (c.job_worker->>'gstin')::text AS job_worker_gstin,
+           (c.job_worker->>'state_code')::text AS job_worker_state,
            (r.e ->> 'receipt_no')::integer AS receipt_no, (r.e ->> 'received_on')::timestamptz AS received_on,
            (r.e ->> 'challan_ref')::text AS challan_ref,
            (coalesce(r.e ->> 'challan_date', r.e ->> 'received_on'))::timestamptz AS jw_challan_date,
@@ -181,7 +189,6 @@ FROM (
            (rl.e ->> 'qty_returned')::bigint AS qty_returned, (rl.e ->> 'qty_consumed')::bigint AS qty_consumed,
            (coalesce(rl.e ->> 'qty_lost', '0'))::bigint AS qty_lost
     FROM   purchase.jobwork_challans c
-    JOIN   purchase.suppliers s ON s.id = c.job_worker_id
     CROSS  JOIN LATERAL jsonb_array_elements(c.receipts) AS r(e)
     CROSS  JOIN LATERAL jsonb_array_elements(r.e -> 'lines') AS rl(e)
     JOIN   LATERAL jsonb_array_elements(c.lines) AS cl(e) ON (cl.e ->> 'line_no') = (rl.e ->> 'line_no')
@@ -207,7 +214,7 @@ type Itc04ReceivedRowsRow struct {
 	ChallanDate     pgtype.Date
 	JobWorkerID     pgtype.UUID
 	JobWorkerName   string
-	JobWorkerGstin  *string
+	JobWorkerGstin  string
 	JobWorkerState  string
 	ReceiptNo       int32
 	ReceivedOn      pgtype.Timestamptz
@@ -273,15 +280,14 @@ func (q *Queries) Itc04ReceivedRows(ctx context.Context, arg Itc04ReceivedRowsPa
 }
 
 const itc04Sent = `-- name: Itc04Sent :many
-SELECT c.id, c.number_seq, c.challan_date, c.job_worker_id, s.name AS job_worker_name, s.gstin AS job_worker_gstin,
-       s.state_code AS job_worker_state,
+SELECT c.id, c.number_seq, c.challan_date, c.job_worker_id, (c.job_worker->>'name')::text AS job_worker_name, (c.job_worker->>'gstin')::text AS job_worker_gstin,
+       (c.job_worker->>'state_code')::text AS job_worker_state,
        (l.e ->> 'line_no')::integer AS line_no, (l.e ->> 'description')::text AS description,
        (l.e ->> 'hsn')::text AS hsn, (l.e ->> 'uqc')::text AS uqc,
        (coalesce(l.e ->> 'gst_rate_bps', '0'))::integer AS gst_rate_bps,
        (coalesce(l.e ->> 'goods_type', 'inputs'))::text AS goods_type,
        (l.e ->> 'qty_sent')::bigint AS qty_sent, (l.e ->> 'value_paise')::bigint AS value_paise
 FROM   purchase.jobwork_challans c
-JOIN   purchase.suppliers s ON s.id = c.job_worker_id
 CROSS  JOIN LATERAL jsonb_array_elements(c.lines) AS l(e)
 WHERE  c.tenant_id = $1
 AND    c.challan_date BETWEEN $2::date AND $3::date
@@ -302,7 +308,7 @@ type Itc04SentRow struct {
 	ChallanDate    pgtype.Date
 	JobWorkerID    pgtype.UUID
 	JobWorkerName  string
-	JobWorkerGstin *string
+	JobWorkerGstin string
 	JobWorkerState string
 	LineNo         int32
 	Description    string

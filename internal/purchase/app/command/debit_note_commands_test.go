@@ -109,7 +109,7 @@ func TestDebitNote_RateDifferencesAndUnitsShareTheRounding(t *testing.T) {
 			posted, err := w.billHandler(tc.companyState).Handle(t.Context(), bc)
 			require.NoError(t, err)
 			notes := command.NewIssueDebitNoteHandler(w.uow, w.money, w.notes, w.bills, w.receipts, w.suppliers, fakeCompany{state: tc.companyState},
-				w.quarantine, w.nums, clock, func() debitnote.ID { return debitnote.ID(newID()) })
+				w.quarantine, w.nums, fakeSeller{}, clock, func() debitnote.ID { return debitnote.ID(newID()) })
 			for i, s := range tc.steps {
 				reason := debitnote.ReasonShort
 				if s.difference {
@@ -335,7 +335,7 @@ func TestRecordPaymentHandler_CashOverTheLimitWarns(t *testing.T) {
 }
 
 func (w *world) noteHandler() command.IssueDebitNoteHandler {
-	return command.NewIssueDebitNoteHandler(w.uow, w.money, w.notes, w.bills, w.receipts, w.suppliers, fakeCompany{state: "29"}, w.quarantine, w.nums, clock,
+	return command.NewIssueDebitNoteHandler(w.uow, w.money, w.notes, w.bills, w.receipts, w.suppliers, fakeCompany{state: "29"}, w.quarantine, w.nums, fakeSeller{}, clock,
 		func() debitnote.ID { return debitnote.ID(newID()) })
 }
 
@@ -429,7 +429,7 @@ func TestIssueDebitNoteHandler_AShortNoteIsIssuedAtOnce(t *testing.T) {
 }
 
 func (w *world) sendHandler() command.SendJobWorkHandler {
-	return command.NewSendJobWorkHandler(w.uow, fakeMaterialLock{}, w.challans, w.materials, w.suppliers, w.nums, clock,
+	return command.NewSendJobWorkHandler(w.uow, fakeMaterialLock{}, w.challans, w.materials, w.suppliers, w.nums, fakeSeller{}, clock,
 		func() jobwork.ID { return jobwork.ID(newID()) }, newID)
 }
 

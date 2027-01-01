@@ -24,7 +24,7 @@ const (
 // PurchaseRegisterRow is one document at one GST rate. A debit note's money is negative.
 type PurchaseRegisterRow struct {
 	Kind, ID, Number                   string
-	SupplierID, SupplierName, GSTIN    string // name and GSTIN from the supplier master
+	SupplierID, SupplierName, GSTIN    string // name and GSTIN as the document recorded them
 	SupplierState, InvoiceNo           string
 	At                                 time.Time // sort key: the bill date's first instant, or when the note was raised
 	Date                               time.Time // the bill date, or the note's business day

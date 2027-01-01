@@ -282,13 +282,13 @@ WHERE  d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplie
 INSERT INTO purchase.debit_notes (
     id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
     taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-    status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24);
+    status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26);
 
 -- name: GetDebitNoteByID :one
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier
 FROM   purchase.debit_notes
 WHERE  id = $1;
 
@@ -297,7 +297,7 @@ WHERE  id = $1;
 -- supplier's money lock; walks idx_purchase_dn_tenant_supplier_created.
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier
 FROM   purchase.debit_notes
 WHERE  tenant_id = $1 AND supplier_id = $2 AND status <> 'failed'
 ORDER  BY created_at, id;
@@ -305,7 +305,7 @@ ORDER  BY created_at, id;
 -- name: GetDebitNoteByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier
 FROM   purchase.debit_notes
 WHERE  id = $1
 FOR UPDATE;

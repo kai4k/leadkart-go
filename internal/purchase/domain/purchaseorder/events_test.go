@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
 )
 
@@ -13,7 +14,7 @@ func TestPurchaseOrder_StepsRecordTheirFact(t *testing.T) {
 	t.Parallel()
 	placed := func(t *testing.T) *purchaseorder.PurchaseOrder {
 		po := draft(t)
-		require.NoError(t, po.Place(now))
+		require.NoError(t, po.Place(company.Parties{}, now))
 		po.PullEvents()
 		return po
 	}
@@ -31,10 +32,12 @@ func TestPurchaseOrder_StepsRecordTheirFact(t *testing.T) {
 				return purchaseorder.Edited{OrderID: po.ID(), TenantID: po.TenantID(), SupplierID: po.SupplierID(), At: now}
 			}},
 		{"place", draft,
-			func(po *purchaseorder.PurchaseOrder) error { return po.Place(now) }, func(po *purchaseorder.PurchaseOrder) purchaseorder.Event {
+			func(po *purchaseorder.PurchaseOrder) error { return po.Place(company.Parties{}, now) }, func(po *purchaseorder.PurchaseOrder) purchaseorder.Event {
 				return purchaseorder.Placed{OrderID: po.ID(), TenantID: po.TenantID(), SupplierID: po.SupplierID(), At: now}
 			}},
-		{"cancel", placed, func(po *purchaseorder.PurchaseOrder) error { return po.Cancel("ordered twice", now) }, func(po *purchaseorder.PurchaseOrder) purchaseorder.Event {
+		{"cancel", placed, func(po *purchaseorder.PurchaseOrder) error {
+			return po.Cancel("ordered twice", company.Parties{}, now)
+		}, func(po *purchaseorder.PurchaseOrder) purchaseorder.Event {
 			return purchaseorder.Cancelled{OrderID: po.ID(), TenantID: po.TenantID(), SupplierID: po.SupplierID(), At: now}
 		}},
 		{"receive", placed, func(po *purchaseorder.PurchaseOrder) error { return po.ApplyReceipt(full, 0, now) }, func(po *purchaseorder.PurchaseOrder) purchaseorder.Event {

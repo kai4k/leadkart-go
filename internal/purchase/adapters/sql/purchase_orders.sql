@@ -3,18 +3,18 @@
 -- name: InsertPurchaseOrder :exec
 INSERT INTO purchase.purchase_orders (
     id, tenant_id, number_seq, supplier_id, state, expected_on, notes, reason, lines, total_paise,
-    version, created_at, updated_at, created_by_membership_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);
+    version, created_at, updated_at, created_by_membership_id, seller, supplier
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);
 
 -- name: GetPurchaseOrderByID :one
 SELECT id, tenant_id, number_seq, supplier_id, state, expected_on, notes, reason, lines, total_paise,
-       version, created_at, updated_at, created_by_membership_id
+       version, created_at, updated_at, created_by_membership_id, seller, supplier
 FROM   purchase.purchase_orders
 WHERE  id = $1;
 
 -- name: GetPurchaseOrderByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, state, expected_on, notes, reason, lines, total_paise,
-       version, created_at, updated_at, created_by_membership_id
+       version, created_at, updated_at, created_by_membership_id, seller, supplier
 FROM   purchase.purchase_orders
 WHERE  id = $1
 FOR UPDATE;
@@ -22,7 +22,7 @@ FOR UPDATE;
 -- name: UpdatePurchaseOrder :exec
 UPDATE purchase.purchase_orders SET
     supplier_id = $2, state = $3, expected_on = $4, notes = $5, reason = $6, lines = $7, total_paise = $8,
-    version = $9, updated_at = $10
+    version = $9, updated_at = $10, seller = $11, supplier = $12
 WHERE id = $1;
 
 -- name: ListAwaitingOrdersPage :many

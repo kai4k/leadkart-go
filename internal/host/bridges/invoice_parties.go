@@ -2,6 +2,8 @@ package bridges
 
 import (
 	"context"
+	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -78,4 +80,28 @@ func (b InvoiceParties) PrintTerms(ctx context.Context, tenantID tenancy.ID) (in
 		}
 	}
 	return pay, invoice.Terms{InvoiceTerms: f.InvoiceTerms, Declaration: f.Declaration, Jurisdiction: f.Jurisdiction}, nil
+}
+
+// PurchaseSeller answers Purchase with the same company block an invoice freezes.
+type PurchaseSeller struct{ Parties InvoiceParties }
+
+var _ purchasecommand.SellerReader = PurchaseSeller{}
+
+// Seller answers the company as it prints itself, with the licences in force on day.
+func (b PurchaseSeller) Seller(ctx context.Context, tenantID tenancy.ID, day time.Time) (company.Seller, error) {
+	s, err := b.Parties.SellerBlock(ctx, tenantID, day)
+	if err != nil {
+		return company.Seller{}, err
+	}
+	out := company.Seller{
+		LegalName: s.LegalName, DisplayName: s.DisplayName, Street: s.Street, City: s.City, District: s.District,
+		Pincode: s.Pincode, StateCode: s.StateCode, GSTIN: s.GSTIN, PAN: s.PAN,
+		Phone: s.Phone, Email: s.Email, Website: s.Website,
+		LogoFileID: s.LogoFileID, SignatureFileID: s.SignatureFileID,
+		SignatoryName: s.SignatoryName, SignatoryTitle: s.SignatoryTitle,
+	}
+	for _, l := range s.Licences {
+		out.Licences = append(out.Licences, company.Licence(l))
+	}
+	return out, nil
 }

@@ -12,16 +12,15 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
-	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
 // DocumentPurchases answers the documents module's readers of Purchase documents from Purchase's
 // queries (and Inventory's, for batch numbers).
 type DocumentPurchases struct {
-	Suppliers  purchasequery.GetSupplierHandler
 	Orders     purchasequery.GetOrderHandler
 	Bills      purchasequery.GetBillHandler
 	DebitNotes purchasequery.GetDebitNoteHandler
@@ -40,14 +39,15 @@ func (b DocumentPurchases) PurchaseOrder(ctx context.Context, tenantID tenancy.I
 		return none, err
 	}
 	po := v.Order
-	party, err := b.party(ctx, tenantID, po.SupplierID())
-	if err != nil {
-		return none, err
+	var parties company.Parties // none for a draft, which is not printed
+	if po.Parties() != nil {
+		parties = *po.Parties()
 	}
 	facts := documentsquery.PurchaseOrderFacts{
 		Number: purchasequery.PurchaseOrderNumber(po.NumberSeq()), Date: purchasequery.PrintDay(po.CreatedAt()),
 		ExpectedOn: po.ExpectedOn(), Draft: po.State() == purchaseorder.StateDraft,
-		Cancelled: po.State() == purchaseorder.StateCancelled, Notes: po.Notes(), Version: po.Version(), Supplier: party,
+		Cancelled: po.State() == purchaseorder.StateCancelled, Notes: po.Notes(), Version: po.Version(),
+		Seller: purchaseSellerFacts(parties.Seller), Supplier: documentsquery.SupplierFacts(parties.Supplier),
 	}
 	for _, l := range po.Lines() {
 		facts.Lines = append(facts.Lines, documentsquery.PurchaseOrderLineFacts{
@@ -70,14 +70,11 @@ func (b DocumentPurchases) DebitNote(ctx context.Context, tenantID tenancy.ID, i
 		return none, err
 	}
 	note := v.Note
-	party, err := b.party(ctx, tenantID, note.SupplierID())
-	if err != nil {
-		return none, err
-	}
 	cgst, sgst, igst := note.Heads()
 	facts := documentsquery.DebitNoteFacts{
 		Number: purchasequery.DebitNoteNumber(note.NumberSeq()), Date: purchasequery.PrintDay(note.CreatedAt()),
-		Confirmed: note.Status() == debitnote.StatusIssued, Reason: reasonText(note.Reason()), Version: note.Version(), Supplier: party,
+		Confirmed: note.Status() == debitnote.StatusIssued, Reason: reasonText(note.Reason()), Version: note.Version(),
+		Seller: purchaseSellerFacts(note.Parties().Seller), Supplier: documentsquery.SupplierFacts(note.Parties().Supplier),
 		TaxablePaise: note.Taxable(), CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst, AmountPaise: note.Amount(),
 	}
 	if note.BillID() != "" {
@@ -113,13 +110,10 @@ func (b DocumentPurchases) JobWorkChallan(ctx context.Context, tenantID tenancy.
 		return none, err
 	}
 	challan := v.Challan
-	party, err := b.party(ctx, tenantID, challan.JobWorkerID())
-	if err != nil {
-		return none, err
-	}
 	facts := documentsquery.JobWorkChallanFacts{
 		Number: purchasequery.ChallanNumber(challan.NumberSeq()), Date: challan.ChallanDate(), ReturnDueOn: challan.ReturnDueOn(),
-		Purpose: challan.Purpose(), Version: challan.Version(), JobWorker: party, TotalPaise: challan.TotalValue(),
+		Purpose: challan.Purpose(), Version: challan.Version(), TotalPaise: challan.TotalValue(),
+		Seller: purchaseSellerFacts(challan.Parties().Seller), JobWorker: documentsquery.SupplierFacts(challan.Parties().Supplier),
 	}
 	for _, l := range challan.Lines() {
 		facts.Lines = append(facts.Lines, documentsquery.JobWorkLineFacts{
@@ -128,20 +122,6 @@ func (b DocumentPurchases) JobWorkChallan(ctx context.Context, tenantID tenancy.
 		})
 	}
 	return facts, nil
-}
-
-// party is the supplier or job worker a document is addressed to; a document always has one, so one
-// that is missing is a fault, not an absent document.
-func (b DocumentPurchases) party(ctx context.Context, tenantID tenancy.ID, id string) (documentsquery.SupplierFacts, error) {
-	v, err := b.Suppliers.Handle(ctx, purchasequery.GetSupplierQuery{TenantID: tenantID, SupplierID: supplier.ID(id)})
-	if err != nil {
-		return documentsquery.SupplierFacts{}, fmt.Errorf("supplier of the document: %w", err)
-	}
-	d := v.Supplier.Details()
-	return documentsquery.SupplierFacts{
-		Name: d.Name, Address: d.Address, StateCode: d.StateCode, GSTIN: d.GSTIN, PAN: d.PAN,
-		DrugLicence: d.DrugLicence, MfgLicence: d.MfgLicence, Phone: d.Phone, Email: d.Email,
-	}, nil
 }
 
 func (b DocumentPurchases) batchNumber(ctx context.Context, tenantID tenancy.ID, id string) (string, error) {
@@ -162,4 +142,21 @@ func reasonText(r debitnote.Reason) string {
 		return ""
 	}
 	return strings.ToUpper(words[:1]) + words[1:]
+}
+
+func purchaseSellerFacts(s company.Seller) documentsquery.SellerFacts {
+	facts := documentsquery.SellerFacts{
+		Company: documentsquery.CompanyFacts{
+			LegalName: s.LegalName, DisplayName: s.DisplayName, Street: s.Street, City: s.City, District: s.District,
+			Pincode: s.Pincode, StateCode: s.StateCode, GSTIN: s.GSTIN, PAN: s.PAN,
+		},
+		Print: documentsquery.PrintFacts{
+			LogoFileID: s.LogoFileID, SignatureFileID: s.SignatureFileID, Phone: s.Phone, Email: s.Email,
+			Website: s.Website, SignatoryName: s.SignatoryName, SignatoryTitle: s.SignatoryTitle,
+		},
+	}
+	for _, l := range s.Licences {
+		facts.Licences = append(facts.Licences, documentsquery.LicenceFacts(l))
+	}
+	return facts
 }

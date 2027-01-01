@@ -23,6 +23,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
 
+type noSeller struct{}
+
+func (noSeller) Seller(context.Context, tenancy.ID, time.Time) (company.Seller, error) {
+	return company.Seller{}, nil
+}
+
 type registeredIn29 struct{}
 
 func (registeredIn29) CompanyGST(_ context.Context, tid tenancy.ID) (company.GST, error) {
@@ -82,7 +88,7 @@ func TestPurchaseSettle_GoodsReceiptAndDebitNoteOnAOneConnectionPool(t *testing.
 	require.NoError(t, bills.Add(ctx, bl))
 
 	note, err := command.NewIssueDebitNoteHandler(tx, adapters.NewSupplierMoneyLock(pool), adapters.NewDebitNoteRepository(pool, tx), bills, receipts,
-		adapters.NewSupplierRepository(pool, tx), registeredIn29{}, pooledQuarantine{pool}, adapters.NewDocumentNumberAllocator(pool), creditNow,
+		adapters.NewSupplierRepository(pool, tx), registeredIn29{}, pooledQuarantine{pool}, adapters.NewDocumentNumberAllocator(pool), noSeller{}, creditNow,
 		func() debitnote.ID { return debitnote.ID(newID()) }).
 		Handle(ctx, command.IssueDebitNoteCommand{TenantID: b.tid, Actor: b.actor, SupplierID: sup.String(), BillID: bl.ID().String(), Reason: debitnote.ReasonDamaged,
 			Lines: []command.DebitNoteLine{{ProductID: item, BatchID: batch, Qty: 1}}})

@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
@@ -150,11 +151,14 @@ type NewInput struct {
 	ChallanDate time.Time
 	Purpose     string
 	Lines       []LineInput
-	Now         time.Time
+	// Parties are the company and the job worker (Supplier).
+	Parties company.Parties
+	Now     time.Time
 }
 
 // Challan is the aggregate root.
 type Challan struct {
+	parties     company.Parties
 	id          ID
 	tenantID    tenancy.ID
 	numberSeq   int64
@@ -198,7 +202,7 @@ func New(in NewInput) (*Challan, error) {
 		return nil, err
 	}
 	now := in.Now.UTC()
-	c := &Challan{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, jobWorkerID: in.JobWorkerID,
+	c := &Challan{parties: in.Parties, id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, jobWorkerID: in.JobWorkerID,
 		challanDate: in.ChallanDate.UTC(), purpose: purpose, state: StateOpen, lines: lines, totalValue: total,
 		createdAt: now, updatedAt: now, createdBy: in.Actor}
 	c.recordEvent(Sent{ChallanID: c.id, TenantID: c.tenantID, JobWorkerID: c.jobWorkerID, At: now})
@@ -343,14 +347,18 @@ type Snapshot struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	CreatedBy   memberid.ID
+	Parties     company.Parties
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *Challan {
-	return &Challan{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, jobWorkerID: s.JobWorkerID, challanDate: s.ChallanDate,
+	return &Challan{parties: s.Parties, id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, jobWorkerID: s.JobWorkerID, challanDate: s.ChallanDate,
 		purpose: s.Purpose, state: s.State, lines: s.Lines, receipts: s.Receipts, totalValue: s.TotalValue, version: s.Version,
 		createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, createdBy: s.CreatedBy}
 }
+
+// Parties are the company and job worker the challan was issued with.
+func (c *Challan) Parties() company.Parties { return c.parties }
 
 // ID returns the primary key.
 func (c *Challan) ID() ID { return c.id }
@@ -380,7 +388,7 @@ func (c *Challan) State() State { return c.state }
 func (c *Challan) Lines() []Line { return append([]Line(nil), c.lines...) }
 
 // Receipts returns a copy of the receipts.
-func (c *Challan) Receipts() []Receipt { return append([]Receipt(nil), c.receipts...) }
+func (c *Challan) Receipts() []Receipt { return append([]Receipt{}, c.receipts...) }
 
 // TotalValue is the declared value sent.
 func (c *Challan) TotalValue() int64 { return c.totalValue }

@@ -21,6 +21,8 @@ Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/
 
 - `GET /api/v1/orders/credit-notes/{creditNoteId}` now answers for a note against an imported opening bill: `against.kind` is `opening_bill`, and `order_id` and `invoice_id` are absent.
 - Pre-launch: migration `20270102110000` fills nothing, so a development database holding receipts, deposited deposit slips or credit notes against opening bills must be recreated.
+- Purchase orders once sent, debit notes, job-work challans and bills keep the company and supplier (or job worker) facts: their prints, the purchase registers and ITC-04 answer those, not the master's current name, GSTIN, address or drug licence. No shape changes. Migration `20270102120000` also fills nothing, so a development database holding sent purchase orders, debit notes, job-work challans or bills must be recreated.
+- `GET /api/v1/purchase/job-work/itc-04` no longer answers 500 for a period holding a challan with no receipts.
 
 ## Documents are printed by the web (PBI-85/86, ADR 0097)
 

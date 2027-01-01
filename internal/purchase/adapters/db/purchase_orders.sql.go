@@ -13,7 +13,7 @@ import (
 
 const getPurchaseOrderByID = `-- name: GetPurchaseOrderByID :one
 SELECT id, tenant_id, number_seq, supplier_id, state, expected_on, notes, reason, lines, total_paise,
-       version, created_at, updated_at, created_by_membership_id
+       version, created_at, updated_at, created_by_membership_id, seller, supplier
 FROM   purchase.purchase_orders
 WHERE  id = $1
 `
@@ -36,13 +36,15 @@ func (q *Queries) GetPurchaseOrderByID(ctx context.Context, id pgtype.UUID) (Pur
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CreatedByMembershipID,
+		&i.Seller,
+		&i.Supplier,
 	)
 	return i, err
 }
 
 const getPurchaseOrderByIDForUpdate = `-- name: GetPurchaseOrderByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, state, expected_on, notes, reason, lines, total_paise,
-       version, created_at, updated_at, created_by_membership_id
+       version, created_at, updated_at, created_by_membership_id, seller, supplier
 FROM   purchase.purchase_orders
 WHERE  id = $1
 FOR UPDATE
@@ -66,6 +68,8 @@ func (q *Queries) GetPurchaseOrderByIDForUpdate(ctx context.Context, id pgtype.U
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CreatedByMembershipID,
+		&i.Seller,
+		&i.Supplier,
 	)
 	return i, err
 }
@@ -74,8 +78,8 @@ const insertPurchaseOrder = `-- name: InsertPurchaseOrder :exec
 
 INSERT INTO purchase.purchase_orders (
     id, tenant_id, number_seq, supplier_id, state, expected_on, notes, reason, lines, total_paise,
-    version, created_at, updated_at, created_by_membership_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+    version, created_at, updated_at, created_by_membership_id, seller, supplier
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 `
 
 type InsertPurchaseOrderParams struct {
@@ -93,6 +97,8 @@ type InsertPurchaseOrderParams struct {
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	Seller                []byte
+	Supplier              []byte
 }
 
 // Purchase module — purchase-order queries. Lines are jsonb (written whole under the row lock).
@@ -112,6 +118,8 @@ func (q *Queries) InsertPurchaseOrder(ctx context.Context, arg InsertPurchaseOrd
 		arg.CreatedAt,
 		arg.UpdatedAt,
 		arg.CreatedByMembershipID,
+		arg.Seller,
+		arg.Supplier,
 	)
 	return err
 }
@@ -499,7 +507,7 @@ func (q *Queries) ListPurchaseOrdersPageOfSuppliers(ctx context.Context, arg Lis
 const updatePurchaseOrder = `-- name: UpdatePurchaseOrder :exec
 UPDATE purchase.purchase_orders SET
     supplier_id = $2, state = $3, expected_on = $4, notes = $5, reason = $6, lines = $7, total_paise = $8,
-    version = $9, updated_at = $10
+    version = $9, updated_at = $10, seller = $11, supplier = $12
 WHERE id = $1
 `
 
@@ -514,6 +522,8 @@ type UpdatePurchaseOrderParams struct {
 	TotalPaise int64
 	Version    int64
 	UpdatedAt  pgtype.Timestamptz
+	Seller     []byte
+	Supplier   []byte
 }
 
 func (q *Queries) UpdatePurchaseOrder(ctx context.Context, arg UpdatePurchaseOrderParams) error {
@@ -528,6 +538,8 @@ func (q *Queries) UpdatePurchaseOrder(ctx context.Context, arg UpdatePurchaseOrd
 		arg.TotalPaise,
 		arg.Version,
 		arg.UpdatedAt,
+		arg.Seller,
+		arg.Supplier,
 	)
 	return err
 }

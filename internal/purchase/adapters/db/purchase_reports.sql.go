@@ -201,7 +201,7 @@ func (q *Queries) ListMSMEOutstanding(ctx context.Context, arg ListMSMEOutstandi
 }
 
 const listPurchaseLines = `-- name: ListPurchaseLines :many
-SELECT b.id, b.bill_date, b.invoice_no, coalesce(s.name, '')::text AS supplier_name, coalesce(s.drug_licence, '')::text AS drug_licence,
+SELECT b.id, b.bill_date, b.invoice_no, coalesce(b.supplier->>'name', '')::text AS supplier_name, coalesce(b.supplier->>'drug_licence', '')::text AS drug_licence,
        l.n::int AS line_no, coalesce(l.e->>'description', '')::text AS description, coalesce(l.e->>'hsn', '')::text AS hsn,
        (l.e->>'qty')::bigint AS qty, (l.e->>'rate_paise')::bigint AS rate_paise, (l.e->>'taxable_paise')::bigint AS taxable_paise,
        ((l.e->>'cgst_paise')::bigint + (l.e->>'sgst_paise')::bigint + (l.e->>'igst_paise')::bigint)::bigint AS tax_paise,
@@ -209,7 +209,6 @@ SELECT b.id, b.bill_date, b.invoice_no, coalesce(s.name, '')::text AS supplier_n
        coalesce(x.e->>'expiry_date', '')::text AS expiry_date, coalesce((x.e->>'free_qty')::bigint, 0)::bigint AS free_qty
 FROM   purchase.bills b
 CROSS  JOIN LATERAL jsonb_array_elements(b.lines) WITH ORDINALITY AS l(e, n)
-LEFT   JOIN purchase.suppliers s ON s.tenant_id = b.tenant_id AND s.id = b.supplier_id
 LEFT   JOIN purchase.goods_receipts g ON g.tenant_id = b.tenant_id AND g.id = (l.e->>'grn_id')::uuid
 LEFT   JOIN LATERAL (
        SELECT y.e FROM jsonb_array_elements(g.lines) AS y(e) WHERE (y.e->>'line_no')::int = (l.e->>'grn_line_no')::int
@@ -256,7 +255,6 @@ type ListPurchaseLinesRow struct {
 
 // Rule 65: one row per line of a live bill, with the batch of its receipt line and the supplier's licence.
 // shortcut: free quantity belongs to the receipt line, so a line billed in parts shows it on each bill.
-// LEFT only so that the planner cannot drive from suppliers and lose the date index (the FK holds)
 func (q *Queries) ListPurchaseLines(ctx context.Context, arg ListPurchaseLinesParams) ([]ListPurchaseLinesRow, error) {
 	rows, err := q.db.Query(ctx, listPurchaseLines,
 		arg.TenantID,
@@ -305,12 +303,11 @@ func (q *Queries) ListPurchaseLines(ctx context.Context, arg ListPurchaseLinesPa
 
 const listPurchaseRegisterBills = `-- name: ListPurchaseRegisterBills :many
 
-SELECT b.id, b.number_seq, b.supplier_id, coalesce(s.name, '')::text AS supplier_name, coalesce(s.gstin, '')::text AS supplier_gstin,
+SELECT b.id, b.number_seq, b.supplier_id, coalesce(b.supplier->>'name', '')::text AS supplier_name, coalesce(b.supplier->>'gstin', '')::text AS supplier_gstin,
        b.supplier_state, b.invoice_no, b.bill_date, b.itc_eligible,
        (b.review = 'needs_review')::boolean AS held, b.tcs_paise,
        r.rate_bps, r.taxable_paise, r.cgst_paise, r.sgst_paise, r.igst_paise, r.first_row
 FROM   purchase.bills b
-LEFT   JOIN purchase.suppliers s ON s.tenant_id = b.tenant_id AND s.id = b.supplier_id
 CROSS  JOIN LATERAL (
        SELECT x.rate::int AS rate_bps, sum(x.taxable)::bigint AS taxable_paise, sum(x.cgst)::bigint AS cgst_paise,
               sum(x.sgst)::bigint AS sgst_paise, sum(x.igst)::bigint AS igst_paise,
@@ -375,7 +372,6 @@ type ListPurchaseRegisterBillsRow struct {
 // The purchase registers (ADR 0094 reports). Bills walk (tenant_id, bill_date, id), debit notes
 // (tenant_id, created_at, id), both forward. A document is one row per GST rate, so the keyset is
 // (date or time, id, rate) and the screen and its file read the same statement.
-// LEFT only so that the planner cannot drive from suppliers and lose the date index (the FK holds)
 func (q *Queries) ListPurchaseRegisterBills(ctx context.Context, arg ListPurchaseRegisterBillsParams) ([]ListPurchaseRegisterBillsRow, error) {
 	rows, err := q.db.Query(ctx, listPurchaseRegisterBills,
 		arg.RateBps,
@@ -425,12 +421,11 @@ func (q *Queries) ListPurchaseRegisterBills(ctx context.Context, arg ListPurchas
 }
 
 const listPurchaseRegisterNotes = `-- name: ListPurchaseRegisterNotes :many
-SELECT d.id, d.number_seq, d.supplier_id, coalesce(s.name, '')::text AS supplier_name, coalesce(s.gstin, '')::text AS supplier_gstin,
-       coalesce(b.supplier_state, s.state_code, '')::text AS supplier_state, coalesce(b.invoice_no, '')::text AS invoice_no,
+SELECT d.id, d.number_seq, d.supplier_id, coalesce(d.supplier->>'name', '')::text AS supplier_name, coalesce(d.supplier->>'gstin', '')::text AS supplier_gstin,
+       coalesce(b.supplier_state, d.supplier->>'state_code', '')::text AS supplier_state, coalesce(b.invoice_no, '')::text AS invoice_no,
        d.created_at, coalesce(b.itc_eligible, true)::boolean AS itc_eligible,
        r.rate_bps, r.taxable_paise, r.cgst_paise, r.sgst_paise, r.igst_paise
 FROM   purchase.debit_notes d
-LEFT   JOIN purchase.suppliers s ON s.tenant_id = d.tenant_id AND s.id = d.supplier_id
 LEFT   JOIN purchase.bills b ON b.tenant_id = d.tenant_id AND b.id = d.bill_id
 CROSS  JOIN LATERAL (
        SELECT (l.e->>'gst_rate_bps')::int AS rate_bps, sum((l.e->>'taxable_paise')::bigint)::bigint AS taxable_paise,
