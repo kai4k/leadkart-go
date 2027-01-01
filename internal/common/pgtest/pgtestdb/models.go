@@ -1145,6 +1145,8 @@ type InventoryBatch struct {
 	ReplacedByBatchID pgtype.UUID
 	// A re-batch of this batch that has not finished. NULL otherwise.
 	RebatchInTransit []byte
+	BlockedAt        pgtype.Timestamptz
+	BlockReason      *string
 }
 
 // no-author: event-fed projection of the company policy (ADR 0070); the actor is in companysettings.policy_history

@@ -32,7 +32,7 @@ SELECT id, product_id, tenant_id, batch_number,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
        import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key,
-       committed_at, replaced_by_batch_id, rebatch_in_transit
+       committed_at, replaced_by_batch_id, rebatch_in_transit, blocked_at, block_reason
 FROM   inventory.batches
 WHERE  id = $1;
 
@@ -49,7 +49,7 @@ SELECT id, product_id, tenant_id, batch_number,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
        import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key,
-       committed_at, replaced_by_batch_id, rebatch_in_transit
+       committed_at, replaced_by_batch_id, rebatch_in_transit, blocked_at, block_reason
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    batch_number = sqlc.arg(batch_number)::text;
@@ -84,7 +84,9 @@ SET    quantity_on_hand = $2,
        supplier_id      = sqlc.narg(supplier_id),
        pending_maker_key = sqlc.narg(pending_maker_key),
        opening_stock_pending = sqlc.narg(opening_stock_pending),
-       committed_at     = COALESCE(committed_at, sqlc.narg(committed_at))
+       committed_at     = COALESCE(committed_at, sqlc.narg(committed_at)),
+       blocked_at       = sqlc.narg(blocked_at),
+       block_reason     = sqlc.narg(block_reason)
 WHERE  id = $1
 AND    version = sqlc.arg(version_expected);
 
@@ -164,7 +166,7 @@ SELECT t.id, t.product_id, t.tenant_id, t.batch_number,
        t.quantity_reserved, t.quantity_quarantined,
        t.supplier_id, t.operator_person_id,
        t.import_id, t.source_key, t.pending_maker_key, t.opening_stock_pending, t.batch_number_key,
-       t.committed_at, t.replaced_by_batch_id, t.rebatch_in_transit
+       t.committed_at, t.replaced_by_batch_id, t.rebatch_in_transit, t.blocked_at, t.block_reason
 FROM   (SELECT k.id, k.expiry_date
         FROM   (SELECT id, NULL::date AS expiry_date FROM no_expiry
                 UNION ALL
@@ -197,7 +199,7 @@ SELECT id, product_id, tenant_id, batch_number,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
        import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key,
-       committed_at, replaced_by_batch_id, rebatch_in_transit
+       committed_at, replaced_by_batch_id, rebatch_in_transit, blocked_at, block_reason
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -205,6 +207,7 @@ AND    expiry_date IS NOT NULL
 AND    expiry_date >= sqlc.arg('min_sellable')::date
 AND    mrp_paise IS NOT NULL
 AND    batch_number IS NOT NULL
+AND    blocked_at IS NULL
 ORDER  BY expiry_date ASC, id ASC;
 
 -- name: ListBatchesForExpiryScan :many
@@ -243,7 +246,7 @@ LEFT JOIN inventory.batches b
     AND b.quantity_on_hand - b.quantity_quarantined > 0
     AND b.expiry_date >= sqlc.arg('min_sellable')::date
     AND b.mrp_paise IS NOT NULL
-    AND b.batch_number IS NOT NULL
+    AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL
 WHERE  p.tenant_id = $1
 AND    p.is_active
 AND    p.reorder_level > 0
@@ -267,10 +270,11 @@ SELECT id, product_id, tenant_id, batch_number,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
        import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key,
-       committed_at, replaced_by_batch_id, rebatch_in_transit
+       committed_at, replaced_by_batch_id, rebatch_in_transit, blocked_at, block_reason
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
+AND    blocked_at IS NULL
 AND    (batch_number IS NULL OR expiry_date IS NULL OR (mrp_paise IS NULL AND expiry_date >= sqlc.arg('min_sellable')::date))
 ORDER  BY batch_number IS NOT NULL, expiry_date IS NOT NULL, created_at ASC, id ASC;
 
@@ -349,7 +353,7 @@ SELECT id, product_id, tenant_id, batch_number,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
        import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key,
-       committed_at, replaced_by_batch_id, rebatch_in_transit
+       committed_at, replaced_by_batch_id, rebatch_in_transit, blocked_at, block_reason
 FROM   inventory.batches
 WHERE  id = ANY(sqlc.arg(ids)::uuid[])
 ORDER  BY id
@@ -377,7 +381,9 @@ SET    quantity_on_hand             = u.quantity_on_hand,
        supplier_id                  = u.supplier_id,
        pending_maker_key            = NULLIF(u.pending_maker_key, ''),
        opening_stock_pending        = NULLIF(u.opening_stock_pending, ''),
-       committed_at                 = COALESCE(b.committed_at, u.committed_at)
+       committed_at                 = COALESCE(b.committed_at, u.committed_at),
+       blocked_at                   = u.blocked_at,
+       block_reason                 = NULLIF(u.block_reason, '')
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(quantities_on_hand)::bigint[]) AS quantity_on_hand,
                unnest(sqlc.arg(versions)::bigint[]) AS version,
@@ -394,7 +400,9 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(supplier_ids)::uuid[]) AS supplier_id,
                unnest(sqlc.arg(pending_maker_keys)::text[]) AS pending_maker_key,
                unnest(sqlc.arg(opening_stocks_pending)::text[]) AS opening_stock_pending,
-               unnest(sqlc.arg(committed_ats)::timestamptz[]) AS committed_at) AS u
+               unnest(sqlc.arg(committed_ats)::timestamptz[]) AS committed_at,
+               unnest(sqlc.arg(blocked_ats)::timestamptz[]) AS blocked_at,
+               unnest(sqlc.arg(block_reasons)::text[]) AS block_reason) AS u
 WHERE  b.id = u.id;
 
 -- name: ListBatchIDsByPendingMakerKeys :many

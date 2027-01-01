@@ -144,6 +144,26 @@ func TestFromDomainEvent_Corrected(t *testing.T) {
 		Reason: "typed wrong", CorrectedByMembership: actor, OccurredAtUTC: at.UTC(),
 	}, gotB)
 
+	gotBlocked, err := FromDomainEvent(batch.BlockedEvent{
+		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenancy.ID(tid.String()),
+		ActorID: memberid.ID(actor.String()), Reason: "recall", At: at,
+	})
+	require.NoError(t, err)
+	require.Equal(t, BatchBlockedV1{
+		BatchID: bid, ProductID: pid, TenantIDClaim: tid,
+		Reason: "recall", BlockedByMembership: actor, OccurredAtUTC: at.UTC(),
+	}, gotBlocked)
+
+	gotUnblocked, err := FromDomainEvent(batch.UnblockedEvent{
+		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenancy.ID(tid.String()),
+		ActorID: memberid.ID(actor.String()), Reason: "cleared", At: at,
+	})
+	require.NoError(t, err)
+	require.Equal(t, BatchUnblockedV1{
+		BatchID: bid, ProductID: pid, TenantIDClaim: tid,
+		Reason: "cleared", UnblockedByMembership: actor, OccurredAtUTC: at.UTC(),
+	}, gotUnblocked)
+
 	gotP, err := FromDomainEvent(product.CorrectedEvent{
 		ProductID: product.ID(pid.String()), TenantID: tenancy.ID(tid.String()),
 		ActorID: memberid.ID(actor.String()), ChangedFields: []string{"hsn_code"}, Reason: "typed wrong", At: at,

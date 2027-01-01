@@ -119,15 +119,15 @@ LEFT   JOIN LATERAL (
            SELECT SUM(b.quantity_on_hand)    AS stock_on_hand,
                   SUM(b.quantity_reserved)   AS stock_reserved,
                   SUM(b.quantity_quarantined) AS stock_quarantined,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL
                            THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_available,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL THEN 0
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL THEN 0
                            ELSE b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined END) AS stock_unsellable,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL
                            THEN b.quantity_on_hand - b.quantity_quarantined ELSE 0 END) AS stock_sellable,
                   MIN(b.expiry_date) FILTER (WHERE b.expiry_date >= sqlc.arg('min_sellable')::date
                                               AND  b.mrp_paise IS NOT NULL
-                                              AND  b.batch_number IS NOT NULL
+                                              AND  b.batch_number IS NOT NULL AND b.blocked_at IS NULL
                                               AND  b.quantity_on_hand - b.quantity_quarantined > 0) AS earliest_expiry
            FROM   inventory.batches b
            WHERE  b.product_id = p.id
@@ -189,15 +189,15 @@ LEFT   JOIN LATERAL (
            SELECT SUM(b.quantity_on_hand)    AS stock_on_hand,
                   SUM(b.quantity_reserved)   AS stock_reserved,
                   SUM(b.quantity_quarantined) AS stock_quarantined,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL
                            THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_available,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL THEN 0
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL THEN 0
                            ELSE b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined END) AS stock_unsellable,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL
                            THEN b.quantity_on_hand - b.quantity_quarantined ELSE 0 END) AS stock_sellable,
                   MIN(b.expiry_date) FILTER (WHERE b.expiry_date >= sqlc.arg('min_sellable')::date
                                               AND  b.mrp_paise IS NOT NULL
-                                              AND  b.batch_number IS NOT NULL
+                                              AND  b.batch_number IS NOT NULL AND b.blocked_at IS NULL
                                               AND  b.quantity_on_hand - b.quantity_quarantined > 0) AS earliest_expiry
            FROM   inventory.batches b
            WHERE  b.product_id = p.id
@@ -267,15 +267,15 @@ LEFT   JOIN LATERAL (
            SELECT SUM(b.quantity_on_hand)    AS stock_on_hand,
                   SUM(b.quantity_reserved)   AS stock_reserved,
                   SUM(b.quantity_quarantined) AS stock_quarantined,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL
                            THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_available,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL THEN 0
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL THEN 0
                            ELSE b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined END) AS stock_unsellable,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL
                            THEN b.quantity_on_hand - b.quantity_quarantined ELSE 0 END) AS stock_sellable,
                   MIN(b.expiry_date) FILTER (WHERE b.expiry_date >= sqlc.arg('min_sellable')::date
                                               AND  b.mrp_paise IS NOT NULL
-                                              AND  b.batch_number IS NOT NULL
+                                              AND  b.batch_number IS NOT NULL AND b.blocked_at IS NULL
                                               AND  b.quantity_on_hand - b.quantity_quarantined > 0) AS earliest_expiry
            FROM   inventory.batches b
            WHERE  b.product_id = p.id
@@ -375,7 +375,7 @@ LEFT   JOIN LATERAL (
            WHERE  sb.product_id  = p.id
            AND    sb.expiry_date >= sqlc.arg('min_sellable')::date
            AND    sb.quantity_on_hand - sb.quantity_reserved - sb.quantity_quarantined > 0
-           AND    sb.batch_number IS NOT NULL
+           AND    sb.batch_number IS NOT NULL AND sb.blocked_at IS NULL
        ) b ON true
 WHERE  p.tenant_id = sqlc.arg('tenant_id')::uuid;
 
@@ -612,15 +612,15 @@ LEFT   JOIN LATERAL (
            SELECT SUM(b.quantity_on_hand)    AS stock_on_hand,
                   SUM(b.quantity_reserved)   AS stock_reserved,
                   SUM(b.quantity_quarantined) AS stock_quarantined,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL
                            THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_available,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL THEN 0
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL THEN 0
                            ELSE b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined END) AS stock_unsellable,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL
                            THEN b.quantity_on_hand - b.quantity_quarantined ELSE 0 END) AS stock_sellable,
                   MIN(b.expiry_date) FILTER (WHERE b.expiry_date >= sqlc.arg('min_sellable')::date
                                               AND  b.mrp_paise IS NOT NULL
-                                              AND  b.batch_number IS NOT NULL
+                                              AND  b.batch_number IS NOT NULL AND b.blocked_at IS NULL
                                               AND  b.quantity_on_hand - b.quantity_quarantined > 0) AS earliest_expiry
            FROM   inventory.batches b
            WHERE  b.product_id = p.id

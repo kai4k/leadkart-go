@@ -287,6 +287,8 @@ func writeStockChangeError(w http.ResponseWriter, r *http.Request, log *slog.Log
 		return
 	}
 	switch {
+	case errors.Is(err, batch.ErrBlocked):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeBatchBlocked, err.Error())
 	case errors.Is(err, batch.ErrExpired):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeBatchExpired, err.Error())
 	case errors.Is(err, stockchange.ErrNotFound):

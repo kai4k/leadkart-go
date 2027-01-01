@@ -232,6 +232,10 @@ type BatchDto struct {
 	// Committed is true once the batch has been reserved, sold or returned to its maker: its printed
 	// details are then not corrected.
 	Committed bool `json:"committed"`
+	// Blocked is a recall: none of the batch is reserved, shipped or released until it is unblocked.
+	// BlockReason says why; null while it is not blocked.
+	Blocked     bool    `json:"blocked"`
+	BlockReason *string `json:"block_reason"`
 	// ReplacedByBatchID and RebatchInTransit are for the re-batch of a committed batch; both are null.
 	ReplacedByBatchID *string         `json:"replaced_by_batch_id"`
 	RebatchInTransit  json.RawMessage `json:"rebatch_in_transit"`
@@ -427,7 +431,10 @@ const (
 	ErrCodeInvalidSelection     = "invalid_selection"
 	ErrCodeTooManyProducts      = "too_many_products"
 	// ErrCodeBatchCommitted: the batch has been reserved, sold or returned to its maker.
-	ErrCodeBatchCommitted   = "batch_committed"
+	ErrCodeBatchCommitted = "batch_committed"
+	// ErrCodeBatchBlocked: the batch is blocked (recall). ErrCodeBatchNotBlocked: an unblock of one that is not.
+	ErrCodeBatchBlocked     = "batch_blocked"
+	ErrCodeBatchNotBlocked  = "batch_not_blocked"
 	ErrCodeBatchNumberTaken = "batch_number_taken"
 	// ErrCodeNothingToCorrect: a correction that names no change.
 	ErrCodeNothingToCorrect = "nothing_to_correct"
@@ -476,6 +483,12 @@ type CorrectBatchRequest struct {
 	MRPPaise                   *int64     `json:"mrp_paise,omitzero"`
 	ManufacturerName           *string    `json:"manufacturer_name,omitzero"`
 	ManufacturingLicenceNumber *string    `json:"manufacturing_licence_number,omitzero"`
+}
+
+// BlockBatchRequest — POST /api/v1/inventory/batches/{batchId}/block and /unblock.
+type BlockBatchRequest struct {
+	// Reason says why, up to 500 characters; required.
+	Reason string `json:"reason"`
 }
 
 // CorrectProductRequest — POST /api/v1/inventory/products/{productId}/corrections: changes the

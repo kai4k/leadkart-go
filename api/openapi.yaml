@@ -7173,6 +7173,64 @@ paths:
         '409': { description: '`batch_committed`: the batch has been reserved, sold or returned to its maker. `batch_number_taken` (`errors{batch_number: [batch_number_taken]}`): another batch of the product has that batch number. `concurrency_conflict`: the batch changed at the same moment; retry.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: '`field_not_set` (`errors{<member>: [field_not_set]}`): the batch has no value there yet; fill it with `PATCH /inventory/batches/{batchId}`. `nothing_to_correct` (no member differs from the batch) or `validation_failed` (rules on `CorrectBatchRequest`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
+  /api/v1/inventory/batches/{batchId}/block:
+    post:
+      tags: [inventory]
+      summary: Block (recall) a Batch
+      description: |
+        Requires `inventory.stock.block`. No unit of a blocked batch is reserved, shipped or released from quarantine, units already reserved included. Stock can still be quarantined, returned to the maker or written off.
+      parameters:
+        - $ref: '#/components/parameters/XCommandIdRequired'
+        - { $ref: '#/components/parameters/BatchId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BlockBatchRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The batch, as `GET /inventory/batches/{batchId}` returns it (ADR 0074)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BatchDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: '`batch_blocked`: the batch is blocked already. `concurrency_conflict`: the batch changed at the same moment; retry.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: '`validation_failed`: `reason` is empty or over 500 characters.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /api/v1/inventory/batches/{batchId}/unblock:
+    post:
+      tags: [inventory]
+      summary: Lift the block on a Batch
+      description: |
+        Requires `inventory.stock.unblock`. The batch is sold again under the usual expiry rules.
+      parameters:
+        - $ref: '#/components/parameters/XCommandIdRequired'
+        - { $ref: '#/components/parameters/BatchId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BlockBatchRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The batch, as `GET /inventory/batches/{batchId}` returns it (ADR 0074)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BatchDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: '`batch_not_blocked`: the batch is not blocked. `concurrency_conflict`: the batch changed at the same moment; retry.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: '`validation_failed`: `reason` is empty or over 500 characters.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
   /api/v1/inventory/batches/{batchId}/movements:
     post:
       tags: [inventory]
@@ -7194,7 +7252,8 @@ paths:
         on hand minus reserved minus quarantined), insufficient_quarantined
         (`release_quarantine` or `write_off` for more than is
         set apart), batch_expired (`release_quarantine`
-        on a batch past its printed expiry month), conflict (concurrent
+        on a batch past its printed expiry month), batch_blocked (`release_quarantine`
+        on a blocked batch), conflict (concurrent
         modification after retry cap).
 
         Accepted types: `quarantine` and `release_quarantine`. `inbound`,
@@ -7225,7 +7284,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`approval_required` (stock in, stock out, a write-off or an adjustment) / insufficient stock / batch expired / concurrency conflict"
+          description: "`approval_required` (stock in, stock out, a write-off or an adjustment) / insufficient stock / batch expired / `batch_blocked` / concurrency conflict"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -7350,7 +7409,7 @@ paths:
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '403': { description: "`forbidden`, or `own_request` (nobody decides their own request; only the requester cancels)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`request_not_pending`, `insufficient_stock`, `insufficient_quarantined`, `batch_expired` (stock in or out of a batch past its printed expiry month) or a concurrency conflict; the request stays as it was", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`request_not_pending`, `insufficient_stock`, `insufficient_quarantined`, `batch_expired` (stock in or out of a batch past its printed expiry month), `batch_blocked` or a concurrency conflict; the request stays as it was", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`validation_failed`, or `missing_field` for an `outbound` from a batch without its batch number or an expiry (an imported batch; the number is named first): the body names the batch and the field (`missing{kind, record_id, record_name, field, action}`), fill it first", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
   /api/v1/inventory/adjustment-requests/{requestId}/reject:
     post:
@@ -14208,7 +14267,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`invalid_state_transition` — the order is not `confirmed` (an order already `packed` answers 200 as it is: the pack is idempotent, the first pack's carrier, boxes and moment stay, and nothing is published). `order_stock_expired` — the order holds units on a batch inside the company's no-sale window or past its printed expiry (judged on the company's business day): such stock is never sold, so the order stays `confirmed` and nothing is published (no invoice, no consignment note). Ask for other batches (`POST .../stock-reservations`) or cancel the order. `order_stock_not_held` — Inventory has not answered `held` for the order yet, or answered `short`: nothing is published and no number is taken."
+          description: "`invalid_state_transition` — the order is not `confirmed` (an order already `packed` answers 200 as it is: the pack is idempotent, the first pack's carrier, boxes and moment stay, and nothing is published). `order_stock_expired` — the order holds units on a blocked batch, or on a batch inside the company's no-sale window or past its printed expiry (judged on the company's business day): such stock is never sold, so the order stays `confirmed` and nothing is published (no invoice, no consignment note). Ask for other batches (`POST .../stock-reservations`) or cancel the order. `order_stock_not_held` — Inventory has not answered `held` for the order yet, or answered `short`: nothing is published and no number is taken."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -14286,7 +14345,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`invoice_already_exists` — the order is invoiced already. `order_not_packed` — the order is not packed (and has no invoice): it went back to quotation, or was cancelled, after its pack; pack it again to invoice it. `order_stock_expired` — a held batch is inside the company's no-sale window or past its printed expiry; ask for other batches (`POST .../stock-reservations`) or cancel. `order_stock_not_held` — nothing is held for the packed order; no number is taken. `number_series_full` — the company's invoice series has no number left this financial year within 16 characters (CGST Rule 46(b)): nothing is issued and the order stays `packed`; a shorter `doc.invoice_prefix` leaves room for more. Otherwise `invalid_state_transition`."
+          description: "`invoice_already_exists` — the order is invoiced already. `order_not_packed` — the order is not packed (and has no invoice): it went back to quotation, or was cancelled, after its pack; pack it again to invoice it. `order_stock_expired` — a held batch is blocked, inside the company's no-sale window or past its printed expiry; ask for other batches (`POST .../stock-reservations`) or cancel. `order_stock_not_held` — nothing is held for the packed order; no number is taken. `number_series_full` — the company's invoice series has no number left this financial year within 16 characters (CGST Rule 46(b)): nothing is issued and the order stays `packed`; a shorter `doc.invoice_prefix` leaves room for more. Otherwise `invalid_state_transition`."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -26802,7 +26861,7 @@ components:
 
     BatchDto:
       type: object
-      required: [id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name, manufacturing_licence_number, mrp_paise, supplier_id, source_key, opening_stock_pending, missing_fields, incomplete, quantity_on_hand, quantity_reserved, quantity_quarantined, quantity_available, quantity_unsellable, expiry_month, sellable, last_sellable_day, past_printed_expiry, version, created_at, updated_at, committed, replaced_by_batch_id, rebatch_in_transit]
+      required: [id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name, manufacturing_licence_number, mrp_paise, supplier_id, source_key, opening_stock_pending, missing_fields, incomplete, quantity_on_hand, quantity_reserved, quantity_quarantined, quantity_available, quantity_unsellable, expiry_month, sellable, last_sellable_day, past_printed_expiry, version, created_at, updated_at, committed, replaced_by_batch_id, rebatch_in_transit, blocked, block_reason]
       description: |
         A batch a workbook import created may be INCOMPLETE: the printed fields it had none of are null and `missing_fields` names them. A batch without its batch number or an expiry takes stock in but is never reserved, sold, invoiced or shipped (`sellable` false, its free units unsellable); one without an MRP is never reserved (the invoice prints it). `PATCH /inventory/batches/{batchId}` fills them once. One whose opening stock was a fraction landed with no stock, never rounded: `opening_stock` is its gap (only shown) and `opening_stock_pending` the value as imported, until any stock movement on it counts the stock in.
       properties:
@@ -26830,15 +26889,24 @@ components:
         quantity_quarantined:          { type: integer, format: int64, minimum: 0, description: 'Of `quantity_on_hand`, the units set apart as "Not for sale". Never available, reservable or shippable.' }
         quantity_available:            { type: integer, format: int64, minimum: 0, description: 'The free units (on hand minus reserved minus quarantined) while the batch is sellable today; 0 once it is past the cut-off.' }
         quantity_unsellable:           { type: integer, format: int64, minimum: 0, description: 'The free units once the batch is past the company cut-off (not quarantined yet); 0 while it is sellable.' }
-        sellable:                      { type: boolean, description: 'The company expiry rule applied to this batch today: today (the business day) is not after `last_sellable_day`. False for a batch without its batch number.' }
+        sellable:                      { type: boolean, description: 'The company expiry rule applied to this batch today: today (the business day) is not after `last_sellable_day`. False for a blocked batch and for a batch without its batch number.' }
         last_sellable_day:             { type: [string, 'null'], format: date, description: 'The last day this batch may be sold: the last day of (printed month minus `expiry.stop_months_before` months). Null without an expiry.' }
         past_printed_expiry:           { type: boolean, description: 'The printed month is over. The legal limit, whatever the setting: such stock can only be quarantined, returned to the maker or written off.' }
         version:                       { type: integer, format: int64, description: 'Optimistic-concurrency token (Vernon IDDD ch.10)' }
         created_at:                    { type: string, format: date-time }
         updated_at:                    { type: string, format: date-time }
         committed:                     { type: boolean, description: 'True once the batch has been reserved, sold or returned to its maker: its printed details are then not corrected (`POST /inventory/batches/{batchId}/corrections` answers 409 `batch_committed`).' }
+        blocked:                       { type: boolean, description: 'The batch is blocked (recall): none of it is reserved, shipped or released from quarantine.' }
+        block_reason:                  { type: [string, 'null'], maxLength: 500, description: 'Why the batch is blocked; null while it is not.' }
         replaced_by_batch_id:          { type: [string, 'null'], format: uuid, description: 'The batch that replaced this one; null.' }
         rebatch_in_transit:            { type: [object, 'null'], description: 'A move of this batch''s stock to another batch that has not finished; null.' }
+
+    BlockBatchRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
 
     CorrectBatchRequest:
       type: object

@@ -65,3 +65,27 @@ type CorrectedEvent struct {
 }
 
 func (CorrectedEvent) isBatchEvent() {}
+
+// BlockedEvent fires on [Batch.Block]. The wire counterpart is BatchBlockedV1.
+type BlockedEvent struct {
+	BatchID   ID
+	ProductID product.ID
+	TenantID  tenancy.ID
+	ActorID   memberid.ID
+	Reason    string
+	At        time.Time
+}
+
+func (BlockedEvent) isBatchEvent() {}
+
+// UnblockedEvent fires on [Batch.Unblock]. The wire counterpart is BatchUnblockedV1.
+type UnblockedEvent struct {
+	BatchID   ID
+	ProductID product.ID
+	TenantID  tenancy.ID
+	ActorID   memberid.ID
+	Reason    string
+	At        time.Time
+}
+
+func (UnblockedEvent) isBatchEvent() {}

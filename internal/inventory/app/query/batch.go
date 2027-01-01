@@ -56,13 +56,16 @@ type BatchView struct {
 	// Committed is true once the batch has been reserved, sold or returned to its maker: its printed
 	// details are then not corrected.
 	Committed bool
-	UpdatedAt time.Time
+	// Blocked is a recall; BlockReason says why.
+	Blocked     bool
+	BlockReason string
+	UpdatedAt   time.Time
 }
 
 // projectBatch maps the write aggregate to the flat read View — the
 // single source of truth for batch read projection.
 func projectBatch(b *batch.Batch, w batch.SaleWindow) BatchView {
-	sellable := b.HasBatchNumber() && b.HasExpiry() && w.IsSellable(b.ExpiryDate())
+	sellable := !b.IsBlocked() && b.HasBatchNumber() && b.HasExpiry() && w.IsSellable(b.ExpiryDate())
 	bk := b.Buckets(sellable)
 	var lastSellable time.Time
 	if b.HasExpiry() {
@@ -94,6 +97,8 @@ func projectBatch(b *batch.Batch, w batch.SaleWindow) BatchView {
 		Version:                    b.Version(),
 		CreatedAt:                  b.CreatedAt(),
 		Committed:                  !b.CommittedAt().IsZero(),
+		Blocked:                    b.IsBlocked(),
+		BlockReason:                b.BlockReason(),
 		UpdatedAt:                  b.UpdatedAt(),
 	}
 }

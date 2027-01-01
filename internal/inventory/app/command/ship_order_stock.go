@@ -87,6 +87,10 @@ func (s shipStep) plan(ctx context.Context, tenantID tenancy.ID, orderID string,
 			// Unreachable through a reservation (one is refused on such a batch), kept as the rule.
 			return shipPlan{}, gap
 		}
+		// A blocked batch answers as stock that may no longer be sold: pick another, or cancel.
+		if b.IsBlocked() {
+			return shipPlan{}, &holdFault{err: fmt.Errorf("%w: batch %s", batch.ErrBlocked, o.BatchID), productID: o.ProductID.String(), batchID: o.BatchID.String()}
+		}
 		if !w.IsSellable(b.ExpiryDate()) {
 			return shipPlan{}, &holdFault{err: fmt.Errorf("%w: batch %s", batch.ErrExpired, o.BatchID), productID: o.ProductID.String(), batchID: o.BatchID.String()}
 		}

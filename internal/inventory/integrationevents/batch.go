@@ -63,3 +63,50 @@ var (
 
 	_ = register(BatchCorrectedV1{})
 )
+
+// BatchBlockedV1 — a batch was blocked (recall): none of it is reserved, shipped or released until it
+// is unblocked. Consumers: none yet; the outbox row is the audit trail of who blocked it and why.
+type BatchBlockedV1 struct {
+	BatchID             uuid.UUID `json:"batch_id"`
+	ProductID           uuid.UUID `json:"product_id"`
+	TenantIDClaim       uuid.UUID `json:"tenant_id"`
+	Reason              string    `json:"reason"`
+	BlockedByMembership uuid.UUID `json:"blocked_by_membership_id"`
+	OccurredAtUTC       time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (BatchBlockedV1) Topic() string { return "inventory.batch_blocked.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e BatchBlockedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e BatchBlockedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+// BatchUnblockedV1 — the block on a batch was lifted. The outbox row is the audit trail.
+type BatchUnblockedV1 struct {
+	BatchID               uuid.UUID `json:"batch_id"`
+	ProductID             uuid.UUID `json:"product_id"`
+	TenantIDClaim         uuid.UUID `json:"tenant_id"`
+	Reason                string    `json:"reason"`
+	UnblockedByMembership uuid.UUID `json:"unblocked_by_membership_id"`
+	OccurredAtUTC         time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (BatchUnblockedV1) Topic() string { return "inventory.batch_unblocked.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e BatchUnblockedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e BatchUnblockedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = BatchBlockedV1{}
+	_ TenantScoped = BatchUnblockedV1{}
+
+	_ = register(BatchBlockedV1{})
+	_ = register(BatchUnblockedV1{})
+)

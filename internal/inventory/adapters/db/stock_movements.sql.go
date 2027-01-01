@@ -15,7 +15,7 @@ const countUnsellableBatchesHeldByOrder = `-- name: CountUnsellableBatchesHeldBy
 SELECT count(*)::bigint
 FROM   inventory.batches b
 WHERE  b.tenant_id = $1
-AND    b.expiry_date < $2::date
+AND    (b.expiry_date < $2::date OR b.blocked_at IS NOT NULL)
 AND    b.id IN (
            SELECT m.batch_id
            FROM   inventory.stock_movements m
@@ -38,8 +38,8 @@ type CountUnsellableBatchesHeldByOrderParams struct {
 }
 
 // How many batches the order still holds units on that may not be sold on the
-// business day: expiry_date before min_sellable, the first expiry the company's
-// no-sale window still allows (batch.SaleWindow). Held = Σ reservation − Σ release > 0, the same
+// business day: the batch is blocked, or expiry_date is before min_sellable, the first
+// expiry the company's no-sale window still allows (batch.SaleWindow). Held = Σ reservation − Σ release > 0, the same
 // rule as ListOutstandingReservationsForSource. Orders asks this before it lets
 // an order be packed or invoiced: nothing leaves inside the no-sale window.
 func (q *Queries) CountUnsellableBatchesHeldByOrder(ctx context.Context, arg CountUnsellableBatchesHeldByOrderParams) (int64, error) {

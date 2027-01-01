@@ -239,7 +239,7 @@ func shipRefusal(err error) (stockrequest.Reason, bool) {
 		return stockrequest.ReasonOrderStockNotHeld, true
 	case errors.Is(err, ErrOrderStockMismatch):
 		return stockrequest.ReasonOrderStockMismatch, true
-	case errors.Is(err, batch.ErrExpired):
+	case errors.Is(err, batch.ErrExpired), errors.Is(err, batch.ErrBlocked):
 		return stockrequest.ReasonOrderStockExpired, true
 	}
 	return "", false

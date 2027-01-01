@@ -234,7 +234,7 @@ func (r *FakeRepository) ListFefoForProduct(_ context.Context, tenantID tenancy.
 		if b.ProductID() != productID {
 			continue
 		}
-		if b.AvailableQuantity() <= 0 {
+		if b.AvailableQuantity() <= 0 || b.IsBlocked() {
 			continue
 		}
 		if !b.HasExpiry() || b.ExpiryDate().Before(minSellable) {
@@ -266,7 +266,7 @@ func (r *FakeRepository) ListFefoForProduct(_ context.Context, tenantID tenancy.
 func (r *FakeRepository) ListIncompleteForProduct(_ context.Context, tenantID tenancy.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error) {
 	out := make([]*batch.Batch, 0)
 	for _, b := range r.Batches {
-		if b.TenantID() != tenantID || b.ProductID() != productID || b.AvailableQuantity() <= 0 {
+		if b.TenantID() != tenantID || b.ProductID() != productID || b.AvailableQuantity() <= 0 || b.IsBlocked() {
 			continue
 		}
 		_, hasMRP := b.MRPPaise()

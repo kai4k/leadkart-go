@@ -65,6 +65,10 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		permission.IdentityPermissions.Inventory.Stock.Manage)
 	stockManage := authn.RequirePermission(verifier, stampValidator,
 		permission.IdentityPermissions.Inventory.Stock.Manage)
+	stockBlock := authn.RequirePermission(verifier, stampValidator,
+		permission.IdentityPermissions.Inventory.Stock.Block)
+	stockUnblock := authn.RequirePermission(verifier, stampValidator,
+		permission.IdentityPermissions.Inventory.Stock.Unblock)
 	stockApprove := authn.RequirePermission(verifier, stampValidator,
 		permission.IdentityPermissions.Inventory.Stock.Approve)
 	stockChangeRead := authn.RequireAnyPermission(verifier, stampValidator,
@@ -129,6 +133,10 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	// ----- Stock movements ---------------------------------------------------
 	mux.Handle("POST /api/v1/inventory/batches/{batchId}/corrections",
 		stockManage(handleCorrectBatch(log, a)))
+	mux.Handle("POST /api/v1/inventory/batches/{batchId}/block",
+		stockBlock(handleBlockBatch(log, a, a.Commands.BlockBatch)))
+	mux.Handle("POST /api/v1/inventory/batches/{batchId}/unblock",
+		stockUnblock(handleBlockBatch(log, a, a.Commands.UnblockBatch)))
 	mux.Handle("POST /api/v1/inventory/batches/{batchId}/movements",
 		stockManage(handleLogStockMovement(log, a)))
 	mux.Handle("GET /api/v1/inventory/movements",
@@ -744,6 +752,9 @@ func handleLogStockMovement(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, batch.ErrExpired):
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeBatchExpired, err.Error())
 			return
+		case errors.Is(err, batch.ErrBlocked):
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeBatchBlocked, err.Error())
+			return
 		case errors.Is(err, batch.ErrConcurrencyConflict):
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeConcurrencyConflict,
 				"batch was modified concurrently; retry")
@@ -1017,6 +1028,8 @@ func batchViewToDto(ctx context.Context, v query.BatchView) BatchDto {
 		CreatedAt:                  v.CreatedAt,
 		UpdatedAt:                  v.UpdatedAt,
 		Committed:                  v.Committed,
+		Blocked:                    v.Blocked,
+		BlockReason:                textOrNil(v.BlockReason),
 	}
 }
 

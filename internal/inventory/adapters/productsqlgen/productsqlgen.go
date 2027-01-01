@@ -47,7 +47,7 @@ const factsTable = `(
 // stock that is not set apart (ListProductStockPage's earliest_expiry). It is the predicate of
 // idx_inventory_batches_tenant_sellable_expiry and idx_inventory_batches_tenant_product_sellable, so it is written in that form.
 func sellableBatch(alias string) string {
-	return strings.ReplaceAll(`b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.quantity_on_hand - b.quantity_quarantined > 0`, "b.", alias+".")
+	return strings.ReplaceAll(`b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL AND b.quantity_on_hand - b.quantity_quarantined > 0`, "b.", alias+".")
 }
 
 // expiryTable is a sellable-shaped batch beside its medicine's filter columns: one index entry of the batches, then
@@ -70,7 +70,7 @@ var expiryTable = `(
 // sellable is the medicine's units that can be sold (ListProductStockPage's stock_sellable).
 const sellable = `COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
                                   WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= sqlc.arg(min_sellable)::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0)`
+                                    AND b.expiry_date >= sqlc.arg(min_sellable)::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.blocked_at IS NULL), 0)`
 
 // residuals are the list's filters, each as ListProductStockPage has it.
 var residuals = []string{
@@ -89,7 +89,7 @@ var residuals = []string{
                  OR EXISTS (SELECT 1 FROM inventory.batches eb
                             WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
                               AND eb.expiry_date >= sqlc.arg(min_sellable)::date AND eb.expiry_date <= sqlc.arg(expiring_upper)::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))`,
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.blocked_at IS NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))`,
 	`(NOT sqlc.arg(quarantined)::boolean
                  OR EXISTS (SELECT 1 FROM inventory.batches qb
                             WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))`,
