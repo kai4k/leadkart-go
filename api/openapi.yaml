@@ -9442,6 +9442,7 @@ paths:
       summary: Change a recurring task
       description: |
         An absent field is left as it is. Tasks already raised do not change. 404 `series_not_found`.
+        409 `series_changed`: another edit moved its assignee or reviewer while this one was checked; read it again.
         Only the series creator, or `tasks.work_items.reassign` reach over an assignee other than the caller (403 `forbidden`).
       parameters:
         - { name: seriesId, in: path, required: true, schema: { type: string, format: uuid } }

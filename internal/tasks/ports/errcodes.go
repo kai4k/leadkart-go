@@ -30,6 +30,7 @@ const (
 	errCodeInvalidRemindBefore = "invalid_remind_before"
 	errCodeRemindNotAllowed    = "remind_not_allowed"
 	errCodeSeriesNotFound      = "series_not_found"
+	errCodeSeriesChanged       = "series_changed"
 	errCodeNoWeekdays          = "no_weekdays"
 	errCodeInvalidMonthDay     = "invalid_month_day"
 	errCodeInvalidRecurrence   = "invalid_recurrence"

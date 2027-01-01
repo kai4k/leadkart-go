@@ -91,6 +91,7 @@ func seriesProblem(w http.ResponseWriter, log *slog.Logger, r *http.Request, err
 		{taskseries.ErrInvalid, http.StatusUnprocessableEntity, errCodeInvalidBody},
 		{command.ErrInvalidAssignee, http.StatusUnprocessableEntity, errCodeAssigneeInactive},
 		{command.ErrNotSeriesManager, http.StatusForbidden, errCodeForbidden},
+		{command.ErrSeriesChanged, http.StatusConflict, errCodeSeriesChanged},
 	} {
 		if errors.Is(err, m.err) {
 			detail := err.Error()
