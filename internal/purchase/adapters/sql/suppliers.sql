@@ -68,10 +68,11 @@ ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListSupplierOptions :many
--- The pickers: every supplier by name, active ones first. Bounded by the company's supplier list.
+-- The pickers: suppliers whose name starts with the typed text (every one when empty), active ones first.
 SELECT id, name, kind, state_code, is_active
 FROM   purchase.suppliers
 WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  starts_with(name_key, lower(sqlc.arg('name_prefix')::text))
 ORDER  BY is_active DESC, lower(name), id
 LIMIT  sqlc.arg('row_limit');
 

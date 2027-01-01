@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
@@ -380,14 +381,14 @@ func (r SupplierReader) ListPage(ctx context.Context, tenantID tenancy.ID, f que
 }
 
 // Options lists the supplier picker entries.
-func (r SupplierReader) Options(ctx context.Context, tenantID tenancy.ID, n int) ([]query.SupplierOption, error) {
+func (r SupplierReader) Options(ctx context.Context, tenantID tenancy.ID, prefix string, n int) ([]query.SupplierOption, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return nil, err
 	}
 	var out []query.SupplierOption
 	err = r.read(ctx, tenantID, func(q *db.Queries) error {
-		rows, qerr := q.ListSupplierOptions(ctx, db.ListSupplierOptionsParams{TenantID: tid, RowLimit: int32(n)}) //nolint:gosec // bounded by query.OptionsLimit
+		rows, qerr := q.ListSupplierOptions(ctx, db.ListSupplierOptionsParams{TenantID: tid, NamePrefix: prefix, RowLimit: int32(n)}) //nolint:gosec // bounded by query.OptionsLimit
 		for _, x := range rows {
 			out = append(out, query.SupplierOption{ID: idStr(x.ID), Name: x.Name, Kind: x.Kind, StateCode: x.StateCode, Active: x.IsActive})
 		}
@@ -437,14 +438,14 @@ func (r MaterialReader) ListPage(ctx context.Context, tenantID tenancy.ID, activ
 }
 
 // Options lists the packing-material picker entries.
-func (r MaterialReader) Options(ctx context.Context, tenantID tenancy.ID, n int) ([]query.MaterialOption, error) {
+func (r MaterialReader) Options(ctx context.Context, tenantID tenancy.ID, prefix string, n int) ([]query.MaterialOption, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return nil, err
 	}
 	var out []query.MaterialOption
 	err = r.read(ctx, tenantID, func(q *db.Queries) error {
-		rows, qerr := q.ListMaterialOptions(ctx, db.ListMaterialOptionsParams{TenantID: tid, RowLimit: int32(n)}) //nolint:gosec // bounded by query.OptionsLimit
+		rows, qerr := q.ListMaterialOptions(ctx, db.ListMaterialOptionsParams{TenantID: tid, NamePrefix: material.NameKey(prefix), RowLimit: int32(n)}) //nolint:gosec // bounded by query.OptionsLimit
 		for _, x := range rows {
 			out = append(out, query.MaterialOption{ID: idStr(x.ID), Name: x.Name, Unit: x.Unit, HSN: x.Hsn, GSTRateBps: int(x.GstRateBps),
 				OnHand: x.QuantityOnHand, Active: x.IsActive})

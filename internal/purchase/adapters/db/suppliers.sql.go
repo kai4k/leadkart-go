@@ -473,13 +473,15 @@ const listSupplierOptions = `-- name: ListSupplierOptions :many
 SELECT id, name, kind, state_code, is_active
 FROM   purchase.suppliers
 WHERE  tenant_id = $1
+  AND  starts_with(name_key, lower($2::text))
 ORDER  BY is_active DESC, lower(name), id
-LIMIT  $2
+LIMIT  $3
 `
 
 type ListSupplierOptionsParams struct {
-	TenantID pgtype.UUID
-	RowLimit int32
+	TenantID   pgtype.UUID
+	NamePrefix string
+	RowLimit   int32
 }
 
 type ListSupplierOptionsRow struct {
@@ -490,9 +492,9 @@ type ListSupplierOptionsRow struct {
 	IsActive  bool
 }
 
-// The pickers: every supplier by name, active ones first. Bounded by the company's supplier list.
+// The pickers: suppliers whose name starts with the typed text (every one when empty), active ones first.
 func (q *Queries) ListSupplierOptions(ctx context.Context, arg ListSupplierOptionsParams) ([]ListSupplierOptionsRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierOptions, arg.TenantID, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listSupplierOptions, arg.TenantID, arg.NamePrefix, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}

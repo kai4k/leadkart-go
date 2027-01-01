@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -188,16 +189,20 @@ func (s server) materialOptions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	opts, err := s.a.Queries.MaterialOptions.Handle(r.Context(), query.MaterialOptionsQuery{TenantID: tid})
+	text, ok := searchText(w, strings.TrimSpace(r.URL.Query().Get("q")))
+	if !ok {
+		return
+	}
+	opts, err := s.a.Queries.MaterialOptions.Handle(r.Context(), query.MaterialOptionsQuery{TenantID: tid, Q: text})
 	if err != nil {
 		s.fail(w, r, err, "material options")
 		return
 	}
-	out := make([]MaterialOptionDto, 0, len(opts))
-	for _, o := range opts {
+	out := make([]MaterialOptionDto, 0, len(opts.Items))
+	for _, o := range opts.Items {
 		out = append(out, MaterialOptionDto{ID: o.ID, Name: o.Name, Unit: o.Unit, HSN: o.HSN, GSTRateBps: o.GSTRateBps, QuantityOnHand: o.OnHand, IsActive: o.Active})
 	}
-	writeOK(w, MaterialOptionsResponse{Items: out})
+	writeOK(w, MaterialOptionsResponse{Items: out, Truncated: opts.Truncated})
 }
 
 func (s server) materialMovements(w http.ResponseWriter, r *http.Request) {

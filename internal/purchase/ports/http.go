@@ -210,18 +210,23 @@ func searchPageQuery(w http.ResponseWriter, r *http.Request, bound func(q string
 	if !ok {
 		return p, false
 	}
+	p.Q, ok = searchText(w, raw)
+	return p, ok
+}
+
+// searchText checks a search box's text, already trimmed: empty is no search.
+func searchText(w http.ResponseWriter, raw string) (string, bool) {
 	switch n := utf8.RuneCountInString(raw); {
 	case n == 0:
-		return p, true
+		return "", true
 	case n < 2:
 		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeSearchQueryTooShort, "q must be at least 2 characters")
-		return p, false
+		return "", false
 	case n > maxSearchRunes:
 		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeSearchQueryTooLong, "q must be at most 100 characters")
-		return p, false
+		return "", false
 	}
-	p.Q = raw
-	return p, true
+	return raw, true
 }
 
 // created answers a create: 201 with the new id, its number and any warnings (ADR 0074's own envelope for a create).
