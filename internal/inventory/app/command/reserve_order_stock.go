@@ -294,11 +294,12 @@ func reservedOf(cmd ReserveOrderStockCommand, plan []allocation, now time.Time) 
 	}
 	for _, a := range plan {
 		line := integrationevents.ReservedAllocation{
-			ProductID:   uuidOf(a.productID.String()),
-			BatchID:     uuidOf(a.batchID.String()),
-			BatchNumber: a.held.BatchNumber(),
-			ExpiryMonth: expiry.PrintedMonth(a.held.ExpiryDate()),
-			Quantity:    a.quantity,
+			ProductID:        uuidOf(a.productID.String()),
+			BatchID:          uuidOf(a.batchID.String()),
+			BatchNumber:      a.held.BatchNumber(),
+			ExpiryMonth:      expiry.PrintedMonth(a.held.ExpiryDate()),
+			ManufacturerName: a.held.ManufacturerName(),
+			Quantity:         a.quantity,
 		}
 		if made := a.held.ManufactureDate(); !made.IsZero() {
 			line.ManufacturedOn = made.Format(time.DateOnly)

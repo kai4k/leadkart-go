@@ -21716,9 +21716,10 @@ components:
         email: { type: string }
     PrintBatch:
       type: object
-      required: [number, expiry_month, manufactured_on, mrp_paise, quantity]
+      required: [number, manufacturer, expiry_month, manufactured_on, mrp_paise, quantity]
       properties:
         number: { type: string }
+        manufacturer: { type: string }
         expiry_month: { type: string }
         manufactured_on: { type: string }
         mrp_paise: { type: integer, format: int64 }
@@ -27695,10 +27696,11 @@ components:
           description: Invoice lines only; the batches the line ships, whose quantities add up to `quantity`. Absent elsewhere.
           items:
             type: object
-            required: [batch_id, batch_number, expiry_month, mrp_paise, quantity]
+            required: [batch_id, batch_number, manufacturer_name, expiry_month, mrp_paise, quantity]
             properties:
               batch_id:        { type: string, format: uuid }
               batch_number:    { type: string }
+              manufacturer_name: { type: string, description: 'The maker recorded on the batch when it was reserved; empty when the batch records none.' }
               expiry_month:    { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' }
               manufactured_on: { type: string, format: date }
               mrp_paise:       { type: integer, format: int64 }

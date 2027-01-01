@@ -45,7 +45,7 @@ func (s *StockAnswersSubscriber) HandleReserved(ctx context.Context, evt *invent
 	for _, a := range evt.Allocations {
 		row := command.BatchAllocation{
 			ProductID: a.ProductID.String(), BatchID: a.BatchID.String(), BatchNumber: a.BatchNumber,
-			ExpiryMonth: a.ExpiryMonth, MRPPaise: a.MRPPaise, Quantity: a.Quantity,
+			ManufacturerName: a.ManufacturerName, ExpiryMonth: a.ExpiryMonth, MRPPaise: a.MRPPaise, Quantity: a.Quantity,
 		}
 		if a.ManufacturedOn != "" {
 			made, err := time.Parse(time.DateOnly, a.ManufacturedOn)

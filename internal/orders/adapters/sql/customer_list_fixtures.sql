@@ -230,9 +230,9 @@ DELETE FROM orders.order_batch_allocations WHERE order_id = sqlc.arg('order_id')
 
 -- name: FixtureABatchAllocationsSeed :exec
 INSERT INTO orders.order_batch_allocations (tenant_id, reservation_request_id, order_id, product_id, batch_id,
-        quantity, batch_number, expiry_month, mrp_paise, reserved_at, created_by_membership_id)
+        quantity, batch_number, manufacturer_name, expiry_month, mrp_paise, reserved_at, created_by_membership_id)
 SELECT md5(sqlc.arg(seed)::text || (g % 5))::uuid, md5(sqlc.arg(seed)::text || 'r' || (g / 15))::uuid, md5(sqlc.arg(seed)::text || 'o' || (g / 15))::uuid,
-       md5(sqlc.arg(seed)::text || 'p' || g)::uuid, md5(sqlc.arg(seed)::text || 'b' || g)::uuid, 1, 'B', '2027-05', 100, now(),
+       md5(sqlc.arg(seed)::text || 'p' || g)::uuid, md5(sqlc.arg(seed)::text || 'b' || g)::uuid, 1, 'B', 'Acme', '2027-05', 100, now(),
        md5(sqlc.arg(seed)::text || 'm')::uuid
 FROM   generate_series(0, 29999) g;
 

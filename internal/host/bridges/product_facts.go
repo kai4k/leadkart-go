@@ -30,7 +30,7 @@ func (b ProductFacts) ProductFacts(ctx context.Context, tid tenancy.ID, ids []st
 		if err != nil {
 			return nil, fmt.Errorf("product facts: %w", err)
 		}
-		out[id] = ordersquery.ProductFact{Manufacturer: v.Manufacturer, DrugSchedule: v.DrugScheduleLabel}
+		out[id] = ordersquery.ProductFact{DrugSchedule: v.DrugScheduleLabel}
 	}
 	return out, nil
 }

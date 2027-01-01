@@ -149,6 +149,7 @@ type LineFacts struct {
 // BatchFacts is one batch of a line.
 type BatchFacts struct {
 	Number         string
+	Manufacturer   string
 	ExpiryMonth    string
 	ManufacturedOn string
 	MRPPaise       int64

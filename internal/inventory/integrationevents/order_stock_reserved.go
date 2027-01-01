@@ -12,6 +12,8 @@ type ReservedAllocation struct {
 	ProductID   uuid.UUID `json:"product_id"`
 	BatchID     uuid.UUID `json:"batch_id"`
 	BatchNumber string    `json:"batch_number"`
+	// ManufacturerName is "" when the batch records none.
+	ManufacturerName string `json:"manufacturer_name,omitempty"`
 	// ExpiryMonth is the printed expiry, "YYYY-MM".
 	ExpiryMonth string `json:"expiry_month"`
 	// ManufacturedOn is "YYYY-MM-DD"; absent when the batch records no manufacture date.

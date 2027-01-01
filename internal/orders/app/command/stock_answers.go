@@ -17,6 +17,7 @@ import (
 // BatchAllocation is one batch Inventory holds for an order, as the order keeps it.
 type BatchAllocation struct {
 	ProductID, BatchID, BatchNumber, ExpiryMonth string
+	ManufacturerName                             string
 	ManufacturedOn                               *time.Time
 	MRPPaise, Quantity                           int64
 }

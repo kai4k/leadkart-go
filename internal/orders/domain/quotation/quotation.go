@@ -95,6 +95,7 @@ func (li LineItem) Units() int64 { return int64(li.Quantity) + int64(li.FreeQuan
 type LineBatch struct {
 	BatchID, BatchNumber string
 	ExpiryMonth          string // "YYYY-MM"
+	ManufacturerName     string // the maker on the packs (Drugs Rules 65(5)), "" when not recorded
 	ManufacturedOn       string // "YYYY-MM-DD", "" when not recorded
 	MRPPaise, Quantity   int64
 }

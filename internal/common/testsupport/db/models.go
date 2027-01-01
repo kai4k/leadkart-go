@@ -1703,6 +1703,7 @@ type OrdersOrderBatchAllocation struct {
 	ReservedAt            pgtype.Timestamptz
 	CreatedByMembershipID uuid.UUID
 	SupersededAt          pgtype.Timestamptz
+	ManufacturerName      string
 }
 
 // The money side of an order's cancel (ADR 0086 §2), one row per order: none, keep_as_advance or refund, with what was kept and refunded; outcome failed (with failure_reason) when it could not be settled as chosen. Append-only.
