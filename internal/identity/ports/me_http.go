@@ -75,6 +75,13 @@ func handleGetCapabilities(log *slog.Logger, a app.Application) http.Handler {
 		perms := make([]string, len(c.Permissions))
 		copy(perms, c.Permissions)
 
+		rules, err := passwordRules(r.Context(), a, tenancy.ID(c.TenantID))
+		if err != nil {
+			log.ErrorContext(r.Context(), "capabilities: password policy unavailable", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return
+		}
+
 		actor := query.AuthorityFrom(r.Context())
 		dto := CapabilitiesDto{
 			PersonID:             c.Subject,
@@ -89,7 +96,7 @@ func handleGetCapabilities(log *slog.Logger, a app.Application) http.Handler {
 			Roles:                []CapabilityRoleDto{}, // non-nil; populated below
 			Rank:                 actor.Rank().Int(),
 			Tier:                 string(actor.Rank().Tier()),
-			PasswordPolicy:       passwordRules(r.Context(), log, a, tenancy.ID(c.TenantID)),
+			PasswordPolicy:       rules,
 			Companies:            []CompanyOptionDto{},
 		}
 
@@ -152,17 +159,13 @@ func impersonationContext(ctx context.Context, log *slog.Logger, a app.Applicati
 
 // passwordRules is the caller's own tenant's password policy as the wire shape: the
 // tenant of the TOKEN (never an operator's acted-on scope, which this route ignores),
-// the default policy when the tenant row is gone, the same rule change-password
-// applies. An impersonation session carries the impersonated tenant as its own, so it
-// sees that tenant's rules (change-password itself is refused to it). On a read
-// failure the default rules are returned and the failure logged: the form is a
-// courtesy, the server enforces whatever the policy really is and answers 422 with
-// the failed rule codes.
-func passwordRules(ctx context.Context, log *slog.Logger, a app.Application, tenantID tenancy.ID) PasswordRulesDto {
+// the same rule change-password applies. An impersonation session carries the
+// impersonated tenant as its own, so it sees that tenant's rules (change-password
+// itself is refused to it).
+func passwordRules(ctx context.Context, a app.Application, tenantID tenancy.ID) (PasswordRulesDto, error) {
 	view, err := a.Queries.GetOwnPasswordPolicy.Handle(ctx, tenantID)
 	if err != nil {
-		log.WarnContext(ctx, "capabilities: password policy unavailable, returning the default rules", "err", err)
-		view, _ = query.GetOwnPasswordPolicyHandler{}.Handle(ctx, "") // the zero handler answers the default
+		return PasswordRulesDto{}, err
 	}
 	return PasswordRulesDto{
 		MinLength:         view.MinLength,
@@ -171,7 +174,7 @@ func passwordRules(ctx context.Context, log *slog.Logger, a app.Application, ten
 		RequiresLowercase: view.RequiresLowercase,
 		RequiresDigit:     view.RequiresDigit,
 		RequiresSymbol:    view.RequiresSymbol,
-	}
+	}, nil
 }
 
 // myCompanies is the companies the caller's session may switch to as the wire shape (ADR 0079 and

@@ -83,3 +83,13 @@ func TestCapabilities_CarriesTheCallersCompanyPasswordPolicy(t *testing.T) {
 		"requires_lowercase": false, "requires_digit": false, "requires_symbol": false,
 	}, got.PasswordPolicy)
 }
+
+// A company policy that cannot be read is a failed request, never the default rules.
+func TestCapabilities_AFailedPasswordPolicyReadIsAnError(t *testing.T) {
+	t.Parallel()
+	a := capabilitiesApp(t)
+	a.Queries.GetOwnPasswordPolicy = query.NewGetOwnPasswordPolicyHandler(tenanttest.NewFakeRepository())
+
+	rec := azServeApp(t, a, azClaims(), http.MethodGet, "/api/v1/auth/me/capabilities", "")
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+}

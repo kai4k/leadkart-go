@@ -3,6 +3,8 @@ package command_test
 import (
 	"context"
 	"errors"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -37,7 +39,7 @@ func TestCreateImpersonationSession_RefusesThePlatformTenant(t *testing.T) {
 	if err := tn.Activate(testNow); err != nil {
 		t.Fatalf("Activate: %v", err)
 	}
-	_ = tenants.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
+	require.NoError(t, tenants.Add(t.Context(), tn))
 	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	h := command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, tenants, newImpersonationIssuer(t), func() time.Time { return testNow }, testNewSessionID)
 
@@ -164,7 +166,7 @@ func TestCreateImpersonationSession_RefusesACompanyThatIsNotActive(t *testing.T)
 					t.Fatalf("Suspend: %v", err)
 				}
 			}
-			_ = tenants.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
+			require.NoError(t, tenants.Add(t.Context(), tn))
 			store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 			h := command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, tenants, newImpersonationIssuer(t), func() time.Time { return testNow }, testNewSessionID)
 
@@ -196,7 +198,7 @@ func TestCreateImpersonationSession_HappyPath_MintsScopedToken(t *testing.T) {
 	if err := tn.Activate(testNow); err != nil {
 		t.Fatalf("Activate: %v", err)
 	}
-	_ = tenants.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
+	require.NoError(t, tenants.Add(t.Context(), tn))
 
 	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	issuer := newImpersonationIssuer(t)

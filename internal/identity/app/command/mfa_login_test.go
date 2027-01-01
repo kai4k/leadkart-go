@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -1729,7 +1731,7 @@ func TestRequestPermissionElevation_UsersCreateIsAskedOnlyAtTheAdministratorTier
 			t.Parallel()
 			reqs, mems := newFakePermissionRequestRepo(), newFakeMembershipRepoForPermReq()
 			requester := freshMembershipForPermReq(t)
-			_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
+			require.NoError(t, mems.Add(t.Context(), requester))
 			h := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
 			_, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{
 				Actor:                 actorAs(t, requester.ID(), tc.rank, p.Meta.RequestPermissionElevation),

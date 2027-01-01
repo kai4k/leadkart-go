@@ -2,7 +2,6 @@ package query
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -50,20 +49,12 @@ func NewGetOwnPasswordPolicyHandler(tenants CompanyReader) GetOwnPasswordPolicyH
 	return GetOwnPasswordPolicyHandler{tenants: tenants}
 }
 
-// Handle returns the policy of tenant id, or the default policy when id is zero or
-// the tenant row is gone (the same fallback change-password uses). Any other read
-// failure is an error, never a silent fallback to a different rule.
+// Handle returns the policy of tenant id. A tenant that cannot be read, a missing
+// one included, is an error: no other rule is ever shown in its place.
 func (h GetOwnPasswordPolicyHandler) Handle(ctx context.Context, id tenancy.ID) (PasswordRulesView, error) {
-	if h.tenants == nil || id.IsZero() {
-		return rulesOf(tenant.DefaultPasswordPolicy()), nil
-	}
 	tn, err := h.tenants.GetByID(ctx, id)
-	switch {
-	case err == nil:
-		return rulesOf(tn.Settings().EffectivePasswordPolicy()), nil
-	case errors.Is(err, tenant.ErrNotFound):
-		return rulesOf(tenant.DefaultPasswordPolicy()), nil
-	default:
+	if err != nil {
 		return PasswordRulesView{}, fmt.Errorf("get_own_password_policy: load tenant: %w", err)
 	}
+	return rulesOf(tn.Settings().EffectivePasswordPolicy()), nil
 }

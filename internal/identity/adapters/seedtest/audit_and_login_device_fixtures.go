@@ -5,10 +5,12 @@ package seedtest
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
@@ -78,9 +80,10 @@ type DeviceFailure struct {
 func DeviceFailureRow(ctx context.Context, t testing.TB, d db.DBTX, member string, key []byte) (DeviceFailure, bool) {
 	t.Helper()
 	r, err := db.New(d).ReadLoginDeviceFailureRow(ctx, db.ReadLoginDeviceFailureRowParams{MembershipID: id(t, member), DeviceKey: key})
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return DeviceFailure{}, false
 	}
+	must(t, err)
 	return DeviceFailure{FailedCount: r.FailedCount, LastFailedAt: r.LastFailedAt.Time, LockedUntil: r.LockedUntil.Time}, true
 }
 

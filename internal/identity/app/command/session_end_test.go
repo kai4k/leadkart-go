@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -77,7 +79,7 @@ func TestRevokeSession_EndsTheCurrentSessionAndNeverAnotherPersonsFamily(t *test
 	pid := person.ID("p1")
 	repo := newFakeFamilyRepo()
 	f := newFamily(t, pid, "device-a")
-	_ = repo.Add(t.Context(), f) // arch-test:ignore-err - test fixture setup
+	require.NoError(t, repo.Add(t.Context(), f))
 	persons := persontest.NewFakeRepository()
 	signedIn(t, persons, pid, f.ID())
 	h := command.NewRevokeSessionHandler(repo, persons, fakeUoW{}, func() time.Time { return revokeNow })
@@ -104,7 +106,7 @@ func TestRevokeAllSessions_EndsTheCurrentSessionUnlessItIsTheOneKept(t *testing.
 		t.Helper()
 		repo := newFakeFamilyRepo()
 		current := newFamily(t, pid, "current-device")
-		_ = repo.Add(t.Context(), current) // arch-test:ignore-err - test fixture setup
+		require.NoError(t, repo.Add(t.Context(), current))
 		persons := persontest.NewFakeRepository()
 		signedIn(t, persons, pid, current.ID())
 		return repo, persons, current

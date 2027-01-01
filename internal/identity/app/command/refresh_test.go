@@ -1037,7 +1037,7 @@ func TestNewRefreshHandler_ShortSuccessorKeyPanics(t *testing.T) {
 			t.Fatal("a successor key under 32 bytes must panic at construction")
 		}
 	}()
-	_ = command.NewRefreshHandler(nil, nil, logintest.NewFakeRepository(), nil, nil, nil, nil, unlimitedAttempts{}, nil, time.Hour, time.Hour, time.Second, []byte("short"), nil, nil) // arch-test:ignore-err - test fixture setup
+	command.NewRefreshHandler(nil, nil, logintest.NewFakeRepository(), nil, nil, nil, nil, unlimitedAttempts{}, nil, time.Hour, time.Hour, time.Second, []byte("short"), nil, nil)
 }
 
 // ----- absolute lifetime (fix round 13, item 12) -------------------------------

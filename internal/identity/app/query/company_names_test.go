@@ -42,10 +42,10 @@ func TestListPlatformAccess_NamesTheCompaniesInOneLookup(t *testing.T) {
 	t.Parallel()
 	a, b, gone := uuid.New(), uuid.New(), uuid.New()
 	reader := &fakeAuditReader{accessEntries: []audit.Entry{
-		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, TenantID: a, OccurredAtUTC: auditAt},
-		{ID: uuid.New(), Action: audit.ActionPlatformScopeWrite, TenantID: a, OccurredAtUTC: auditAt},
-		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, TenantID: b, OccurredAtUTC: auditAt},
-		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, TenantID: gone, OccurredAtUTC: auditAt},
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, TenantID: a, OccurredAtUTC: auditAt, Stored: []byte(`{}`)},
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeWrite, TenantID: a, OccurredAtUTC: auditAt, Stored: []byte(`{}`)},
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, TenantID: b, OccurredAtUTC: auditAt, Stored: []byte(`{}`)},
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, TenantID: gone, OccurredAtUTC: auditAt, Stored: []byte(`{}`)},
 	}}
 	companies := &fakeCompanies{byID: map[tenancy.ID]query.CompanyRef{
 		tenancy.ID(a.String()): {ID: tenancy.ID(a.String()), Slug: "acme", DisplayName: "Acme Pharma"},
@@ -63,7 +63,7 @@ func TestListPlatformAccess_CompanyLookupFailureFailsTheRead(t *testing.T) {
 	t.Parallel()
 	boom := errors.New("boom")
 	reader := &fakeAuditReader{accessEntries: []audit.Entry{
-		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, TenantID: uuid.New(), OccurredAtUTC: auditAt},
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, TenantID: uuid.New(), OccurredAtUTC: auditAt, Stored: []byte(`{}`)},
 	}}
 	_, err := query.NewListPlatformAccessHandler(reader, query.WithCompanies(&fakeCompanies{err: boom})).Handle(t.Context(), query.ListPlatformAccessQuery{})
 	require.ErrorIs(t, err, boom)

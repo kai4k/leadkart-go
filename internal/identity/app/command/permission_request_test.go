@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
@@ -58,9 +60,9 @@ func TestRequestPermissionElevation_HappyPath(t *testing.T) {
 	mems := newFakeMembershipRepoForPermReq()
 	requester := freshMembershipForPermReq(t)
 	managerID := memberid.ID(ids.NewV7().String())
-	_ = requester.AssignManager(managerID, testNow) // arch-test:ignore-err - test fixture setup
+	require.NoError(t, requester.AssignManager(managerID, testNow))
 	_ = requester.PullEvents()
-	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
+	require.NoError(t, mems.Add(t.Context(), requester))
 
 	h := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
 	out, err := h.Handle(t.Context(), command.RequestPermissionElevationCommand{
@@ -105,7 +107,7 @@ func TestRequestPermissionElevation_RejectsDuplicatePending(t *testing.T) {
 	reqs := newFakePermissionRequestRepo()
 	mems := newFakeMembershipRepoForPermReq()
 	requester := freshMembershipForPermReq(t)
-	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
+	require.NoError(t, mems.Add(t.Context(), requester))
 	h := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
 
 	cmd := command.RequestPermissionElevationCommand{
@@ -136,20 +138,21 @@ func TestCancelPermissionRequest_OnlyRequesterCanCancel(t *testing.T) {
 	reqs := newFakePermissionRequestRepo()
 	mems := newFakeMembershipRepoForPermReq()
 	requester := freshMembershipForPermReq(t)
-	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
+	require.NoError(t, mems.Add(t.Context(), requester))
 
 	submitH := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
-	out, _ := submitH.Handle(t.Context(), command.RequestPermissionElevationCommand{
+	out, err := submitH.Handle(t.Context(), command.RequestPermissionElevationCommand{
 		Actor:                 submitterActor(t),
 		TenantID:              requester.TenantID(),
 		RequesterMembershipID: requester.ID(),
 		Permission:            permission.FromConstant(permission.IdentityPermissions.Users.Update),
 		Reason:                "need to onboard 5 users for monthly sales drive",
 	})
+	require.NoError(t, err)
 
 	cancelH := command.NewCancelPermissionRequestHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, fixedTimeFn())
 	// Different caller → 404 (enumeration-safe).
-	err := cancelH.Handle(t.Context(), command.CancelPermissionRequestCommand{
+	err = cancelH.Handle(t.Context(), command.CancelPermissionRequestCommand{
 		TenantID:              requester.TenantID(),
 		RequestID:             out.RequestID,
 		RequesterMembershipID: memberid.ID(ids.NewV7().String()),
@@ -166,7 +169,8 @@ func TestCancelPermissionRequest_OnlyRequesterCanCancel(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}
-	req, _ := reqs.GetByID(t.Context(), requester.TenantID(), out.RequestID)
+	req, err := reqs.GetByID(t.Context(), requester.TenantID(), out.RequestID)
+	require.NoError(t, err)
 	if req.State() != permissionrequest.StateCancelled {
 		t.Errorf("State = %v, want cancelled", req.State())
 	}
@@ -244,7 +248,7 @@ func TestRequestPermissionElevation_DefaultDurationApplied(t *testing.T) {
 	reqs := newFakePermissionRequestRepo()
 	mems := newFakeMembershipRepoForPermReq()
 	requester := freshMembershipForPermReq(t)
-	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
+	require.NoError(t, mems.Add(t.Context(), requester))
 
 	h := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(),
 		func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
@@ -332,17 +336,18 @@ func TestCancelPermissionRequest_NonPending(t *testing.T) {
 	reqs := newFakePermissionRequestRepo()
 	mems := newFakeMembershipRepoForPermReq()
 	requester := freshMembershipForPermReq(t)
-	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
+	require.NoError(t, mems.Add(t.Context(), requester))
 
 	submitH := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(),
 		func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
-	out, _ := submitH.Handle(t.Context(), command.RequestPermissionElevationCommand{
+	out, err := submitH.Handle(t.Context(), command.RequestPermissionElevationCommand{
 		Actor:                 submitterActor(t),
 		TenantID:              requester.TenantID(),
 		RequesterMembershipID: requester.ID(),
 		Permission:            permission.FromConstant(permission.IdentityPermissions.Users.Update),
 		Reason:                "need to onboard 5 users for monthly sales drive",
 	})
+	require.NoError(t, err)
 
 	cancelH := command.NewCancelPermissionRequestHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, fixedTimeFn())
 	if err := cancelH.Handle(t.Context(), command.CancelPermissionRequestCommand{
@@ -353,7 +358,7 @@ func TestCancelPermissionRequest_NonPending(t *testing.T) {
 		t.Fatalf("first Cancel: %v", err)
 	}
 
-	err := cancelH.Handle(t.Context(), command.CancelPermissionRequestCommand{
+	err = cancelH.Handle(t.Context(), command.CancelPermissionRequestCommand{
 		TenantID:              requester.TenantID(),
 		RequestID:             out.RequestID,
 		RequesterMembershipID: requester.ID(),
@@ -371,13 +376,14 @@ func TestCancelPermissionRequest_TakesTheTenantAuthorityLock(t *testing.T) {
 	reqs := newFakePermissionRequestRepo()
 	mems := newFakeMembershipRepoForPermReq()
 	requester := freshMembershipForPermReq(t)
-	_ = mems.Add(t.Context(), requester) // arch-test:ignore-err - test fixture setup
+	require.NoError(t, mems.Add(t.Context(), requester))
 	submitH := command.NewRequestPermissionElevationHandler(fakeUoW{}, &fakeAuthorityLock{}, reqs, mems, fixedTimeFn(), func() permissionrequest.ID { return permissionrequest.ID(ids.NewV7().String()) })
-	out, _ := submitH.Handle(t.Context(), command.RequestPermissionElevationCommand{
+	out, err := submitH.Handle(t.Context(), command.RequestPermissionElevationCommand{
 		Actor: submitterActor(t), TenantID: requester.TenantID(), RequesterMembershipID: requester.ID(),
 		Permission: permission.FromConstant(permission.IdentityPermissions.Users.Update),
 		Reason:     "need to onboard 5 users for monthly sales drive",
 	})
+	require.NoError(t, err)
 	lock := &fakeAuthorityLock{}
 	cancelH := command.NewCancelPermissionRequestHandler(fakeUoW{}, lock, reqs, fixedTimeFn())
 	if err := cancelH.Handle(t.Context(), command.CancelPermissionRequestCommand{

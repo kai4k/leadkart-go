@@ -1,6 +1,7 @@
 package query_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -9,14 +10,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
 
-func TestGetOwnPasswordPolicy_AGoneOrZeroTenantFallsBackToTheDefault(t *testing.T) {
+func TestGetOwnPasswordPolicy_AMissingTenantIsAnError(t *testing.T) {
 	t.Parallel()
 	h := query.NewGetOwnPasswordPolicyHandler(tenanttest.NewFakeRepository())
-	want := tenant.DefaultPasswordPolicy().MinLength()
 	for _, id := range []tenancy.ID{"", testTenantID} {
-		got, err := h.Handle(t.Context(), id)
-		if err != nil || got.MinLength != want {
-			t.Fatalf("%q: got %+v, %v", id, got, err)
+		if _, err := h.Handle(t.Context(), id); !errors.Is(err, tenant.ErrNotFound) {
+			t.Errorf("%q: err = %v, want tenant not found", id, err)
 		}
 	}
 }
