@@ -26,7 +26,9 @@ func ResealMfaFactors(ctx context.Context, r *MfaRepositoryPG, box mfa.SecretBox
 		if err := ctx.Err(); err != nil {
 			return moved, err
 		}
-		err := r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		// WithinTx puts the transaction in ctx, so UpdateByID joins it and the audit row commits with the factor.
+		err := r.tx.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+			tx, _ := pg.TxFromContext(ctx)
 			return r.UpdateByID(ctx, id, func(f *mfa.Factor) (bool, error) {
 				from := f.KeyID()
 				changed, err := f.Reseal(box)
