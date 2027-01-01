@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -62,6 +63,10 @@ func (r *BillRepository) Add(ctx context.Context, b *bill.Bill) error {
 		if err != nil {
 			return err
 		}
+		supplierParty, err := marshalJSON(b.Supplier())
+		if err != nil {
+			return err
+		}
 		tax := b.Tax()
 		if err := r.q.WithTx(tx).InsertBill(ctx, db.InsertBillParams{
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: b.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
@@ -72,6 +77,7 @@ func (r *BillRepository) Add(ctx context.Context, b *bill.Bill) error {
 			DebitedPaise: b.Debited(), OutstandingPaise: b.Outstanding(), Version: b.Version(),
 			CreatedAt: pgconv.PgRequiredTimestamp(b.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(b.UpdatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
 			Charges: charges, DiscountPaise: b.Discount(), ChargesTaxablePaise: b.ChargesTaxable(), ChargesExemptPaise: b.ChargesExempt(), TcsPaise: b.TCS(),
+			Supplier: supplierParty,
 		}); err != nil {
 			if isUnique(err, uqBillInvoice) {
 				return bill.ErrDuplicate
@@ -263,7 +269,11 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 	if err := json.Unmarshal(row.Charges, &charges); err != nil {
 		return nil, fmt.Errorf("bill repo: charges: %w", err)
 	}
-	return bill.UnmarshalFromDB(bill.Snapshot{
+	var supplierParty company.Supplier
+	if err := json.Unmarshal(row.Supplier, &supplierParty); err != nil {
+		return nil, fmt.Errorf("bill repo: supplier: %w", err)
+	}
+	return bill.UnmarshalFromDB(bill.Snapshot{Supplier: supplierParty,
 		ID: bill.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), InvoiceNo: row.InvoiceNo,
 		InvoiceKey: row.InvoiceKey, FiscalYear: row.FiscalYear, BillDate: pgconv.TimeFromPgDate(row.BillDate),

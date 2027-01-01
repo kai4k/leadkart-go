@@ -36,10 +36,10 @@ func seedCreditDocuments(t *testing.T, owner *pgx.Conn, seed string) {
 		          current_date - (g % 300), CASE WHEN g % 10 = 0 OR g % 50 = 7 THEN 100 ELSE 0 END, now() - (g || ' minutes')::interval, gen_random_uuid(),
 		          CASE WHEN g % 50 = 7 THEN now() END, CASE WHEN g % 50 = 7 THEN 'keyed twice' ELSE '' END, CASE WHEN g % 50 = 7 THEN gen_random_uuid() END
 		   FROM generate_series(0, 29999) g`,
-		`INSERT INTO purchase.bills (id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review, supplier_state,
+		`INSERT INTO purchase.bills (supplier, id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review, supplier_state,
 		        company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version,
 		        created_at, updated_at, created_by_membership_id)
-		   SELECT md5($1::text || 'bill' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'sup' || (1 + g % 200))::uuid, 'INV' || g,
+		   SELECT '{}'::jsonb, md5($1::text || 'bill' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'sup' || (1 + g % 200))::uuid, 'INV' || g,
 		          'INV' || g, '2026-27', current_date - (g % 300), current_date - (g % 300) + 30, 'ok', '29', '29', '[]'::jsonb, 100, 0, 0, 0, 100, 0, 0, 100, 0,
 		          now() - (g || ' minutes')::interval, now(), gen_random_uuid()
 		   FROM generate_series(0, 29999) g`,
@@ -51,9 +51,9 @@ func seedCreditDocuments(t *testing.T, owner *pgx.Conn, seed string) {
 		          CASE WHEN g % 10 = 1 THEN 0 ELSE 30 END, CASE WHEN g % 10 = 1 THEN -100 ELSE 100 END, 0, CASE WHEN g % 10 = 1 THEN -100 ELSE 100 END,
 		          md5($1::text || 'import' || (g % 5))::uuid, 0, now() - (g || ' minutes')::interval, now(), gen_random_uuid()
 		   FROM generate_series(0, 29999) g`,
-		`INSERT INTO purchase.debit_notes (id, tenant_id, number_seq, supplier_id, bill_id, reason, lines, taxable_paise, amount_paise, created_at,
+		`INSERT INTO purchase.debit_notes (seller, supplier, id, tenant_id, number_seq, supplier_id, bill_id, reason, lines, taxable_paise, amount_paise, created_at,
 		        created_by_membership_id, status, requested_at, unapplied_paise)
-		   SELECT md5($1::text || 'dn' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'sup' || (1 + g % 200))::uuid,
+		   SELECT '{}'::jsonb, '{}'::jsonb, md5($1::text || 'dn' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'sup' || (1 + g % 200))::uuid,
 		          CASE WHEN g % 2 = 1 THEN md5($1::text || 'bill' || g)::uuid END, 'short', '[]'::jsonb, 100, 100, now() - (g || ' minutes')::interval,
 		          gen_random_uuid(), 'issued', now(), CASE WHEN g % 10 = 0 THEN 100 ELSE 0 END
 		   FROM generate_series(0, 29999) g`,

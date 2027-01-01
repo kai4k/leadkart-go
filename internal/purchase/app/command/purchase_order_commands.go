@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
@@ -238,15 +239,16 @@ type ChangePurchaseOrderHandler struct {
 	orders    purchaseorder.Repository
 	suppliers supplier.Repository
 	stamper   itemStamper
+	seller    SellerReader
 	now       func() time.Time
 }
 
 // NewChangePurchaseOrderHandler wires the handler; now is required.
-func NewChangePurchaseOrderHandler(uow pg.TenantUnitOfWork, orders purchaseorder.Repository, suppliers supplier.Repository, products ProductFinder, materials material.Repository, now func() time.Time) ChangePurchaseOrderHandler {
+func NewChangePurchaseOrderHandler(uow pg.TenantUnitOfWork, orders purchaseorder.Repository, suppliers supplier.Repository, products ProductFinder, materials material.Repository, seller SellerReader, now func() time.Time) ChangePurchaseOrderHandler {
 	if now == nil {
 		panic("purchase: now is required")
 	}
-	return ChangePurchaseOrderHandler{uow: uow, orders: orders, suppliers: suppliers, stamper: itemStamper{products: products, materials: materials}, now: now}
+	return ChangePurchaseOrderHandler{uow: uow, orders: orders, suppliers: suppliers, stamper: itemStamper{products: products, materials: materials}, seller: seller, now: now}
 }
 
 // Handle applies the change under the order's row lock. A supplier switched off since the draft was
@@ -256,16 +258,23 @@ func (h ChangePurchaseOrderHandler) Handle(ctx context.Context, cmd ChangePurcha
 		return ChangePurchaseOrderResult{}, err
 	}
 	now := h.now()
+	var seller company.Seller
+	if cmd.Change == POPlace || cmd.Change == POCancel {
+		var err error
+		if seller, err = h.seller.Seller(ctx, cmd.TenantID, company.BusinessDay(now)); err != nil {
+			return ChangePurchaseOrderResult{}, fmt.Errorf("change purchase order: %w", err)
+		}
+	}
 	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		return h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(po *purchaseorder.PurchaseOrder) (bool, error) {
-			merr := h.apply(ctx, po, cmd, now)
+			merr := h.apply(ctx, po, cmd, seller, now)
 			return merr == nil, merr
 		})
 	})
 	return ChangePurchaseOrderResult{}, err
 }
 
-func (h ChangePurchaseOrderHandler) apply(ctx context.Context, po *purchaseorder.PurchaseOrder, cmd ChangePurchaseOrderCommand, now time.Time) error {
+func (h ChangePurchaseOrderHandler) apply(ctx context.Context, po *purchaseorder.PurchaseOrder, cmd ChangePurchaseOrderCommand, seller company.Seller, now time.Time) error {
 	switch cmd.Change {
 	case POEdit:
 		sup, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.Edit.SupplierID)
@@ -288,9 +297,14 @@ func (h ChangePurchaseOrderHandler) apply(ctx context.Context, po *purchaseorder
 				return err
 			}
 		}
-		return po.Place(now)
+		return po.Place(company.Parties{Seller: seller, Supplier: supplierParty(sup.Details())}, now)
 	case POCancel:
-		return po.Cancel(cmd.Reason, now)
+		// an inactive supplier's order is still cancelled
+		sup, err := h.suppliers.GetByID(ctx, cmd.TenantID, supplier.ID(po.SupplierID()))
+		if err != nil {
+			return err
+		}
+		return po.Cancel(cmd.Reason, company.Parties{Seller: seller, Supplier: supplierParty(sup.Details())}, now)
 	case POShortClose:
 		return po.ShortClose(cmd.Reason, now)
 	}

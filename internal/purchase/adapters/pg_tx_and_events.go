@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"time"
 
 	"github.com/google/uuid"
@@ -141,4 +142,25 @@ func optionalID(u pgtype.UUID) string {
 		return ""
 	}
 	return pgconv.UUIDFromPg(u).String()
+}
+
+// marshalParties marshals the two sides of a document for their jsonb columns.
+func marshalParties(p company.Parties) (seller, supplier []byte, err error) {
+	if seller, err = marshalJSON(p.Seller); err != nil {
+		return nil, nil, err
+	}
+	supplier, err = marshalJSON(p.Supplier)
+	return seller, supplier, err
+}
+
+// partiesFrom reads the two sides of a document back.
+func partiesFrom(seller, supplier []byte) (company.Parties, error) {
+	var p company.Parties
+	if err := json.Unmarshal(seller, &p.Seller); err != nil {
+		return p, fmt.Errorf("seller: %w", err)
+	}
+	if err := json.Unmarshal(supplier, &p.Supplier); err != nil {
+		return p, fmt.Errorf("supplier: %w", err)
+	}
+	return p, nil
 }

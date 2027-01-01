@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
@@ -51,20 +52,21 @@ type SendJobWorkHandler struct {
 	materials material.Repository
 	suppliers supplier.Repository
 	numbers   docnumber.Allocator
+	seller    SellerReader
 	now       func() time.Time
 	newID     func() jobwork.ID
 	newMoveID func() string
 }
 
 // NewSendJobWorkHandler wires the handler; both ID factories are required, now is required.
-func NewSendJobWorkHandler(uow pg.TenantUnitOfWork, lock MaterialLocker, challans jobwork.Repository, materials material.Repository, suppliers supplier.Repository, numbers docnumber.Allocator, now func() time.Time, newID func() jobwork.ID, newMoveID func() string) SendJobWorkHandler {
+func NewSendJobWorkHandler(uow pg.TenantUnitOfWork, lock MaterialLocker, challans jobwork.Repository, materials material.Repository, suppliers supplier.Repository, numbers docnumber.Allocator, seller SellerReader, now func() time.Time, newID func() jobwork.ID, newMoveID func() string) SendJobWorkHandler {
 	if newID == nil || newMoveID == nil {
 		panic("command: NewSendJobWorkHandler ID factories required")
 	}
 	if now == nil {
 		panic("purchase: now is required")
 	}
-	return SendJobWorkHandler{uow: uow, lock: lock, challans: challans, materials: materials, suppliers: suppliers, numbers: numbers, now: now, newID: newID, newMoveID: newMoveID}
+	return SendJobWorkHandler{uow: uow, lock: lock, challans: challans, materials: materials, suppliers: suppliers, numbers: numbers, seller: seller, now: now, newID: newID, newMoveID: newMoveID}
 }
 
 // Handle issues the challan. Refusals: supplier.ErrNotFound / ErrSupplierInactive, material.ErrNotFound /
@@ -73,8 +75,12 @@ func (h SendJobWorkHandler) Handle(ctx context.Context, cmd SendJobWorkCommand) 
 	if err := requireTenant("send job work", cmd.TenantID); err != nil {
 		return SendJobWorkResult{}, err
 	}
+	seller, err := h.seller.Seller(ctx, cmd.TenantID, cmd.ChallanDate)
+	if err != nil {
+		return SendJobWorkResult{}, fmt.Errorf("send job work: %w", err)
+	}
 	var out SendJobWorkResult
-	err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
+	err = h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		// the company's packing-material lock first ([MaterialLocker])
 		if err := h.lock.LockMaterials(ctx, cmd.TenantID); err != nil {
 			return err
@@ -97,7 +103,8 @@ func (h SendJobWorkHandler) Handle(ctx context.Context, cmd SendJobWorkCommand) 
 			return err
 		}
 		c, err := jobwork.New(jobwork.NewInput{ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor, JobWorkerID: cmd.JobWorkerID,
-			ChallanDate: cmd.ChallanDate, Purpose: cmd.Purpose, Lines: lines, Now: h.now()})
+			ChallanDate: cmd.ChallanDate, Purpose: cmd.Purpose, Lines: lines,
+			Parties: company.Parties{Seller: seller, Supplier: supplierParty(worker.Details())}, Now: h.now()})
 		if err != nil {
 			return err
 		}

@@ -19,6 +19,7 @@ func WirePurchase(deps Deps) purchaseapp.Application {
 		Quarantine: bridges.NewPurchaseQuarantine(tx, now),
 		LowStock:   bridges.NewPurchaseLowStock(tx),
 		Company:    bridges.NewPurchaseCompany(tx),
+		Seller:     bridges.NewPurchaseSeller(tx),
 		Members:    bridges.NewMemberNames(tx),
 		HeldRows:   deps.HeldRows,
 		Log:        slog.Default(),

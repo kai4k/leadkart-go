@@ -26,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -656,7 +657,7 @@ func TestSummary_AwaitingRowsCarryStateAndCreatedAt(t *testing.T) {
 	po, err := purchaseorder.New(purchaseorder.NewInput{ID: purchaseorder.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor, Now: at,
 		Details: purchaseorder.Details{SupplierID: b.supplier.String(), Lines: []purchaseorder.LineInput{{Kind: purchaseorder.LineMaterial, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100}}}})
 	require.NoError(t, err)
-	require.NoError(t, po.Place(at))
+	require.NoError(t, po.Place(company.Parties{}, at))
 	require.NoError(t, adapters.NewPurchaseOrderRepository(purchasePool(t), b.tx).Add(t.Context(), po))
 
 	sum, err := adapters.NewSummaryReader(b.reader).Summary(t.Context(), b.tid, at, at, 5, query.SummarySections{Orders: true})

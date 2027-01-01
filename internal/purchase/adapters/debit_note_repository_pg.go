@@ -67,6 +67,10 @@ func (r *DebitNoteRepository) Add(ctx context.Context, d *debitnote.DebitNote) e
 		if err != nil {
 			return err
 		}
+		seller, supplierParty, err := marshalParties(d.Parties())
+		if err != nil {
+			return err
+		}
 		cgst, sgst, igst := d.Heads()
 		if err := r.q.WithTx(tx).InsertDebitNote(ctx, db.InsertDebitNoteParams{
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: d.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
@@ -76,6 +80,7 @@ func (r *DebitNoteRepository) Add(ctx context.Context, d *debitnote.DebitNote) e
 			Status: string(d.Status()), FailureCode: string(d.Failure().Code), FailureBatchID: d.Failure().BatchID,
 			FailedAt: pgconv.PgTimestamp(d.FailedAt()), RequestedAt: pgconv.PgRequiredTimestamp(d.RequestedAt()), UnappliedPaise: d.UnappliedPaise(),
 			RoundOffPaise: d.RoundOff(), OverBillPaise: d.OverBillPaise(),
+			Seller: seller, Supplier: supplierParty,
 		}); err != nil {
 			return fmt.Errorf("debit note repo: insert: %w", err)
 		}
@@ -179,11 +184,15 @@ func rowToDebitNote(row db.PurchaseDebitNote) (*debitnote.DebitNote, error) {
 	if err := json.Unmarshal(row.Lines, &lines); err != nil {
 		return nil, fmt.Errorf("debit note repo: lines: %w", err)
 	}
+	parties, err := partiesFrom(row.Seller, row.Supplier)
+	if err != nil {
+		return nil, fmt.Errorf("debit note repo: %w", err)
+	}
 	billID := ""
 	if row.BillID.Valid {
 		billID = pgconv.UUIDFromPg(row.BillID).String()
 	}
-	return debitnote.UnmarshalFromDB(debitnote.Snapshot{
+	return debitnote.UnmarshalFromDB(debitnote.Snapshot{Parties: parties,
 		ID: debitnote.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), BillID: billID,
 		Reason: debitnote.Reason(row.Reason), SupplierCreditRef: row.SupplierCreditRef, Status: debitnote.Status(row.Status),

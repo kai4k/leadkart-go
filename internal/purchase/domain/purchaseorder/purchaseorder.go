@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
@@ -147,7 +148,9 @@ type PurchaseOrder struct {
 	createdAt  time.Time
 	updatedAt  time.Time
 	createdBy  memberid.ID
-	events     []Event
+	// parties is nil while the order is a draft.
+	parties *company.Parties
+	events  []Event
 }
 
 // buildLines validates the inputs and numbers the lines.
@@ -248,25 +251,28 @@ func (po *PurchaseOrder) Edit(d Details, now time.Time) error {
 	return nil
 }
 
-// Place sends the order: draft → placed.
-func (po *PurchaseOrder) Place(now time.Time) error {
+// Place sends the order: draft → placed. p is what the order prints from now on.
+func (po *PurchaseOrder) Place(p company.Parties, now time.Time) error {
 	if po.state != StateDraft {
 		return fmt.Errorf("%w: %s → placed", ErrInvalidTransition, po.state)
 	}
-	po.state = StatePlaced
+	po.state, po.parties = StatePlaced, &p
 	po.touch(now)
 	po.recordEvent(Placed{OrderID: po.id, TenantID: po.tenantID, SupplierID: po.supplierID, At: po.updatedAt})
 	return nil
 }
 
-// Cancel withdraws the order before any receipt.
-func (po *PurchaseOrder) Cancel(reason string, now time.Time) error {
+// Cancel withdraws the order before any receipt. A draft cancelled takes p; a placed order keeps its own.
+func (po *PurchaseOrder) Cancel(reason string, p company.Parties, now time.Time) error {
 	r, err := fieldcheck.Text(ErrInvalid, "reason", reason, 500, false)
 	if err != nil {
 		return err
 	}
 	if po.state != StateDraft && po.state != StatePlaced {
 		return fmt.Errorf("%w: %s → cancelled (a receipt was taken, short-close instead)", ErrInvalidTransition, po.state)
+	}
+	if po.state == StateDraft {
+		po.parties = &p
 	}
 	po.state, po.reason = StateCancelled, r
 	po.touch(now)
@@ -399,14 +405,18 @@ type Snapshot struct {
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 	CreatedBy  memberid.ID
+	Parties    *company.Parties
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *PurchaseOrder {
 	return &PurchaseOrder{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, state: s.State,
 		expectedOn: s.ExpectedOn, notes: s.Notes, reason: s.Reason, lines: s.Lines, version: s.Version,
-		createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, createdBy: s.CreatedBy}
+		createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, createdBy: s.CreatedBy, parties: s.Parties}
 }
+
+// Parties are the company and supplier the order was issued with; nil for a draft.
+func (po *PurchaseOrder) Parties() *company.Parties { return po.parties }
 
 // ID returns the primary key.
 func (po *PurchaseOrder) ID() ID { return po.id }

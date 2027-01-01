@@ -249,3 +249,9 @@ func (w *world) importedUnderKey(key string) supplier.ID {
 	w.suppliers.AddManyCalls = 0
 	return id
 }
+
+type fakeSeller struct{}
+
+func (fakeSeller) Seller(context.Context, tenancy.ID, time.Time) (company.Seller, error) {
+	return company.Seller{}, nil
+}

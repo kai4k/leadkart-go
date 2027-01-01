@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"slices"
 	"time"
 
@@ -80,12 +81,13 @@ type IssueDebitNoteHandler struct {
 	company    CompanyStateResolver
 	quarantine QuarantineReader
 	numbers    docnumber.Allocator
+	seller     SellerReader
 	now        func() time.Time
 	newID      func() debitnote.ID
 }
 
 // NewIssueDebitNoteHandler wires the handler; newID is required, now is required.
-func NewIssueDebitNoteHandler(uow pg.TenantUnitOfWork, money MoneyLocker, notes debitnote.Repository, bills bill.Repository, receipts goodsreceipt.Repository, suppliers supplier.Repository, company CompanyStateResolver, quarantine QuarantineReader, numbers docnumber.Allocator, now func() time.Time, newID func() debitnote.ID) IssueDebitNoteHandler {
+func NewIssueDebitNoteHandler(uow pg.TenantUnitOfWork, money MoneyLocker, notes debitnote.Repository, bills bill.Repository, receipts goodsreceipt.Repository, suppliers supplier.Repository, company CompanyStateResolver, quarantine QuarantineReader, numbers docnumber.Allocator, seller SellerReader, now func() time.Time, newID func() debitnote.ID) IssueDebitNoteHandler {
 	if newID == nil {
 		panic("command: NewIssueDebitNoteHandler newID required")
 	}
@@ -93,7 +95,7 @@ func NewIssueDebitNoteHandler(uow pg.TenantUnitOfWork, money MoneyLocker, notes 
 		panic("purchase: now is required")
 	}
 	return IssueDebitNoteHandler{uow: uow, money: money, notes: notes, bills: bills, receipts: receipts, suppliers: suppliers, company: company,
-		quarantine: quarantine, numbers: numbers, now: now, newID: newID}
+		quarantine: quarantine, numbers: numbers, seller: seller, now: now, newID: newID}
 }
 
 // Handle issues the note. Refusals: supplier.ErrNotFound, a company without a GSTIN (*completeness.MissingError), debitnote.ErrInvalid,
@@ -103,8 +105,7 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 	if err := requireTenant("issue debit note", cmd.TenantID); err != nil {
 		return IssueDebitNoteResult{}, err
 	}
-	// the company's state comes from Identity on a connection of its own: read before the transaction
-	companyState, err := companyStateOf(ctx, h.company, cmd.TenantID)
+	companyState, seller, err := h.companyFacts(ctx, cmd.TenantID)
 	if err != nil {
 		return IssueDebitNoteResult{}, err
 	}
@@ -155,7 +156,8 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 			over = max(amount-b.Outstanding(), 0)
 		}
 		d, err := debitnote.New(debitnote.NewInput{ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor,
-			SupplierID: cmd.SupplierID, BillID: cmd.BillID, Reason: cmd.Reason, Lines: lines, RoundOffPaise: roundOff, OverBillPaise: over, Now: h.now()})
+			SupplierID: cmd.SupplierID, BillID: cmd.BillID, Reason: cmd.Reason, Lines: lines, RoundOffPaise: roundOff, OverBillPaise: over,
+			Parties: company.Parties{Seller: seller, Supplier: supplierParty(sup.Details())}, Now: h.now()})
 		if err != nil {
 			return err
 		}
@@ -171,6 +173,18 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 		return nil
 	})
 	return out, err
+}
+
+// companyFacts reads the company's state and the seller the note records. Both come from Identity on a
+// connection of their own, so Handle reads them before its transaction.
+func (h IssueDebitNoteHandler) companyFacts(ctx context.Context, tenantID tenancy.ID) (state string, seller company.Seller, err error) {
+	if state, err = companyStateOf(ctx, h.company, tenantID); err != nil {
+		return "", company.Seller{}, err
+	}
+	if seller, err = h.seller.Seller(ctx, tenantID, company.BusinessDay(h.now())); err != nil {
+		return "", company.Seller{}, fmt.Errorf("issue debit note: %w", err)
+	}
+	return state, seller, nil
 }
 
 // lines stamps the note's lines, values and taxes them, and returns them with the round-off the note carries.

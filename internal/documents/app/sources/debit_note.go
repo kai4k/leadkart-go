@@ -43,7 +43,7 @@ func (s DebitNote) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Hea
 	if !note.Confirmed {
 		return nil, printdoc.ErrSourceNotReady
 	}
-	head, err := s.Letterheads.Letterhead(ctx, q.TenantID, note.Date)
+	head, err := s.Letterheads.Snapshot(ctx, q.TenantID, note.Seller)
 	if err != nil {
 		return nil, err
 	}

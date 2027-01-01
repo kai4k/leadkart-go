@@ -63,8 +63,6 @@ func documentLoaders(tx *pg.Transactor, letterheads sources.Letterheads, now fun
 
 	base := purchaseadapters.NewReader(pool, tx)
 	purchases := DocumentPurchases{
-		Suppliers: purchasequery.NewGetSupplierHandler(
-			purchaseadapters.NewSupplierRepository(pool, tx), purchaseadapters.SupplierReader{Reader: base}),
 		Orders: purchasequery.NewGetOrderHandler(
 			purchaseadapters.NewPurchaseOrderRepository(pool, tx), purchaseadapters.OrderReader{Reader: base}, base),
 		Bills:      purchasequery.NewGetBillHandler(purchaseadapters.NewBillRepository(pool, tx), base, NewMemberNames(tx), base, purchaseadapters.NewDebitNoteRepository(pool, tx)),

@@ -23,8 +23,10 @@ import (
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	"github.com/leadkart/leadkart-go/internal/host/hosttest"
+	invports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 )
 
 func TestHTTP_SalesReprintsKeepTheParties(t *testing.T) {
@@ -73,6 +75,70 @@ func TestHTTP_DepositSlipReprintKeepsTheAccount(t *testing.T) {
 	f.WantStatus(t, "change the account", changed, http.StatusOK)
 
 	assert.JSONEq(t, issued, f.Printed(t, owner.AccessToken, "deposit-slip/"+slipID))
+}
+
+// Purchase orders, challans and debit notes reprint as issued, and the purchase register and ITC-04 name the
+// supplier as it stood then.
+func TestHTTP_PurchaseReprintsKeepTheParties(t *testing.T) {
+	t.Parallel()
+	r := hosttest.PurchaseRigOn(t, newSourcesFixture(t))
+	f, tok := r.F, r.Tok
+
+	placed := r.PlacedOrder(t)
+	st, out := r.Post(t, "/orders", purchaseports.PurchaseOrderRequest{SupplierID: r.SupplierID, Lines: []purchaseports.POLineRequest{
+		{Kind: "product", ItemID: r.ProductID, OrderedQty: 10, RatePaise: 5000}}})
+	require.Equal(t, http.StatusCreated, st, "draft order: %v", out)
+	dropped, _ := out["id"].(string)
+	st, out = r.Post(t, "/orders/"+dropped+"/cancel", map[string]any{"reason": "ordered twice"})
+	require.Equal(t, http.StatusOK, st, "cancel: %v", out)
+
+	st, out = r.Post(t, "/materials", purchaseports.MaterialRequest{Name: hosttest.Ptr("Carton 10x10"), Unit: hosttest.Ptr("nos"), HSN: hosttest.Ptr("4819"), GSTRateBps: hosttest.IntPtr(1800)})
+	require.Equal(t, http.StatusCreated, st, "material: %v", out)
+	material, _ := out["id"].(string)
+	st, out = r.Post(t, "/materials/"+material+"/adjustments", purchaseports.MaterialAdjustRequest{Delta: 500, Reason: "opening stock"})
+	require.Equal(t, http.StatusOK, st, "stock: %v", out)
+	st, out = r.Post(t, "/job-work-challans", purchaseports.ChallanRequest{JobWorkerID: r.SupplierID, ChallanDate: hosttest.PurchaseToday(), Purpose: "packing",
+		Lines: []purchaseports.ChallanLineRequest{{MaterialID: material, QtySent: 400, ValuePaise: 80000}}})
+	require.Equal(t, http.StatusCreated, st, "challan: %v", out)
+	challan, _ := out["id"].(string)
+
+	grn, _ := r.CreditBills(t, 20)
+	batchID, _, _ := r.BatchOf(t, grn)
+	moved := f.AuthedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+batchID+"/movements", tok,
+		invports.LogMovementRequest{Type: "quarantine", Quantity: 10, Reason: "expired in transit"})
+	f.WantStatus(t, "quarantine", moved, http.StatusCreated)
+	st, out = r.Post(t, "/debit-notes", purchaseports.DebitNoteRequest{SupplierID: r.SupplierID, Reason: "expired",
+		Lines: []purchaseports.DebitNoteLineRequest{{ProductID: r.ProductID, BatchID: batchID, Qty: 10}}})
+	require.Equal(t, http.StatusCreated, st, "debit note: %v", out)
+	note, _ := out["id"].(string)
+	r.WaitStatus(t, "/debit-notes/"+note, "issued")
+
+	paths := []string{"purchase-order/" + placed, "purchase-order/" + dropped, "job-work-challan/" + challan, "debit-note/" + note}
+	issued := map[string]string{}
+	for _, path := range paths {
+		issued[path] = f.Printed(t, tok, path)
+	}
+	period := "?from=" + hosttest.PurchaseToday() + "&to=" + hosttest.PurchaseToday()
+	register := r.Get(t, "/reports/purchase-registers"+period)["rows"]
+	lines := r.Get(t, "/reports/purchase-lines"+period)["rows"]
+	returns := r.Get(t, "/job-work-returns"+period)
+	require.NotEmpty(t, register)
+	require.NotEmpty(t, lines)
+
+	saved := f.DoWithHeaders(t, http.MethodPut, "/api/v1/company/document-settings", tok,
+		map[string]any{"phone": "9876500009", "signatory_name": "New Signatory", "expected_version": 0},
+		map[string]string{"X-Command-Id": uuid.NewString()})
+	f.WantStatus(t, "change what the company prints", saved, http.StatusOK)
+	st, out = r.Patch(t, "/suppliers/"+r.SupplierID, purchaseports.SupplierRequest{
+		Name: hosttest.Ptr("Moon Remedies"), Address: hosttest.Ptr("9 New Road"), DrugLicence: hosttest.Ptr("MH-21B-99999")})
+	require.Equal(t, http.StatusOK, st, "change the supplier: %v", out)
+
+	for _, path := range paths {
+		assert.JSONEq(t, issued[path], f.Printed(t, tok, path), path)
+	}
+	assert.Equal(t, register, r.Get(t, "/reports/purchase-registers"+period)["rows"], "purchase register")
+	assert.Equal(t, lines, r.Get(t, "/reports/purchase-lines"+period)["rows"], "purchase lines")
+	assert.Equal(t, returns, r.Get(t, "/job-work-returns"+period), "ITC-04")
 }
 
 // A credit note against an imported opening bill is viewed and printed like any other, and keeps the

@@ -367,7 +367,7 @@ func newStack(t *testing.T, conns int32) *stack {
 	}
 	neighbours := purchaseservice.Neighbours{
 		Products: fakeProducts{}, Judge: fakeJudge{}, Quarantine: s.quarantine, LowStock: fakeLowStock{},
-		Company: fakeCompany{}, Members: fakeMembers{}, HeldRows: fakeHeldRows{},
+		Company: fakeCompany{}, Members: fakeMembers{}, HeldRows: fakeHeldRows{}, Seller: fakeSeller{},
 		Log: slog.New(slog.DiscardHandler),
 	}
 	tx := pg.NewTransactor(app)
@@ -620,4 +620,10 @@ type noExports struct{}
 
 func (noExports) Request(context.Context, string, string, tablehttp.Format, url.Values) (string, error) {
 	return "", errors.New("component tests ask for no export job")
+}
+
+type fakeSeller struct{}
+
+func (fakeSeller) Seller(context.Context, tenancy.ID, time.Time) (company.Seller, error) {
+	return company.Seller{}, nil
 }

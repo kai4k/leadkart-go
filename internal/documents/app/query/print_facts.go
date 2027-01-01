@@ -64,6 +64,7 @@ type PurchaseOrderFacts struct {
 	Cancelled  bool
 	Notes      string
 	Version    int64
+	Seller     SellerFacts
 	Supplier   SupplierFacts
 	Lines      []PurchaseOrderLineFacts
 }
@@ -90,6 +91,7 @@ type DebitNoteFacts struct {
 	BillNumber   string
 	BillDate     *time.Time
 	Version      int64
+	Seller       SellerFacts
 	Supplier     SupplierFacts
 	Lines        []DebitNoteLineFacts
 	TaxablePaise int64
@@ -121,6 +123,7 @@ type JobWorkChallanFacts struct {
 	ReturnDueOn time.Time
 	Purpose     string
 	Version     int64
+	Seller      SellerFacts
 	JobWorker   SupplierFacts
 	Lines       []JobWorkLineFacts
 	TotalPaise  int64

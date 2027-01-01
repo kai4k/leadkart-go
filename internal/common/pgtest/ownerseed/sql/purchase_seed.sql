@@ -27,17 +27,17 @@ SELECT md5('jwdsup' || g)::uuid, md5('jwd0')::uuid, 'Job worker ' || g, 'other',
 
 -- name: SeedChallansOfOneCompany :exec
 -- 5,000 challans of the company md5('jwd0') over 700 days, one in ten open.
-INSERT INTO purchase.jobwork_challans (id, tenant_id, number_seq, job_worker_id, challan_date, state,
+INSERT INTO purchase.jobwork_challans (seller, job_worker, id, tenant_id, number_seq, job_worker_id, challan_date, state,
         lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
-SELECT gen_random_uuid(), md5('jwd0')::uuid, g, md5('jwdsup' || g % 20)::uuid, current_date - g % 700,
+SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('jwd0')::uuid, g, md5('jwdsup' || g % 20)::uuid, current_date - g % 700,
        CASE WHEN g % 10 = 0 THEN 'open' ELSE 'closed' END, '[]'::jsonb, 100, 0, now(), now(), gen_random_uuid()
 FROM generate_series(1, 5000) g;
 
 -- name: InsertJobWorkChallan :exec
 -- One challan of the state and date the test names, backdated past what the domain would send.
-INSERT INTO purchase.jobwork_challans (id, tenant_id, number_seq, job_worker_id, challan_date, state,
+INSERT INTO purchase.jobwork_challans (seller, job_worker, id, tenant_id, number_seq, job_worker_id, challan_date, state,
         lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
-VALUES (sqlc.arg(id)::text::uuid, sqlc.arg(tenant_id)::text::uuid, sqlc.arg(number_seq)::bigint, sqlc.arg(job_worker_id)::text::uuid,
+VALUES ('{}'::jsonb, '{}'::jsonb, sqlc.arg(id)::text::uuid, sqlc.arg(tenant_id)::text::uuid, sqlc.arg(number_seq)::bigint, sqlc.arg(job_worker_id)::text::uuid,
         sqlc.arg(challan_date)::date, sqlc.arg(state)::text, '[]'::jsonb, 100, 0, now(), now(), gen_random_uuid());
 
 -- name: InsertAlertEmissionOfKind :exec

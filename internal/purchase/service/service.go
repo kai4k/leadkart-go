@@ -43,6 +43,7 @@ type Neighbours struct {
 	Quarantine purchasecommand.QuarantineReader // Inventory: the units a batch holds in quarantine
 	LowStock   purchasequery.LowStockReader     // Inventory: products below their reorder level
 	Company    Company                          // Company settings
+	Seller     purchasecommand.SellerReader     // Identity and Company settings: the company as it prints
 	Members    purchasequery.MemberNamer        // Identity: the member directory
 	HeldRows   purchasecommand.HeldRowReader    // the Import inbox
 	Log        *slog.Logger
@@ -111,7 +112,7 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 			CreateMaterial:           purchasecommand.NewCreateMaterialHandler(materials, now, newMaterialID),
 			ChangeMaterial:           purchasecommand.NewChangeMaterialHandler(tx, materialLock, materials, now, newLedgerID),
 			CreatePurchaseOrder:      purchasecommand.NewCreatePurchaseOrderHandler(tx, orders, suppliers, catalogue, materials, numbers, now, newOrderID),
-			ChangePurchaseOrder:      purchasecommand.NewChangePurchaseOrderHandler(tx, orders, suppliers, catalogue, materials, now),
+			ChangePurchaseOrder:      purchasecommand.NewChangePurchaseOrderHandler(tx, orders, suppliers, catalogue, materials, n.Seller, now),
 			PostGoodsReceipt:         purchasecommand.NewPostGoodsReceiptHandler(tx, materialLock, receipts, orders, suppliers, materials, catalogue, judge, numbers, limits, now, newReceiptID, newLedgerID),
 			PostBill:                 purchasecommand.NewPostBillHandler(tx, money, bills, notes, receipts, orders, suppliers, company, numbers, limits, now, newBillID),
 			PreviewBill:              purchasecommand.NewPreviewBillHandler(tx, receipts, suppliers, company, limits),
@@ -124,12 +125,12 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 			CancelPayment:            purchasecommand.NewCancelPaymentHandler(tx, money, creditApplications, payments, bills, openingPayables, now, newApplicationID),
 			FillOpeningPayableNumber: purchasecommand.NewFillOpeningPayableNumberHandler(openingPayables, now),
 			CancelOpeningPayable:     purchasecommand.NewCancelOpeningPayableHandler(tx, money, openingPayables, now),
-			IssueDebitNote:           purchasecommand.NewIssueDebitNoteHandler(tx, money, notes, bills, receipts, suppliers, company, quarantine, numbers, now, newNoteID),
+			IssueDebitNote:           purchasecommand.NewIssueDebitNoteHandler(tx, money, notes, bills, receipts, suppliers, company, quarantine, numbers, n.Seller, now, newNoteID),
 			RecordCreditNote:         purchasecommand.NewRecordCreditNoteHandler(notes, now),
 			ResendStockRequest:       purchasecommand.NewResendStockRequestHandler(receipts, notes, now),
 			CancelGoodsReceipt:       purchasecommand.NewCancelGoodsReceiptHandler(cancelDeps, money, notes),
 			ResendReceiptCancel:      purchasecommand.NewResendReceiptCancelHandler(receipts, now),
-			SendJobWork:              purchasecommand.NewSendJobWorkHandler(tx, materialLock, challans, materials, suppliers, numbers, now, newChallanID, newLedgerID),
+			SendJobWork:              purchasecommand.NewSendJobWorkHandler(tx, materialLock, challans, materials, suppliers, numbers, n.Seller, now, newChallanID, newLedgerID),
 			ReceiveJobWork:           purchasecommand.NewReceiveJobWorkHandler(tx, materialLock, challans, materials, receipts, now, newLedgerID),
 		},
 		Queries: purchaseapp.Queries{

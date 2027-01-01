@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
 )
 
@@ -61,23 +62,23 @@ func TestLifecycle(t *testing.T) {
 	require.ErrorIs(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 1}}, 0, now), purchaseorder.ErrNotReceivable, "a draft takes no goods")
 	require.NoError(t, po.Edit(purchaseorder.Details{SupplierID: po.SupplierID(), Lines: lines()[:1]}, now))
 	require.Len(t, po.Lines(), 1)
-	require.NoError(t, po.Place(now))
-	require.ErrorIs(t, po.Place(now), purchaseorder.ErrInvalidTransition)
+	require.NoError(t, po.Place(company.Parties{}, now))
+	require.ErrorIs(t, po.Place(company.Parties{}, now), purchaseorder.ErrInvalidTransition)
 	require.ErrorIs(t, po.Edit(purchaseorder.Details{SupplierID: po.SupplierID(), Lines: lines()}, now), purchaseorder.ErrInvalidTransition, "a placed order is not edited")
-	require.ErrorIs(t, po.Cancel(" ", now), purchaseorder.ErrInvalid, "a reason is required")
-	require.NoError(t, po.Cancel("ordered twice", now))
+	require.ErrorIs(t, po.Cancel(" ", company.Parties{}, now), purchaseorder.ErrInvalid, "a reason is required")
+	require.NoError(t, po.Cancel("ordered twice", company.Parties{}, now))
 	require.Equal(t, purchaseorder.StateCancelled, po.State())
 	require.ErrorIs(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 1}}, 0, now), purchaseorder.ErrNotReceivable, "a cancelled order takes no goods")
-	require.ErrorIs(t, po.Place(now), purchaseorder.ErrInvalidTransition)
+	require.ErrorIs(t, po.Place(company.Parties{}, now), purchaseorder.ErrInvalidTransition)
 }
 
 func TestApplyReceipt_PartThenFull(t *testing.T) {
 	t.Parallel()
 	po := draft(t)
-	require.NoError(t, po.Place(now))
+	require.NoError(t, po.Place(company.Parties{}, now))
 	require.NoError(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 60, Free: 6}}, 0, now))
 	require.Equal(t, purchaseorder.StatePartReceived, po.State())
-	require.ErrorIs(t, po.Cancel("too late", now), purchaseorder.ErrInvalidTransition, "a part-received order is short-closed, not cancelled")
+	require.ErrorIs(t, po.Cancel("too late", company.Parties{}, now), purchaseorder.ErrInvalidTransition, "a part-received order is short-closed, not cancelled")
 	require.NoError(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 40, Free: 4}, {LineNo: 2, Qty: 500}}, 0, now))
 	require.Equal(t, purchaseorder.StateReceived, po.State())
 	l, ok := po.Line(1)
@@ -89,7 +90,7 @@ func TestApplyReceipt_PartThenFull(t *testing.T) {
 func TestApplyReceipt_OverReceiptGuard(t *testing.T) {
 	t.Parallel()
 	po := draft(t)
-	require.NoError(t, po.Place(now))
+	require.NoError(t, po.Place(company.Parties{}, now))
 	err := po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 101, Free: 10}}, 0, now)
 	require.ErrorIs(t, err, purchaseorder.ErrOverReceipt)
 	l, _ := po.Line(1)
@@ -114,7 +115,7 @@ func TestApplyReceipt_PaidAndFreeCappedApart(t *testing.T) {
 		"fewer free units than the scheme offers": {100, 5, true},
 	} {
 		po := draft(t)
-		require.NoError(t, po.Place(now))
+		require.NoError(t, po.Place(company.Parties{}, now))
 		err := po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: tc.qty, Free: tc.free}}, 0, now)
 		if tc.ok {
 			require.NoError(t, err, name)
@@ -124,7 +125,7 @@ func TestApplyReceipt_PaidAndFreeCappedApart(t *testing.T) {
 	}
 	// the tolerance applies to each cap on its own: 5% of 10 free is 0 extra units
 	po := draft(t)
-	require.NoError(t, po.Place(now))
+	require.NoError(t, po.Place(company.Parties{}, now))
 	require.ErrorIs(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 100, Free: 11}}, 500, now), purchaseorder.ErrOverReceipt)
 }
 
@@ -151,7 +152,7 @@ func TestShortClose(t *testing.T) {
 	t.Parallel()
 	po := draft(t)
 	require.ErrorIs(t, po.ShortClose("x", now), purchaseorder.ErrInvalidTransition, "a draft is cancelled, not short-closed")
-	require.NoError(t, po.Place(now))
+	require.NoError(t, po.Place(company.Parties{}, now))
 	require.NoError(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 10}}, 0, now))
 	require.ErrorIs(t, po.ShortClose(" ", now), purchaseorder.ErrInvalid, "a reason is required")
 	require.NoError(t, po.ShortClose("supplier out of stock", now))
@@ -168,7 +169,7 @@ func TestPurchaseOrder_ReverseReceiptNeverRefuses(t *testing.T) {
 	placed := func(t *testing.T) *purchaseorder.PurchaseOrder {
 		t.Helper()
 		po := draft(t)
-		require.NoError(t, po.Place(now))
+		require.NoError(t, po.Place(company.Parties{}, now))
 		return po
 	}
 

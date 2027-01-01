@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -53,11 +54,15 @@ func (r *PurchaseOrderRepository) Add(ctx context.Context, po *purchaseorder.Pur
 		if err != nil {
 			return err
 		}
+		seller, supplierParty, err := orderParties(po)
+		if err != nil {
+			return err
+		}
 		if err := r.q.WithTx(tx).InsertPurchaseOrder(ctx, db.InsertPurchaseOrderParams{
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: po.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
 			State: string(po.State()), ExpectedOn: datePtr(po.ExpectedOn()), Notes: po.Notes(), Reason: po.Reason(), Lines: lines,
 			TotalPaise: po.Total(), Version: po.Version(), CreatedAt: pgconv.PgRequiredTimestamp(po.CreatedAt()),
-			UpdatedAt: pgconv.PgRequiredTimestamp(po.UpdatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
+			UpdatedAt: pgconv.PgRequiredTimestamp(po.UpdatedAt()), CreatedByMembershipID: pgconv.PgUUID(by), Seller: seller, Supplier: supplierParty,
 		}); err != nil {
 			return fmt.Errorf("purchase order repo: insert: %w", err)
 		}
@@ -107,10 +112,14 @@ func (r *PurchaseOrderRepository) UpdateByID(ctx context.Context, tenantID tenan
 			if perr != nil {
 				return perr
 			}
+			seller, supplierParty, perr := orderParties(po)
+			if perr != nil {
+				return perr
+			}
 			if perr := r.q.WithTx(tx).UpdatePurchaseOrder(ctx, db.UpdatePurchaseOrderParams{
 				ID: pgconv.PgUUID(uid), SupplierID: pgconv.PgUUID(sup), State: string(po.State()), ExpectedOn: datePtr(po.ExpectedOn()),
 				Notes: po.Notes(), Reason: po.Reason(), Lines: lines, TotalPaise: po.Total(), Version: po.Version(),
-				UpdatedAt: pgconv.PgRequiredTimestamp(po.UpdatedAt()),
+				UpdatedAt: pgconv.PgRequiredTimestamp(po.UpdatedAt()), Seller: seller, Supplier: supplierParty,
 			}); perr != nil {
 				return fmt.Errorf("purchase order repo: update: %w", perr)
 			}
@@ -130,11 +139,27 @@ func rowToPurchaseOrder(row db.PurchasePurchaseOrder) (*purchaseorder.PurchaseOr
 	if err := json.Unmarshal(row.Lines, &lines); err != nil {
 		return nil, fmt.Errorf("purchase order repo: lines: %w", err)
 	}
-	return purchaseorder.UnmarshalFromDB(purchaseorder.Snapshot{
+	var parties *company.Parties
+	if row.Seller != nil {
+		p, err := partiesFrom(row.Seller, row.Supplier)
+		if err != nil {
+			return nil, fmt.Errorf("purchase order repo: %w", err)
+		}
+		parties = &p
+	}
+	return purchaseorder.UnmarshalFromDB(purchaseorder.Snapshot{Parties: parties,
 		ID: purchaseorder.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), State: purchaseorder.State(row.State),
 		ExpectedOn: dateOrNil(row.ExpectedOn), Notes: row.Notes, Reason: row.Reason, Lines: lines, Version: row.Version,
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
+}
+
+// orderParties are the seller and supplier columns: NULL for a draft.
+func orderParties(po *purchaseorder.PurchaseOrder) (seller, supplier []byte, err error) {
+	if po.Parties() == nil {
+		return nil, nil, nil
+	}
+	return marshalParties(*po.Parties())
 }
