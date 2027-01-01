@@ -53,3 +53,13 @@ func TestGetCustomerStatement_RunningBalanceAndRange(t *testing.T) {
 	_, err = h.Handle(t.Context(), q)
 	require.ErrorIs(t, err, query.ErrCustomerNotFound)
 }
+
+// A statement that cannot list every unpaid bill is refused: its ageing would not add up to the balance.
+func TestGetCustomerStatement_RefusesMoreOpenBillsThanItHolds(t *testing.T) {
+	t.Parallel()
+	day := time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC)
+	h := query.NewGetCustomerStatementHandler(statementFake{query.StatementFacts{OpenBills: make([]query.StatementBill, 501)}},
+		&leadsFake{assignee: map[string]string{"lead-1": "rep"}}, query.WithPolicy(initialPolicy{}))
+	_, err := h.Handle(t.Context(), query.GetCustomerStatementQuery{TenantID: tenancy.ID("t"), CustomerLeadID: "lead-1", Scope: leadscope.All(), To: day})
+	require.ErrorIs(t, err, query.ErrStatementTooManyBills)
+}

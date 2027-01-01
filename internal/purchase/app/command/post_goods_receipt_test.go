@@ -518,3 +518,27 @@ func TestPostGoodsReceiptHandler_ANewBatchWithoutItsMakerIsRefusedOnItsLine(t *t
 		require.Empty(t, w.receipts.Receipts, "nothing is written")
 	}
 }
+
+type unreadOrders struct {
+	purchaseorder.Repository
+	err error
+}
+
+func (r unreadOrders) GetByID(context.Context, tenancy.ID, purchaseorder.ID) (*purchaseorder.PurchaseOrder, error) {
+	return nil, r.err
+}
+
+// An order that could not be read is an error, not an order without rates: the judge would be asked at a landed rate of zero.
+func TestPostGoodsReceipt_AFailedOrderReadIsNotIgnored(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+	po := w.placedOrder(sup, w.carton(0))
+	boom := errors.New("database away")
+	h := command.NewPostGoodsReceiptHandler(w.uow, fakeMaterialLock{}, w.receipts, unreadOrders{w.orders, boom}, w.suppliers, w.materials,
+		w.products, w.judge, w.nums, w.limits, clock, func() goodsreceipt.ID { return goodsreceipt.ID(newID()) }, newID)
+	_, err := h.Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		PurchaseOrderID: po.String(), SupplierRef: "CH-991", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{w.medicineLine(1, 60, 6, 3)}})
+	require.ErrorIs(t, err, boom)
+	require.Empty(t, w.judge.asked)
+}
