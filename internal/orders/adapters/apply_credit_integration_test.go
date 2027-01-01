@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
@@ -29,7 +30,7 @@ func newApplicationID() creditapplication.ID { return creditapplication.ID(uuid.
 
 func (b moneyBooks) recordReceipt() command.RecordReceiptHandler {
 	return command.NewRecordReceiptHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), b.receipts(), b.applications(), adapters.NewCreditBalances(b.pool, b.tx),
-		adapters.NewDocumentNumberAllocator(b.pool), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now,
+		adapters.NewDocumentNumberAllocator(b.pool), invoicetest.Parties{}, adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now,
 		func() receipt.ID { return receipt.ID(uuid.NewString()) }, newApplicationID)
 }
 

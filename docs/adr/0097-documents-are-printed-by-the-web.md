@@ -21,7 +21,7 @@ Object storage still holds logos, signatures and export files. Moving them into 
 
 ## Consequences
 
-The statutory record is the business record, which is never deleted (ADR 0071), not a PDF of it. A reprint shows the record as it is now: what a document does not itself snapshot (a party's address on a receipt, packing slip or statement) is today's, until PBI-83 snapshots it.
+The statutory record is the business record, which is never deleted (ADR 0071), not a PDF of it. A reprint shows the record as it is now. A sales document keeps the seller and buyer it was issued with (PBI-83); what a document does not itself snapshot (a statement, and until PBI-83 covers them the purchase-side documents) is today's.
 
 ## Fitness function
 

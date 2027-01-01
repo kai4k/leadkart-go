@@ -76,9 +76,9 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		// receipt g of company 0 (g even) or another and customer g % 800 of it (an even customer is company 0's); one in twelve
 		// earmarked to the order g, pending, held, applied (nothing left on account), released with the order's cancel or released
 		// with its own cancel by turns; one in a hundred of the others cancelled
-		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
+		`INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
 		        earmark, earmark_reason, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id, reference)
-		   SELECT md5($1::text || 'r' || g)::uuid, md5($1::text || (CASE WHEN g % 2 = 0 THEN 0 ELSE 1 + (g / 2) % 4 END))::uuid, g + 1, md5($1::text || 'c' || (g % 800))::uuid, 100 + (g * 37) % 5000,
+		   SELECT '{}', '{}', md5($1::text || 'r' || g)::uuid, md5($1::text || (CASE WHEN g % 2 = 0 THEN 0 ELSE 1 + (g / 2) % 4 END))::uuid, g + 1, md5($1::text || 'c' || (g % 800))::uuid, 100 + (g * 37) % 5000,
 		          (ARRAY['upi', 'neft', 'cash', 'imps'])[1 + g % 4],
 		          current_date - (g % 300), CASE WHEN x.earmark = 'applied' THEN 0 ELSE 100 + (g * 37) % 5000 END,
 		          CASE WHEN g % 12 = 0 THEN md5($1::text || 'o' || g)::uuid END,
@@ -95,22 +95,22 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		// one big customer (customer 56 of company 0) with 3,000 more receipts, sixty pages of the list, and one medium customer
 		// (md5(seed || 'cmed')) with 600 more, twelve pages, both outside the rep's scope: a customer's page is cut from many rows,
 		// the case a per-customer walk is for (a planner that estimated a handful of rows sorted them all)
-		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, earmark,
+		`INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, earmark,
 		        earmark_reason, created_at, created_by_membership_id)
-		   SELECT md5($1::text || 'big' || g)::uuid, md5($1::text || 0)::uuid, 30001 + g, md5($1::text || 'c' || 56)::uuid, 100 + (g * 53) % 5000, 'upi',
+		   SELECT '{}'::jsonb, '{}'::jsonb, md5($1::text || 'big' || g)::uuid, md5($1::text || 0)::uuid, 30001 + g, md5($1::text || 'c' || 56)::uuid, 100 + (g * 53) % 5000, 'upi',
 		          current_date - (g % 300), 100, 'none', '', now() - ((30000 + g) || ' minutes')::interval, gen_random_uuid()
 		   FROM generate_series(0, 2999) g
 		 UNION ALL
-		   SELECT md5($1::text || 'med' || g)::uuid, md5($1::text || 0)::uuid, 33001 + g, md5($1::text || 'cmed')::uuid, 100 + (g * 53) % 5000, 'upi',
+		   SELECT '{}'::jsonb, '{}'::jsonb, md5($1::text || 'med' || g)::uuid, md5($1::text || 0)::uuid, 33001 + g, md5($1::text || 'cmed')::uuid, 100 + (g * 53) % 5000, 'upi',
 		          current_date - (g % 300), 100, 'none', '', now() - ((33000 + g) || ' minutes')::interval, gen_random_uuid()
 		   FROM generate_series(0, 599) g`,
 		// forty of the big customer's extra receipts are cancelled (the cancelled shape of a big customer reads some)
 		`UPDATE orders.receipts SET on_account_paise = amount_paise, cancelled_at = now(), cancel_reason = 'entered twice', cancelled_by_membership_id = gen_random_uuid()
 		   WHERE id IN (SELECT md5($1::text || 'big' || g)::uuid FROM generate_series(0, 2999) g WHERE g % 75 = 0)`,
 		// a rep with 2,000 customers (ADR 0089 section 7, the scope past adapters.ScopeMaxCustomers): two receipts each, spread over the dates
-		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, earmark,
+		`INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, earmark,
 		        earmark_reason, created_at, created_by_membership_id)
-		   SELECT md5($1::text || 'sc' || g)::uuid, md5($1::text || 0)::uuid, 40001 + g, md5($1::text || 'sc' || (g % 2000))::uuid, 100 + (g * 41) % 5000, 'upi',
+		   SELECT '{}', '{}', md5($1::text || 'sc' || g)::uuid, md5($1::text || 0)::uuid, 40001 + g, md5($1::text || 'sc' || (g % 2000))::uuid, 100 + (g * 41) % 5000, 'upi',
 		          current_date - (g % 300), 100 + (g * 41) % 5000, 'none', '', now() - ((40000 + g) || ' minutes')::interval, gen_random_uuid()
 		   FROM generate_series(0, 3999) g`,
 		// the recorded order step of every receipt cancelled with an order choice: applied (the order went back), or failed

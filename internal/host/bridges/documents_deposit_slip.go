@@ -32,15 +32,21 @@ func (b DocumentDepositSlips) DepositSlip(ctx context.Context, tenantID tenancy.
 	if err != nil {
 		return none, err
 	}
-	account, err := b.Accounts.Handle(ctx, companysettingsquery.PrintBankAccountQuery{
-		TenantID: tenantID, AccountID: bankaccount.ID(v.BankAccountID),
-	})
-	if err != nil {
-		return none, fmt.Errorf("account of the slip: %w", err)
-	}
 	facts := documentsquery.DepositSlipFacts{
 		Number: v.NumberDisplay, Date: expiry.BusinessDay(v.CreatedAt, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes),
-		Account: documentsquery.BankAccountFacts(account), TotalPaise: v.TotalPaise,
+		TotalPaise: v.TotalPaise,
+	}
+	if p := v.Printed; p != nil {
+		seller := sellerFacts(p.Seller)
+		facts.Seller, facts.Account = &seller, documentsquery.BankAccountFacts(p.Account)
+	} else {
+		account, err := b.Accounts.Handle(ctx, companysettingsquery.PrintBankAccountQuery{
+			TenantID: tenantID, AccountID: bankaccount.ID(v.BankAccountID),
+		})
+		if err != nil {
+			return none, fmt.Errorf("account of the slip: %w", err)
+		}
+		facts.Account = documentsquery.BankAccountFacts(account)
 	}
 	if v.DepositOn != nil {
 		facts.Date = *v.DepositOn

@@ -1,9 +1,9 @@
 -- Owner-side seeding of the states a saga waits in, for the stall counts: the rows alone, without the flows behind them.
 
 -- name: SeedReceipt :exec
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
         earmark, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
-VALUES (sqlc.arg(id), sqlc.arg(tenant_id), sqlc.arg(number_seq), sqlc.arg(customer_lead_id), 100, 'neft', current_date, 100, sqlc.arg(order_id),
+VALUES ('{}', '{}', sqlc.arg(id), sqlc.arg(tenant_id), sqlc.arg(number_seq), sqlc.arg(customer_lead_id), 100, 'neft', current_date, 100, sqlc.arg(order_id),
         sqlc.arg(earmark), sqlc.arg(at), sqlc.arg(member_id), sqlc.narg(cancelled_at), sqlc.arg(cancel_reason), sqlc.narg(cancelled_by));
 
 -- name: SeedOrderInvoiced :exec

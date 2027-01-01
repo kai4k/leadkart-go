@@ -25,9 +25,9 @@ INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_
 		FROM generate_series(1, 25000) g;
 
 -- name: FixtureACustomerListReceipts :exec
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
 			on_account_paise, order_id, earmark, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
-		SELECT gen_random_uuid(), md5('ca' || (g % 5))::uuid, g, md5('cal' || (g % 4000))::uuid, 100, 'neft', current_date - (g % 300),
+		SELECT '{}', '{}', gen_random_uuid(), md5('ca' || (g % 5))::uuid, g, md5('cal' || (g % 4000))::uuid, 100, 'neft', current_date - (g % 300),
 		       CASE WHEN g % 10 = 0 OR g % 50 = 7 OR g % 50 IN (3, 28) THEN 100 ELSE 0 END,
 		       CASE WHEN g % 50 IN (3, 28) THEN gen_random_uuid() END,
 		       CASE WHEN g % 50 = 3 THEN 'held' WHEN g % 50 = 28 THEN 'pending' ELSE 'none' END,
@@ -88,17 +88,17 @@ INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise
 		FROM orders.orders o WHERE o.tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g) AND o.state <> 'cancelled';
 
 -- name: FixtureAExposureReceipts :exec
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
 			on_account_paise, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
-		SELECT gen_random_uuid(), md5('ce' || (g % 5))::uuid, g, md5('cl' || (g % 4000))::uuid, 100, 'neft', current_date - (g % 300),
+		SELECT '{}', '{}', gen_random_uuid(), md5('ce' || (g % 5))::uuid, g, md5('cl' || (g % 4000))::uuid, 100, 'neft', current_date - (g % 300),
 		       CASE WHEN g % 10 = 0 OR g % 50 = 7 THEN 100 ELSE 0 END, now() - (g || ' minutes')::interval, gen_random_uuid(),
 		       CASE WHEN g % 50 = 7 THEN now() END, CASE WHEN g % 50 = 7 THEN 'keyed twice' ELSE '' END, CASE WHEN g % 50 = 7 THEN gen_random_uuid() END
 		FROM generate_series(1, 30000) g;
 
 -- name: FixtureAExposureHeldReceipts :exec
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
 			on_account_paise, order_id, earmark, created_at, created_by_membership_id)
-		SELECT gen_random_uuid(), o.tenant_id, 100000 + o.number_seq, o.customer_lead_id, 300, 'upi', current_date, 300, o.id, 'held', now(), gen_random_uuid()
+		SELECT '{}', '{}', gen_random_uuid(), o.tenant_id, 100000 + o.number_seq, o.customer_lead_id, 300, 'upi', current_date, 300, o.id, 'held', now(), gen_random_uuid()
 		FROM orders.orders o WHERE o.tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g)
 		AND o.state IN ('confirmed', 'packed') AND o.number_seq % 2 = 0;
 
@@ -165,9 +165,9 @@ INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise
 		   AND o.state = 'complete' AND o.number_seq % 7 <> 0;
 
 -- name: FixtureAHomeReceipts :exec
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
 		                              created_at, created_by_membership_id)
-		 SELECT gen_random_uuid(), o.tenant_id, o.number_seq, o.customer_lead_id, o.grand_total_paise, 'neft',
+		 SELECT '{}', '{}', gen_random_uuid(), o.tenant_id, o.number_seq, o.customer_lead_id, o.grand_total_paise, 'neft',
 		        (o.completed_at AT TIME ZONE 'UTC' + interval '5 hours 30 minutes')::date, CASE WHEN o.number_seq % 5 = 0 THEN 100 ELSE 0 END,
 		        o.completed_at, md5('gm')::uuid
 		 FROM orders.orders o WHERE (o.tenant_id = sqlc.arg(tenant_id)::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))

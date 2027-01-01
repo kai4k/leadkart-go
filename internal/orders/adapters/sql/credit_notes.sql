@@ -8,14 +8,14 @@ INSERT INTO orders.credit_notes (
     reason, amount_paise,
     issued_at, issued_by_membership_id,
     taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
-    opening_receivable_id
+    opening_receivable_id, seller, buyer
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6, $7,
     $8, $9,
     $10, $11,
     $12, $13, $14, $15, $16, $17,
-    $18
+    $18, $19, $20
 );
 
 -- name: GetCreditNoteByID :one
@@ -24,7 +24,7 @@ SELECT id, tenant_id, invoice_id,
        reason, amount_paise,
        issued_at, issued_by_membership_id,
        taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
-       opening_receivable_id
+       opening_receivable_id, seller, buyer
 FROM   orders.credit_notes
 WHERE  id = $1;
 
@@ -37,7 +37,7 @@ SELECT id, tenant_id, invoice_id,
        reason, amount_paise,
        issued_at, issued_by_membership_id,
        taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
-       opening_receivable_id
+       opening_receivable_id, seller, buyer
 FROM   orders.credit_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
   AND  invoice_id = sqlc.arg('invoice_id')
@@ -50,7 +50,7 @@ SELECT id, tenant_id, invoice_id,
        reason, amount_paise,
        issued_at, issued_by_membership_id,
        taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
-       opening_receivable_id
+       opening_receivable_id, seller, buyer
 FROM   orders.credit_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
   AND  opening_receivable_id = sqlc.arg('opening_receivable_id')::uuid

@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount/customeraccounttest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
@@ -145,7 +146,7 @@ func TestRecordReceipt_TokenBelowTheAdvanceIsRefused(t *testing.T) {
 	t.Parallel()
 	r := newTokenRig(t)
 	terms := fakeTerms{days: 30, offset: 330, advance: commercepolicy.Payment{AdvanceMode: commercepolicy.AdvanceFixed, AdvanceValue: 50_000}}
-	h := command.NewRecordReceiptHandler(fakeUoW{}, r.money, r.orders, r.receipts, r.apps, r.ledger, r.numbers, terms, now,
+	h := command.NewRecordReceiptHandler(fakeUoW{}, r.money, r.orders, r.receipts, r.apps, r.ledger, r.numbers, invoicetest.Parties{}, terms, now,
 		func() receipt.ID { return receipt.ID(uuid.NewString()) }, func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) })
 
 	_, err := h.Handle(t.Context(), r.tokenCmd(40_000))
@@ -219,7 +220,7 @@ func TestRecordReceipt_TokenIsJudgedAgainUnderTheMoneyLock(t *testing.T) {
 	r := newTokenRig(t)
 	terms := &fakeTerms{days: 30, offset: 330, advance: commercepolicy.Payment{AdvanceMode: commercepolicy.AdvanceFixed, AdvanceValue: 30_000}}
 	lock := &hookedLock{fakeMoneyLock: r.money, then: func() { terms.advance.AdvanceValue = 50_000 }}
-	h := command.NewRecordReceiptHandler(fakeUoW{}, lock, r.orders, r.receipts, r.apps, r.ledger, r.numbers, terms, now,
+	h := command.NewRecordReceiptHandler(fakeUoW{}, lock, r.orders, r.receipts, r.apps, r.ledger, r.numbers, invoicetest.Parties{}, terms, now,
 		func() receipt.ID { return receipt.ID(uuid.NewString()) }, func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) })
 
 	_, err := h.Handle(t.Context(), r.tokenCmd(40_000))

@@ -30,6 +30,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 )
 
@@ -40,6 +42,10 @@ func (f fixedBank) BankAccount(_ context.Context, _ tenancy.ID, id string) (comm
 		return command.BankAccountInfo{}, command.ErrBankAccountNotFound
 	}
 	return command.BankAccountInfo{Label: "HDFC current, HDFC Bank, ****5678", Active: true}, nil
+}
+
+func (f fixedBank) BankLines(context.Context, tenancy.ID, string) (invoice.Bank, error) {
+	return invoice.Bank{Name: "HDFC current", AccountNumber: "5678"}, nil
 }
 
 // A slip is made, changed while draft, deposited with its cheques and cleared but one, all in single
@@ -70,7 +76,7 @@ func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
 	a, b, future := mk("300001", today), mk("300002", today), mk("300003", today.AddDate(0, 0, 20))
 
 	create := command.NewCreateDepositSlipHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), slips, cheques, fixedBank{id: bank}, adapters.NewDocumentNumberAllocator(pool), time.Now, func() depositslip.ID { return depositslip.ID(uuid.NewString()) })
-	deposit := command.NewDepositSlipHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), slips, cheques, policy, time.Now)
+	deposit := command.NewDepositSlipHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), slips, cheques, invoicetest.Parties{}, fixedBank{id: bank}, policy, time.Now)
 	clear := command.NewClearDepositSlipHandler(tx, slips, command.NewClearChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, func() payment.ID { return payment.ID(uuid.NewString()) }))
 
 	id, err := create.Handle(ctx, command.CreateDepositSlipCommand{TenantID: tid, BankAccountID: bank, ChequeIDs: []string{a.String(), b.String()}, By: actor})

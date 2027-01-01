@@ -1439,6 +1439,8 @@ type OrdersCreditNote struct {
 	// The invoice lines credited: [{line, product_id, hsn_code, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise}], each worked out on the invoice's place of supply (GOR-I6).
 	Lines               []byte
 	OpeningReceivableID *uuid.UUID
+	Seller              []byte
+	Buyer               []byte
 }
 
 // Credit terms, limit and hold per customer lead. NULL = the company default; no row = all defaults.
@@ -1504,6 +1506,8 @@ type OrdersDepositSlip struct {
 	CreatedByMembershipID uuid.UUID
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
+	Seller                []byte
+	BankAccount           []byte
 }
 
 type OrdersDepositSlipCheque struct {
@@ -1818,6 +1822,8 @@ type OrdersReceipt struct {
 	ReferenceKey *string
 	// The status the receipts list filters by: cancelled, pending and held (a token its order has not taken, or has), applied (nothing left on account), unapplied (all of it on account), partly_applied.
 	Status *string
+	Seller []byte
+	Buyer  []byte
 }
 
 // A failed order step of a receipt cancel, dismissed by a person who saw it: written once (who, when, why), never changed or deleted. Tenant-scoped, FORCE RLS.

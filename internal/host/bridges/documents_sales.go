@@ -113,14 +113,20 @@ func (b DocumentSales) CreditNote(ctx context.Context, q documentsquery.SalesQue
 	if err != nil {
 		return none, err
 	}
-	inv, err := b.invoice(ctx, q.TenantID, n.Against.ID, q.Scope)
-	if err != nil {
-		return none, fmt.Errorf("invoice of the note: %w", err)
+	// a note on an opening bill has no invoice of ours: it recorded its own parties and line names
+	seller, buyer := n.Parties.Seller, n.Parties.Buyer
+	var items []ordersquery.LineItemView
+	if n.Against.Kind == "invoice" {
+		inv, err := b.invoice(ctx, q.TenantID, n.Against.ID, q.Scope)
+		if err != nil {
+			return none, fmt.Errorf("invoice of the note: %w", err)
+		}
+		seller, buyer, items = inv.Seller, inv.Buyer, inv.Items
 	}
 	facts := documentsquery.CreditNoteFacts{
 		Title: "Credit note", Number: n.NumberDisplay, Date: printDay(n.IssuedAt), Reason: n.Reason,
 		InvoiceNumber: n.Against.Number, InvoiceDate: printDay(n.Against.Date),
-		Seller: sellerFacts(inv.Seller), Buyer: buyerParty(inv.Buyer),
+		Seller: sellerFacts(seller), Buyer: buyerParty(buyer),
 		Totals: documentsquery.TotalsFacts{
 			SubtotalPaise: n.TaxableValuePaise, CGSTPaise: n.CGSTPaise, SGSTPaise: n.SGSTPaise, IGSTPaise: n.IGSTPaise,
 			RoundOffPaise: n.RoundOffPaise, GrandTotalPaise: n.AmountPaise,
@@ -131,11 +137,11 @@ func (b DocumentSales) CreditNote(ctx context.Context, q documentsquery.SalesQue
 	}
 	for _, l := range n.Lines {
 		line := documentsquery.CreditLineFacts{
-			No: l.Line + 1, HSN: l.HSNCode, GSTRateBps: l.GSTRateBps, TaxablePaise: l.TaxableValuePaise,
+			No: l.Line + 1, Description: l.Description, HSN: l.HSNCode, GSTRateBps: l.GSTRateBps, TaxablePaise: l.TaxableValuePaise,
 			CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise,
 		}
-		if l.Line >= 0 && l.Line < len(inv.Items) {
-			line.Description = inv.Items[l.Line].Description
+		if l.Line >= 0 && l.Line < len(items) {
+			line.Description = items[l.Line].Description
 		}
 		facts.Lines = append(facts.Lines, line)
 	}
@@ -155,10 +161,7 @@ func (b DocumentSales) Receipt(ctx context.Context, q documentsquery.SalesQuery)
 	facts := documentsquery.ReceiptFacts{
 		Number: v.Number, Date: v.ReceivedOn, AmountPaise: v.AmountPaise,
 		Method: strings.ReplaceAll(v.Method, "_", " "), Reference: v.Reference, Cancelled: v.CancelledAt != nil,
-		Customer: documentsquery.PartyFacts{Name: v.CustomerName}, OrderNumber: v.OrderNumber,
-	}
-	if facts.Customer, err = b.customer(ctx, q.TenantID, v.CustomerLeadID, facts.Customer); err != nil {
-		return none, fmt.Errorf("customer of the receipt: %w", err)
+		Seller: sellerFacts(v.Parties.Seller), Customer: buyerParty(v.Parties.Buyer), OrderNumber: v.OrderNumber,
 	}
 	// A cancelled receipt holds no money anywhere.
 	if facts.Cancelled {
@@ -271,7 +274,8 @@ func (b DocumentSales) PackingSlip(ctx context.Context, q documentsquery.SalesQu
 		return none, err
 	}
 	facts := documentsquery.PackingSlipFacts{
-		OrderNumber: note.OrderNumberDisplay, InvoiceNumber: inv.NumberDisplay, Buyer: buyerParty(inv.Buyer),
+		OrderNumber: note.OrderNumberDisplay, InvoiceNumber: inv.NumberDisplay,
+		Seller: sellerFacts(inv.Seller), Buyer: buyerParty(inv.Buyer),
 		Lines: lines, Boxes: int32(note.BoxCount), WeightGrams: int64(note.WeightGrams),
 		Carrier: note.CarrierName, Docket: note.DocketNumber, Date: printDay(note.PackedAt),
 	}

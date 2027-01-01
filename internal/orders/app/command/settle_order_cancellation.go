@@ -77,7 +77,9 @@ type SettleOrderCancellationDeps struct {
 	// Notes issue the cancellation note.
 	Notes MintCreditNoteDeps
 	// Terms give the company's business day and offset (a transfer's receipt day, the day money came in).
-	Terms        InvoiceTermsReader
+	Terms InvoiceTermsReader
+	// Parties are what a transfer's receipt freezes of the company and the customer.
+	Parties      InvoicePartiesReader
 	NewPaymentID func() payment.ID
 	NewReceiptID func() receipt.ID
 	NewRefundID  func() advancerefund.ID
@@ -142,6 +144,11 @@ func (h SettleOrderCancellationHandler) Handle(ctx context.Context, cmd SettleOr
 	}
 	now := h.clock.now().UTC()
 	s := settling{SettleOrderCancellationHandler: h, cmd: cmd, o: o, day: day, offset: offset, now: now}
+	if cmd.Money == order.MoneyKeepAsAdvance { // other modules' reads, before the transaction
+		if s.parties, err = readParties(ctx, h.deps.Parties, cmd.TenantID, o.CustomerLeadID().String(), day); err != nil {
+			return fmt.Errorf("orders settle_order_cancellation: %w", err)
+		}
+	}
 	err = h.inMoneyTx(ctx, cmd, o, s.run)
 	if reason, refused := refusalReason(err); refused {
 		// the steps no choice decides still run (the invoice is reversed, the earmarks let go, so the money is on account
@@ -251,7 +258,9 @@ type settling struct {
 	o      *order.Order
 	day    time.Time
 	offset int
-	now    time.Time
+	// parties are read only when the money is kept as an advance
+	parties invoice.Parties
+	now     time.Time
 }
 
 // run does the steps and answers the settled outcome: a refund dated before the money is refused first, then the steps
@@ -476,7 +485,7 @@ func (s settling) transfer(ctx context.Context, amount int64) error {
 	in, err := receipt.NewTransfer(receipt.TransferInput{ID: s.deps.NewReceiptID(), TenantID: s.cmd.TenantID, NumberSeq: seq,
 		CustomerLeadID: s.o.CustomerLeadID().String(), FromOrderID: s.o.ID().String(),
 		OrderNumber: documentnumber.Format(documentnumber.KindSalesOrder, s.o.NumberSeq()), AmountPaise: amount, ReceivedOn: s.day, By: authorship.Member(s.cmd.By, s.cmd.author().OperatorPersonID), OperatorPersonID: s.cmd.OperatorPersonID,
-		Now: s.now})
+		Parties: s.parties, Now: s.now})
 	if err != nil {
 		return err
 	}
@@ -497,7 +506,7 @@ func earlierOf(a, b time.Time) time.Time {
 // complete reports whether every dependency is set.
 func (d SettleOrderCancellationDeps) complete() bool {
 	for _, dep := range []any{d.Orders, d.Settlements, d.Receipts, d.Payments, d.Refunds, d.Numbers, d.OnOrder, d.Receivables, d.Terms,
-		d.Notes.CreditNotes, d.Notes.Invoices, d.Notes.Allocator, d.Notes.Events} {
+		d.Parties, d.Notes.CreditNotes, d.Notes.Invoices, d.Notes.Allocator, d.Notes.Events} {
 		if dep == nil {
 			return false
 		}

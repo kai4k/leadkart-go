@@ -194,7 +194,7 @@ func (s Receipt) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.Heade
 	if err != nil {
 		return nil, err
 	}
-	head, err := s.Letterheads.Letterhead(ctx, q.TenantID, f.Date)
+	head, err := s.Letterheads.Snapshot(ctx, q.TenantID, f.Seller)
 	if err != nil {
 		return nil, fmt.Errorf("letterhead: %w", err)
 	}
@@ -274,7 +274,7 @@ func (s PackingSlip) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.H
 	if f.DispatchedOn != nil {
 		day = *f.DispatchedOn
 	}
-	head, err := s.Letterheads.Letterhead(ctx, q.TenantID, day)
+	head, err := s.Letterheads.Snapshot(ctx, q.TenantID, f.Seller)
 	if err != nil {
 		return nil, fmt.Errorf("letterhead: %w", err)
 	}

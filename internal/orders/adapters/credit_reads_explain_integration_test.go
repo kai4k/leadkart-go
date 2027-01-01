@@ -49,9 +49,9 @@ func seedCreditReads(t *testing.T, owner *pgx.Conn, seed string) {
 	const net = `SELECT tenant_id, %[1]s_kind AS kind, %[1]s_id AS id, sum(CASE WHEN reverses_id IS NULL THEN amount_paise ELSE -amount_paise END) AS net
 		FROM orders.credit_applications WHERE tenant_id IN (SELECT md5($1::text || k)::uuid FROM generate_series(0, 4) k) GROUP BY 1, 2, 3`
 	for _, s := range []string{
-		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
+		`INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
 		        earmark, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
-		   SELECT md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 400))::uuid,
+		   SELECT '{}', '{}', md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 400))::uuid,
 		          CASE WHEN (g / 400) % 10 = 0 THEN 100000 ELSE 100 END, 'neft', current_date - (g % 300),
 		          CASE WHEN (g / 400) % 10 = 0 THEN 100000 WHEN (g / 400) % 50 IN (7, 13, 23) THEN 100 ELSE 0 END,
 		          CASE WHEN (g / 400) % 50 IN (13, 23, 33) THEN md5($1::text || 'ord' || g)::uuid END,

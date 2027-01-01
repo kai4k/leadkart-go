@@ -144,9 +144,9 @@ func (q *Queries) OrdersIZInsertPaymentOfOrder(ctx context.Context, arg OrdersIZ
 
 const ordersIZInsertReceiptWithAuthors = `-- name: OrdersIZInsertReceiptWithAuthors :exec
 INSERT INTO orders.receipts
-	(id, tenant_id, number_seq, customer_lead_id, amount_paise, method, reference, received_on, notes, on_account_paise, refunded_paise,
+	(seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, reference, received_on, notes, on_account_paise, refunded_paise,
 	 earmark, earmark_reason, version, created_at, created_by_membership_id, operator_person_id)
-VALUES ($1::text::uuid, $2::text::uuid, $3::bigint, $4::text::uuid, 1000, 'upi', '', current_date, '', 1000, 0,
+VALUES ('{}', '{}', $1::text::uuid, $2::text::uuid, $3::bigint, $4::text::uuid, 1000, 'upi', '', current_date, '', 1000, 0,
 	'none', '', 0, now(), $5::text::uuid, $6::text::uuid)
 `
 
@@ -545,9 +545,9 @@ func (q *Queries) OrdersIZReplicaRole(ctx context.Context) error {
 }
 
 const ordersIZSeedBroadPrefixReceipts = `-- name: OrdersIZSeedBroadPrefixReceipts :exec
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
         earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT gen_random_uuid(), $1::text::uuid, CASE WHEN g = 0 THEN 1000 ELSE 10000000 + g - 1 END, $2::text::uuid, 500, 'upi', current_date - (6000 - g) / 20, 500,
+SELECT '{}', '{}', gen_random_uuid(), $1::text::uuid, CASE WHEN g = 0 THEN 1000 ELSE 10000000 + g - 1 END, $2::text::uuid, 500, 'upi', current_date - (6000 - g) / 20, 500,
        'none', '', now() - ((6000 - g) || ' minutes')::interval, gen_random_uuid()
 FROM generate_series(0, 6000) g
 `
@@ -564,9 +564,9 @@ func (q *Queries) OrdersIZSeedBroadPrefixReceipts(ctx context.Context, arg Order
 }
 
 const ordersIZSeedEarmarkedReceipts = `-- name: OrdersIZSeedEarmarkedReceipts :exec
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
 		on_account_paise, order_id, earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 400))::uuid, 100, 'upi',
+SELECT '{}', '{}', md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 400))::uuid, 100, 'upi',
        current_date - (g % 300), 100,
        CASE WHEN g % 3 = 0 THEN NULL ELSE md5($1::text || 'o' || g)::uuid END,
        CASE WHEN g % 3 = 0 THEN 'none' ELSE (ARRAY['pending', 'held', 'released'])[1 + (g / 3) % 3] END,
@@ -717,9 +717,9 @@ func (q *Queries) OrdersIZSeedOmrReceiptOrderEffects(ctx context.Context, seed s
 }
 
 const ordersIZSeedOmrReceipts = `-- name: OrdersIZSeedOmrReceipts :exec
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
         earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 400))::uuid, 100, 'upi',
+SELECT '{}', '{}', md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 400))::uuid, 100, 'upi',
        current_date - (g % 300), 100,
        CASE WHEN g % 3 = 0 THEN NULL ELSE md5($1::text || 'ord' || (g % 30000))::uuid END,
        CASE WHEN g % 3 = 0 THEN 'none' WHEN g % 3 = 1 THEN 'applied' ELSE (ARRAY['pending', 'held', 'released'])[1 + (g / 3) % 3] END,
@@ -829,9 +829,9 @@ func (q *Queries) OrdersIZSeedPlanGateInvoiceReceivables(ctx context.Context, ar
 }
 
 const ordersIZSeedResidualReceipts = `-- name: OrdersIZSeedResidualReceipts :exec
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
         earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT gen_random_uuid(), $1::text::uuid, 20000 + g, md5('res' || (g % 20))::uuid, 100 + (g * 37) % 90, CASE WHEN g % 3 = 0 THEN 'cash' ELSE 'upi' END,
+SELECT '{}', '{}', gen_random_uuid(), $1::text::uuid, 20000 + g, md5('res' || (g % 20))::uuid, 100 + (g * 37) % 90, CASE WHEN g % 3 = 0 THEN 'cash' ELSE 'upi' END,
        current_date - (g % 25), 100 + (g * 37) % 90, 'none', '', now() - (g || ' minutes')::interval, gen_random_uuid()
 FROM generate_series(0, 1199) g
 `
@@ -874,9 +874,9 @@ func (q *Queries) OrdersIZSeedScopeAccounts(ctx context.Context, tenantID string
 }
 
 const ordersIZSeedScopeReceipts = `-- name: OrdersIZSeedScopeReceipts :exec
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
         earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT gen_random_uuid(), $1::text::uuid, 9000 + g, md5('scope' || (g % 5000))::uuid, 100 + (g * 37) % 700, 'upi', current_date - (g % 400), 100 + (g * 37) % 700,
+SELECT '{}', '{}', gen_random_uuid(), $1::text::uuid, 9000 + g, md5('scope' || (g % 5000))::uuid, 100 + (g * 37) % 700, 'upi', current_date - (g % 400), 100 + (g * 37) % 700,
        'none', '', now() - (g || ' seconds')::interval, gen_random_uuid()
 FROM generate_series(0, 99999) g
 `
@@ -888,9 +888,9 @@ func (q *Queries) OrdersIZSeedScopeReceipts(ctx context.Context, tenantID string
 }
 
 const ordersIZSeedSearchScopeReceipts = `-- name: OrdersIZSeedSearchScopeReceipts :exec
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
         order_id, earmark, earmark_reason, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
-SELECT gen_random_uuid(), $1::text::uuid, g, CASE WHEN g IN (1000, 1001, 1002) THEN $2::text::uuid ELSE $3::text::uuid END, 500,
+SELECT '{}', '{}', gen_random_uuid(), $1::text::uuid, g, CASE WHEN g IN (1000, 1001, 1002) THEN $2::text::uuid ELSE $3::text::uuid END, 500,
        CASE WHEN g IN (1000, 1001) THEN 'cash' ELSE 'upi' END,
        CASE WHEN g = 1000 THEN date '2026-11-02' ELSE date '2026-12-01' END, 500,
        CASE WHEN g IN (1001, 1500) THEN $4::text::uuid END, CASE WHEN g IN (1001, 1500) THEN 'pending' ELSE 'none' END, '',
@@ -920,9 +920,9 @@ func (q *Queries) OrdersIZSeedSearchScopeReceipts(ctx context.Context, arg Order
 }
 
 const ordersIZSeedSkewReceipts = `-- name: OrdersIZSeedSkewReceipts :exec
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
         earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT gen_random_uuid(), $1::text::uuid, 50000 + g, md5('skew' || CASE WHEN g < 3000 THEN 0 ELSE 1 + (g - 3000) % 199 END)::uuid, 100 + (g * 37) % 900,
+SELECT '{}', '{}', gen_random_uuid(), $1::text::uuid, 50000 + g, md5('skew' || CASE WHEN g < 3000 THEN 0 ELSE 1 + (g - 3000) % 199 END)::uuid, 100 + (g * 37) % 900,
        CASE WHEN g % 4 = 0 THEN 'cash' ELSE 'upi' END, current_date - (g % 300), 100 + (g * 37) % 900, 'none', '', now() - (g || ' seconds')::interval, gen_random_uuid()
 FROM generate_series(0, 10362) g
 `
@@ -934,9 +934,9 @@ func (q *Queries) OrdersIZSeedSkewReceipts(ctx context.Context, tenantID string)
 }
 
 const ordersIZSeedSnapshotReceipts = `-- name: OrdersIZSeedSnapshotReceipts :exec
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
         earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT gen_random_uuid(), $1::text::uuid, 7000 + g, gen_random_uuid(), 500, 'upi', current_date - g, 500,
+SELECT '{}', '{}', gen_random_uuid(), $1::text::uuid, 7000 + g, gen_random_uuid(), 500, 'upi', current_date - g, 500,
        'none', '', now() - (g || ' minutes')::interval, gen_random_uuid()
 FROM generate_series(0, 4) g
 `
@@ -1020,9 +1020,9 @@ func (q *Queries) OrdersIZSeedStoreOpeningReceivables(ctx context.Context, arg O
 }
 
 const ordersIZSeedWideReceipts = `-- name: OrdersIZSeedWideReceipts :exec
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
         earmark, earmark_reason, created_at, created_by_membership_id)
-SELECT gen_random_uuid(), $1::text::uuid, 5000 + g, md5('wide' || (g % 300))::uuid, 100 + (g * 37) % 700, 'upi', current_date - (g % 40), 100 + (g * 37) % 700,
+SELECT '{}', '{}', gen_random_uuid(), $1::text::uuid, 5000 + g, md5('wide' || (g % 300))::uuid, 100 + (g * 37) % 700, 'upi', current_date - (g % 40), 100 + (g * 37) % 700,
        'none', '', now() - (g || ' minutes')::interval, gen_random_uuid()
 FROM generate_series(0, 1199) g
 `

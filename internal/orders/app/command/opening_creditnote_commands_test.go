@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable/openingreceivabletest"
@@ -47,7 +48,7 @@ func TestMintOpeningCreditNote(t *testing.T) {
 	h := command.NewMintOpeningCreditNoteHandler(command.MintOpeningCreditNoteDeps{
 		UOW: fakeUoW{}, Money: &fakeMoneyLock{}, Openings: openings, CreditNotes: notes,
 		Allocator: invoicenumbertest.NewFakeAllocator(), Catalog: quotationtest.NewFakeCatalog(), Batches: batchesOf(product),
-		SupplyStates: quotationtest.SupplyStates{}, Events: events, Now: now, NewCreditNoteID: cnID,
+		SupplyStates: quotationtest.SupplyStates{}, Parties: invoicetest.Parties{}, Terms: fakeTerms{offset: 330}, Events: events, Now: now, NewCreditNoteID: cnID,
 	})
 	mint := func(bill openingreceivable.ID, qty, unit int64) error {
 		_, err := h.Handle(t.Context(), command.MintOpeningCreditNoteCommand{
@@ -97,7 +98,7 @@ func TestMintOpeningCreditNote_ACancelledBillIsRefused(t *testing.T) {
 		h := command.NewMintOpeningCreditNoteHandler(command.MintOpeningCreditNoteDeps{
 			UOW: fakeUoW{}, Money: lock, Openings: openings, CreditNotes: notes,
 			Allocator: invoicenumbertest.NewFakeAllocator(), Catalog: quotationtest.NewFakeCatalog(), Batches: batchesOf(product),
-			SupplyStates: quotationtest.SupplyStates{}, Events: &fakeEnqueuer{}, Now: now, NewCreditNoteID: cnID,
+			SupplyStates: quotationtest.SupplyStates{}, Parties: invoicetest.Parties{}, Terms: fakeTerms{offset: 330}, Events: &fakeEnqueuer{}, Now: now, NewCreditNoteID: cnID,
 		})
 
 		_, err = h.Handle(t.Context(), command.MintOpeningCreditNoteCommand{

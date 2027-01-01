@@ -247,7 +247,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			ResendReceiptCancel:         orderscommand.NewResendReceiptCancelHandler(tx, customerAccounts, receipts, orders, receiptEffects, now),
 			DismissReceiptEffect:        orderscommand.NewDismissReceiptEffectHandler(tx, receiptEffects, ordersadapters.NewReceiptEffectDismissalRepository(pool), now),
 			RecordPayment:               orderscommand.NewRecordPaymentHandler(tx, customerAccounts, orders, payments, orderMoney, now, policyReplica, newPaymentID),
-			RecordReceipt:               orderscommand.NewRecordReceiptHandler(tx, customerAccounts, orders, receipts, creditApplications, creditBalances, documentNumbers, policyReplica, now, newReceiptID, newCreditApplicationID),
+			RecordReceipt:               orderscommand.NewRecordReceiptHandler(tx, customerAccounts, orders, receipts, creditApplications, creditBalances, documentNumbers, n.InvoiceParties, policyReplica, now, newReceiptID, newCreditApplicationID),
 			ApplyCredit:                 applyCredit,
 			ApplyImportCredits:          orderscommand.NewApplyImportCreditsHandler(applyCredit, importCredits, n.Customers, p.Log),
 			ReverseCreditApplication:    orderscommand.NewReverseCreditApplicationHandler(tx, customerAccounts, creditApplications, creditBalances, receipts, policyReplica, now, newCreditApplicationID),
@@ -262,7 +262,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			CancelOpeningReceivable: orderscommand.NewCancelOpeningReceivableHandler(tx, customerAccounts, openingReceivables, now),
 			MintOpeningCreditNote: orderscommand.NewMintOpeningCreditNoteHandler(orderscommand.MintOpeningCreditNoteDeps{
 				UOW: tx, Money: customerAccounts, Openings: openingReceivables, CreditNotes: creditNotes, Allocator: allocator,
-				Catalog: n.Prices, SupplyStates: n.SupplyStates, Events: enqueuer, Now: now, NewCreditNoteID: newCreditNoteID,
+				Catalog: n.Prices, SupplyStates: n.SupplyStates, Parties: n.InvoiceParties, Terms: policyReplica, Events: enqueuer, Now: now, NewCreditNoteID: newCreditNoteID,
 				Batches: n.BatchProducts,
 			}),
 			SetTargets:         orderscommand.NewSetTargetsHandler(tx, ordersadapters.NewTargetPlanRepository(pool, tx), n.TargetPeople, n.TargetProducts, businessOffset, now),
@@ -284,7 +284,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 
 			CreateDepositSlip:     orderscommand.NewCreateDepositSlipHandler(tx, customerAccounts, depositSlips, cheques, n.BankAccounts, documentNumbers, now, func() depositslip.ID { return depositslip.ID(ids.NewV7().String()) }),
 			SetDepositSlipCheques: orderscommand.NewSetDepositSlipChequesHandler(tx, customerAccounts, depositSlips, cheques, now),
-			DepositSlip:           orderscommand.NewDepositSlipHandler(tx, customerAccounts, depositSlips, cheques, policyReplica, now),
+			DepositSlip:           orderscommand.NewDepositSlipHandler(tx, customerAccounts, depositSlips, cheques, n.InvoiceParties, n.BankAccounts, policyReplica, now),
 			ClearDepositSlip:      orderscommand.NewClearDepositSlipHandler(tx, depositSlips, clearCheque),
 
 			CreateScheme:    orderscommand.NewCreateSchemeHandler(schemes, n.Prices, now, func() scheme.ID { return scheme.ID(ids.NewV7().String()) }),
@@ -309,7 +309,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			ListInvoices:             ordersquery.NewListInvoicesPageHandler(ordersadapters.NewInvoiceListReader(pool, tx), n.Leads, customers, businessDay, ordersquery.WithClock(now), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), p.Log)),
 			ListPaymentsByOrder:      ordersquery.NewListPaymentsByOrderHandler(orders, payments, n.Leads),
 			ListCreditNotesByOrder:   ordersquery.NewListCreditNotesByOrderHandler(orders, invoices, creditNotes, n.Leads),
-			GetCreditNote:            ordersquery.NewGetCreditNoteHandler(orders, invoices, creditNotes, n.Leads),
+			GetCreditNote:            ordersquery.NewGetCreditNoteHandler(orders, invoices, creditNotes, openingReceivables, n.Leads),
 			GetPolicy:                ordersquery.NewGetPolicyHandler(ordersadapters.NewPolicyReplicaRepository(pool, tx)),
 			ListApprovals:            ordersquery.NewListApprovalsHandler(approvalReads),
 			GetApproval:              ordersquery.NewGetApprovalHandler(approvalReads),

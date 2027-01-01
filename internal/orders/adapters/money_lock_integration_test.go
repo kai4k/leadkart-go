@@ -291,7 +291,7 @@ func (b moneyBooks) slips(uow pg.UnitOfWork, bank string) (command.CreateDeposit
 	policy := adapters.NewPolicyReplicaRepository(b.pool, b.tx)
 	return command.NewCreateDepositSlipHandler(uow, b.accounts(), slips, cheques, fixedBank{id: bank}, adapters.NewDocumentNumberAllocator(b.pool), time.Now,
 			func() depositslip.ID { return depositslip.ID(uuid.NewString()) }),
-		command.NewDepositSlipHandler(uow, b.accounts(), slips, cheques, policy, time.Now),
+		command.NewDepositSlipHandler(uow, b.accounts(), slips, cheques, invoicetest.Parties{}, fixedBank{id: bank}, policy, time.Now),
 		command.NewClearDepositSlipHandler(uow, slips, b.clearCheque(uow))
 }
 

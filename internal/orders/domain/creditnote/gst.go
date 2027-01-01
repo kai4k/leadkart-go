@@ -33,9 +33,11 @@ type LineRequest struct {
 // Line is one credited line: the invoice line it reverses, that line's product, HSN and rate, the
 // taxable value credited and its tax by head.
 type Line struct {
-	Line         int
-	ProductID    string
-	HSN          string
+	Line      int
+	ProductID string
+	HSN       string
+	// Description is the product as named on a note against an opening bill, which has no invoice line to name it.
+	Description  string
 	GSTRateBps   int32
 	TaxablePaise int64
 	Tax          quotation.Tax

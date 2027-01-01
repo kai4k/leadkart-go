@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
@@ -40,7 +41,7 @@ func tokenMoney(pool *pgxpool.Pool, tx *pg.Transactor) command.TokenMoney {
 // recordReceiptOn is [moneyBooks.recordReceipt] in the unit of work uow.
 func (b moneyBooks) recordReceiptOn(uow pg.UnitOfWork) command.RecordReceiptHandler {
 	return command.NewRecordReceiptHandler(uow, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), b.receipts(), b.applications(),
-		adapters.NewCreditBalances(b.pool, b.tx), adapters.NewDocumentNumberAllocator(b.pool), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now,
+		adapters.NewCreditBalances(b.pool, b.tx), adapters.NewDocumentNumberAllocator(b.pool), invoicetest.Parties{}, adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now,
 		func() receipt.ID { return receipt.ID(uuid.NewString()) }, newApplicationID)
 }
 

@@ -90,9 +90,9 @@ func (q *Queries) SeedOrderStockRelease(ctx context.Context, arg SeedOrderStockR
 
 const seedReceipt = `-- name: SeedReceipt :exec
 
-INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
+INSERT INTO orders.receipts (seller, buyer, id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
         earmark, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
-VALUES ($1, $2, $3, $4, 100, 'neft', current_date, 100, $5,
+VALUES ('{}', '{}', $1, $2, $3, $4, 100, 'neft', current_date, 100, $5,
         $6, $7, $8, $9, $10, $11)
 `
 

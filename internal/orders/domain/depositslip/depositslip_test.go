@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 )
 
 var now = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -35,13 +36,15 @@ func TestNewSlip_RequiresItsFacts(t *testing.T) {
 	}
 }
 
+var printed = depositslip.Printed{Seller: invoice.Seller{LegalName: "Seller Pharma"}, Account: invoice.Bank{AccountNumber: "1"}}
+
 func TestSlip_DraftThenDeposited(t *testing.T) {
 	t.Parallel()
 	s := newSlip(t)
 	if s.State() != depositslip.StateDraft || s.TotalPaise() != 0 {
 		t.Fatalf("new slip: %s %d", s.State(), s.TotalPaise())
 	}
-	if err := s.Deposit(now, now); !errors.Is(err, depositslip.ErrInvalid) {
+	if err := s.Deposit(now, printed, now); !errors.Is(err, depositslip.ErrInvalid) {
 		t.Fatalf("an empty slip cannot be deposited: %v", err)
 	}
 	for name, lines := range map[string][]depositslip.Line{
@@ -63,13 +66,18 @@ func TestSlip_DraftThenDeposited(t *testing.T) {
 		t.Fatalf("total = %d", s.TotalPaise())
 	}
 	day := now.AddDate(0, 0, 1)
-	if err := s.Deposit(day, now); err != nil {
+	for name, missing := range map[string]depositslip.Printed{"no company": {Account: printed.Account}, "no account": {Seller: printed.Seller}} {
+		if err := s.Deposit(day, missing, now); !errors.Is(err, depositslip.ErrInvalid) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if err := s.Deposit(day, printed, now); err != nil {
 		t.Fatal(err)
 	}
 	if s.State() != depositslip.StateDeposited || s.DepositOn() == nil || !s.DepositOn().Equal(day) {
 		t.Fatalf("deposited slip: %s %v", s.State(), s.DepositOn())
 	}
-	if err := s.Deposit(day, now); !errors.Is(err, depositslip.ErrNotDraft) {
+	if err := s.Deposit(day, printed, now); !errors.Is(err, depositslip.ErrNotDraft) {
 		t.Fatalf("a second deposit: %v", err)
 	}
 	if err := s.ReplaceCheques(nil, now); !errors.Is(err, depositslip.ErrNotDraft) {

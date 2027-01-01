@@ -32,6 +32,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -55,7 +56,7 @@ func (b moneyBooks) settler(uow pg.UnitOfWork) command.SettleOrderCancellationHa
 		Orders: adapters.NewOrderRepository(b.pool, b.tx), Settlements: adapters.NewCancelSettlementRepository(b.pool, b.tx), Receipts: b.receipts(),
 		Payments: adapters.NewPaymentRepository(b.pool, b.tx), Refunds: b.refunds(), Numbers: adapters.NewDocumentNumberAllocator(b.pool),
 		OnOrder: adapters.NewOrderMoney(b.pool, b.tx), Receivables: adapters.NewReceivableStore(b.pool, b.tx),
-		Terms: adapters.NewPolicyReplicaRepository(b.pool, b.tx),
+		Terms: adapters.NewPolicyReplicaRepository(b.pool, b.tx), Parties: invoicetest.Parties{},
 		Notes: command.MintCreditNoteDeps{Events: adapters.NewOutboxEnqueuer(), CreditNotes: adapters.NewCreditNoteRepository(b.pool, b.tx), Invoices: adapters.NewInvoiceRepository(b.pool, b.tx),
 			Allocator: adapters.NewInvoiceNumberAllocator(b.pool), Now: time.Now, NewCreditNoteID: func() creditnote.ID { return creditnote.ID(uuid.NewString()) }},
 		NewPaymentID: b.newPayID, NewReceiptID: func() receipt.ID { return receipt.ID(uuid.NewString()) },

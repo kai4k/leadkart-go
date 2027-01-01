@@ -38,9 +38,12 @@ func NewOrdersNeighbours(tx *pg.Transactor, now func() time.Time, team ordersser
 		TargetProducts: NewTargetProducts(tx),
 		SupplyStates:   NewSupplyStates(tx),
 		InvoiceParties: NewInvoiceParties(tx),
-		BankAccounts:   BankAccount{Get: companysettingsquery.NewGetBankAccountHandler(companysettingsadapters.NewBankAccountRepository(pool, tx))},
-		HeldRows:       heldRows,
-		CompanyGSTIN:   CompanyGSTIN{Query: identityquery.NewCompanyGSTHandler(identityadapters.NewTenantRepository(pool, tx))},
+		BankAccounts: BankAccount{
+			Get:   companysettingsquery.NewGetBankAccountHandler(companysettingsadapters.NewBankAccountRepository(pool, tx)),
+			Print: companysettingsquery.NewPrintBankAccountHandler(companysettingsadapters.NewBankAccountRepository(pool, tx)),
+		},
+		HeldRows:     heldRows,
+		CompanyGSTIN: CompanyGSTIN{Query: identityquery.NewCompanyGSTHandler(identityadapters.NewTenantRepository(pool, tx))},
 	}
 }
 

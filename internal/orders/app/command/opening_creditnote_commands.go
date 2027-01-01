@@ -55,6 +55,8 @@ type MintOpeningCreditNoteDeps struct {
 	Catalog         CatalogReader
 	Batches         BatchProductReader
 	SupplyStates    SupplyStatesReader
+	Parties         InvoicePartiesReader
+	Terms           InvoiceTermsReader
 	Events          OutboxEnqueuer
 	Now             func() time.Time
 	NewCreditNoteID func() creditnote.ID
@@ -67,7 +69,7 @@ type MintOpeningCreditNoteHandler struct{ d MintOpeningCreditNoteDeps }
 // NewMintOpeningCreditNoteHandler wires the handler; every dependency is required.
 func NewMintOpeningCreditNoteHandler(d MintOpeningCreditNoteDeps) MintOpeningCreditNoteHandler {
 	if d.UOW == nil || d.Money == nil || d.Openings == nil || d.CreditNotes == nil || d.Allocator == nil || d.Catalog == nil ||
-		d.Batches == nil || d.SupplyStates == nil || d.Events == nil || d.Now == nil || d.NewCreditNoteID == nil {
+		d.Batches == nil || d.SupplyStates == nil || d.Parties == nil || d.Terms == nil || d.Events == nil || d.Now == nil || d.NewCreditNoteID == nil {
 		panic("command: NewMintOpeningCreditNoteHandler: every dependency is required")
 	}
 	return MintOpeningCreditNoteHandler{d: d}
@@ -96,6 +98,14 @@ func (h MintOpeningCreditNoteHandler) mint(ctx context.Context, cmd MintOpeningC
 	}
 	// every read of another module happens before the transaction: an opening bill's figures never change
 	credit, err := h.price(ctx, cmd, bill.CustomerLeadID())
+	if err != nil {
+		return MintCreditNoteResult{}, err
+	}
+	day, _, err := newBusinessClock(h.d.Terms, h.d.Now).businessDay(ctx, cmd.TenantID)
+	if err != nil {
+		return MintCreditNoteResult{}, err
+	}
+	parties, err := readParties(ctx, h.d.Parties, cmd.TenantID, bill.CustomerLeadID(), day)
 	if err != nil {
 		return MintCreditNoteResult{}, err
 	}
@@ -134,6 +144,7 @@ func (h MintOpeningCreditNoteHandler) mint(ctx context.Context, cmd MintOpeningC
 		cn, err := creditnote.New(creditnote.NewInput{
 			ID: h.d.NewCreditNoteID(), TenantID: cmd.TenantID, OpeningReceivableID: cmd.OpeningReceivableID, Number: num,
 			Kind: invoicenumber.KindCreditNote, Reason: cmd.Reason, Credit: credit, IssuedAt: now, IssuedByMembership: cmd.IssuedByMembership,
+			Parties: parties,
 		})
 		if err != nil {
 			return fmt.Errorf("construct credit note: %w", err)
@@ -170,7 +181,7 @@ func (h MintOpeningCreditNoteHandler) price(ctx context.Context, cmd MintOpening
 		if !found || of != l.ProductID {
 			return creditnote.Credit{}, &creditnote.LineError{Index: i, Field: "batch_id", Err: fmt.Errorf("%w: no such batch of the product", creditnote.ErrBatchNotOnLine)}
 		}
-		asks[i] = creditnote.OpeningReturn{ProductID: l.ProductID, HSN: p.HSN, GSTRateBps: p.GstRateBps, Return: l.Return, UnitTaxablePaise: l.UnitTaxablePaise}
+		asks[i] = creditnote.OpeningReturn{ProductID: l.ProductID, Description: p.Name, HSN: p.HSN, GSTRateBps: p.GstRateBps, Return: l.Return, UnitTaxablePaise: l.UnitTaxablePaise}
 	}
 	seller, err := h.d.SupplyStates.Seller(ctx, cmd.TenantID)
 	if err != nil {

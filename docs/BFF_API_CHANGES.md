@@ -17,6 +17,11 @@ Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/
 - `LogMovementResponse.warnings` is gone.
 - Approving can answer 409 `batch_expired` or 422 `missing_field`.
 
+## Reprints keep the parties they were issued with (PBI-83)
+
+- `GET /api/v1/orders/credit-notes/{creditNoteId}` now answers for a note against an imported opening bill: `against.kind` is `opening_bill`, and `order_id` and `invoice_id` are absent.
+- Pre-launch: migration `20270102110000` fills nothing, so a development database holding receipts, deposited deposit slips or credit notes against opening bills must be recreated.
+
 ## Documents are printed by the web (PBI-85/86, ADR 0097)
 
 - `GET /api/v1/documents/{kindId}/{sourceId}` answers JSON (`PrintDocument`), not a PDF; `variant`, `disposition` and 503 `renderer_unavailable` are gone. The page draws it, prints it and saves it as PDF. Money is in paise; do no tax or total arithmetic.

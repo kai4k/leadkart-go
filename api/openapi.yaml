@@ -12042,8 +12042,9 @@ paths:
       tags: [orders]
       summary: One credit note
       description: |
-        A credit or cancellation note with the invoice it is against. The scope is that of the invoice's order: a
-        note outside the caller's lead scope, or that does not exist, is 404 `credit_note_not_found`. A malformed
+        A credit or cancellation note with the invoice or imported opening bill it is against. The scope is that of
+        the invoice's order (an opening bill: its customer): a note outside the caller's lead scope, or that does not
+        exist, is 404 `credit_note_not_found`. A malformed
         id is 400 `invalid_credit_note_id`. Gate `orders.invoices.read`.
       x-required-permissions: [orders.invoices.read]
       parameters:
@@ -29920,7 +29921,7 @@ components:
               description: The document the note credits.
               required: [kind, id, number, date]
               properties:
-                kind:   { type: string, enum: [invoice] }
+                kind:   { type: string, enum: [invoice, opening_bill] }
                 id:     { type: string, format: uuid }
                 number: { type: string }
                 date:   { type: string, format: date-time }

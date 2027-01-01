@@ -11,11 +11,13 @@ import (
 	companysettingsquery "github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 )
 
 // BankAccount binds orderscommand.BankAccountReader to the company settings account query.
 type BankAccount struct {
-	Get companysettingsquery.GetBankAccountHandler
+	Get   companysettingsquery.GetBankAccountHandler
+	Print companysettingsquery.PrintBankAccountHandler
 }
 
 var _ orderscommand.BankAccountReader = BankAccount{}
@@ -30,4 +32,16 @@ func (b BankAccount) BankAccount(ctx context.Context, tenantID tenancy.ID, id st
 		return orderscommand.BankAccountInfo{}, err
 	}
 	return orderscommand.BankAccountInfo{Label: v.Label, Active: v.Active}, nil
+}
+
+// BankLines satisfies orderscommand.BankAccountReader.
+func (b BankAccount) BankLines(ctx context.Context, tenantID tenancy.ID, id string) (invoice.Bank, error) {
+	v, err := b.Print.Handle(ctx, companysettingsquery.PrintBankAccountQuery{TenantID: tenantID, AccountID: bankaccount.ID(id)})
+	if errors.Is(err, bankaccount.ErrNotFound) {
+		return invoice.Bank{}, orderscommand.ErrBankAccountNotFound
+	}
+	if err != nil {
+		return invoice.Bank{}, err
+	}
+	return invoice.Bank(v), nil
 }

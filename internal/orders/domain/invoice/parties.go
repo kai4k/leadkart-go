@@ -38,6 +38,12 @@ type Seller struct {
 	SignatoryName, SignatoryTitle   string
 }
 
+// Parties are the two sides of a document as they were recorded when it was issued.
+type Parties struct {
+	Seller Seller
+	Buyer  Buyer
+}
+
 // Bank is the account the invoice asks to be paid into.
 type Bank struct {
 	Name, Bank, Branch, IFSC, AccountNumber string

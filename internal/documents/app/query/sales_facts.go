@@ -76,6 +76,7 @@ type ReceiptFacts struct {
 	Method         string
 	Reference      string
 	Cancelled      bool
+	Seller         SellerFacts
 	Customer       PartyFacts
 	Applications   []ApplicationFacts
 	OnAccountPaise int64
@@ -86,6 +87,7 @@ type ReceiptFacts struct {
 type PackingSlipFacts struct {
 	OrderNumber   string
 	InvoiceNumber string
+	Seller        SellerFacts
 	Buyer         PartyFacts
 	Lines         []LineFacts
 	Boxes         int32
