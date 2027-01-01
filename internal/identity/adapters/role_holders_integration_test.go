@@ -10,7 +10,6 @@ package adapters_test
 import (
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -62,9 +61,8 @@ func TestPermissionHolders_RankedHoldersAreOneIndexedRead(t *testing.T) {
 	require.Equal(t, 30, held[member(960)], "a plain role holder holds it")
 
 	memberKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(t), "identity.tenant_memberships", "id")
-	roleKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(t), "identity.roles", "id")
-	st := pgtest.ShippedStatement(t, "sql/permission_holders.sql", "ListActiveHoldersWithRank")
-	args := st.Args(t, nil, map[string]any{"tenant_id": tenantID, "permissions": []string{"orders.discounts.approve", "tenant.admin"}, "now": time.Now().UTC()})
+	st := pgtest.ShippedStatement(t, "sql/permission_holders.sql", "ListActiveHolderCandidates")
+	args := st.Args(t, nil, map[string]any{"tenant_id": tenantID, "permissions": []string{"orders.discounts.approve", "tenant.admin"}})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
@@ -78,30 +76,20 @@ func TestPermissionHolders_RankedHoldersAreOneIndexedRead(t *testing.T) {
 		require.NotContains(t, out, "Seq Scan", "%s plan scans a whole table:\n%s", mode, out)
 		others := slices.DeleteFunc(pgtest.IndexNames(out), func(name string) bool {
 			_, member := memberKeys.Indexes[name]
-			_, role := roleKeys.Indexes[name]
-			return member || role
+			return member
 		})
 		require.Equal(t, rankedHoldersIndexes, others, "%s plan reads other indexes:\n%s", mode, out)
 		memberKeys.RequireProbes(t, out, mode+" plan")
-		roleKeys.RequireKeyReadsToProbe(t, out, mode+" plan's rank")
 	}
 }
 
-// rankedHoldersIndexes are the indexes the ranked-holders read uses besides the unique-key probes,
-// exactly: the company's roles (idx_roles_tenant), the holding roles' assignments inside the company
-// (idx_role_assignments_role and idx_role_assignments_tenant), the company's grants of the permissions
-// (idx_perm_overrides_granted), each revoke probe (membership_permission_overrides_pkey), and for the
-// rank the holder's assignments (role_assignments_pkey).
-//
-// Two reads are unique-key probes, judged by property and never pinned by name (APR-M7): each
-// candidate's own row (every read of tenant_memberships, by its id) and, for the rank, each of the
-// holder's roles (by its id, with the tenant). tenant_memberships_pkey (id) and uq_memberships_id_tenant
-// (id, tenant_id) serve the first equally well, roles_pkey (id) and uq_roles_tenant_id (tenant_id, id)
-// the second; the planner breaks each tie on the height of the two B-trees, which the rows of other
-// tests decide.
+// rankedHoldersIndexes are the indexes the candidates read uses besides the member probes, exactly:
+// the company's roles (idx_roles_tenant), the holding roles' assignments inside the company
+// (idx_role_assignments_role and idx_role_assignments_tenant) and the company's grants of the
+// permissions (idx_perm_overrides_granted). Each candidate's own row is a unique-key probe, judged by
+// property and never pinned by name (APR-M7).
 var rankedHoldersIndexes = []string{
 	"idx_perm_overrides_granted", "idx_role_assignments_role", "idx_role_assignments_tenant", "idx_roles_tenant",
-	"membership_permission_overrides_pkey", "role_assignments_pkey",
 }
 
 // C4-1: the holder count is one grouped read inside the company: it counts active members only, and

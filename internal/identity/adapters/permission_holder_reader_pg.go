@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -15,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 )
 
 // PermissionHolderReader lists the active memberships of a company that hold a
@@ -36,30 +38,78 @@ func NewPermissionHolderReader(pool *pgxpool.Pool, tx *pg.Transactor) *Permissio
 type RankedHolder = query.RankedHolder
 
 // ActiveHoldersWithRank returns the active memberships of the tenant that effectively hold at least
-// one of permissions, each with their rank, ordered by id. One read. "Effectively" is the token's
-// rule (Membership.EffectivePermissions): a live role or an unexpired granted override, less a
-// revoked override of the same permission; a super-admin role holds everything.
+// one of permissions, each with their rank, ordered by id. Who holds and at what rank is
+// [query.RankHolders]; this reads the candidates, their roles and their overrides.
 func (r *PermissionHolderReader) ActiveHoldersWithRank(ctx context.Context, tenantID tenancy.ID, permissions []string) ([]RankedHolder, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("ranked holders: tenant id: %w", err)
 	}
-	now := pgconv.PgRequiredTimestamp(time.Now().UTC())
 	var out []RankedHolder
 	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListActiveHoldersWithRank(ctx, db.ListActiveHoldersWithRankParams{
-			TenantID: pgconv.PgUUID(tid), Permissions: permissions, Now: now,
-		})
-		if qerr != nil {
-			return qerr
+		candidates, cerr := holderCandidates(ctx, r.q.WithTx(tx), pgconv.PgUUID(tid), permissions)
+		if cerr != nil {
+			return cerr
 		}
-		for _, row := range rows {
-			out = append(out, RankedHolder{ID: memberid.ID(pgconv.UUIDFromPg(row.ID).String()), Rank: int(row.Rank)})
-		}
+		out = query.RankHolders(candidates, permissions, time.Now().UTC())
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("ranked holders: %w", err)
+	}
+	return out, nil
+}
+
+// holderCandidates is four batch reads: the candidates, their assignments, those roles, their overrides.
+func holderCandidates(ctx context.Context, q *db.Queries, tid pgtype.UUID, permissions []string) ([]query.HolderCandidate, error) {
+	ids, err := q.ListActiveHolderCandidates(ctx, db.ListActiveHolderCandidatesParams{TenantID: tid, Permissions: permissions})
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	assigned, err := q.ListRolesOfMembers(ctx, db.ListRolesOfMembersParams{TenantID: tid, MemberIds: ids})
+	if err != nil {
+		return nil, err
+	}
+	roleIDs := make([]pgtype.UUID, len(assigned))
+	for i, a := range assigned {
+		roleIDs[i] = a.RoleID
+	}
+	roleRows, err := q.GetRolesByIDsIncludingInactive(ctx, roleIDs)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[uuid.UUID]*role.Role, len(roleRows))
+	for _, row := range roleRows {
+		got, err := rowToRole(row)
+		if err != nil {
+			return nil, err
+		}
+		byID[pgconv.UUIDFromPg(row.ID)] = got
+	}
+	roles := make(map[uuid.UUID][]*role.Role, len(ids))
+	for _, a := range assigned {
+		if got := byID[pgconv.UUIDFromPg(a.RoleID)]; got != nil {
+			mid := pgconv.UUIDFromPg(a.MembershipID)
+			roles[mid] = append(roles[mid], got)
+		}
+	}
+	overrideRows, err := q.ListPermissionOverridesByMemberships(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	overrides := make(map[uuid.UUID][]db.IdentityMembershipPermissionOverride, len(ids))
+	for _, o := range overrideRows {
+		mid := pgconv.UUIDFromPg(o.MembershipID)
+		overrides[mid] = append(overrides[mid], o)
+	}
+	out := make([]query.HolderCandidate, len(ids))
+	for i, id := range ids {
+		mid := pgconv.UUIDFromPg(id)
+		granted, revoked, err := splitPermissionOverrides(overrides[mid])
+		if err != nil {
+			return nil, err
+		}
+		out[i] = query.HolderCandidate{ID: memberid.ID(mid.String()), Roles: roles[mid], Granted: granted, Revoked: revoked}
 	}
 	return out, nil
 }
