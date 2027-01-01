@@ -883,3 +883,12 @@ func TestLead_ReopenOnlyFromLost(t *testing.T) {
 		t.Fatalf("event = %#v", events[0])
 	}
 }
+
+// The lead form bounds the street, so the ingest takes it whole or not at all: it is never cut.
+func TestNewFromPurchaseSnapshot_ALongStreetIsRefusedNotCut(t *testing.T) {
+	t.Parallel()
+	snap := crmlead.PurchaseSnapshot{PurchaseID: ids.NewV7().String(), PlatformLeadID: ids.NewV7().String(),
+		ContactName: "Naresh Pharma", MobileE164: "+919812345678", Street: strings.Repeat("a", 201)}
+	_, err := crmlead.NewFromPurchaseSnapshot(crmlead.ID(tidLeadX), tenantID1, snap, fixedNow)
+	require.ErrorIs(t, err, crmlead.ErrInvalid)
+}

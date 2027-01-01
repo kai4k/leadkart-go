@@ -256,6 +256,7 @@ func TestNew_RefusalsAreTypedFieldErrors(t *testing.T) {
 	}{
 		{"empty name", func(i *leadform.Input) { i.ContactName = " " }, "contact_name", "required"},
 		{"long name", func(i *leadform.Input) { i.ContactName = long }, "contact_name", "too_long"},
+		{"long street", func(i *leadform.Input) { i.Street = long }, "street", "too_long"},
 		{"bad mobile", func(i *leadform.Input) { i.MobileE164 = secret }, "mobile_e164", "invalid_format"},
 		{"bad pincode", func(i *leadform.Input) { i.Pincode = secret }, "pincode", "invalid_format"},
 		{"empty city", func(i *leadform.Input) { i.City = "" }, "city", "required"},

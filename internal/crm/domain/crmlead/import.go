@@ -234,16 +234,6 @@ func validateCustomerColumns(p Profile) error {
 	return nil
 }
 
-// snapshotStreet is the address line 1 of a purchased lead: the Platform form's street, trimmed, cut
-// to [CustomerTextMax] characters (the form does not bound it, and the ingest must never fail on it).
-func snapshotStreet(street string) string {
-	s := []rune(strings.TrimSpace(street))
-	if len(s) > CustomerTextMax {
-		s = s[:CustomerTextMax]
-	}
-	return strings.TrimSpace(string(s))
-}
-
 // snapshotGSTIN is the GSTIN of a purchased lead: the Platform form's GST number when it is a GSTIN,
 // else "" (the ingest must never fail on it).
 func snapshotGSTIN(number string) string {
