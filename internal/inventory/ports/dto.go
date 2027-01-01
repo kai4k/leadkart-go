@@ -370,8 +370,6 @@ type LogMovementResponse struct {
 	MovementID               string `json:"movement_id"`
 	QuantityOnHandAfter      int64  `json:"quantity_on_hand_after"`
 	QuantityQuarantinedAfter int64  `json:"quantity_quarantined_after"`
-	// Warnings names non-fatal conditions, for example "past_sellable_cutoff".
-	Warnings []string `json:"warnings"`
 }
 
 // ListMovementsResponse — GET /api/v1/inventory/batches/{batchId}/movements.

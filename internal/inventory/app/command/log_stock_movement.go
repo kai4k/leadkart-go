@@ -38,8 +38,6 @@ type LogStockMovementCommand struct {
 // LogStockMovementResult carries the new MovementID and the batch's
 // post-mutation quantity_on_hand (for SPA optimistic-update reconciliation).
 type LogStockMovementResult struct {
-	// Warnings names non-fatal conditions: see [WarningPastSellableCutoff].
-	Warnings []string
 	// QuantityQuarantinedAfter is the batch quarantined bucket after the movement.
 	QuantityQuarantinedAfter int64
 	MovementID               stockmovement.ID
@@ -101,7 +99,7 @@ func (h LogStockMovementHandler) Handle(ctx context.Context, cmd LogStockMovemen
 		return LogStockMovementResult{}, fmt.Errorf("%w: quantity must be a positive magnitude (got %d)", batch.ErrInvalid, magnitude)
 	}
 	switch cmd.Type {
-	case batch.MovementWriteOff, batch.MovementAdjustment, batch.MovementRebatchOut, batch.MovementRebatchIn:
+	case batch.MovementInbound, batch.MovementOutbound, batch.MovementWriteOff, batch.MovementAdjustment, batch.MovementRebatchOut, batch.MovementRebatchIn:
 		return LogStockMovementResult{}, stockchange.ErrApprovalRequired
 	}
 	if err := cmd.Direction.CheckFor(cmd.Type); err != nil {
@@ -136,16 +134,10 @@ func (h LogStockMovementHandler) persist(ctx context.Context, cmd LogStockMoveme
 func applyMovement(ctx context.Context, batches batch.Repository, movements stockmovement.Repository,
 	cmd LogStockMovementCommand, magnitude int64, id stockmovement.ID, now time.Time, w batch.SaleWindow,
 ) (LogStockMovementResult, error) {
-	var (
-		warnings []string
-		loaded   *batch.Batch
-	)
+	var loaded *batch.Batch
 	err := batches.UpdateByID(ctx, cmd.TenantID, cmd.BatchID, func(b *batch.Batch) (bool, error) {
 		if err := b.ApplyMovement(cmd.Type, appliedQuantity(cmd, magnitude), now, w.Today); err != nil {
 			return false, namedSaleGap(b, err)
-		}
-		if cmd.Type == batch.MovementInbound && b.HasExpiry() && !w.IsSellable(b.ExpiryDate()) {
-			warnings = []string{WarningPastSellableCutoff}
 		}
 		loaded = b
 		// Persist always: ApplyMovement bumps version on every
@@ -178,7 +170,6 @@ func applyMovement(ctx context.Context, batches batch.Repository, movements stoc
 		MovementID:               m.ID(),
 		QuantityOnHandAfter:      loaded.QuantityOnHand(),
 		QuantityQuarantinedAfter: loaded.QuantityQuarantined(),
-		Warnings:                 warnings,
 	}, nil
 }
 

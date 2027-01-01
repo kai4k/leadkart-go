@@ -489,8 +489,7 @@ func fixTheGaps(t *testing.T, f hosttest.HTTPFixture, admin string, landed hostt
 		!slices.Contains(completeness.Fields(b.MissingFields), "opening_stock") {
 		t.Fatalf("the fractional batch = %s, want no stock, 2.5 pending, the gap opening_stock", r.Body)
 	}
-	r = f.Do(t, http.MethodPost, "/api/v1/inventory/batches/"+fraction+"/movements", admin,
-		inventoryports.LogMovementRequest{Type: "inbound", Quantity: 3, Reason: "opening stock counted"})
+	r = hosttest.InvMove(t, f, admin, fraction, "inbound", 3)
 	f.WantStatus(t, "count the opening stock in", r, http.StatusCreated)
 	r = f.Do(t, http.MethodGet, "/api/v1/inventory/batches/"+fraction, admin, nil)
 	f.WantStatus(t, "read the counted batch", r, http.StatusOK)

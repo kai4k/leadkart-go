@@ -4,7 +4,6 @@ import (
 	"errors"
 	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
@@ -19,76 +18,38 @@ import (
 	"time"
 )
 
-func TestLogStockMovementHandler_HappyPath_Inbound(t *testing.T) {
+func TestLogStockMovement_ApprovedInbound(t *testing.T) {
 	t.Parallel()
-	productRepo := newFakeProductRepo()
-	batchRepo := newFakeBatchRepo()
-	movementRepo := newFakeMovementRepo()
-	uow := &fakeUoW{}
-	tid := newTenantID(t)
-	actor := newMembershipID(t)
-	p := seedProduct(t, productRepo, tid, actor, "MV-1")
-	b := seedBatch(t, batchRepo, p, actor, "LOT-1")
-	h := command.NewLogStockMovementHandler(uow, batchRepo, movementRepo, policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
+	batches, movements := newFakeBatchRepo(), newFakeMovementRepo()
+	tid, actor := newTenantID(t), newMembershipID(t)
+	p := seedProduct(t, newFakeProductRepo(), tid, actor, "MV-1")
+	b := seedBatch(t, batches, p, actor, "LOT-1")
 
-	out, err := h.Handle(t.Context(), command.LogStockMovementCommand{
-		TenantID:          tid,
-		BatchID:           b.ID(),
-		ActorMembershipID: actor,
-		Type:              batch.MovementInbound,
-		Quantity:          100,
-		Reason:            "initial inbound",
-	})
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if out.QuantityOnHandAfter != 100 {
-		t.Fatalf("QuantityOnHandAfter: got %d want 100", out.QuantityOnHandAfter)
-	}
-	if movementRepo.AddCalls != 1 {
-		t.Fatalf("movementRepo.AddCalls: got %d want 1", movementRepo.AddCalls)
-	}
-	if uow.Runs() != 1 {
-		t.Fatalf("UoW runs (no contention): got %d want 1", uow.Runs())
+	require.NoError(t, approved(t, batches, movements, command.LogStockMovementCommand{
+		TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor, Type: batch.MovementInbound, Quantity: 100, Reason: "initial inbound",
+	}))
+	require.Len(t, movements.Movements, 1)
+	for _, m := range movements.Movements {
+		require.Equal(t, int64(100), m.QuantityOnHandAfter())
 	}
 }
 
 // Outbound: caller passes positive magnitude, ledger stores it negative.
-func TestLogStockMovementHandler_OutboundSignsQuantityNegative(t *testing.T) {
+func TestLogStockMovement_ApprovedOutboundSignsQuantityNegative(t *testing.T) {
 	t.Parallel()
-	productRepo := newFakeProductRepo()
-	batchRepo := newFakeBatchRepo()
-	movementRepo := newFakeMovementRepo()
-	uow := &fakeUoW{}
-	tid := newTenantID(t)
-	actor := newMembershipID(t)
-	p := seedProduct(t, productRepo, tid, actor, "MV-OUT")
-	b := seedBatch(t, batchRepo, p, actor, "LOT-OUT")
-	if err := b.ApplyMovement(batch.MovementInbound, 100, fixedNow, fixedNow); err != nil {
-		t.Fatalf("seed inbound: %v", err)
-	}
+	batches, movements := newFakeBatchRepo(), newFakeMovementRepo()
+	tid, actor := newTenantID(t), newMembershipID(t)
+	p := seedProduct(t, newFakeProductRepo(), tid, actor, "MV-OUT")
+	b := seedBatch(t, batches, p, actor, "LOT-OUT")
+	require.NoError(t, b.ApplyMovement(batch.MovementInbound, 100, fixedNow, fixedNow))
 	_ = b.PullEvents()
 
-	h := command.NewLogStockMovementHandler(uow, batchRepo, movementRepo, policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
-	_, err := h.Handle(t.Context(), command.LogStockMovementCommand{
-		TenantID:          tid,
-		BatchID:           b.ID(),
-		ActorMembershipID: actor,
-		Type:              batch.MovementOutbound,
-		Quantity:          30, // positive magnitude → ledger -30
-		Reason:            "dispatch",
-	})
-	if err != nil {
-		t.Fatalf("Handle outbound: %v", err)
-	}
-	// Confirm the signed convention on the persisted movement.
-	if len(movementRepo.Movements) != 1 {
-		t.Fatalf("movement count: %d", len(movementRepo.Movements))
-	}
-	for _, m := range movementRepo.Movements {
-		if m.Quantity() != -30 {
-			t.Fatalf("Outbound stored quantity: got %d want -30 (signed ledger convention)", m.Quantity())
-		}
+	require.NoError(t, approved(t, batches, movements, command.LogStockMovementCommand{
+		TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor, Type: batch.MovementOutbound, Quantity: 30, Reason: "dispatch",
+	}))
+	require.Len(t, movements.Movements, 1)
+	for _, m := range movements.Movements {
+		require.Equal(t, int64(-30), m.Quantity(), "signed ledger convention")
 	}
 }
 
@@ -150,38 +111,18 @@ func TestLogStockMovementHandler_ZeroQuantity_ReturnsErrInvalid(t *testing.T) {
 	}
 }
 
-// Insufficient stock surfaces directly — no retry (domain reject, not
-// optimistic concurrency).
-func TestLogStockMovementHandler_InsufficientStock_NoRetry(t *testing.T) {
+func TestLogStockMovement_ApprovedOutboundBeyondTheStockIsInsufficientStock(t *testing.T) {
 	t.Parallel()
-	productRepo := newFakeProductRepo()
-	batchRepo := newFakeBatchRepo()
-	movementRepo := newFakeMovementRepo()
-	uow := &fakeUoW{}
-	tid := newTenantID(t)
-	actor := newMembershipID(t)
-	p := seedProduct(t, productRepo, tid, actor, "MV-LOW")
-	b := seedBatch(t, batchRepo, p, actor, "LOT-LOW") // on-hand = 0
+	batches, movements := newFakeBatchRepo(), newFakeMovementRepo()
+	tid, actor := newTenantID(t), newMembershipID(t)
+	p := seedProduct(t, newFakeProductRepo(), tid, actor, "MV-LOW")
+	b := seedBatch(t, batches, p, actor, "LOT-LOW") // on-hand = 0
 
-	h := command.NewLogStockMovementHandler(uow, batchRepo, movementRepo, policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
-	_, err := h.Handle(t.Context(), command.LogStockMovementCommand{
-		TenantID:          tid,
-		BatchID:           b.ID(),
-		ActorMembershipID: actor,
-		Type:              batch.MovementOutbound,
-		Quantity:          50,
-		Reason:            "underflow",
+	err := approved(t, batches, movements, command.LogStockMovementCommand{
+		TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor, Type: batch.MovementOutbound, Quantity: 50, Reason: "underflow",
 	})
-	if !errors.Is(err, batch.ErrInsufficientStock) {
-		t.Fatalf("err: got %v want ErrInsufficientStock", err)
-	}
-	// UoW ran exactly once — no retry on a domain reject.
-	if uow.Runs() != 1 {
-		t.Fatalf("UoW runs on insufficient-stock (no retry): got %d want 1", uow.Runs())
-	}
-	if movementRepo.AddCalls != 0 {
-		t.Fatalf("movement MUST NOT be persisted on reject: addCalls=%d", movementRepo.AddCalls)
-	}
+	require.ErrorIs(t, err, batch.ErrInsufficientStock)
+	require.Zero(t, movements.AddCalls)
 }
 
 // Negative magnitude rejected early: caller supplies magnitude, handler picks
@@ -208,37 +149,6 @@ func TestLogStockMovementHandler_NegativeMagnitude_ReturnsErrInvalid(t *testing.
 	})
 	if !errors.Is(err, batch.ErrInvalid) {
 		t.Fatalf("err: got %v want ErrInvalid (negative magnitude)", err)
-	}
-}
-
-// Review G2 mutant: stock received into a batch that is already past the company
-// sellable cut-off (but not past its printed expiry) is accepted with the
-// past_sellable_cutoff warning; stock into a sellable batch carries none.
-func TestLogStockMovementHandler_InboundPastTheCutoffWarns(t *testing.T) {
-	t.Parallel()
-	pol := commercepolicy.Default()
-	pol.Expiry.StopMonthsBefore = 3
-	for name, tc := range map[string]struct {
-		expiry time.Time
-		want   []string
-	}{
-		"inside the cut-off": {time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC), []string{command.WarningPastSellableCutoff}},
-		"sellable":           {time.Date(2027, 6, 30, 0, 0, 0, 0, time.UTC), nil},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			batches := newFakeBatchRepo()
-			actor := newMembershipID(t)
-			tid := newTenantID(t)
-			p := seedProduct(t, newFakeProductRepo(), tid, actor, "SKU-WARN")
-			b := seedBatchExpiryStock(t, batches, p, actor, "LOT-W", tc.expiry, 5)
-			h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, newFakeMovementRepo(), policytest.With(pol), func() time.Time { return fixedNow }, testNewMovementID)
-			res, err := h.Handle(t.Context(), command.LogStockMovementCommand{
-				TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor, Type: batch.MovementInbound, Quantity: 1, Reason: "grn",
-			})
-			require.NoError(t, err)
-			require.Equal(t, tc.want, res.Warnings)
-		})
 	}
 }
 
@@ -372,16 +282,10 @@ func TestLogStockMovementHandler_ABatchWithoutItsNumberNeverLeavesAsASale(t *tes
 	actor := newMembershipID(t)
 	p := seedProduct(t, newFakeProductRepo(), newTenantID(t), actor, "SKU-NBN-3")
 	b := seedNumberless(t, batches, p, actor, "1001|||", 10)
-	h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, movements, policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
 	log := func(mt batch.MovementType, dir batch.Direction) error {
-		cmd := command.LogStockMovementCommand{
+		return approved(t, batches, movements, command.LogStockMovementCommand{
 			TenantID: p.TenantID(), BatchID: b.ID(), ActorMembershipID: actor, Type: mt, Direction: dir, Quantity: 1, Reason: "count",
-		}
-		if mt == batch.MovementAdjustment {
-			return approved(t, batches, movements, cmd)
-		}
-		_, err := h.Handle(t.Context(), cmd)
-		return err
+		})
 	}
 
 	require.NoError(t, log(batch.MovementInbound, ""))
@@ -400,14 +304,12 @@ func TestLogStockMovementHandler_TheNumberIsNamedBeforeTheExpiry(t *testing.T) {
 	b, err := batch.NewImported(testNewBatchID(), p.ID(), p.TenantID(), actor, uuid.Nil, bulkimport.Origin{ImportID: uuid.New(), SourceKey: "1001|||"}, batch.ImportSpec{}, fixedNow)
 	require.NoError(t, err)
 	require.NoError(t, batches.Add(t.Context(), b))
-	h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, movements, policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
-	require.NoError(t, func() error {
-		_, e := h.Handle(t.Context(), command.LogStockMovementCommand{TenantID: p.TenantID(), BatchID: b.ID(), ActorMembershipID: actor, Type: batch.MovementInbound, Quantity: 3, Reason: "count"})
-		return e
-	}())
-	_, err = h.Handle(t.Context(), command.LogStockMovementCommand{TenantID: p.TenantID(), BatchID: b.ID(), ActorMembershipID: actor, Type: batch.MovementOutbound, Quantity: 1, Reason: "sale"})
-	gap, ok := errors.AsType[*completeness.MissingError](err)
-	require.True(t, ok, "err = %v", err)
+	log := func(mt batch.MovementType, qty int64) error {
+		return approved(t, batches, movements, command.LogStockMovementCommand{TenantID: p.TenantID(), BatchID: b.ID(), ActorMembershipID: actor, Type: mt, Quantity: qty, Reason: "count"})
+	}
+	require.NoError(t, log(batch.MovementInbound, 3))
+	gap, ok := errors.AsType[*completeness.MissingError](log(batch.MovementOutbound, 1))
+	require.True(t, ok)
 	require.Equal(t, batch.FieldBatchNumber, gap.Field)
 	require.Equal(t, "1001|||", gap.RecordName, "a numberless batch is named by its source key")
 }

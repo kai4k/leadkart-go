@@ -27,15 +27,13 @@ func TestStockReports_ClosingTiesToQuantityOnHand(t *testing.T) {
 	pool := repoFixture(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	id := rig.batch(t, pid, monthEnd(2027, time.June), 0, 0, 0)
-	log := rig.logger(pool)
 	for _, m := range []struct {
 		typ batch.MovementType
 		qty int64
 	}{{batch.MovementInbound, 100}, {batch.MovementOutbound, 30}, {batch.MovementQuarantine, 5}} {
-		_, err := log.Handle(rig.ctx, command.LogStockMovementCommand{
+		rig.logged(t, pool, command.LogStockMovementCommand{
 			TenantID: rig.tid, BatchID: id, ActorMembershipID: rig.actor, Type: m.typ, Quantity: m.qty, Reason: "count",
 		})
-		require.NoError(t, err)
 	}
 	held, err := rig.batches.GetByID(rig.ctx, rig.tid, id)
 	require.NoError(t, err)

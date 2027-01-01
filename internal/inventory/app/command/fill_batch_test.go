@@ -76,16 +76,10 @@ func TestLogStockMovementHandler_ABatchWithoutExpiryNeverLeavesAsASale(t *testin
 	b, err := batch.NewImported(testNewBatchID(), p.ID(), tid, actor, uuid.Nil, testOrigin(), batch.ImportSpec{BatchNumber: "NB1"}, fixedNow)
 	require.NoError(t, err)
 	require.NoError(t, batches.Add(t.Context(), b))
-	h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, movements, policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
 	log := func(mt batch.MovementType, dir batch.Direction, qty int64) error {
-		cmd := command.LogStockMovementCommand{
+		return approved(t, batches, movements, command.LogStockMovementCommand{
 			TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor, Type: mt, Direction: dir, Quantity: qty, Reason: "count",
-		}
-		if mt == batch.MovementAdjustment {
-			return approved(t, batches, movements, cmd)
-		}
-		_, err := h.Handle(t.Context(), cmd)
-		return err
+		})
 	}
 
 	require.NoError(t, log(batch.MovementInbound, "", 10))

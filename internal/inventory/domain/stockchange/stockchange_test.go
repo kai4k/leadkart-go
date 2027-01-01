@@ -43,7 +43,7 @@ func TestNew_Refusals(t *testing.T) {
 	t.Parallel()
 	ok := pending(t).Snapshot()
 	for name, mutate := range map[string]func(*stockchange.Snapshot){
-		"inbound is not a change":      func(s *stockchange.Snapshot) { s.Type = batch.MovementInbound },
+		"quarantine is not a change":   func(s *stockchange.Snapshot) { s.Type = batch.MovementQuarantine },
 		"no quantity":                  func(s *stockchange.Snapshot) { s.Quantity = 0 },
 		"blank reason":                 func(s *stockchange.Snapshot) { s.Reason = "  " },
 		"adjustment without direction": func(s *stockchange.Snapshot) { s.Type = batch.MovementAdjustment },
