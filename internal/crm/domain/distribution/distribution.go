@@ -143,9 +143,11 @@ func cleanMatch(m Match) Match {
 
 // Pick is who the lead goes to: the first rule, in order, that matches it and has a member under the cap (that member, the rotation
 // moving past them); else the fallback member when under the cap; else nobody (ok false: the lead stays in the pool). openLeads is how
-// many open leads a member holds now.
-func (r *Rules) Pick(f LeadFacts, openLeads func(member string) int) (Pick, bool) {
-	under := func(m string) bool { return r.capOpenLeads == nil || openLeads(m) < *r.capOpenLeads }
+// many open leads a member holds now. A member in refused could not take this lead and is passed over.
+func (r *Rules) Pick(f LeadFacts, openLeads func(member string) int, refused ...string) (Pick, bool) {
+	under := func(m string) bool {
+		return !slices.Contains(refused, m) && (r.capOpenLeads == nil || openLeads(m) < *r.capOpenLeads)
+	}
 	for i := range r.items {
 		rule := &r.items[i]
 		if !rule.Match.matches(f) {

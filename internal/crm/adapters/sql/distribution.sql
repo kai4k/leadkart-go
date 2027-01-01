@@ -33,6 +33,18 @@ INSERT INTO crm.distribution_picks (tenant_id, lead_id, member, rule_index, pick
 VALUES (sqlc.arg(tenant_id)::uuid, sqlc.arg(lead_id)::uuid, sqlc.narg(member)::uuid, sqlc.narg(rule_index)::int, sqlc.arg(picked_at)::timestamptz)
 ON CONFLICT (tenant_id, lead_id) DO NOTHING;
 
+-- name: ReleaseDistributionPick :many
+-- Frees the pick of a member who could not take the lead; no row when the pick is no longer that member's (a replay).
+UPDATE crm.distribution_picks
+SET    member = NULL, rule_index = NULL, refused = array_append(refused, member)
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid AND lead_id = sqlc.arg(lead_id)::uuid AND member = sqlc.arg(member)::uuid
+RETURNING refused;
+
+-- name: RepickDistributionLead :exec
+UPDATE crm.distribution_picks
+SET    member = sqlc.arg(member)::uuid, rule_index = sqlc.arg(rule_index)::int, picked_at = sqlc.arg(picked_at)::timestamptz
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid AND lead_id = sqlc.arg(lead_id)::uuid;
+
 -- name: CountOpenLeadsByMember :many
 -- The open leads (not converted, not lost) each of the members holds, and the leads the rules picked them for that no assignment has
 -- reached yet (routing and assigning are two steps: a burst must count what it already promised).

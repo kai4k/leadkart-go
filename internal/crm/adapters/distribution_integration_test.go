@@ -123,6 +123,23 @@ func TestDistributionRepository_PicksOpenLeadsAndFacts(t *testing.T) {
 	require.True(t, first)
 	require.False(t, second, "a lead is decided once")
 
+	refused, released, err := repo.ReleasePick(t.Context(), tid, pool1.ID(), member)
+	require.NoError(t, err)
+	require.True(t, released)
+	require.Equal(t, []string{member}, refused)
+	_, released, err = repo.ReleasePick(t.Context(), tid, pool1.ID(), member)
+	require.NoError(t, err)
+	require.False(t, released, "a replay finds it released")
+	held, err := repo.OpenLeads(t.Context(), tid, []string{member})
+	require.NoError(t, err)
+	require.Equal(t, counts[member], held[member], "a released pick no longer counts against the member")
+
+	other := uuid.NewString()
+	require.NoError(t, repo.RepickLead(t.Context(), tid, pool1.ID(), distribution.Pick{Member: other, RuleIndex: 1}, importedAt))
+	held, err = repo.OpenLeads(t.Context(), tid, []string{other})
+	require.NoError(t, err)
+	require.Equal(t, 1, held[other])
+
 	has, err := repo.HasPendingForLead(t.Context(), tid, pool1.ID())
 	require.NoError(t, err)
 	require.False(t, has)

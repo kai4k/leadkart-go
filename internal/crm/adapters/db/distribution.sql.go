@@ -242,6 +242,65 @@ func (q *Queries) LockDistributionRules(ctx context.Context, tenantID pgtype.UUI
 	return i, err
 }
 
+const releaseDistributionPick = `-- name: ReleaseDistributionPick :many
+UPDATE crm.distribution_picks
+SET    member = NULL, rule_index = NULL, refused = array_append(refused, member)
+WHERE  tenant_id = $1::uuid AND lead_id = $2::uuid AND member = $3::uuid
+RETURNING refused
+`
+
+type ReleaseDistributionPickParams struct {
+	TenantID pgtype.UUID
+	LeadID   pgtype.UUID
+	Member   pgtype.UUID
+}
+
+// Frees the pick of a member who could not take the lead; no row when the pick is no longer that member's (a replay).
+func (q *Queries) ReleaseDistributionPick(ctx context.Context, arg ReleaseDistributionPickParams) ([][]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, releaseDistributionPick, arg.TenantID, arg.LeadID, arg.Member)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]pgtype.UUID
+	for rows.Next() {
+		var refused []pgtype.UUID
+		if err := rows.Scan(&refused); err != nil {
+			return nil, err
+		}
+		items = append(items, refused)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const repickDistributionLead = `-- name: RepickDistributionLead :exec
+UPDATE crm.distribution_picks
+SET    member = $1::uuid, rule_index = $2::int, picked_at = $3::timestamptz
+WHERE  tenant_id = $4::uuid AND lead_id = $5::uuid
+`
+
+type RepickDistributionLeadParams struct {
+	Member    pgtype.UUID
+	RuleIndex int32
+	PickedAt  pgtype.Timestamptz
+	TenantID  pgtype.UUID
+	LeadID    pgtype.UUID
+}
+
+func (q *Queries) RepickDistributionLead(ctx context.Context, arg RepickDistributionLeadParams) error {
+	_, err := q.db.Exec(ctx, repickDistributionLead,
+		arg.Member,
+		arg.RuleIndex,
+		arg.PickedAt,
+		arg.TenantID,
+		arg.LeadID,
+	)
+	return err
+}
+
 const updateDistributionRules = `-- name: UpdateDistributionRules :exec
 UPDATE crm.distribution_rules
 SET    rules = $1::jsonb, cap_open_leads = $2::int, fallback_membership_id = $3::uuid,
