@@ -99,7 +99,7 @@ func ledgerRowDto(r query.LedgerRow) LedgerRowDto {
 		kind = docnumber.KindDebitNote
 	}
 	num := number(kind, r.Number)
-	if r.Kind == query.PayableOpeningBill {
+	if r.Kind == query.PayableOpeningBill || r.Kind == query.LedgerOpeningOnAccount {
 		num = r.DocNumber // the old books' number: an opening has no LeadKart number
 	}
 	return LedgerRowDto{Kind: r.Kind, DocumentID: r.DocID, Number: num, Date: day(r.DocDate), DebitPaise: r.DebitPaise,

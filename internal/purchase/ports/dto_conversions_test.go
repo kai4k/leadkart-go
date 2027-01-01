@@ -96,3 +96,11 @@ func TestFillOpeningPayable_AWriterWhoMayNotReadGets204(t *testing.T) {
 		t.Fatalf("after the fill: %q, want SB-1", got.Number())
 	}
 }
+
+// A statement row of either opening kind carries the old books' number, never a LeadKart one.
+func TestLedgerRowDto_AnOpeningKeepsTheOldBooksNumber(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{query.PayableOpeningBill, query.LedgerOpeningOnAccount} {
+		require.Equal(t, "OLD-7", ledgerRowDto(query.LedgerRow{Kind: kind, DocNumber: "OLD-7"}).Number, kind)
+	}
+}
