@@ -81,3 +81,6 @@ func (h ShipOrderStockHandler) Handle(ctx context.Context, cmd ShipOrderStockCom
 	}
 	return ShipOrderStockResult{BatchCount: len(plan.holds)}, nil
 }
+
+// TruncateReason exposes truncateReason to the tests.
+var TruncateReason = truncateReason

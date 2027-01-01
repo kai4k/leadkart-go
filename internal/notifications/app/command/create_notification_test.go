@@ -8,8 +8,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification/notificationtest"
 	"github.com/stretchr/testify/require"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 var fixedNow = time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
@@ -73,4 +75,21 @@ func TestInboxActions_AnotherRecipientsNoticeIsNotFound(t *testing.T) {
 		TenantID: tid, NotificationID: res.NotificationID, RecipientMembershipID: newMembershipID(t),
 	})
 	require.ErrorIs(t, err, notification.ErrNotFound)
+}
+
+// A composed title or body longer than its column is cut, not refused: a refusal is retried and
+// dead-lettered, and the recipient is never told. Both are counted in characters.
+func TestCreateNotification_CutsAComposedTextToItsColumn(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	cmd := sourcedCmd(newTenantID(t), newMembershipID(t), ids.NewV7().String())
+	cmd.Title = "New task: " + strings.Repeat("क", 200)
+	cmd.Body = strings.Repeat("क", 2001)
+
+	res, err := command.NewCreateNotificationHandler(repo, fixedClock, newNotificationID).Handle(t.Context(), cmd)
+
+	require.NoError(t, err)
+	n := repo.Store[res.NotificationID]
+	require.Equal(t, 200, utf8.RuneCountInString(n.Title()))
+	require.Equal(t, 2000, utf8.RuneCountInString(n.Body()))
 }

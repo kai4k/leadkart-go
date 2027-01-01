@@ -7,7 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -64,8 +67,9 @@ func (h CreateNotificationHandler) Handle(ctx context.Context, cmd CreateNotific
 		TenantID:              cmd.TenantID,
 		RecipientMembershipID: cmd.RecipientMembershipID,
 		Category:              cmd.Category,
-		Title:                 cmd.Title,
-		Body:                  cmd.Body,
+		// The texts are composed from other records' names and comments, so an over-long one is cut.
+		Title:                 textlimit.Cut(strings.TrimSpace(cmd.Title), notification.TitleMax, notification.TitleMax*utf8.UTFMax),
+		Body:                  textlimit.Cut(strings.TrimSpace(cmd.Body), notification.BodyMax, notification.BodyMax*utf8.UTFMax),
 		SourceModule:          cmd.SourceModule,
 		SourceEntityType:      cmd.SourceEntityType,
 		SourceEntityID:        cmd.SourceEntityID,
