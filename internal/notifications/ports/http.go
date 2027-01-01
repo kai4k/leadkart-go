@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -27,8 +28,10 @@ import (
 //	POST /api/v1/notifications/read-all                 bulk mark-read
 //	POST /api/v1/notifications/{notificationId}/read    mark one read
 //	POST /api/v1/notifications/{notificationId}/dismiss dismiss one
+//	GET  /api/v1/notifications/preferences              the caller's setting of every category
+//	PUT  /api/v1/notifications/preferences/{categoryId}   switch a category off or on
 //
-// Per-handler permission gates: reading your own inbox needs none; the
+// Per-handler permission gates: reading your own inbox and preferences needs none; the
 // state-change actions = notifications.inbox.manage. Recipient scoping (you see
 // only YOUR inbox) is enforced in the query, not by permission.
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
@@ -41,6 +44,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 
 	mux.Handle("GET /api/v1/notifications", signedIn(handleListInbox(log, a)))
 	mux.Handle("GET /api/v1/notifications/unread-count", signedIn(handleUnreadCount(log, a)))
+	mux.Handle("GET /api/v1/notifications/preferences", signedIn(handlePreferences(log, a)))
+	mux.Handle("PUT /api/v1/notifications/preferences/{categoryId}", manage(handleSetPreference(log, a)))
 	mux.Handle("POST /api/v1/notifications/read-all", manage(handleMarkAllRead(log, a)))
 	mux.Handle("POST /api/v1/notifications/{notificationId}/read", manage(handleMarkRead(log, a)))
 	mux.Handle("POST /api/v1/notifications/{notificationId}/dismiss", manage(handleDismiss(log, a)))
@@ -187,6 +192,53 @@ func handleMarkAllRead(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, MarkAllReadResponse{MarkedRead: res.MarkedRead})
+	})
+}
+
+func handlePreferences(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		member, tid, ok := callerContext(w, r)
+		if !ok {
+			return
+		}
+		prefs, err := a.Queries.CategoryPreferences.Handle(r.Context(), query.CategoryPreferencesQuery{TenantID: tid, MembershipID: member})
+		if err != nil {
+			log.ErrorContext(r.Context(), "notifications: preferences", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
+			return
+		}
+		out := PreferencesResponse{Items: make([]PreferenceDto, 0, len(prefs))}
+		for _, p := range prefs {
+			out.Items = append(out.Items, PreferenceDto{Category: p.Category, Muted: p.Muted, Mutable: p.Mutable})
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, out)
+	})
+}
+
+func handleSetPreference(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		member, tid, ok := callerContext(w, r)
+		if !ok {
+			return
+		}
+		var req SetPreferenceRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Muted == nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidPreference, "body must be {\"muted\": true or false}")
+			return
+		}
+		err := a.Commands.SetCategoryMuted.Handle(r.Context(), command.SetCategoryMutedCommand{
+			TenantID: tid, MembershipID: member,
+			Category: notification.Category(r.PathValue("categoryId")), Muted: *req.Muted,
+		})
+		switch {
+		case err == nil:
+			w.WriteHeader(http.StatusNoContent)
+		case errors.Is(err, notification.ErrInvalid):
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCategory, err.Error())
+		default:
+			log.ErrorContext(r.Context(), "notifications: set preference", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
+		}
 	})
 }
 

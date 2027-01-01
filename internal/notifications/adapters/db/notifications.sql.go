@@ -305,6 +305,37 @@ func (q *Queries) ListLiveNotificationsForRecipientPage(ctx context.Context, arg
 	return items, nil
 }
 
+const listMutedCategories = `-- name: ListMutedCategories :many
+SELECT category FROM notifications.preferences
+WHERE  tenant_id = $1 AND membership_id = $2 AND muted
+ORDER  BY category
+`
+
+type ListMutedCategoriesParams struct {
+	TenantID     pgtype.UUID
+	MembershipID pgtype.UUID
+}
+
+func (q *Queries) ListMutedCategories(ctx context.Context, arg ListMutedCategoriesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listMutedCategories, arg.TenantID, arg.MembershipID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var category string
+		if err := rows.Scan(&category); err != nil {
+			return nil, err
+		}
+		items = append(items, category)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNotificationsForRecipientPage = `-- name: ListNotificationsForRecipientPage :many
 SELECT id, tenant_id, recipient_membership_id, category, title, body, state,
        source_module, source_entity_type, source_entity_id, deep_link,
@@ -421,6 +452,32 @@ func (q *Queries) UpdateNotificationState(ctx context.Context, arg UpdateNotific
 		arg.State,
 		arg.ReadAt,
 		arg.DismissedAt,
+	)
+	return err
+}
+
+const upsertPreference = `-- name: UpsertPreference :exec
+INSERT INTO notifications.preferences (tenant_id, membership_id, category, muted, updated_at)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (tenant_id, membership_id, category)
+DO UPDATE SET muted = EXCLUDED.muted, updated_at = EXCLUDED.updated_at
+`
+
+type UpsertPreferenceParams struct {
+	TenantID     pgtype.UUID
+	MembershipID pgtype.UUID
+	Category     string
+	Muted        bool
+	UpdatedAt    pgtype.Timestamptz
+}
+
+func (q *Queries) UpsertPreference(ctx context.Context, arg UpsertPreferenceParams) error {
+	_, err := q.db.Exec(ctx, upsertPreference,
+		arg.TenantID,
+		arg.MembershipID,
+		arg.Category,
+		arg.Muted,
+		arg.UpdatedAt,
 	)
 	return err
 }

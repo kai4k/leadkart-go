@@ -157,3 +157,21 @@ func (r MarketplaceAlertRecipients) MarketplaceAlertRecipients(ctx context.Conte
 	p := permission.IdentityPermissions
 	return holdersOf(ctx, r.Holders, tenantID, p.Meta.TenantAdmin, p.Marketplace.Leads.Purchase)
 }
+
+// CompanyAlertRecipients binds the Notifications ports of the new-lead and drug-licence addressees to
+// Identity's holders.
+type CompanyAlertRecipients struct {
+	Holders identityquery.ActiveHoldersOfHandler
+}
+
+// LeadAssigners are the administrators and the members who assign leads.
+func (r CompanyAlertRecipients) LeadAssigners(ctx context.Context, tenantID tenancy.ID) ([]memberid.ID, error) {
+	p := permission.IdentityPermissions
+	return holdersOf(ctx, r.Holders, tenantID, p.Meta.TenantAdmin, p.Crm.Leads.Assign)
+}
+
+// CompanyAdmins are the administrators and the members who may change the company's details.
+func (r CompanyAlertRecipients) CompanyAdmins(ctx context.Context, tenantID tenancy.ID) ([]memberid.ID, error) {
+	p := permission.IdentityPermissions
+	return holdersOf(ctx, r.Holders, tenantID, p.Meta.TenantAdmin, p.Tenants.Update)
+}

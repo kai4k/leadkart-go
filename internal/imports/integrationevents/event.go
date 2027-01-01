@@ -7,6 +7,7 @@
 //   - imports.held_rows_released.v1 — a retry landed keys that open inbox rows of the cascade kinds
 //     wait for; the owning module of the rows' kind retries them (one event per kind, import and at
 //     most [bulkimport.MaxRows] rows).
+//   - imports.import_finished.v1 — an import's last chunk committed.
 //
 // Imports consumes every per-row kind's chunk event (`<module>.<kind>_imported.v1`).
 package integrationevents

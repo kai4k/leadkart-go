@@ -1313,6 +1313,15 @@ type NotificationsNotification struct {
 	DismissedAt           pgtype.Timestamptz
 }
 
+// no-author: membership_id is the member who chose; only they write their own row
+type NotificationsPreference struct {
+	TenantID     pgtype.UUID
+	MembershipID pgtype.UUID
+	Category     string
+	Muted        bool
+	UpdatedAt    pgtype.Timestamptz
+}
+
 // Money on account paid back to a customer (RFD-0001), from one receipt. Append-only: a wrong refund is reversed by an unnumbered row with a reason (reverses_id, unique). Never rewritten or deleted.
 type OrdersAdvanceRefund struct {
 	ID                    pgtype.UUID

@@ -18,9 +18,10 @@ import (
 // subscriber hands its chunk to, in one transaction per chunk.
 func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time, logger *slog.Logger) []cqrs.EventHandler {
 	log := adapters.NewImportLogRepository(pool, tx)
+	outbox := adapters.NewOutboxEnqueuer()
 	apply := command.NewApplyChunkHandler(log.Chunks(), adapters.NewClaimedKeys(pool, tx),
-		adapters.NewInboxRepository(pool, tx), adapters.NewOutboxEnqueuer(), now, logger)
-	ingest := subscribers.NewChunkIngest(tx, apply, command.NewRecordChunkHandler(log.Chunks(), log))
+		adapters.NewInboxRepository(pool, tx), outbox, now, logger)
+	ingest := subscribers.NewChunkIngest(tx, apply, command.NewRecordChunkHandler(log.Chunks(), log, outbox))
 
 	// identity.members_imported.v1 / identity.member_import_refused.v1: the team import's log line.
 	handlers := subscribers.Handlers(subscribers.NewIdentityChunksSubscriber(ingest))

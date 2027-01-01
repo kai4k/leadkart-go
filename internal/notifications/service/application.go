@@ -27,10 +27,12 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time)
 			MarkRead:           command.NewMarkNotificationReadHandler(repo, now),
 			Dismiss:            command.NewDismissNotificationHandler(repo, now),
 			MarkAllRead:        command.NewMarkAllReadHandler(repo, now),
+			SetCategoryMuted:   command.NewSetCategoryMutedHandler(repo, now),
 		},
 		Queries: app.Queries{
-			ListInbox:   query.NewListInboxHandler(repo),
-			UnreadCount: query.NewUnreadCountHandler(repo),
+			ListInbox:           query.NewListInboxHandler(repo),
+			UnreadCount:         query.NewUnreadCountHandler(repo),
+			CategoryPreferences: query.NewCategoryPreferencesHandler(repo),
 		},
 	}
 }

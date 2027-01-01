@@ -606,6 +606,13 @@ exports.export_requested.v1 $ object required
 exports.export_requested.v1 export_id string required
 exports.export_requested.v1 occurred_at string required
 exports.export_requested.v1 tenant_id string required
+identity.drug_licence_expiring.v1 $ object required
+identity.drug_licence_expiring.v1 expired boolean required
+identity.drug_licence_expiring.v1 licence_id string required
+identity.drug_licence_expiring.v1 number string required
+identity.drug_licence_expiring.v1 occurred_at_utc string required
+identity.drug_licence_expiring.v1 tenant_id string required
+identity.drug_licence_expiring.v1 valid_to string required
 identity.email_change_request_approved.v1 $ object required
 identity.email_change_request_approved.v1 decided_by_membership_id string optional
 identity.email_change_request_approved.v1 decided_by_person_id string optional
@@ -1225,6 +1232,13 @@ imports.held_rows_released.v1 rows[].row_id string required
 imports.held_rows_released.v1 rows[].source_key string required
 imports.held_rows_released.v1 rows[].version integer required
 imports.held_rows_released.v1 tenant_id string required
+imports.import_finished.v1 $ object required
+imports.import_finished.v1 actor_membership_id string optional
+imports.import_finished.v1 file_name string required
+imports.import_finished.v1 import_id string required
+imports.import_finished.v1 kind string required
+imports.import_finished.v1 occurred_at_utc string required
+imports.import_finished.v1 tenant_id string required
 inventory.batch_blocked.v1 $ object required
 inventory.batch_blocked.v1 batch_id string required
 inventory.batch_blocked.v1 blocked_by_membership_id string required

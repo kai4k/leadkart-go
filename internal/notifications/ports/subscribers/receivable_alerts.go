@@ -24,9 +24,10 @@ import (
 
 // Handler names for the receivable alerts — CI-stable. DO NOT rename.
 const (
-	HandlerInvoiceDueSoon = "notifications.subscribers.InvoiceDueSoon"
-	HandlerInvoiceOverdue = "notifications.subscribers.InvoiceOverdue"
-	HandlerChequeBounced  = "notifications.subscribers.ChequeBounced"
+	HandlerInvoiceDueSoon  = "notifications.subscribers.InvoiceDueSoon"
+	HandlerInvoiceOverdue  = "notifications.subscribers.InvoiceOverdue"
+	HandlerChequeBounced   = "notifications.subscribers.ChequeBounced"
+	HandlerPaymentReceived = "notifications.subscribers.PaymentReceived"
 )
 
 // ReceivableAlertSubscriber turns the Orders receivable alerts and a bounced cheque into inbox
@@ -154,7 +155,36 @@ func (h *ReceivableAlertSubscriber) HandleChequeBounced(ctx context.Context, evt
 	})
 }
 
-// ReceivableAlertHandlers registers the three receivable alerts. The due-soon and overdue alerts are
+// HandleReceiptRecorded is the typed cqrs handler for orders.receipt_recorded.v2: accounts and the
+// customer's owner, never the one who recorded it. A cancelled order's money kept as an advance is no
+// new payment.
+func (h *ReceivableAlertSubscriber) HandleReceiptRecorded(ctx context.Context, evt *ordersevents.ReceiptRecordedV2) error {
+	if evt.FromOrderID != "" {
+		return nil
+	}
+	tid := tenancy.ID(evt.TenantIDClaim.String())
+	people, err := h.people(ctx, tid, evt.CustomerLeadID, true)
+	if err != nil {
+		return fmt.Errorf("notifications payment received: %w", err)
+	}
+	for _, m := range people {
+		if m.String() == evt.RecordedByMembershipID {
+			continue
+		}
+		if _, err := h.create.Handle(ctx, command.CreateNotificationCommand{
+			TenantID: tid, RecipientMembershipID: m, Category: notification.CategoryPaymentReceived,
+			Title:        fmt.Sprintf("Payment of %s received", rupees(evt.AmountPaise)),
+			Body:         "Receipt " + evt.Number + " was recorded.",
+			SourceModule: "orders", SourceEntityType: SourceReceipt, SourceEntityID: evt.ReceiptID,
+			DeepLink: "/payments/receipts/" + evt.ReceiptID,
+		}); err != nil {
+			return fmt.Errorf("notifications payment received: %w", err)
+		}
+	}
+	return nil
+}
+
+// ReceivableAlertHandlers registers the receivable alerts and the payment notice. The due-soon and overdue alerts are
 // claims about now (a late one for an invoice paid since would say something false; the daily scan
 // raises it again), so they are not replay-safe; a bounced cheque is a fact that does not un-happen.
 func ReceivableAlertHandlers(s *ReceivableAlertSubscriber) []cqrs.EventHandler {
@@ -165,5 +195,6 @@ func ReceivableAlertHandlers(s *ReceivableAlertSubscriber) []cqrs.EventHandler {
 		cqrs.NewEventHandler(HandlerInvoiceDueSoon, s.HandleDueSoon),
 		cqrs.NewEventHandler(HandlerInvoiceOverdue, s.HandleOverdue),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerChequeBounced, s.HandleChequeBounced)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerPaymentReceived, s.HandleReceiptRecorded)),
 	}
 }

@@ -84,6 +84,7 @@ inventory.stock_counts: id tenant_id state started_by_membership_id started_at s
 inventory.stock_movements: id batch_id product_id tenant_id type quantity quantity_on_hand_after reason actor_membership_id source_reference occurred_at operator_person_id
 inventory.stock_requests = workflow step between modules; the business rows it changes are recorded
 notifications.notifications = personal preference or screen layout
+notifications.preferences = personal preference or screen layout
 orders.advance_refunds: id tenant_id number_seq customer_lead_id receipt_id order_id amount_paise method reference paid_on notes reverses_id reason created_at created_by_membership_id operator_person_id
 orders.approval_requests: id tenant_id kind quotation_id revision_number order_id invoice_id requested_value limit_at_request created_by_membership_id requester_rank reason state decided_by_membership_id decided_at decision_reason write_off_id created_at subject_ref customer_lead_id
 orders.cheque_allocations: tenant_id cheque_id order_id amount_paise created_by_membership_id
@@ -134,7 +135,7 @@ people.performance_reviews = HR, not a financial record (decision 1)
 people.report_due_sent = queue, retry or dedupe plumbing; no business fact of its own
 people.sign_ins = login, session or MFA state; holds secrets or churns on every sign-in
 people.workday_policies = HR, not a financial record (decision 1)
-platform.contact_uploads: id file_name row_count created_count uploaded_by_membership_id uploaded_at approval_tier approval_sale_limit approval_price_override_paisa approval_base_price_paisa approval_reason approved_by_membership_id approved_at
+platform.contact_uploads: id file_name row_count created_count uploaded_by_membership_id uploaded_at approval_tier approval_sale_limit approval_price_override_paisa approval_reason approved_by_membership_id approved_at approval_base_price_paisa
 platform.do_not_contact_numbers = telecalling and do-not-contact work, no money (decision 1)
 platform.lead_account_entries: id tenant_id kind purchase_id amount_paisa list_price_paisa balance_after_paisa allowance_used_after at code
 platform.lead_accounts: tenant_id company_name company_slug balance_paisa pricing_mode allowance_total allowance_used ends_on daily_cap used_on used_today version created_at updated_at entitlement_set_at entitlement_set_by_person_id

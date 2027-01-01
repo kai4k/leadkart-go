@@ -174,3 +174,42 @@ func TestReceivableAlerts_AnOpeningBillWithoutANumberIsNamedByItsDate(t *testing
 		"Opening balance is due today":                               true,
 	}, titles)
 }
+
+func TestReceivableAlerts_APaymentReceivedReachesAccountsAndTheOwnerButNotTheRecorder(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	tid := uuid.New()
+	acct, owner, recorder := memberid.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
+	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []memberid.ID{acct, recorder}, owner: owner, hasOwner: true})
+	receipt := uuid.NewString()
+
+	require.NoError(t, sub.HandleReceiptRecorded(t.Context(), &ordersevents.ReceiptRecordedV2{
+		TenantIDClaim: tid, ReceiptID: receipt, Number: "RCT/2026-27/00003", CustomerLeadID: uuid.NewString(),
+		AmountPaise: 250000, RecordedByMembershipID: recorder.String(), OccurredAtUTC: alertNow,
+	}))
+	for _, m := range []memberid.ID{acct, owner} {
+		items := inbox(t, repo, tid, m)
+		require.Len(t, items, 1)
+		require.Equal(t, notification.CategoryPaymentReceived, items[0].Category())
+		require.Contains(t, items[0].Title(), "Rs 2500.00")
+		target, ok := items[0].Target()
+		require.True(t, ok)
+		require.Equal(t, notification.Target{Kind: notification.TargetReceipt, ID: receipt}, target)
+	}
+	require.Empty(t, inbox(t, repo, tid, recorder))
+}
+
+// Money moved over from a cancelled order was already received once.
+func TestReceivableAlerts_ATransferredReceiptIsNotAPayment(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	tid := uuid.New()
+	acct := memberid.ID(ids.NewV7().String())
+	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []memberid.ID{acct}})
+
+	require.NoError(t, sub.HandleReceiptRecorded(t.Context(), &ordersevents.ReceiptRecordedV2{
+		TenantIDClaim: tid, ReceiptID: uuid.NewString(), Number: "RCT/1", CustomerLeadID: uuid.NewString(),
+		AmountPaise: 100, FromOrderID: uuid.NewString(), OccurredAtUTC: alertNow,
+	}))
+	require.Empty(t, inbox(t, repo, tid, acct))
+}
