@@ -45,9 +45,10 @@ AND    ($20::int IS NULL OR pl.slots_left + 0 >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
-AND    (pl.last_verified_at, pl.id) < ($22::timestamptz, $23::uuid)
+AND    ($22::uuid IS NULL OR pl.id = $22)
+AND    (pl.last_verified_at, pl.id) < ($23::timestamptz, $24::uuid)
 ORDER  BY pl.last_verified_at DESC, pl.id DESC
-LIMIT  $24
+LIMIT  $25
 `
 
 type BrowseNewestParams struct {
@@ -72,6 +73,7 @@ type BrowseNewestParams struct {
 	VerifiedSince   pgtype.Timestamptz
 	SlotsMin        *int32
 	QTokens         []string
+	LeadID          pgtype.UUID
 	CursorTime      pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	PageSize        int32
@@ -165,6 +167,7 @@ func (q *Queries) BrowseNewest(ctx context.Context, arg BrowseNewestParams) ([]B
 		arg.VerifiedSince,
 		arg.SlotsMin,
 		arg.QTokens,
+		arg.LeadID,
 		arg.CursorTime,
 		arg.CursorID,
 		arg.PageSize,

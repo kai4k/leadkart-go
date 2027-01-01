@@ -147,3 +147,35 @@ func TestView_VisibleTo(t *testing.T) {
 		}
 	}
 }
+
+func TestSavedView_AlertsOnlyOnAnAlertableList(t *testing.T) {
+	t.Parallel()
+	alertable := savedview.Lists{"platform.marketplace_leads": {Alertable: true}, "notifications.inbox": {}}
+
+	p := params()
+	p.Lists, p.ListKey, p.Alerts = alertable, "notifications.inbox", true
+	if _, err := savedview.New(p); !errors.Is(err, savedview.ErrNotAlertable) {
+		t.Fatalf("new on a plain list: %v", err)
+	}
+	p.ListKey = "platform.marketplace_leads"
+	v, err := savedview.New(p)
+	if err != nil || !v.Alerts() {
+		t.Fatalf("new: alerts %v, err %v", v != nil && v.Alerts(), err)
+	}
+	if changed, err := v.ChangeAlerts(alertable, false, now); err != nil || !changed || v.Alerts() {
+		t.Fatalf("off: changed %v alerts %v err %v", changed, v.Alerts(), err)
+	}
+	if changed, err := v.ChangeAlerts(alertable, false, now); err != nil || changed {
+		t.Fatalf("off twice: changed %v err %v", changed, err)
+	}
+
+	plain := params()
+	plain.Lists, plain.ListKey = alertable, "notifications.inbox"
+	w, err := savedview.New(plain)
+	if err != nil {
+		t.Fatalf("plain: %v", err)
+	}
+	if _, err := w.ChangeAlerts(alertable, true, now); !errors.Is(err, savedview.ErrNotAlertable) {
+		t.Fatalf("turning on for a plain list: %v", err)
+	}
+}

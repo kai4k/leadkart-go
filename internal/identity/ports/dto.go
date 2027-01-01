@@ -1365,9 +1365,11 @@ type SavedViewDto struct {
 	Mine       bool   `json:"mine"`
 	IsDefault  bool   `json:"is_default"`
 	// Payload is the view document as stored.
-	Payload               json.RawMessage `json:"payload"`
-	CreatedByMembershipID string          `json:"created_by_membership_id"`
-	UpdatedAt             string          `json:"updated_at"`
+	Payload json.RawMessage `json:"payload"`
+	// Alerts: the owner is told about new rows that match.
+	Alerts                bool   `json:"alerts"`
+	CreatedByMembershipID string `json:"created_by_membership_id"`
+	UpdatedAt             string `json:"updated_at"`
 }
 
 // SavedViewListDto is the views a member may open one list with.
@@ -1382,6 +1384,7 @@ type CreateSavedViewRequest struct {
 	Name       string          `json:"name"`
 	Visibility string          `json:"visibility"`
 	Payload    json.RawMessage `json:"payload"`
+	Alerts     bool            `json:"alerts,omitzero" optional:"true"`
 }
 
 // SavedViewCreatedDto names the view a create saved.
@@ -1394,6 +1397,7 @@ type UpdateSavedViewRequest struct {
 	Name       *string         `json:"name,omitzero"`
 	Visibility *string         `json:"visibility,omitzero"`
 	Payload    json.RawMessage `json:"payload,omitzero"`
+	Alerts     *bool           `json:"alerts,omitzero"`
 }
 
 // SetDefaultSavedViewRequest chooses the view a list opens with; null clears the choice.

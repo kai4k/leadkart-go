@@ -34,6 +34,7 @@ type Neighbours struct {
 	PeopleApprovers      command.PeopleApproverResolver
 	LeadAssigners        command.LeadAssignerResolver
 	CompanyAdmins        command.CompanyAdminResolver
+	SavedSearches        command.SavedSearchMatcher
 }
 
 // NewEventHandlers builds every subscriber of the module over its application.
@@ -79,6 +80,7 @@ func NewEventHandlers(application app.Application, n Neighbours, log *slog.Logge
 	handlers = append(handlers, notificationssubscribers.PurchaseAlertHandlers(purchaseAlertSub)...)
 	handlers = append(handlers, notificationssubscribers.MarketplaceAlertHandlers(marketplaceAlertSub)...)
 	handlers = append(handlers, notificationssubscribers.NewLeadsHandlers(notificationssubscribers.NewNewLeadsSubscriber(create, n.LeadAssigners, log))...)
+	handlers = append(handlers, notificationssubscribers.SavedSearchAlertHandlers(notificationssubscribers.NewSavedSearchAlertSubscriber(create, n.SavedSearches))...)
 	handlers = append(handlers, notificationssubscribers.ImportFinishedHandlers(notificationssubscribers.NewImportFinishedSubscriber(create))...)
 	handlers = append(handlers, notificationssubscribers.DrugLicenceExpiryHandlers(notificationssubscribers.NewDrugLicenceExpirySubscriber(create, n.CompanyAdmins, log))...)
 	// One device per login (ADR 0079 amendment fix round 1): a sign-in that ends the login's earlier

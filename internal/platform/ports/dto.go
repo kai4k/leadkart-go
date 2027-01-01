@@ -318,6 +318,7 @@ type MarketplaceLeadDto struct {
 	Exclusive      bool      `json:"exclusive"`
 	LastVerifiedAt time.Time `json:"last_verified_at"`
 	VerifiedVia    string    `json:"verified_via"`
+	QualityScore   int       `json:"quality_score"`
 }
 
 // BrowseMarketplaceResponse is a page of the leads a company may still buy. account_block is why the company's account

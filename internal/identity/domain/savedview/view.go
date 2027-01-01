@@ -56,6 +56,7 @@ type View struct {
 	name       string
 	visibility Visibility
 	payload    []byte
+	alerts     bool
 	archivedAt time.Time
 	createdAt  time.Time
 	updatedAt  time.Time
@@ -71,6 +72,8 @@ type NewParams struct {
 	Name       string
 	Visibility string
 	Payload    Payload
+	// Alerts asks to be told about new rows that match the view.
+	Alerts bool
 	// LiveCount is how many live views of the list the owner already has.
 	LiveCount int
 	Now       time.Time
@@ -97,12 +100,15 @@ func New(p NewParams) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.Alerts && !list.Alertable {
+		return nil, ErrNotAlertable
+	}
 	if p.LiveCount >= MaxLivePerList {
 		return nil, ErrTooManyViews
 	}
 	return &View{
 		id: p.ID, tenantID: p.TenantID, owner: p.Owner, listKey: p.ListKey, name: name,
-		visibility: visibility, payload: p.Payload.JSON, createdAt: p.Now, updatedAt: p.Now,
+		visibility: visibility, payload: p.Payload.JSON, alerts: p.Alerts, createdAt: p.Now, updatedAt: p.Now,
 	}, nil
 }
 
@@ -123,6 +129,7 @@ type Snapshot struct {
 	Name       string
 	Visibility Visibility
 	Payload    []byte
+	Alerts     bool
 	ArchivedAt time.Time
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
@@ -132,7 +139,7 @@ type Snapshot struct {
 func UnmarshalFromDB(s Snapshot) *View {
 	return &View{
 		id: s.ID, tenantID: s.TenantID, owner: s.Owner, listKey: s.ListKey, name: s.Name,
-		visibility: s.Visibility, payload: s.Payload, archivedAt: s.ArchivedAt,
+		visibility: s.Visibility, payload: s.Payload, alerts: s.Alerts, archivedAt: s.ArchivedAt,
 		createdAt: s.CreatedAt, updatedAt: s.UpdatedAt,
 	}
 }
@@ -157,6 +164,9 @@ func (v *View) Visibility() Visibility { return v.visibility }
 
 // Payload returns the stored filters, sort, layout and columns.
 func (v *View) Payload() []byte { return v.payload }
+
+// Alerts reports whether the owner is told about new matching rows.
+func (v *View) Alerts() bool { return v.alerts }
 
 // IsArchived reports whether it was archived.
 func (v *View) IsArchived() bool { return !v.archivedAt.IsZero() }
@@ -197,6 +207,21 @@ func (v *View) ChangePayload(lists Lists, p Payload, now time.Time) (bool, error
 		return false, err
 	}
 	v.payload, v.updatedAt = p.JSON, now
+	return true, nil
+}
+
+// ChangeAlerts turns the view's alerts on or off.
+func (v *View) ChangeAlerts(lists Lists, on bool, now time.Time) (bool, error) {
+	if v.IsArchived() {
+		return false, ErrNotFound
+	}
+	if on && !lists[v.listKey].Alertable {
+		return false, ErrNotAlertable
+	}
+	if on == v.alerts {
+		return false, nil
+	}
+	v.alerts, v.updatedAt = on, now
 	return true, nil
 }
 

@@ -39,6 +39,7 @@ func TestTargetOf(t *testing.T) {
 		"opening payable due, dated":   {"purchase_opening_payable_due", id + ":2026-11-30", notification.Target{Kind: "opening_payable", ID: id}, true},
 		"target set: the month page":   {"target_plan", id + "@3", notification.Target{Kind: "targets"}, true},
 		"an id that is not a uuid":     {"order", "SO-1", notification.Target{Kind: "order"}, true},
+		"saved search match":           {"marketplace_lead", id, notification.Target{Kind: "marketplace_lead", ID: id}, true},
 		"a manual notice":              {"", "", notification.Target{}, false},
 		"an unknown source":            {"something_new", id, notification.Target{}, false},
 	} {

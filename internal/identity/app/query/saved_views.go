@@ -29,6 +29,7 @@ type SavedViewItem struct {
 	Mine       bool
 	IsDefault  bool
 	Payload    []byte
+	Alerts     bool
 	Owner      memberid.ID
 	UpdatedAt  time.Time
 }
@@ -102,11 +103,48 @@ func (h SavedViewsHandler) Handle(ctx context.Context, q SavedViewsQuery) ([]Sav
 	for _, v := range views {
 		items = append(items, SavedViewItem{
 			ID: v.ID(), Name: v.Name(), Visibility: v.Visibility(), Mine: v.Owner() == q.Viewer,
-			IsDefault: v.ID() == chosen, Payload: v.Payload(), Owner: v.Owner(), UpdatedAt: v.UpdatedAt(),
+			IsDefault: v.ID() == chosen, Payload: v.Payload(), Alerts: v.Alerts(), Owner: v.Owner(), UpdatedAt: v.UpdatedAt(),
 		})
 	}
 	slices.SortFunc(items, func(a, b SavedViewItem) int {
 		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.ID.String(), b.ID.String()))
 	})
 	return items, nil
+}
+
+// AlertingViewReader reads every company's live views of a list that ask for alerts.
+type AlertingViewReader interface {
+	ListAlerting(ctx context.Context, listKey string) ([]*savedview.View, error)
+}
+
+// AlertingView is one saved view that asks to be told about new matching rows.
+type AlertingView struct {
+	TenantID tenancy.ID
+	Owner    memberid.ID
+	Name     string
+	Payload  []byte
+}
+
+// AlertingViewsHandler answers the new-match alert the views to test.
+type AlertingViewsHandler struct{ views AlertingViewReader }
+
+// NewAlertingViewsHandler wires the handler.
+func NewAlertingViewsHandler(views AlertingViewReader) AlertingViewsHandler {
+	if views == nil {
+		panic("query: NewAlertingViewsHandler views required")
+	}
+	return AlertingViewsHandler{views: views}
+}
+
+// Handle answers the alerting views of listKey.
+func (h AlertingViewsHandler) Handle(ctx context.Context, listKey string) ([]AlertingView, error) {
+	views, err := h.views.ListAlerting(ctx, listKey)
+	if err != nil {
+		return nil, fmt.Errorf("alerting_views: %w", err)
+	}
+	out := make([]AlertingView, len(views))
+	for i, v := range views {
+		out[i] = AlertingView{TenantID: v.TenantID(), Owner: v.Owner(), Name: v.Name(), Payload: v.Payload()}
+	}
+	return out, nil
 }

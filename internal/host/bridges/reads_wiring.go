@@ -19,6 +19,8 @@ import (
 	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
+	platformadapters "github.com/leadkart/leadkart-go/internal/platform/adapters"
+	platformquery "github.com/leadkart/leadkart-go/internal/platform/app/query"
 )
 
 // NewApprovers binds the nearest approver: Orders' handler over Identity's holders and reporting tree
@@ -232,6 +234,16 @@ func NewMarketplaceAlertRecipients(tx *pg.Transactor) MarketplaceAlertRecipients
 // NewCompanyAlertRecipients binds the new-lead and drug-licence addressees to Identity's holders.
 func NewCompanyAlertRecipients(tx *pg.Transactor) CompanyAlertRecipients {
 	return CompanyAlertRecipients{Holders: activeHolders(tx)}
+}
+
+// NewSavedSearchAlertMatches binds the saved-search alert to Identity's views and holders and Platform's browse.
+func NewSavedSearchAlertMatches(tx *pg.Transactor, parse BrowseFilterParser) SavedSearchMatches {
+	return NewSavedSearchMatches(
+		identityquery.NewAlertingViewsHandler(identityadapters.NewSavedViewRepository(tx)),
+		activeHolders(tx),
+		platformquery.NewBrowseMarketplaceHandler(platformadapters.NewBrowseReader(tx.Pool(), tx), time.Now),
+		parse,
+	)
 }
 
 // NewInvoiceParties binds what an invoice freezes about its parties to the modules that record them.

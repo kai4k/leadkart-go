@@ -58,7 +58,15 @@ func (r *BrowseReader) BrowseMarketplace(
 		var err error
 		switch sort.String() {
 		case "last_verified_at:desc":
-			rows, e := q.BrowseNewest(ctx, a.newest(cursor))
+			p := a.newest(cursor)
+			if f.LeadID != "" {
+				lead, e := uuid.Parse(f.LeadID)
+				if e != nil {
+					return fmt.Errorf("lead id: %w", e)
+				}
+				p.LeadID = pgconv.PgUUID(lead)
+			}
+			rows, e := q.BrowseNewest(ctx, p)
 			out, err = mapRows(rows, e, browseLead)
 		case "price:asc":
 			rows, e := q.BrowsePriceAsc(ctx, a.priceAsc(cursor))

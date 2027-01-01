@@ -17,6 +17,8 @@ var (
 	ErrInvalidPayload = errors.New("savedview: invalid payload")
 	// ErrPayloadTooLarge: the payload is over [MaxPayloadBytes].
 	ErrPayloadTooLarge = errors.New("savedview: payload too large")
+	// ErrNotAlertable: the list raises no alerts.
+	ErrNotAlertable = errors.New("savedview: list raises no alerts")
 	// ErrTooManyViews: the owner already has [MaxLivePerList] live views of the list.
 	ErrTooManyViews = errors.New("savedview: too many views")
 	// ErrNameTaken: the owner already has a live view of the list by that name, whatever the case.

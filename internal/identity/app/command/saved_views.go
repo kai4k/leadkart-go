@@ -53,6 +53,7 @@ type CreateSavedViewCommand struct {
 	Name       string
 	Visibility string
 	Payload    []byte
+	Alerts     bool
 }
 
 // Create saves a view. The count and the insert hold one lock, so the cap cannot be passed.
@@ -76,7 +77,7 @@ func (h SavedViewCommands) Create(ctx context.Context, c CreateSavedViewCommand)
 		}
 		v, err := savedview.New(savedview.NewParams{
 			ID: id, TenantID: c.TenantID, Owner: c.Actor, Lists: lists, ListKey: c.ListKey,
-			Name: c.Name, Visibility: c.Visibility, Payload: payload, LiveCount: live, Now: h.now(),
+			Name: c.Name, Visibility: c.Visibility, Payload: payload, Alerts: c.Alerts, LiveCount: live, Now: h.now(),
 		})
 		if err != nil {
 			return err
@@ -97,6 +98,7 @@ type UpdateSavedViewCommand struct {
 	Name       *string
 	Visibility *string
 	Payload    []byte
+	Alerts     *bool
 }
 
 // Update renames, re-shares or re-saves a view. Only its owner may; anyone else is told it
@@ -134,6 +136,9 @@ func applySavedViewChanges(
 	}
 	if payload != nil {
 		changes = append(changes, func() (bool, error) { return v.ChangePayload(lists, *payload, now) })
+	}
+	if c.Alerts != nil {
+		changes = append(changes, func() (bool, error) { return v.ChangeAlerts(lists, *c.Alerts, now) })
 	}
 	persist := false
 	for _, change := range changes {

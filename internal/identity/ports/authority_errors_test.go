@@ -81,6 +81,7 @@ func TestAuthorityRefusals_StatusAndCode(t *testing.T) {
 		{saved, savedview.ErrNotFound, 404, "view_not_found"},
 		{saved, savedview.ErrNameTaken, 409, "view_name_taken"},
 		{saved, savedview.ErrUnknownList, 422, "unknown_list"},
+		{saved, savedview.ErrNotAlertable, 422, "view_not_alertable"},
 		{saved, savedview.ErrInvalidPayload, 422, "invalid_payload"},
 	} {
 		rec := httptest.NewRecorder()

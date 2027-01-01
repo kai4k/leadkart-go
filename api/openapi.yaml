@@ -1269,7 +1269,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "`forbidden` (no membership), `impersonation_not_allowed` or `tenant_scope_read_only`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`view_name_taken` (a live view of yours on this list has the name, whatever the case)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`unknown_list`, `invalid_name`, `invalid_visibility`, `invalid_payload`, `payload_too_large` or `too_many_views`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`unknown_list`, `invalid_name`, `invalid_visibility`, `invalid_payload`, `payload_too_large`, `too_many_views` or `view_not_alertable`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/saved-views/{viewId}:
@@ -23716,8 +23716,9 @@ components:
 
     SavedViewDto:
       type: object
-      required: [id, name, visibility, mine, is_default, payload, created_by_membership_id, updated_at]
+      required: [id, name, visibility, mine, is_default, payload, alerts, created_by_membership_id, updated_at]
       properties:
+        alerts: { type: boolean, description: "the owner is told about new rows that match" }
         id: { type: string, format: uuid }
         name: { type: string }
         visibility: { type: string, enum: [private, team] }
@@ -23738,6 +23739,7 @@ components:
       type: object
       required: [list_key, name, visibility, payload]
       properties:
+        alerts: { type: boolean, description: "only a marketplace view can ask for alerts" }
         list_key: { type: string }
         name: { type: string, maxLength: 60 }
         visibility: { type: string, enum: [private, team] }
@@ -23752,6 +23754,7 @@ components:
     UpdateSavedViewRequest:
       type: object
       properties:
+        alerts: { type: boolean }
         name: { type: string, maxLength: 60 }
         visibility: { type: string, enum: [private, team] }
         payload: { type: object, additionalProperties: true }
@@ -26187,6 +26190,7 @@ components:
         - exclusive
         - last_verified_at
         - verified_via
+        - quality_score
       properties:
         id:               { type: string, format: uuid }
         masked_name:      { type: string }
@@ -26211,6 +26215,7 @@ components:
         exclusive:        { type: boolean }
         last_verified_at: { type: string, format: date-time }
         verified_via:     { type: string }
+        quality_score:    { type: integer, minimum: 0, maximum: 100, description: 'How much is known and proven about the lead: drug licence, GSTIN, order value, buying time, product ranges' }
 
     BrowseMarketplaceResponse:
       type: object
@@ -30142,7 +30147,7 @@ components:
             Absent for a notice with no page (a manual one, or a source this list does not know yet).
           required: [kind]
           properties:
-            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests, account, email_change_request, staff_email_change_request, team_member, opening_receivable, opening_payable, marketplace, job_work_challan, export, leave_request, attendance_correction, daily_report, performance_review, my_day, receipt, import, company_licences] }
+            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests, account, email_change_request, staff_email_change_request, team_member, opening_receivable, opening_payable, marketplace, job_work_challan, export, leave_request, attendance_correction, daily_report, performance_review, my_day, receipt, import, company_licences, marketplace_lead] }
             id:   { type: string, format: uuid }
         created_at:         { type: string, format: date-time }
         read_at:            { type: string, format: date-time }

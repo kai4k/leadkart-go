@@ -107,6 +107,7 @@ func (r *SavedViewRepository) Add(ctx context.Context, v *savedview.View) error 
 			ArchivedAt: pgconv.PgTimestamp(v.ArchivedAt()),
 			CreatedAt:  pgconv.PgRequiredTimestamp(v.CreatedAt()),
 			UpdatedAt:  pgconv.PgRequiredTimestamp(v.UpdatedAt()),
+			Alerts:     v.Alerts(),
 		})
 	})
 	if isUniqueViolation(err) {
@@ -174,6 +175,23 @@ func (r *SavedViewRepository) ListVisible(ctx context.Context, tenantID tenancy.
 	return out, nil
 }
 
+// ListAlerting answers every company's live views of one list that ask for alerts. It reads
+// across companies, so it opens the platform scope.
+func (r *SavedViewRepository) ListAlerting(ctx context.Context, listKey string) ([]*savedview.View, error) {
+	var out []*savedview.View
+	err := r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := db.New(tx).ListAlertingSavedViews(ctx, listKey)
+		for _, row := range rows {
+			out = append(out, savedViewFromRow(db.IdentitySavedView(row)))
+		}
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("saved view repo: list alerting: %w", err)
+	}
+	return out, nil
+}
+
 // UpdateByID satisfies [savedview.Repository] (row-locked UpdateFn).
 func (r *SavedViewRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id savedview.ID, mutator func(*savedview.View) (bool, error)) error {
 	tid, err := pgID("tenant", tenantID.String())
@@ -200,6 +218,7 @@ func (r *SavedViewRepository) UpdateByID(ctx context.Context, tenantID tenancy.I
 		if uerr := q.UpdateSavedView(ctx, db.UpdateSavedViewParams{
 			TenantID: tid, ID: vid, Name: v.Name(), Visibility: string(v.Visibility()), Payload: v.Payload(),
 			ArchivedAt: pgconv.PgTimestamp(v.ArchivedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(v.UpdatedAt()),
+			Alerts: v.Alerts(),
 		}); uerr != nil {
 			if isUniqueViolation(uerr) {
 				return savedview.ErrNameTaken
@@ -315,6 +334,7 @@ func savedViewFromRow(row db.IdentitySavedView) *savedview.View {
 		Name:       row.Name,
 		Visibility: savedview.Visibility(row.Visibility),
 		Payload:    row.Payload,
+		Alerts:     row.Alerts,
 		ArchivedAt: pgconv.TimeFromPg(row.ArchivedAt),
 		CreatedAt:  pgconv.TimeFromPg(row.CreatedAt),
 		UpdatedAt:  pgconv.TimeFromPg(row.UpdatedAt),

@@ -957,6 +957,7 @@ type IdentitySavedView struct {
 	ArchivedAt            pgtype.Timestamptz
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
+	Alerts                bool
 }
 
 // Which saved view a member opens a list with. view_id NULL: cleared. Tenant-scoped FORCE RLS.
