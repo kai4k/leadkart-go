@@ -364,13 +364,8 @@ func DefaultRoleCatalog() []RoleSpec {
 // without error. Returns the list of Role aggregates created OR
 // already present, in catalog order.
 //
-// Caller is responsible for the surrounding tenant-context: the
-// repo's Add path runs under TxScopeTenant so ctx MUST carry
-// tenancy.WithID(tenantID) before invocation. Tenant onboarding
-// (Task 20) calls this from inside its single-tx orchestrator under
-// platform context — RoleRepository's per-call WithinTx opens its
-// own nested-style tx but the GUC carry forward keeps writes routed
-// to the right tenant via INSERT WITH CHECK.
+// The repository joins the caller's unit of work when ctx carries one
+// (tenant registration does); otherwise each write opens its own tenant tx.
 //
 // CompanyOwner's Meta.TenantAdmin permission is granted via
 // role.NewWithPermissions BEFORE Add — emits PermissionGrantedEvent

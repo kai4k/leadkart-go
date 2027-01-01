@@ -365,7 +365,7 @@ func TestRegisterTenant_ApplyDefaultRoles_Error_Wrapped(t *testing.T) {
 }
 
 func TestRegisterTenant_RoleAssignmentUpdateByID_Error_Wrapped(t *testing.T) {
-	// The post-commit CompanyOwner role-assignment (the only memberships
+	// The CompanyOwner role-assignment (the only memberships
 	// UpdateByID) fails and wraps.
 	t.Parallel()
 
