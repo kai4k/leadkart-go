@@ -21,7 +21,7 @@ const (
 
 	// errCodeOrderStockNotHeld: Inventory does not hold the order's stock, so it cannot be packed or invoiced.
 	errCodeOrderStockNotHeld = "order_stock_not_held"
-	// errCodeOrderStockNotShort: only a confirmed order Inventory answered short asks for its stock again.
+	// errCodeOrderStockNotShort: the order has no stock to ask for again.
 	errCodeOrderStockNotShort = "order_stock_not_short"
 	// errCodeOrderTokenWithdrawn: the money that paid a token_paid order's token is gone (its receipt cancelled, its cheque
 	// line returned) and the order's own step is still on its way, so it cannot be confirmed (409).
@@ -48,7 +48,7 @@ const (
 	errCodeCreditNoteInvalid   = "credit_note_invalid"
 	errCodeCreditNoteNotFound  = "credit_note_not_found"
 	errCodeInvalidCreditNoteID = "invalid_credit_note_id"
-	// errCodeStockExpired: the order holds stock past its printed expiry, so it cannot be packed (409).
+	// errCodeStockExpired: the order holds stock inside the no-sale window or past its printed expiry (409).
 	errCodeStockExpired = "order_stock_expired"
 	// errCodeNumberSeriesFull: the invoice or credit-note series has no number left this financial year
 	// within 16 characters (409; review I1).

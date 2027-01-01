@@ -52,7 +52,7 @@ type fakeTerms struct{}
 
 func (fakeTerms) InvoiceTerms(context.Context, tenancy.ID) (int, int, error) { return 30, 0, nil }
 
-func (g *fakeStock) HoldsExpiredStock(context.Context, tenancy.ID, order.ID) (bool, error) {
+func (g *fakeStock) HoldsUnsellableStock(context.Context, tenancy.ID, order.ID) (bool, error) {
 	return g.expired, nil
 }
 

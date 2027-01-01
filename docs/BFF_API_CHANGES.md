@@ -309,7 +309,7 @@ A confirmed order is now packed and invoiced only once Inventory holds its stock
 | Change | Detail | Web must do |
 |---|---|---|
 | `POST .../orders/{orderId}/pack`, `POST .../orders/{orderId}/invoice` | 409 `order_stock_not_held` while the stock is awaited or short. No invoice number is taken. | Offer Pack only when the order's stock state is `held`; on the 409 refetch the order. |
-| `POST .../orders/{orderId}/stock-reservations` (new, `orders.orders.manage`, `X-Command-Id`, no body) | Asks Inventory again for a `short` order. 200 with the order, now `awaiting`; 409 `order_stock_not_short` otherwise. | Offer "Retry stock" on a short order, after goods are received, then poll the order. |
+| `POST .../orders/{orderId}/stock-reservations` (new, `orders.orders.manage`, `X-Command-Id`, no body) | Asks Inventory again for a `short` order, or (confirmed or packed) one holding stock inside the no-sale window, which releases that hold. 200 with the order, now `awaiting`; 409 `order_stock_not_short` otherwise. | Offer "Retry stock" on a short order, and "Pick another batch" after an `order_stock_expired` refusal, then poll the order. |
 
 ### Stock state and the short-orders filter (W1 sales rules)
 

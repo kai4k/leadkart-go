@@ -392,14 +392,14 @@ func TestGetBatchHandler_CarriesQuantityReserved(t *testing.T) {
 // ----- order hold expiry ----------------------------------------------------
 
 type fakeHeldStock struct {
-	n        int64
-	err      error
-	gotToday time.Time
-	gotRef   string
+	n         int64
+	err       error
+	gotCutoff time.Time
+	gotRef    string
 }
 
-func (f *fakeHeldStock) CountExpiredBatchesHeldByOrder(_ context.Context, _ tenancy.ID, ref string, today time.Time) (int64, error) {
-	f.gotToday, f.gotRef = today, ref
+func (f *fakeHeldStock) CountUnsellableBatchesHeldByOrder(_ context.Context, _ tenancy.ID, ref string, minSellable time.Time) (int64, error) {
+	f.gotCutoff, f.gotRef = minSellable, ref
 	return f.n, f.err
 }
 
@@ -415,8 +415,11 @@ func TestOrderHoldExpiry_JudgesOnTheBusinessDay(t *testing.T) {
 	if err != nil || !got {
 		t.Fatalf("got %v, %v; want true, nil", got, err)
 	}
-	if want := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC); !reader.gotToday.Equal(want) {
-		t.Fatalf("asked for %v; want the business day %v", reader.gotToday, want)
+	// The default rule stops sales one month before the printed month: on 1 March a March batch may not
+	// be sold, an April batch may.
+	march, april := time.Date(2027, 3, 31, 0, 0, 0, 0, time.UTC), time.Date(2027, 4, 30, 0, 0, 0, 0, time.UTC)
+	if !march.Before(reader.gotCutoff) || april.Before(reader.gotCutoff) {
+		t.Fatalf("asked for batches expiring before %v; want March unsellable and April sellable", reader.gotCutoff)
 	}
 	if reader.gotRef != "order-1" {
 		t.Fatalf("asked about %q", reader.gotRef)

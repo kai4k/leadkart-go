@@ -224,3 +224,16 @@ func TestReleaseOnCancel_BeforeTheReserveVoidsIt(t *testing.T) {
 	require.True(t, late.Voided)
 	require.Zero(t, s.batch.QuantityReserved())
 }
+
+// PBI-94: "release and pick another batch". A new reservation request for an order that still holds stock replaces the
+// hold: the order never holds twice what it ordered.
+func TestReserveOrderStock_ANewRequestReplacesTheHold(t *testing.T) {
+	t.Parallel()
+	s := newOrderStock(t)
+	require.True(t, s.reserveUnder(t, uuid.New()).Reserved)
+
+	require.True(t, s.reserveUnder(t, uuid.New()).Reserved)
+
+	require.EqualValues(t, 10, s.batch.QuantityReserved())
+	require.Equal(t, 1, countMovements(s.movements, batch.MovementRelease))
+}

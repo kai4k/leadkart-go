@@ -37,8 +37,10 @@ func TestEwayBill_RecordAndGate(t *testing.T) {
 		{Number: bill.Number, Date: day},
 		{Number: bill.Number, Date: day, ValidUntil: day.AddDate(0, 0, -1)},
 		{Number: bill.Number, Date: day, ValidUntil: day, TransporterID: "short"},
+		{Number: bill.Number, Date: day.AddDate(0, 0, 1), ValidUntil: day.AddDate(0, 0, 2)},
+		{Number: bill.Number, Date: day.AddDate(0, 0, -3), ValidUntil: day.AddDate(0, 0, -1)},
 	} {
-		require.ErrorIs(t, over.RecordEwayBill(bad, by, day), consignmentnote.ErrInvalid)
+		require.ErrorIs(t, over.RecordEwayBill(bad, by, day), consignmentnote.ErrInvalid, "%+v", bad)
 	}
 	require.ErrorIs(t, note(consignmentnote.StatusDelivered, 0, "").RecordEwayBill(bill, by, day), consignmentnote.ErrNoteClosed)
 }

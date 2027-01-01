@@ -16,13 +16,13 @@ import (
 )
 
 // StockExpiryChecker asks Inventory whether an order still holds units on a batch
-// whose printed expiry month is over on the company's business day. Orders owns
+// that may not be sold on the company's business day. Orders owns
 // the question; the composition root binds it to an Inventory read, because
 // modules never import each other.
 type StockExpiryChecker interface {
-	// HoldsExpiredStock is true when any batch the order holds is past its printed
-	// expiry. An order with no hold at all answers false.
-	HoldsExpiredStock(ctx context.Context, tenantID tenancy.ID, orderID order.ID) (bool, error)
+	// HoldsUnsellableStock is true when any batch the order holds is inside the company's
+	// no-sale window or past its printed expiry. An order with no hold at all answers false.
+	HoldsUnsellableStock(ctx context.Context, tenantID tenancy.ID, orderID order.ID) (bool, error)
 }
 
 // HeldBatch names a batch an order holds units on: its id, its name (the printed batch number, or for

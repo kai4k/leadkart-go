@@ -9,10 +9,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
-// HeldStockReader counts the batches an order still holds units on whose printed
-// expiry month is over on a given business day.
+// HeldStockReader counts the batches an order still holds units on that expire
+// before minSellable, the first expiry that may still be sold.
 type HeldStockReader interface {
-	CountExpiredBatchesHeldByOrder(ctx context.Context, tenantID tenancy.ID, orderRef string, today time.Time) (int64, error)
+	CountUnsellableBatchesHeldByOrder(ctx context.Context, tenantID tenancy.ID, orderRef string, minSellable time.Time) (int64, error)
 }
 
 // OrderHoldExpiryHandler answers Orders' pre-pack question: does this order hold
@@ -38,8 +38,8 @@ type OrderHoldExpiryQuery struct {
 	OrderID  string
 }
 
-// Handle is true when any batch the order holds is past its printed expiry on
-// the company's business day. An order that holds nothing is false.
+// Handle is true when any batch the order holds may not be sold on the company's
+// business day: inside its no-sale window or past its printed expiry. An order that holds nothing is false.
 func (h OrderHoldExpiryHandler) Handle(ctx context.Context, q OrderHoldExpiryQuery) (bool, error) {
 	tenantID, orderID := q.TenantID, q.OrderID
 	if tenantID.IsZero() {
@@ -52,7 +52,7 @@ func (h OrderHoldExpiryHandler) Handle(ctx context.Context, q OrderHoldExpiryQue
 	if err != nil {
 		return false, fmt.Errorf("order hold expiry: %w", err)
 	}
-	n, err := h.reader.CountExpiredBatchesHeldByOrder(ctx, tenantID, orderID, w.Today)
+	n, err := h.reader.CountUnsellableBatchesHeldByOrder(ctx, tenantID, orderID, w.MinSellable)
 	if err != nil {
 		return false, fmt.Errorf("order hold expiry: %w", err)
 	}

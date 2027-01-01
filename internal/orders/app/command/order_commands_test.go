@@ -161,7 +161,7 @@ type fakeStockGuard struct {
 	noMRP *command.HeldBatch
 }
 
-func (g *fakeStockGuard) HoldsExpiredStock(context.Context, tenancy.ID, order.ID) (bool, error) {
+func (g *fakeStockGuard) HoldsUnsellableStock(context.Context, tenancy.ID, order.ID) (bool, error) {
 	g.asked++
 	return g.expired, g.err
 }
@@ -469,4 +469,19 @@ func TestConfirmOrder_JudgesTheLicenceOnTheProductAsItIsNow(t *testing.T) {
 		}
 		require.Equal(t, order.StateQuotationApproved, r.order(t).State(), name)
 	}
+}
+
+// An order holding stock that may no longer be sold asks Inventory for other batches under a new request.
+func TestRetryReservation_ReplacesUnsellableStock(t *testing.T) {
+	t.Parallel()
+	orders, tid, orderID, actor := confirmedOrder(t)
+	next := uuid.NewString()
+	h := command.NewRetryReservationHandler(orders, func() string { return next }, &fakeStockGuard{expired: true}, now)
+
+	require.NoError(t, h.Handle(t.Context(), command.RetryReservationCommand{TenantID: tid, OrderID: orderID, By: actor}))
+
+	got, err := orders.GetByID(t.Context(), tid, orderID)
+	require.NoError(t, err)
+	require.Equal(t, order.StockAwaiting, got.StockState())
+	require.Equal(t, next, got.ReservationRequestID())
 }

@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countExpiredBatchesHeldByOrder = `-- name: CountExpiredBatchesHeldByOrder :one
+const countUnsellableBatchesHeldByOrder = `-- name: CountUnsellableBatchesHeldByOrder :one
 SELECT count(*)::bigint
 FROM   inventory.batches b
 WHERE  b.tenant_id = $1
@@ -31,19 +31,19 @@ AND    b.id IN (
        )
 `
 
-type CountExpiredBatchesHeldByOrderParams struct {
+type CountUnsellableBatchesHeldByOrderParams struct {
 	TenantID        pgtype.UUID
-	Today           pgtype.Date
+	MinSellable     pgtype.Date
 	SourceReference *string
 }
 
-// How many batches the order still holds units on whose printed expiry month is
-// over on the business day (expiry_date is the last day of the printed month, so
-// "past" is expiry_date < today). Held = Σ reservation − Σ release > 0, the same
+// How many batches the order still holds units on that may not be sold on the
+// business day: expiry_date before min_sellable, the first expiry the company's
+// no-sale window still allows (batch.SaleWindow). Held = Σ reservation − Σ release > 0, the same
 // rule as ListOutstandingReservationsForSource. Orders asks this before it lets
-// an order be packed: expired stock is never sold.
-func (q *Queries) CountExpiredBatchesHeldByOrder(ctx context.Context, arg CountExpiredBatchesHeldByOrderParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countExpiredBatchesHeldByOrder, arg.TenantID, arg.Today, arg.SourceReference)
+// an order be packed or invoiced: nothing leaves inside the no-sale window.
+func (q *Queries) CountUnsellableBatchesHeldByOrder(ctx context.Context, arg CountUnsellableBatchesHeldByOrderParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countUnsellableBatchesHeldByOrder, arg.TenantID, arg.MinSellable, arg.SourceReference)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -86,7 +86,7 @@ type FirstHeldBatchMissingForInvoiceRow struct {
 // A batch the order still holds units on that misses a field the invoice prints (an imported batch),
 // and that field: its batch number (owner 2026-12-14), else its printed MRP (the invoice checks the sale
 // rate against it, Ruling 9). Orders asks this before it issues the invoice. Held is the rule of
-// CountExpiredBatchesHeldByOrder. At most one row, a missing number first, then the lowest batch number,
+// CountUnsellableBatchesHeldByOrder. At most one row, a missing number first, then the lowest batch number,
 // so the answer is stable.
 func (q *Queries) FirstHeldBatchMissingForInvoice(ctx context.Context, arg FirstHeldBatchMissingForInvoiceParams) ([]FirstHeldBatchMissingForInvoiceRow, error) {
 	rows, err := q.db.Query(ctx, firstHeldBatchMissingForInvoice, arg.TenantID, arg.SourceReference)

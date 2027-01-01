@@ -727,7 +727,7 @@ func TestMoneyLock_DepositSlipCreateAndChequeClearanceQueue(t *testing.T) {
 // invoiceGuards are an issue's guards that pass: fresh stock with an MRP, registered parties, 30-day terms.
 type invoiceGuards struct{}
 
-func (invoiceGuards) HoldsExpiredStock(context.Context, tenancy.ID, order.ID) (bool, error) {
+func (invoiceGuards) HoldsUnsellableStock(context.Context, tenancy.ID, order.ID) (bool, error) {
 	return false, nil
 }
 func (invoiceGuards) HeldBatchMissingForInvoice(context.Context, tenancy.ID, order.ID) (command.HeldBatch, bool, error) {
