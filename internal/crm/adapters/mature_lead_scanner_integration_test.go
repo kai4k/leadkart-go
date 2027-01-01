@@ -1,0 +1,54 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — every call uses t.Context() against the permanent test database.
+// arch-test:no-synctest — a real Postgres can't be virtualised by synctest.
+
+package adapters_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
+)
+
+// A lead that already has its pending mature reminder takes no place in the scan's limit, so the
+// leads behind it are reached.
+func TestMatureLeadScanner_LeadsAlreadyRemindedDoNotFillTheWindow(t *testing.T) {
+	t.Parallel()
+	f := newReminderLockFixture(t)
+	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
+	pool := crmRepoFixture(t)
+	assignee := ids.NewV7().String()
+	// years before any other test's conversions: the scan reads every company under one limit
+	converted := time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC)
+	seed := func(at time.Time, phone string) crmlead.ID {
+		id := ids.NewV7().String()
+		require.NoError(t, f.tx.WithinTxPgxTenant(ctx, f.tid, func(ctx context.Context, tx pgx.Tx) error {
+			return seeddb.New(tx).InsertSeedLead(ctx, seeddb.InsertSeedLeadParams{
+				ID: id, TenantID: f.tid.String(), Stage: crmlead.StageConverted.String(), Temperature: crmlead.TemperatureWarm.String(),
+				ContactName: "c", PhoneE164: &phone, CreatedAt: pgconv.PgRequiredTimestamp(at), Assignee: &assignee, ConvertedAt: pgconv.PgRequiredTimestamp(at),
+			})
+		}))
+		return crmlead.ID(id)
+	}
+	reminded, waiting := seed(converted, "+919800000001"), seed(converted.Add(time.Hour), "+919800000002")
+	r, err := reminder.NewMatureLeadReminder(reminder.ID(ids.NewV7().String()), f.tid, reminded, assignee, f.now.Add(time.Hour), "", f.now)
+	require.NoError(t, err)
+	require.NoError(t, f.reminders.Add(ctx, r))
+
+	got, err := adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), 1)
+
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, waiting, got[0].LeadID)
+}
