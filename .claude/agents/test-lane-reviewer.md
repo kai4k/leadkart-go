@@ -48,7 +48,7 @@ to leave.
 4. **Unit tests take no DB.** No test file without a build tag or an
    `integration` suffix opens a connection. Anything needing Postgres is
    tagged `integration` and runs against the ONE shared test Postgres
-   (`docker/compose.testdb.yml`, container `lk-testdb`, `127.0.0.1:5433`),
+   (`docker/compose.testdb.yml`, container `leadkart-testdb`, `127.0.0.1:5433`),
    never a container a test starts. No test starts any container (Postgres,
    or other): use the services of `docker/compose.testdb.yml`.
 
@@ -80,7 +80,7 @@ to leave.
 
 ```
 cmd/api/crm_handover_integration_test.go:49  rule 1  seedCrmLead hand-writes INSERT INTO crm.leads and the literal opens a backtick on one line, INSERT on the next, so the gate never saw it.  Drive the crm command handler; if the fixture is genuinely the subject, add the map entry, the exact count, and the reason line.
-internal/identity/adapters/import_reads_integration_test.go:31  rule 4  starts its own container.  Use the shared lk-testdb Postgres.
+internal/identity/adapters/import_reads_integration_test.go:31  rule 4  starts its own container.  Use the shared leadkart-testdb Postgres.
 ```
 
 End with one line: `lane: <path> — N findings, worst is <rule>`, or

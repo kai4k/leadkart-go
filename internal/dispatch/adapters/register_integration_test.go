@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — per-test fresh tenant on lk-testdb; package-level
+// arch-test:no-timeout-needed — per-test fresh tenant on leadkart-testdb; package-level
 // `task ci:test:int -timeout=15m` bounds execution.
 
 package adapters_test

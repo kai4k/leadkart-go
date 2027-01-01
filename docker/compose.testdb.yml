@@ -6,11 +6,11 @@
 #
 # Nothing here is worth keeping and nothing here is a secret: durability is off, and the password is a
 # test-only value the harness also hardcodes. It listens on this machine only.
-name: lk-testdb
+name: leadkart-testdb
 
 services:
-  lk-testdb:
-    container_name: lk-testdb
+  leadkart-testdb:
+    container_name: leadkart-testdb
     image: postgres:19-alpine
     restart: unless-stopped
     command:
