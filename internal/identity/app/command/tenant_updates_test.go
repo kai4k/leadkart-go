@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/postaladdress"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -181,5 +182,28 @@ func TestUpdateTenantSections_AStaleVersionIsRefused(t *testing.T) {
 	}
 	if got.LegalName() != "Acme Pharma Pvt Ltd" {
 		t.Errorf("a refused edit changed the legal name to %q", got.LegalName())
+	}
+}
+
+// An address with only some parts filled is refused by name; it must not read as "clear the address".
+func TestUpdateTenantAdminContact_APartialAddressIsRefused(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo := newFakeTenantRepo()
+	tn := newTenant(t)
+	if err := repo.Add(ctx, tn); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	handler := command.NewUpdateTenantAdminContactHandler(repo, func() time.Time { return testNow })
+
+	for name, cmd := range map[string]command.UpdateTenantAdminContactCommand{
+		"district":   {TenantID: tn.ID(), AddressDistrict: "Pune"},
+		"state":      {TenantID: tn.ID(), AddressState: "Maharashtra"},
+		"state code": {TenantID: tn.ID(), AddressStateCode: "27"},
+	} {
+		var part *postaladdress.PartError
+		if err := handler.Handle(ctx, cmd); !errors.As(err, &part) || part.Part != postaladdress.PartStreet {
+			t.Errorf("%s only: err = %v, want the street refused", name, err)
+		}
 	}
 }
