@@ -3,6 +3,7 @@ package messaging
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 )
 
-// DeadLetteredCounterName is the counter of poisoned messages, one per persist (the metric ADR 0071
+// DeadLetteredCounterName is the counter of poisoned messages, one per persist attempt (the metric ADR 0071
 // promised): attributes handler, topic, replay_safe and replayable (replay_safe AND the handler timed
 // out: what the replay job delivers again; review ops I-1). An increment with replayable=false is a dead
 // letter the replay job never delivers, so it waits for a person (docs/runbooks/dead-letters.md):
@@ -44,11 +45,10 @@ type deadLetterStore interface {
 // common.dead_letter for inspection and replay, and counts each one on
 // [DeadLetteredCounterName].
 //
-// Mirrors [audit.Writer]: raw pgx against a common table (no
-// common sqlc target yet), and best-effort — a failed DLQ write
-// is logged and acked, never retried. Retrying a DLQ write would risk a
-// loop (the DLQ has no DLQ), and losing a single poison record must not
-// wedge the consumer.
+// Mirrors [audit.Writer]: raw pgx against a common table (no common sqlc
+// target yet). The row is the only copy of a poisoned message, so a failed
+// write is returned: the router retries it with backoff and does not ack
+// until the row is written.
 type DeadLetterWriter struct {
 	pool       deadLetterStore
 	log        *slog.Logger
@@ -75,7 +75,7 @@ func newDeadLetterWriter(pool deadLetterStore, log *slog.Logger, now func() time
 		panic("messaging: NewDeadLetterWriter requires pool, log, now, meter")
 	}
 	counter, err := meter.Int64Counter(DeadLetteredCounterName,
-		metric.WithDescription("Poisoned messages persisted to common.dead_letter, by handler, topic, replay_safe and replayable; replayable=false waits for a person."))
+		metric.WithDescription("Attempts to persist a poisoned message to common.dead_letter, by handler, topic, replay_safe and replayable; replayable=false waits for a person."))
 	if err != nil {
 		// The SDK hands back a usable instrument beside a name error, and the name is a constant.
 		log.Error("dead-letter counter unavailable", "err", err)
@@ -95,7 +95,7 @@ func newDeadLetterWriter(pool deadLetterStore, log *slog.Logger, now func() time
 // persist writes one dead_letter row from a poisoned message. The
 // PoisonQueue middleware stamps the poison metadata keys
 // (wmw.ReasonForPoisonedKey / PoisonedTopicKey / PoisonedHandlerKey).
-// Always returns nil — best-effort, ack-on-write-failure (see type doc).
+// A failed insert is returned so the message is not acked (see type doc).
 func (w *DeadLetterWriter) persist(ctx context.Context, msg *message.Message) error {
 	handler := msg.Metadata.Get(wmw.PoisonedHandlerKey)
 	topic := msg.Metadata.Get(wmw.PoisonedTopicKey)
@@ -108,7 +108,11 @@ func (w *DeadLetterWriter) persist(ctx context.Context, msg *message.Message) er
 		attribute.Bool("replayable", replayable),
 	))
 
-	metaJSON, err := json.Marshal(map[string]string(msg.Metadata))
+	meta := make(map[string]string, len(msg.Metadata))
+	for k, v := range msg.Metadata {
+		meta[k] = storableText(v)
+	}
+	metaJSON, err := json.Marshal(meta)
 	if err != nil {
 		// Metadata is a string map; marshal cannot realistically fail.
 		// If it does, fall back to an empty object so the row still lands.
@@ -124,23 +128,28 @@ func (w *DeadLetterWriter) persist(ctx context.Context, msg *message.Message) er
 		topic,
 		handler,
 		msg.UUID,
-		msg.Metadata.Get(wmw.ReasonForPoisonedKey),
+		storableText(msg.Metadata.Get(wmw.ReasonForPoisonedKey)),
 		msg.Payload,
 		metaJSON,
 		w.now().UTC(),
 	)
 	if err != nil {
-		// Best-effort: log + ack. A poison record is forensic, not
-		// load-bearing; never wedge the consumer on it.
 		w.log.ErrorContext(ctx, "dead-letter persist failed",
 			"message_id", msg.UUID,
 			"poisoned_handler", handler,
 			"err", err)
+		return fmt.Errorf("messaging: persist dead letter %s of %s: %w", msg.UUID, handler, err)
 	}
 	if replayable {
 		w.countExhausted(ctx, msg.UUID, handler)
 	}
 	return nil
+}
+
+// storableText drops what Postgres refuses in text and jsonb (invalid UTF-8, NUL): an error message
+// can carry either, and that insert would then fail on every retry.
+func storableText(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
 }
 
 // countExhausted counts the replay job giving up on a replayable dead letter: its (message, handler)

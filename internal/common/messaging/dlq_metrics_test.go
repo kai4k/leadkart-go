@@ -7,14 +7,20 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/message"
 	wmw "github.com/ThreeDotsLabs/watermill/message/router/middleware"
+	"github.com/ThreeDotsLabs/watermill/pubsub/gochannel"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"github.com/leadkart/leadkart-go/internal/common/audit"
 )
 
 // failingStore refuses every insert, as a database that is down does.
@@ -42,11 +48,11 @@ func TestDeadLetterWriter_CountsEveryPoisonedMessage(t *testing.T) {
 		[]string{"notifications.lead_assigned"}, meter)
 
 	ctx := t.Context()
-	if err := w.persist(ctx, poisoned("orders.reserve", "orders.events")); err != nil {
-		t.Fatal(err)
+	if err := w.persist(ctx, poisoned("orders.reserve", "orders.events")); err == nil {
+		t.Fatal("persist hid a failed insert")
 	}
-	if err := w.persist(ctx, poisoned("notifications.lead_assigned", "crm.events")); err != nil {
-		t.Fatal(err)
+	if err := w.persist(ctx, poisoned("notifications.lead_assigned", "crm.events")); err == nil {
+		t.Fatal("persist hid a failed insert")
 	}
 
 	var rm metricdata.ResourceMetrics
@@ -175,4 +181,69 @@ func TestDeadLetterWriter_CountsTheReplaysExhausted(t *testing.T) {
 			t.Fatalf("after %d replays: exhausted %d, want %d", tc.replays, got, tc.want)
 		}
 	}
+}
+
+// recoveringStore refuses the first fail inserts, as a database does during an outage, then keeps the
+// arguments of the one it takes.
+type recoveringStore struct {
+	replayStore
+	fail    int
+	written chan []any
+}
+
+func (s *recoveringStore) Exec(_ context.Context, _ string, args ...any) (pgconn.CommandTag, error) {
+	if s.fail > 0 {
+		s.fail--
+		return pgconn.CommandTag{}, errors.New("connection refused")
+	}
+	s.written <- args
+	return pgconn.CommandTag{}, nil
+}
+
+// A dead letter is the only copy of a poisoned message: a failed insert is retried until the row is
+// written, past the retry budget of one delivery too. Its text holds no byte Postgres refuses, or that
+// insert would never succeed.
+func TestRouter_DeadLetterIsRetriedUntilWritten(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		log := slog.New(slog.NewTextHandler(io.Discard, nil))
+		pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NopLogger{})
+		t.Cleanup(func() { _ = pubsub.Close() })
+		store := &recoveringStore{fail: 3, written: make(chan []any, 1)}
+
+		r, err := NewRouter(Deps{
+			Subscriber:       pubsub,
+			Publisher:        pubsub,
+			Logger:           log,
+			IdempotencyInbox: NewIdempotentReceiver(nil),
+			AuditWriter:      audit.NewWriter(nil, log, time.Now),
+			DeadLetters:      newDeadLetterWriter(store, log, time.Now, nil, noop.Meter{}),
+			Retry:            RetryConfig{MaxRetries: 1, InitialInterval: time.Millisecond, MaxInterval: time.Millisecond, Multiplier: 2},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ran := make(chan error, 1)
+		go func() { ran <- r.Run(t.Context()) }()
+		t.Cleanup(func() { _ = r.Close(); <-ran })
+		<-r.Running()
+
+		msg := poisoned("orders.reserve", "orders.events")
+		msg.Metadata.Set(wmw.ReasonForPoisonedKey, "bad\x00byte \xff here")
+		if err := pubsub.Publish(DeadLetterTopic, msg); err != nil {
+			t.Fatal(err)
+		}
+
+		select {
+		case args := <-store.written:
+			if reason := args[4].(string); reason != "badbyte \uFFFD here" {
+				t.Fatalf("reason = %q", reason)
+			}
+			if meta := string(args[6].([]byte)); strings.Contains(meta, `\u0000`) {
+				t.Fatalf("metadata holds a NUL jsonb refuses: %s", meta)
+			}
+		case <-time.After(5 * time.Second): // virtual time: the backoff sleeps cost nothing
+			t.Fatal("dead letter never written: the failed insert was acked")
+		}
+	})
 }
