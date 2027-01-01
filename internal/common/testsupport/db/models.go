@@ -333,13 +333,14 @@ type CrmCrmLead struct {
 	NegotiationAt                pgtype.Timestamptz
 }
 
-// no-author: append-only log of what the rules decided for a lead; the rules author is on crm.distribution_rules
+// What the distribution rules decided for a lead (marketplace 2.11): one row per lead, so a replayed routing step finds it; a refused assignment releases the pick and the rules decide again. Never deleted. Tenant-scoped FORCE RLS.
 type CrmDistributionPick struct {
 	TenantID  uuid.UUID
 	LeadID    uuid.UUID
 	Member    *uuid.UUID
 	RuleIndex *int32
 	PickedAt  pgtype.Timestamptz
+	Refused   []uuid.UUID
 }
 
 // A company's lead distribution rules (marketplace 2.11): one row, written by staff of the company, never deleted. Tenant-scoped FORCE RLS.

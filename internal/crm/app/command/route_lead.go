@@ -36,10 +36,14 @@ type OpenLeadCounter interface {
 	OpenLeads(ctx context.Context, tenantID tenancy.ID, members []string) (map[string]int, error)
 }
 
-// PickRecorder records what the rules decided for a lead (a pick, or nil: no rule took it) and reports whether this call is the one
-// that recorded it: a lead is decided once, so a replay finds it recorded.
+// PickRecorder records what the rules decided for a lead. RecordPick (a pick, or nil: no rule took it) reports whether this call is
+// the one that recorded it: a lead is decided once, so a replay finds it recorded. ReleasePick frees a pick whose assignment was
+// refused, answering every member the lead has refused; released is false when the pick is no longer that member's. RepickLead gives
+// a released lead its next pick.
 type PickRecorder interface {
 	RecordPick(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, pick *distribution.Pick, at time.Time) (recorded bool, err error)
+	ReleasePick(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, member string) (refused []string, released bool, err error)
+	RepickLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, pick distribution.Pick, at time.Time) error
 }
 
 // RouteLeadCommand is a new lead to route.
@@ -72,6 +76,16 @@ func NewRouteLeadHandler(uow pg.TenantUnitOfWork, rules distribution.Repository,
 
 // Handle routes the lead. A lead that is gone, assigned already, ended, or of a company with no rules is left alone, writing nothing.
 func (h RouteLeadHandler) Handle(ctx context.Context, cmd RouteLeadCommand) error {
+	return h.route(ctx, cmd, "")
+}
+
+// Reroute releases the pick of a member who could not take the lead and decides again without the members who refused it.
+func (h RouteLeadHandler) Reroute(ctx context.Context, cmd RouteLeadCommand, refused string) error {
+	return h.route(ctx, cmd, refused)
+}
+
+// route decides a lead: its first decision, or with refused the one that follows a refusal.
+func (h RouteLeadHandler) route(ctx context.Context, cmd RouteLeadCommand, refused string) error {
 	return h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 		rf, err := h.facts.RoutingFacts(ctx, cmd.TenantID, cmd.LeadID)
 		if errors.Is(err, ErrLeadNotFound) {
@@ -84,7 +98,7 @@ func (h RouteLeadHandler) Handle(ctx context.Context, cmd RouteLeadCommand) erro
 			return nil
 		}
 		err = h.rules.UpdateByID(ctx, cmd.TenantID, func(r *distribution.Rules) (bool, error) {
-			return h.decide(ctx, cmd, rf, r)
+			return h.decide(ctx, cmd, rf, r, refused)
 		})
 		if errors.Is(err, distribution.ErrNotFound) {
 			return nil
@@ -97,25 +111,44 @@ func (h RouteLeadHandler) Handle(ctx context.Context, cmd RouteLeadCommand) erro
 }
 
 // decide picks, records the pick and raises the event; it answers whether the rules changed (the rotation moved).
-func (h RouteLeadHandler) decide(ctx context.Context, cmd RouteLeadCommand, rf RoutingFacts, r *distribution.Rules) (bool, error) {
-	members := rulesMembers(r)
-	counts, err := h.open.OpenLeads(ctx, cmd.TenantID, members)
+func (h RouteLeadHandler) decide(ctx context.Context, cmd RouteLeadCommand, rf RoutingFacts, r *distribution.Rules, refused string) (bool, error) {
+	var excluded []string
+	if refused != "" {
+		all, released, err := h.picks.ReleasePick(ctx, cmd.TenantID, cmd.LeadID, refused)
+		if err != nil {
+			return false, fmt.Errorf("release pick: %w", err)
+		}
+		if !released {
+			return false, nil // a replay of this refusal
+		}
+		excluded = all
+	}
+	counts, err := h.open.OpenLeads(ctx, cmd.TenantID, rulesMembers(r))
 	if err != nil {
 		return false, fmt.Errorf("count open leads: %w", err)
 	}
-	pick, ok := r.Pick(rf.Facts, func(m string) int { return counts[m] })
+	pick, ok := r.Pick(rf.Facts, func(m string) int { return counts[m] }, excluded...)
 	now := h.now()
-	var recorded bool
-	if ok {
-		recorded, err = h.picks.RecordPick(ctx, cmd.TenantID, cmd.LeadID, &pick, now)
-	} else {
-		recorded, err = h.picks.RecordPick(ctx, cmd.TenantID, cmd.LeadID, nil, now)
+	switch {
+	case refused == "":
+		var chosen *distribution.Pick
+		if ok {
+			chosen = &pick
+		}
+		recorded, err := h.picks.RecordPick(ctx, cmd.TenantID, cmd.LeadID, chosen, now)
+		if err != nil {
+			return false, fmt.Errorf("record pick: %w", err)
+		}
+		if !recorded {
+			return false, nil // decided before (a replay)
+		}
+	case ok:
+		if err := h.picks.RepickLead(ctx, cmd.TenantID, cmd.LeadID, pick, now); err != nil {
+			return false, fmt.Errorf("repick: %w", err)
+		}
 	}
-	if err != nil {
-		return false, fmt.Errorf("record pick: %w", err)
-	}
-	if !recorded || !ok {
-		return false, nil // decided before (a replay), or nobody: the lead stays in the pool
+	if !ok {
+		return false, nil // nobody: the lead stays in the pool
 	}
 	tid, errT := uuid.Parse(cmd.TenantID.String())
 	lid, errL := uuid.Parse(cmd.LeadID.String())

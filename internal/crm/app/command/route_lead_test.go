@@ -30,6 +30,7 @@ type scene struct {
 	facts   map[crmlead.ID]command.RoutingFacts
 	open    map[string]int
 	picks   map[crmlead.ID]*distribution.Pick
+	refused map[crmlead.ID][]string
 	events  []integrationevents.Event
 	asked   []command.CreateReminderCommand
 	pending bool
@@ -38,7 +39,7 @@ type scene struct {
 
 func newScene(t *testing.T, in distribution.Input) *scene {
 	t.Helper()
-	s := &scene{rules: distributiontest.NewFakeRepository(), facts: map[crmlead.ID]command.RoutingFacts{}, open: map[string]int{}, picks: map[crmlead.ID]*distribution.Pick{}, author: ids.NewV7().String()}
+	s := &scene{rules: distributiontest.NewFakeRepository(), facts: map[crmlead.ID]command.RoutingFacts{}, open: map[string]int{}, picks: map[crmlead.ID]*distribution.Pick{}, refused: map[crmlead.ID][]string{}, author: ids.NewV7().String()}
 	if in.Rules != nil || in.FallbackMembershipID != "" || in.FirstCallHours != nil {
 		r, err := distribution.NewRules(testTenantID, in, s.author, fixedTime())
 		require.NoError(t, err)
@@ -65,6 +66,20 @@ func (s *scene) RecordPick(_ context.Context, _ tenancy.ID, id crmlead.ID, p *di
 	}
 	s.picks[id] = p
 	return true, nil
+}
+
+func (s *scene) ReleasePick(_ context.Context, _ tenancy.ID, id crmlead.ID, member string) ([]string, bool, error) {
+	if p := s.picks[id]; p == nil || p.Member != member {
+		return nil, false, nil
+	}
+	s.picks[id] = nil
+	s.refused[id] = append(s.refused[id], member)
+	return s.refused[id], true, nil
+}
+
+func (s *scene) RepickLead(_ context.Context, _ tenancy.ID, id crmlead.ID, p distribution.Pick, _ time.Time) error {
+	s.picks[id] = &p
+	return nil
 }
 
 func (s *scene) EnqueueInTx(_ context.Context, evs ...integrationevents.Event) error {
@@ -173,7 +188,7 @@ func TestAssignRoutedLead_OnlyIfStillUnassigned(t *testing.T) {
 	a, _ := twoMembers()
 	s := newScene(t, distribution.Input{Rules: []distribution.RuleInput{{Kind: distribution.KindRoundRobin, Members: []string{a}}}})
 	as := &assigner{}
-	h := command.NewAssignRoutedLeadHandler(as, s.rules)
+	h := command.NewAssignRoutedLeadHandler(as, s.rules, s.route())
 	lead := crmlead.ID(ids.NewV7().String())
 	require.NoError(t, h.Handle(t.Context(), command.AssignRoutedLeadCommand{TenantID: testTenantID, LeadID: lead, Member: a, RuleIndex: 0}))
 	require.Len(t, as.got, 1)
@@ -354,7 +369,36 @@ func TestRouteLead_AnImportRidesAsTheBatch(t *testing.T) {
 	require.Zero(t, s.events[1].(integrationevents.CrmLeadRoutedV1).BatchID, "a lead of no import is told on its own")
 
 	as := &assigner{}
-	h := command.NewAssignRoutedLeadHandler(as, s.rules)
+	h := command.NewAssignRoutedLeadHandler(as, s.rules, s.route())
 	require.NoError(t, h.Handle(t.Context(), command.AssignRoutedLeadCommand{TenantID: testTenantID, LeadID: crmlead.ID(ids.NewV7().String()), Member: a, RuleIndex: 0, BatchID: imp}))
 	require.Equal(t, imp, as.got[0].BatchID)
+}
+
+// A refused assignment releases the pick and routes the lead again without the refused member, until nobody is left and the lead
+// stays in the pool; the replay of a refusal already handled changes nothing.
+func TestAssignRoutedLead_ARefusalReleasesThePickAndRoutesAgain(t *testing.T) {
+	t.Parallel()
+	a, b := twoMembers()
+	s := newScene(t, distribution.Input{Rules: []distribution.RuleInput{{Kind: distribution.KindRoundRobin, Members: []string{a, b}}}})
+	lead, imp := s.lead(), ids.NewV7().String()
+	require.NoError(t, s.route().Handle(t.Context(), command.RouteLeadCommand{TenantID: testTenantID, LeadID: lead, ImportID: imp}))
+	h := command.NewAssignRoutedLeadHandler(&assigner{err: command.ErrAssigneeNotEligible}, s.rules, s.route())
+	refuse := func(member string) {
+		t.Helper()
+		require.NoError(t, h.Handle(t.Context(), command.AssignRoutedLeadCommand{TenantID: testTenantID, LeadID: lead, Member: member, BatchID: imp}))
+	}
+
+	refuse(a)
+	require.Len(t, s.events, 2)
+	next := s.events[1].(integrationevents.CrmLeadRoutedV1)
+	require.Equal(t, b, next.Member.String())
+	require.Equal(t, imp, next.BatchID.String(), "still the import's batch")
+	require.Equal(t, b, s.picks[lead].Member)
+
+	refuse(a)
+	require.Len(t, s.events, 2, "a's refusal was handled")
+
+	refuse(b)
+	require.Len(t, s.events, 2)
+	require.Nil(t, s.picks[lead], "nobody is left: the pool")
 }

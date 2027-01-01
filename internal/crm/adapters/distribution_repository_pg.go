@@ -250,6 +250,49 @@ func (r *DistributionRepository) RecordPick(ctx context.Context, tenantID tenanc
 	return n == 1, nil
 }
 
+// ReleasePick frees the member's pick for a lead; released is false when the pick is not that member's.
+func (r *DistributionRepository) ReleasePick(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, member string) ([]string, bool, error) {
+	ids, err := pgconv.ParseUUIDs("id", []string{tenantID.String(), leadID.String(), member})
+	if err != nil {
+		return nil, false, fmt.Errorf("crm distribution repo: %w", err)
+	}
+	var rows [][]pgtype.UUID
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		rows, err = r.q.WithTx(tx).ReleaseDistributionPick(ctx, db.ReleaseDistributionPickParams{TenantID: ids[0], LeadID: ids[1], Member: ids[2]})
+		return err
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("crm distribution repo: release pick: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, false, nil
+	}
+	out := make([]string, len(rows[0]))
+	for i, u := range rows[0] {
+		out[i] = u.String()
+	}
+	return out, true, nil
+}
+
+// RepickLead gives a released lead its next pick.
+func (r *DistributionRepository) RepickLead(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, pick distribution.Pick, at time.Time) error {
+	ids, err := pgconv.ParseUUIDs("id", []string{tenantID.String(), leadID.String(), pick.Member})
+	if err != nil {
+		return fmt.Errorf("crm distribution repo: %w", err)
+	}
+	idx := int32(pick.RuleIndex) //nolint:gosec // bounded by the rule limits
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		return r.q.WithTx(tx).RepickDistributionLead(ctx, db.RepickDistributionLeadParams{
+			TenantID: ids[0], LeadID: ids[1], Member: ids[2], RuleIndex: idx, PickedAt: pgconv.PgRequiredTimestamp(at),
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("crm distribution repo: repick: %w", err)
+	}
+	return nil
+}
+
 // OpenLeads counts the open leads each member holds.
 func (r *DistributionRepository) OpenLeads(ctx context.Context, tenantID tenancy.ID, members []string) (map[string]int, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())

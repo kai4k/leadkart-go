@@ -27,8 +27,9 @@ func newDistributionHandlers(pool *pgxpool.Pool) []cqrs.EventHandler {
 	assign := crmcommand.NewAssignLeadHandler(leads, crmadapters.NewAssignmentHistoryRepository(pool, tx), reminders, tx, host.NewProductionHierarchyReader(tx), time.Now,
 		func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) })
 	create := crmcommand.NewCreateReminderHandler(leads, reminders, tx, time.Now, func() crmreminder.ID { return crmreminder.ID(ids.NewV7().String()) })
+	route := crmcommand.NewRouteLeadHandler(tx, rules, rules, rules, rules, crmadapters.NewOutboxEnqueuer(), time.Now)
 	return crmsubscribers.DistributionHandlers(
-		crmsubscribers.NewRouteRegisteredLeadsSubscriber(crmcommand.NewRouteLeadHandler(tx, rules, rules, rules, rules, crmadapters.NewOutboxEnqueuer(), time.Now)),
-		crmsubscribers.NewAssignRoutedLeadSubscriber(crmcommand.NewAssignRoutedLeadHandler(assign, rules)),
+		crmsubscribers.NewRouteRegisteredLeadsSubscriber(route),
+		crmsubscribers.NewAssignRoutedLeadSubscriber(crmcommand.NewAssignRoutedLeadHandler(assign, rules, route)),
 		crmsubscribers.NewFirstCallReminderSubscriber(crmcommand.NewCreateFirstCallReminderHandler(rules, rules, rules, create, crmcommand.FirstCallReminderID)))
 }

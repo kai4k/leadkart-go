@@ -51,9 +51,9 @@ func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Tim
 	// assigned lead gets a first-call reminder when the company set the hours.
 	crmDistribution := adapters.NewDistributionRepository(pool, tx)
 	crmAssignLead := command.NewAssignLeadHandler(crmLeads, crmHistory, crmReminders, tx, n.Team, now, newCrmHistoryID)
-	crmRouteRegistered := subscribers.NewRouteRegisteredLeadsSubscriber(command.NewRouteLeadHandler(
-		tx, crmDistribution, crmDistribution, crmDistribution, crmDistribution, adapters.NewOutboxEnqueuer(), now))
-	crmAssignRouted := subscribers.NewAssignRoutedLeadSubscriber(command.NewAssignRoutedLeadHandler(crmAssignLead, crmDistribution))
+	crmRouteLead := command.NewRouteLeadHandler(tx, crmDistribution, crmDistribution, crmDistribution, crmDistribution, adapters.NewOutboxEnqueuer(), now)
+	crmRouteRegistered := subscribers.NewRouteRegisteredLeadsSubscriber(crmRouteLead)
+	crmAssignRouted := subscribers.NewAssignRoutedLeadSubscriber(command.NewAssignRoutedLeadHandler(crmAssignLead, crmDistribution, crmRouteLead))
 	crmFirstCall := subscribers.NewFirstCallReminderSubscriber(command.NewCreateFirstCallReminderHandler(
 		crmDistribution, crmDistribution, crmDistribution, crmCreateReminder, command.FirstCallReminderID))
 	crmCallback := subscribers.NewCallbackReminderCreator(crmCreateReminder)
