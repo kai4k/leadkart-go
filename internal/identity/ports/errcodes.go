@@ -641,6 +641,8 @@ const (
 	ErrCodeSavedViewNotFound = "view_not_found"
 	// ErrCodeInvalidSavedViewID: a view id that is not a UUID.
 	ErrCodeInvalidSavedViewID = "invalid_view_id"
+	// ErrCodeViewNotAlertable: alerts asked for on a list that raises none.
+	ErrCodeViewNotAlertable = "view_not_alertable"
 	// ErrCodeUnknownList: the list key names no list views can be saved for.
 	ErrCodeUnknownList = "unknown_list"
 	// ErrCodeInvalidName: a view name that is blank, too long or holds refused characters.

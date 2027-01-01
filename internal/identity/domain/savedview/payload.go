@@ -23,6 +23,8 @@ type List struct {
 	PageKeys []string
 	// Sorts are the offered sorts ("key:dir").
 	Sorts []string
+	// Alertable lists can tell a view's owner about new matching rows.
+	Alertable bool
 }
 
 // ValueAccepter is the kind of one URL parameter's values.

@@ -72,6 +72,7 @@ AND    (sqlc.narg(slots_min)::int IS NULL OR pl.slots_left + 0 >= sqlc.narg(slot
 AND    (sqlc.narg(q_tokens)::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest(sqlc.narg(q_tokens)::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
+AND    (sqlc.narg(lead_id)::uuid IS NULL OR pl.id = sqlc.narg(lead_id))
 AND    (pl.last_verified_at, pl.id) < (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
 ORDER  BY pl.last_verified_at DESC, pl.id DESC
 LIMIT  sqlc.arg(page_size);

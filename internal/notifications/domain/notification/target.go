@@ -70,6 +70,8 @@ const (
 	TargetReceipt         = "receipt"
 	TargetImport          = "import"
 	TargetCompanyLicences = "company_licences"
+	// TargetMarketplaceLead is a lead on sale; ID is its id (GET /marketplace/leads/{id}).
+	TargetMarketplaceLead = "marketplace_lead"
 )
 
 // TargetKinds is the closed list of kinds (the OpenAPI enum).
@@ -80,7 +82,7 @@ func TargetKinds() []string {
 		TargetPurchaseBill, TargetTeam, TargetPermissionRequests, TargetAccount, TargetEmailChangeRequest,
 		TargetStaffEmailChangeRequest, TargetTeamMember, TargetOpeningReceivable, TargetOpeningPayable, TargetMarketplace, TargetJobWorkChallan, TargetExport,
 		TargetLeaveRequest, TargetAttendanceCorrection, TargetDailyReport, TargetPerformanceReview, TargetMyDay,
-		TargetReceipt, TargetImport, TargetCompanyLicences,
+		TargetReceipt, TargetImport, TargetCompanyLicences, TargetMarketplaceLead,
 	}
 }
 
@@ -117,6 +119,7 @@ var recordKinds = map[string]string{
 	"daily_report":                   TargetDailyReport,
 	"performance_review":             TargetPerformanceReview,
 	"receipt":                        TargetReceipt,
+	"marketplace_lead":               TargetMarketplaceLead,
 }
 
 // pageKinds maps a source type that points at a page, not a record, to its kind.

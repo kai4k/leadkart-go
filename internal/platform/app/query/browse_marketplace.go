@@ -10,6 +10,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 )
 
+// MarketplaceLeadsListKey names the marketplace browse list; its saved views can raise alerts.
+const MarketplaceLeadsListKey = "platform.marketplace_leads"
+
 // The sort keys of the marketplace browse (its OpenAPI enum values are "<key>:<dir>").
 const (
 	SortLastVerifiedAt = "last_verified_at"
@@ -31,6 +34,7 @@ type MarketplaceFilter struct {
 	VerifiedSince                                                    *time.Time // set from VerifiedWithinDays by the handler
 	SlotsMin                                                         *int
 	Q                                                                []string
+	LeadID                                                           string // one lead only, asked by the saved-search alert (newest sort)
 }
 
 // MarketplaceLead is one lead as a company that has not bought it sees it: the public facts only. The real name, the

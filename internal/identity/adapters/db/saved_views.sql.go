@@ -35,7 +35,7 @@ func (q *Queries) CountLiveSavedViews(ctx context.Context, arg CountLiveSavedVie
 
 const getSavedView = `-- name: GetSavedView :one
 SELECT id, tenant_id, created_by_membership_id, list_key, name, visibility, payload,
-       archived_at, created_at, updated_at
+       archived_at, created_at, updated_at, alerts
 FROM   identity.saved_views
 WHERE  tenant_id = $1 AND id = $2
 `
@@ -59,6 +59,7 @@ func (q *Queries) GetSavedView(ctx context.Context, arg GetSavedViewParams) (Ide
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Alerts,
 	)
 	return i, err
 }
@@ -116,7 +117,7 @@ func (q *Queries) GetSavedViewDefaultForUpdate(ctx context.Context, arg GetSaved
 
 const getSavedViewForUpdate = `-- name: GetSavedViewForUpdate :one
 SELECT id, tenant_id, created_by_membership_id, list_key, name, visibility, payload,
-       archived_at, created_at, updated_at
+       archived_at, created_at, updated_at, alerts
 FROM   identity.saved_views
 WHERE  tenant_id = $1 AND id = $2
 FOR UPDATE
@@ -141,6 +142,7 @@ func (q *Queries) GetSavedViewForUpdate(ctx context.Context, arg GetSavedViewFor
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Alerts,
 	)
 	return i, err
 }
@@ -148,8 +150,8 @@ func (q *Queries) GetSavedViewForUpdate(ctx context.Context, arg GetSavedViewFor
 const insertSavedView = `-- name: InsertSavedView :exec
 INSERT INTO identity.saved_views (
     id, tenant_id, created_by_membership_id, list_key, name, visibility, payload,
-    archived_at, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    archived_at, created_at, updated_at, alerts
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 `
 
 type InsertSavedViewParams struct {
@@ -163,6 +165,7 @@ type InsertSavedViewParams struct {
 	ArchivedAt            pgtype.Timestamptz
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
+	Alerts                bool
 }
 
 func (q *Queries) InsertSavedView(ctx context.Context, arg InsertSavedViewParams) error {
@@ -177,6 +180,7 @@ func (q *Queries) InsertSavedView(ctx context.Context, arg InsertSavedViewParams
 		arg.ArchivedAt,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.Alerts,
 	)
 	return err
 }
@@ -205,9 +209,51 @@ func (q *Queries) InsertSavedViewDefault(ctx context.Context, arg InsertSavedVie
 	return err
 }
 
+const listAlertingSavedViews = `-- name: ListAlertingSavedViews :many
+SELECT id, tenant_id, created_by_membership_id, list_key, name, visibility, payload,
+       archived_at, created_at, updated_at, alerts
+FROM   identity.saved_views
+WHERE  list_key = $1 AND alerts AND archived_at IS NULL
+ORDER BY tenant_id, id
+`
+
+// Every company's live views of one list that ask to be told about new rows; read under the
+// platform scope by the matcher.
+func (q *Queries) ListAlertingSavedViews(ctx context.Context, listKey string) ([]IdentitySavedView, error) {
+	rows, err := q.db.Query(ctx, listAlertingSavedViews, listKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdentitySavedView
+	for rows.Next() {
+		var i IdentitySavedView
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.CreatedByMembershipID,
+			&i.ListKey,
+			&i.Name,
+			&i.Visibility,
+			&i.Payload,
+			&i.ArchivedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Alerts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listVisibleSavedViews = `-- name: ListVisibleSavedViews :many
 SELECT id, tenant_id, created_by_membership_id, list_key, name, visibility, payload,
-       archived_at, created_at, updated_at
+       archived_at, created_at, updated_at, alerts
 FROM   identity.saved_views
 WHERE  tenant_id = $1
   AND  created_by_membership_id = ANY($2::uuid[])
@@ -250,6 +296,7 @@ func (q *Queries) ListVisibleSavedViews(ctx context.Context, arg ListVisibleSave
 			&i.ArchivedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Alerts,
 		); err != nil {
 			return nil, err
 		}
@@ -282,7 +329,7 @@ func (q *Queries) LockSavedViewOwnerList(ctx context.Context, arg LockSavedViewO
 
 const updateSavedView = `-- name: UpdateSavedView :exec
 UPDATE identity.saved_views SET
-    name = $3, visibility = $4, payload = $5, archived_at = $6, updated_at = $7
+    name = $3, visibility = $4, payload = $5, archived_at = $6, updated_at = $7, alerts = $8
 WHERE  tenant_id = $1 AND id = $2
 `
 
@@ -294,6 +341,7 @@ type UpdateSavedViewParams struct {
 	Payload    []byte
 	ArchivedAt pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+	Alerts     bool
 }
 
 func (q *Queries) UpdateSavedView(ctx context.Context, arg UpdateSavedViewParams) error {
@@ -305,6 +353,7 @@ func (q *Queries) UpdateSavedView(ctx context.Context, arg UpdateSavedViewParams
 		arg.Payload,
 		arg.ArchivedAt,
 		arg.UpdatedAt,
+		arg.Alerts,
 	)
 	return err
 }

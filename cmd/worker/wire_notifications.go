@@ -8,6 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/host/bridges"
 	notificationsservice "github.com/leadkart/leadkart-go/internal/notifications/service"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
+	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
 )
 
 func wireNotifications(deps hostDeps) moduleWiring {
@@ -27,5 +28,6 @@ func wireNotifications(deps hostDeps) moduleWiring {
 		PeopleApprovers:      bridges.NewPeopleApprovers(tx),
 		LeadAssigners:        bridges.NewCompanyAlertRecipients(tx),
 		CompanyAdmins:        bridges.NewCompanyAlertRecipients(tx),
+		SavedSearches:        bridges.NewSavedSearchAlertMatches(tx, platformports.ParseBrowseFilter),
 	}, deps.Log)}
 }

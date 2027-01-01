@@ -280,6 +280,8 @@ func TestBrowse_Filters(t *testing.T) {
 		{"slots min", query.MarketplaceFilter{SlotsMin: new(2)}, []platformlead.ID{pune}},
 		{"product", query.MarketplaceFilter{ProductRanges: []string{"Antibiotics"}}, []platformlead.ID{pune, goa}},
 		{"search two words", query.MarketplaceFilter{Q: []string{"pan", "goa"}}, []platformlead.ID{goa}},
+		{"one lead", query.MarketplaceFilter{LeadID: goa.String()}, []platformlead.ID{goa}},
+		{"one lead outside the filter", query.MarketplaceFilter{LeadID: goa.String(), States: []string{"Kerala"}}, nil},
 		{"none", query.MarketplaceFilter{States: []string{"Kerala"}}, nil},
 	}
 	for _, c := range cases {

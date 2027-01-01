@@ -37,6 +37,7 @@ type viewWorld struct {
 	company  tenancy.ID
 	commands command.SavedViewCommands
 	list     query.SavedViewsHandler
+	views    *adapters.SavedViewRepository
 }
 
 func newViewWorld(t *testing.T) viewWorld {
@@ -51,6 +52,7 @@ func newViewWorld(t *testing.T) viewWorld {
 	newID := func() savedview.ID { return savedview.ID(ids.NewV7().String()) }
 	return viewWorld{
 		treeWorld: w,
+		views:     views,
 		ctx:       tenancy.WithID(t.Context(), tenancy.ID(w.owner.TenantID)),
 		company:   tenancy.ID(w.owner.TenantID),
 		commands:  command.NewSavedViewCommands(tx, views, views, views.Defaults(), w.reader, lists, newID, now),
@@ -128,6 +130,25 @@ func TestSavedViewStorage(t *testing.T) {
 		require.NoError(t, w.commands.Archive(w.ctx, admin))
 		require.NoError(t, w.commands.Archive(w.ctx, admin), "archiving twice succeeds")
 		require.Equal(t, []string{"Owner team"}, w.seen(t, head))
+	})
+	t.Run("AlertingViewsAcrossCompanies", func(t *testing.T) { // arch-test:serial shares the parent's database
+		w := newViewWorld(t)
+		on := w.save(t, w.owner.MembershipID, "watched", "private")
+		w.save(t, w.owner.MembershipID, "quiet", "private")
+		alertable := command.NewSavedViewCommands(pg.NewTransactor(w.pool), w.views, w.views, w.views.Defaults(), w.reader,
+			func() (savedview.Lists, error) { return savedview.Lists{savedViewList: {Alertable: true}}, nil },
+			func() savedview.ID { return savedview.ID(ids.NewV7().String()) }, func() time.Time { return time.Now().UTC() })
+		yes := true
+		require.NoError(t, alertable.Update(w.ctx, command.UpdateSavedViewCommand{
+			TenantID: w.company, Actor: memberid.ID(w.owner.MembershipID), ViewID: on, Alerts: &yes}))
+
+		// No tenant on the context: the matcher runs for a platform event.
+		got, err := w.views.ListAlerting(t.Context(), savedViewList)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		require.Equal(t, on, got[0].ID())
+		require.Equal(t, w.company, got[0].TenantID())
+		require.True(t, got[0].Alerts())
 	})
 	t.Run("TeamViewOutlivesTheCreator", func(t *testing.T) { // arch-test:serial shares the parent's database
 		w := newViewWorld(t)

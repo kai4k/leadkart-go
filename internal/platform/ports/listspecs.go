@@ -3,6 +3,7 @@ package ports
 import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 )
 
 // ListSpecs are the platform module's lists in the one list-key namespace (ADR 0089, list sort and
@@ -74,7 +75,7 @@ var entitlementsSpec = &listquery.ListSpec{
 // first is the default, then price, slots left and the order value the lead plans. The order-value sort keys on a rank and
 // then a time, so its cursor carries both. Every filter is one of the keys the browse reads.
 var marketplaceLeadsSpec = &listquery.ListSpec{
-	Key:   "platform.marketplace_leads",
+	Key:   query.MarketplaceLeadsListKey,
 	Route: "GET /api/v1/marketplace/leads",
 	Sorts: []listquery.SortOption{
 		{Sort: listquery.Sort{Key: "last_verified_at", Dir: listquery.Desc}, Kind: pagination.ValueTime},

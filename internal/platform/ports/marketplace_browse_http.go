@@ -31,7 +31,7 @@ func handleBrowseMarketplace(log *slog.Logger, a app.Application) http.Handler {
 			listFault(w, r, log, err)
 			return
 		}
-		filter, err := parseBrowseFilter(q)
+		filter, err := ParseBrowseFilter(q)
 		if err != nil {
 			listFault(w, r, log, err)
 			return
@@ -139,7 +139,7 @@ func marketplaceLeadDto(l query.MarketplaceLead, mode string) MarketplaceLeadDto
 		OrderValue: l.OrderValue, BuyTimeline: l.BuyTimeline, HasDrugLicence: l.HasDrugLicence, HasGst: l.HasGst, GstVerified: l.GstVerified,
 		Tier: l.Tier, Quote: QuoteDto{PricingMode: quote.PricingMode, AmountPaisa: quote.AmountPaisa, ListPricePaisa: quote.ListPricePaisa},
 		Buyers: l.PurchaseCount, SaleLimit: l.SaleLimit, SlotsLeft: l.SlotsLeft(), Exclusive: l.Exclusive(),
-		LastVerifiedAt: l.LastVerifiedAt.UTC(), VerifiedVia: l.VerifiedVia,
+		LastVerifiedAt: l.LastVerifiedAt.UTC(), VerifiedVia: l.VerifiedVia, QualityScore: l.QualityScore(),
 	}
 }
 
@@ -160,8 +160,8 @@ var verifiedWithinDays = []string{"7", "30", "90"}
 // maxSearchTokens is how many words of a search count.
 const maxSearchTokens = 5
 
-// parseBrowseFilter reads the browse's filters; a refusal is the list framework's (400 with its code).
-func parseBrowseFilter(q url.Values) (query.MarketplaceFilter, error) {
+// ParseBrowseFilter reads the browse's filters, from the query or a saved view's `url`; a refusal is the list framework's (400 with its code).
+func ParseBrowseFilter(q url.Values) (query.MarketplaceFilter, error) {
 	s := marketplaceLeadsSpec
 	var f query.MarketplaceFilter
 	var err error

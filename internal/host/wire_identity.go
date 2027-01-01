@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
 	"github.com/leadkart/leadkart-go/internal/identity/service"
+	platformquery "github.com/leadkart/leadkart-go/internal/platform/app/query"
 )
 
 // IdentityWiring is the Identity module's wiring plus the janitor the host runs beside the server.
@@ -96,7 +97,7 @@ func savedViewLists() (savedview.Lists, error) {
 		for name, kind := range k.URL {
 			url[name] = kind
 		}
-		lists[key] = savedview.List{URL: url, PageKeys: k.Page, Sorts: k.Sorts}
+		lists[key] = savedview.List{URL: url, PageKeys: k.Page, Sorts: k.Sorts, Alertable: key == platformquery.MarketplaceLeadsListKey}
 	}
 	return lists, nil
 }

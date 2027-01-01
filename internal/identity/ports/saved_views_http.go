@@ -69,6 +69,7 @@ func readSavedViews(ctx context.Context, a app.Application, c savedViewCaller, l
 			ID: v.ID.String(), Name: v.Name, Visibility: string(v.Visibility), Mine: v.Mine, IsDefault: v.IsDefault,
 			Payload: json.RawMessage(v.Payload), CreatedByMembershipID: v.Owner.String(),
 			UpdatedAt: v.UpdatedAt.UTC().Format(time.RFC3339Nano),
+			Alerts:    v.Alerts,
 		}
 	}
 	return SavedViewListDto{Items: items}, nil
@@ -93,6 +94,8 @@ func writeSavedViewError(w http.ResponseWriter, r *http.Request, log *slog.Logge
 		writeInvalid(w, ErrCodePayloadTooLarge, err)
 	case errors.Is(err, savedview.ErrTooManyViews):
 		writeInvalid(w, ErrCodeTooManyViews, err)
+	case errors.Is(err, savedview.ErrNotAlertable):
+		writeInvalid(w, ErrCodeViewNotAlertable, err)
 	default:
 		log.ErrorContext(r.Context(), "saved view request failed", "err", err)
 		httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
@@ -144,7 +147,7 @@ func handleCreateSavedView(log *slog.Logger, a app.Application) http.Handler {
 		}
 		id, err := a.Commands.SavedViews.Create(r.Context(), command.CreateSavedViewCommand{
 			TenantID: c.tenant, Actor: c.member, ListKey: req.ListKey, Name: req.Name,
-			Visibility: req.Visibility, Payload: req.Payload,
+			Visibility: req.Visibility, Payload: req.Payload, Alerts: req.Alerts,
 		})
 		if err != nil {
 			writeSavedViewError(w, r, log, err)
@@ -170,7 +173,7 @@ func handleUpdateSavedView(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.SavedViews.Update(r.Context(), command.UpdateSavedViewCommand{
-			TenantID: c.tenant, Actor: c.member, ViewID: id, Name: req.Name, Visibility: req.Visibility, Payload: req.Payload,
+			TenantID: c.tenant, Actor: c.member, ViewID: id, Name: req.Name, Visibility: req.Visibility, Payload: req.Payload, Alerts: req.Alerts,
 		})
 		if err != nil {
 			writeSavedViewError(w, r, log, err)

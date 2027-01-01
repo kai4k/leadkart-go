@@ -7,8 +7,8 @@ import (
 )
 
 // LeadVerifiedV1 signals an UnverifiedContact graduated to a marketplace
-// PlatformLead. Platform-scoped; no Slice 1 consumer (reserved for analytics
-// and a future Notifications subscriber).
+// PlatformLead. Platform-scoped; Notifications tells the saved searches it
+// matches.
 //
 // Wire shape frozen per ADR 0059; UUIDs are strings. Carries the full
 // LeadSnapshot for consumer autonomy (Udi Dahan rule).

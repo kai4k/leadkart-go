@@ -147,6 +147,7 @@ func TestNotifications_AnEventReachesItsRecipientsInbox(t *testing.T) {
 		}{},
 		LeadAssigners: struct{ command.LeadAssignerResolver }{},
 		CompanyAdmins: struct{ command.CompanyAdminResolver }{},
+		SavedSearches: struct{ command.SavedSearchMatcher }{},
 		ActiveMembers: struct{ command.ActiveMemberChecker }{},
 		CompanyClock:  struct{ command.CompanyOffsetReader }{},
 		LeadConverted: struct {
