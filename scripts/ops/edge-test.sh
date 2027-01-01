@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Runs edge-proof.sh against the built Caddy image and the real Caddyfile, over TLS with Caddy's
-# local certificate and a stub in place of the web app. Creates and removes only its own containers.
-#   docker build -f docker/Dockerfile --target caddy -t leadkart-go-caddy:edge-test .
-#   scripts/ops/edge-test.sh leadkart-go-caddy:edge-test
+# local certificate and a stub in place of the web app. Creates and removes only its own containers,
+# so it runs on GitHub Actions only (.github/workflows/_docker.yml).
 set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true ]] || {
+	echo "edge-test.sh starts containers: it runs on GitHub Actions only" >&2
+	exit 1
+}
 image=${1:?usage: edge-test.sh <caddy image>}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 name=leadkart-edgetest-$$
