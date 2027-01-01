@@ -2248,6 +2248,7 @@ platform.contact_reverified.v1 contact_id string required
 platform.contact_reverified.v1 occurred_at_utc string required
 platform.contact_reverified.v1 platform_lead_id string required
 platform.contact_upload_approved.v1 $ object required
+platform.contact_upload_approved.v1 base_price_paisa integer optional
 platform.contact_upload_approved.v1 by_membership_id string required
 platform.contact_upload_approved.v1 occurred_at_utc string required
 platform.contact_upload_approved.v1 price_override_paisa integer? optional

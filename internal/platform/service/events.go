@@ -40,7 +40,7 @@ func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor) (map[string]messagi
 	publish := subscribers.NewPublishLeadOnContactVerified(command.NewPublishLeadHandler(tx, contacts, adapters.NewMobileRegistry(pool), leads, outboxEnq, time.Now))
 	verifyUpload := subscribers.NewVerifyUploadContacts(command.NewVerifyUploadContactsHandler(
 		adapters.NewContactUploadReader(pool, tx),
-		command.NewVerifyUploadContactHandler(tx, contacts, adapters.NewVerificationCallRepository(pool, tx), adapters.NewLeadTierReader(pool), outboxEnq, time.Now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+		command.NewVerifyUploadContactHandler(tx, contacts, adapters.NewVerificationCallRepository(pool, tx), outboxEnq, time.Now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 		uploadVerifyPage))
 	reverify := subscribers.NewReverifyLeadOnContactReverified(command.NewReverifyLeadHandler(leads))
 	linkPurchase := command.NewLinkPurchaseToCrmHandler(leads, leads)

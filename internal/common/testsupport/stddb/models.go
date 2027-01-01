@@ -2149,6 +2149,7 @@ type PlatformContactUpload struct {
 	ApprovalReason             *string
 	ApprovedByMembershipID     pgtype.UUID
 	ApprovedAt                 pgtype.Timestamptz
+	ApprovalBasePricePaisa     *int64
 }
 
 // The do-not-contact register: one row per phone number that was ever marked, the only holder of the mark. Platform-only. Never deleted (ADR 0071): a lift sets marked to false and moves the version.

@@ -75,10 +75,10 @@ func TestContactUpload_RoundTripAndReader(t *testing.T) {
 
 	approval := contactupload.Approval{Tier: platformlead.TierStandard, Reason: "checked the sheet"}
 	require.NoError(t, uploads.UpdateByID(t.Context(), uploadID, func(u *contactupload.Upload) (bool, error) {
-		return true, u.Approve(approval, staff, nowUTC())
+		return true, u.Approve(approval, platformlead.TierConfig{Code: platformlead.TierStandard, DefaultSaleLimit: 6, BasePricePaisa: 50000}, staff, nowUTC())
 	}))
 	err = uploads.UpdateByID(t.Context(), uploadID, func(u *contactupload.Upload) (bool, error) {
-		return true, u.Approve(approval, staff, nowUTC())
+		return true, u.Approve(approval, platformlead.TierConfig{Code: platformlead.TierStandard, DefaultSaleLimit: 6, BasePricePaisa: 50000}, staff, nowUTC())
 	})
 	require.ErrorIs(t, err, contactupload.ErrAlreadyApproved)
 	reread, err := uploads.GetByID(t.Context(), uploadID)
@@ -213,15 +213,16 @@ func newUploadScene(t *testing.T, createdAt ...time.Time) uploadScene {
 func (s uploadScene) approve(t *testing.T, at time.Time) integrationevents.ContactUploadApprovedV1 {
 	t.Helper()
 	require.NoError(t, s.uploads.UpdateByID(t.Context(), s.upload, func(u *contactupload.Upload) (bool, error) {
-		return true, u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, Reason: "checked the sheet"}, s.staff, at)
+		return true, u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, Reason: "checked the sheet"}, platformlead.TierConfig{Code: platformlead.TierStandard, DefaultSaleLimit: 6, BasePricePaisa: 50000}, s.staff, at)
 	}))
-	return integrationevents.ContactUploadApprovedV1{UploadID: s.upload.String(), Tier: "standard", Reason: "checked the sheet", ByMembershipID: s.staff.String(), OccurredAtUTC: at}
+	limit := 6
+	return integrationevents.ContactUploadApprovedV1{UploadID: s.upload.String(), Tier: "standard", SaleLimit: &limit, BasePricePaisa: 50000, Reason: "checked the sheet", ByMembershipID: s.staff.String(), OccurredAtUTC: at}
 }
 
 // runApproval is the worker step: the run of the approval's event, its contacts verified a minute after the approval.
 func (s uploadScene) runApproval(t *testing.T, ev integrationevents.ContactUploadApprovedV1) error {
 	t.Helper()
-	one := command.NewVerifyUploadContactHandler(s.tx, s.contacts, adapters.NewVerificationCallRepository(s.pool, s.tx), adapters.NewLeadTierReader(s.pool), adapters.NewOutboxEnqueuer(),
+	one := command.NewVerifyUploadContactHandler(s.tx, s.contacts, adapters.NewVerificationCallRepository(s.pool, s.tx), adapters.NewOutboxEnqueuer(),
 		func() time.Time { return ev.OccurredAtUTC.Add(time.Minute) }, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
 	return command.NewVerifyUploadContactsHandler(s.reader, one, 10).Handle(t.Context(), ev)
 }

@@ -25,7 +25,8 @@ type VerifyUploadContactCommand struct {
 	ContactID          unverifiedcontact.ID
 	UploadID           contactupload.ID
 	Tier               platformlead.Tier
-	SaleLimit          *int
+	SaleLimit          int
+	BasePricePaisa     int64
 	PriceOverridePaisa *int64
 	ApprovedBy         unverifiedcontact.MembershipID
 }
@@ -40,7 +41,6 @@ type VerifyUploadContactHandler struct {
 	uow       pg.UnitOfWork
 	contacts  unverifiedcontact.Repository
 	calls     verificationcall.Repository
-	tiers     TierReader
 	outboxEnq OutboxEnqueuer
 	now       func() time.Time
 	newLeadID func() platformlead.ID
@@ -48,12 +48,12 @@ type VerifyUploadContactHandler struct {
 
 // NewVerifyUploadContactHandler wires the handler; every dependency is required.
 func NewVerifyUploadContactHandler(
-	uow pg.UnitOfWork, contacts unverifiedcontact.Repository, calls verificationcall.Repository, tiers TierReader, outboxEnq OutboxEnqueuer, now func() time.Time, newLeadID func() platformlead.ID,
+	uow pg.UnitOfWork, contacts unverifiedcontact.Repository, calls verificationcall.Repository, outboxEnq OutboxEnqueuer, now func() time.Time, newLeadID func() platformlead.ID,
 ) VerifyUploadContactHandler {
-	if uow == nil || contacts == nil || calls == nil || tiers == nil || outboxEnq == nil || now == nil || newLeadID == nil {
+	if uow == nil || contacts == nil || calls == nil || outboxEnq == nil || now == nil || newLeadID == nil {
 		panic("command: NewVerifyUploadContactHandler all dependencies required")
 	}
-	return VerifyUploadContactHandler{uow: uow, contacts: contacts, calls: calls, tiers: tiers, outboxEnq: outboxEnq, now: now, newLeadID: newLeadID}
+	return VerifyUploadContactHandler{uow: uow, contacts: contacts, calls: calls, outboxEnq: outboxEnq, now: now, newLeadID: newLeadID}
 }
 
 // UploadContactOutcome is what one contact of an approval came to.
@@ -70,18 +70,10 @@ const (
 
 // Handle verifies the contact, or skips it; it answers which.
 func (h VerifyUploadContactHandler) Handle(ctx context.Context, cmd VerifyUploadContactCommand) (UploadContactOutcome, error) {
-	cfg, err := h.tiers.GetTier(ctx, cmd.Tier)
-	if err != nil {
-		return "", fmt.Errorf("resolve tier: %w", err)
-	}
-	saleLimit := cfg.DefaultSaleLimit
-	if cmd.SaleLimit != nil {
-		saleLimit = *cmd.SaleLimit
-	}
 	leadID := h.newLeadID()
 	now := h.now()
 	outcome := UploadContactSkipped
-	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		var dncVersion int64
 		err := h.contacts.UpdateByID(ctx, cmd.ContactID, func(c *unverifiedcontact.UnverifiedContact) (bool, error) {
 			// Decided under the contact's lock, so a call or a mark that landed first is honoured.
@@ -118,8 +110,8 @@ func (h VerifyUploadContactHandler) Handle(ctx context.Context, cmd VerifyUpload
 			return nil
 		}
 		ev := integrationevents.ContactVerifiedV1{
-			ContactID: cmd.ContactID.String(), PlatformLeadID: leadID.String(), Tier: cmd.Tier.String(), SaleLimit: saleLimit,
-			BasePricePaisa: cfg.BasePricePaisa, PriceOverridePaisa: cmd.PriceOverridePaisa, VerifiedVia: string(platformlead.ViaBatch),
+			ContactID: cmd.ContactID.String(), PlatformLeadID: leadID.String(), Tier: cmd.Tier.String(), SaleLimit: cmd.SaleLimit,
+			BasePricePaisa: cmd.BasePricePaisa, PriceOverridePaisa: cmd.PriceOverridePaisa, VerifiedVia: string(platformlead.ViaBatch),
 			DoNotContactVersion: dncVersion, VerifiedByMembershipID: cmd.ApprovedBy.String(), OccurredAtUTC: now.UTC(),
 		}
 		if err := h.outboxEnq.EnqueueInTx(ctx, ev); err != nil {
@@ -156,6 +148,9 @@ func NewVerifyUploadContactsHandler(lister UploadContactLister, verify VerifyUpl
 // Handle verifies every open contact of the approved upload.
 func (h VerifyUploadContactsHandler) Handle(ctx context.Context, ev integrationevents.ContactUploadApprovedV1) error {
 	upload := contactupload.ID(ev.UploadID)
+	if ev.SaleLimit == nil {
+		return fmt.Errorf("verify upload contacts: upload %s: the approval names no sale limit", upload)
+	}
 	var after unverifiedcontact.ID
 	var failed []error
 	for {
@@ -165,7 +160,7 @@ func (h VerifyUploadContactsHandler) Handle(ctx context.Context, ev integratione
 		}
 		for _, id := range page {
 			_, err := h.verify.Handle(ctx, VerifyUploadContactCommand{
-				ContactID: id, UploadID: upload, Tier: platformlead.Tier(ev.Tier), SaleLimit: ev.SaleLimit, PriceOverridePaisa: ev.PriceOverridePaisa,
+				ContactID: id, UploadID: upload, Tier: platformlead.Tier(ev.Tier), SaleLimit: *ev.SaleLimit, BasePricePaisa: ev.BasePricePaisa, PriceOverridePaisa: ev.PriceOverridePaisa,
 				ApprovedBy: unverifiedcontact.MembershipID(ev.ByMembershipID),
 			})
 			if err != nil {
