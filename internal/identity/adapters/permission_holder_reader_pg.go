@@ -47,7 +47,7 @@ func (r *PermissionHolderReader) ActiveHoldersWithRank(ctx context.Context, tena
 	}
 	var out []RankedHolder
 	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
-		candidates, cerr := holderCandidates(ctx, r.q.WithTx(tx), tenantID, pgconv.PgUUID(tid), permissions)
+		candidates, cerr := holderCandidates(ctx, r.q.WithTx(tx), pgconv.PgUUID(tid), permissions)
 		if cerr != nil {
 			return cerr
 		}
@@ -60,28 +60,38 @@ func (r *PermissionHolderReader) ActiveHoldersWithRank(ctx context.Context, tena
 	return out, nil
 }
 
-// holderCandidates is three batch reads: the candidates, their roles, their overrides.
-func holderCandidates(ctx context.Context, q *db.Queries, tenantID tenancy.ID, tid pgtype.UUID, permissions []string) ([]query.HolderCandidate, error) {
+// holderCandidates is four batch reads: the candidates, their assignments, those roles, their overrides.
+func holderCandidates(ctx context.Context, q *db.Queries, tid pgtype.UUID, permissions []string) ([]query.HolderCandidate, error) {
 	ids, err := q.ListActiveHolderCandidates(ctx, db.ListActiveHolderCandidatesParams{TenantID: tid, Permissions: permissions})
 	if err != nil || len(ids) == 0 {
 		return nil, err
 	}
-	roleRows, err := q.ListRolesOfMembers(ctx, db.ListRolesOfMembersParams{TenantID: tid, MemberIds: ids})
+	assigned, err := q.ListRolesOfMembers(ctx, db.ListRolesOfMembersParams{TenantID: tid, MemberIds: ids})
 	if err != nil {
 		return nil, err
 	}
-	roles := make(map[uuid.UUID][]*role.Role, len(ids))
-	for _, rr := range roleRows {
-		perms, err := decodePermissions(rr.Permissions)
+	roleIDs := make([]pgtype.UUID, len(assigned))
+	for i, a := range assigned {
+		roleIDs[i] = a.RoleID
+	}
+	roleRows, err := q.GetRolesByIDsIncludingInactive(ctx, roleIDs)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[uuid.UUID]*role.Role, len(roleRows))
+	for _, row := range roleRows {
+		got, err := rowToRole(row)
 		if err != nil {
 			return nil, err
 		}
-		mid := pgconv.UUIDFromPg(rr.MembershipID)
-		roles[mid] = append(roles[mid], role.UnmarshalFromDB(role.Snapshot{
-			ID: role.ID(pgconv.UUIDFromPg(rr.RoleID).String()), TenantID: tenantID, Name: rr.Name,
-			IsSystemDefault: rr.IsSystemDefault, IsSuperAdmin: rr.IsSuperAdmin,
-			HierarchyLevel: int(rr.HierarchyLevel), IsActive: rr.IsActive, Permissions: perms,
-		}))
+		byID[pgconv.UUIDFromPg(row.ID)] = got
+	}
+	roles := make(map[uuid.UUID][]*role.Role, len(ids))
+	for _, a := range assigned {
+		if got := byID[pgconv.UUIDFromPg(a.RoleID)]; got != nil {
+			mid := pgconv.UUIDFromPg(a.MembershipID)
+			roles[mid] = append(roles[mid], got)
+		}
 	}
 	overrideRows, err := q.ListPermissionOverridesByMemberships(ctx, ids)
 	if err != nil {

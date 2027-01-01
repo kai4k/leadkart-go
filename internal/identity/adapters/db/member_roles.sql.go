@@ -131,11 +131,11 @@ func (q *Queries) ListMembersForRanking(ctx context.Context, arg ListMembersForR
 
 const listRolesOfMembers = `-- name: ListRolesOfMembers :many
 SELECT ra.membership_id, r.id AS role_id, r.name, r.is_system_default, r.is_super_admin,
-       r.hierarchy_level, r.is_active, r.permissions
+       r.hierarchy_level, r.is_active
 FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) x
 JOIN   identity.role_assignments ra ON ra.membership_id = x.id
 CROSS  JOIN LATERAL (SELECT y.id, y.tenant_id, y.name, y.is_system_default, y.is_super_admin,
-                            y.hierarchy_level, y.is_active, y.permissions
+                            y.hierarchy_level, y.is_active
                      FROM   identity.roles y
                      WHERE  y.id = ra.role_id
                      LIMIT  1) r
@@ -156,7 +156,6 @@ type ListRolesOfMembersRow struct {
 	IsSuperAdmin    bool
 	HierarchyLevel  int32
 	IsActive        bool
-	Permissions     []byte
 }
 
 // The roles (live or not: the rank rule skips an inactive one) assigned to each of the members of
@@ -183,7 +182,6 @@ func (q *Queries) ListRolesOfMembers(ctx context.Context, arg ListRolesOfMembers
 			&i.IsSuperAdmin,
 			&i.HierarchyLevel,
 			&i.IsActive,
-			&i.Permissions,
 		); err != nil {
 			return nil, err
 		}
