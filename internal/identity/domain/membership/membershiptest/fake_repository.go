@@ -15,9 +15,7 @@
 //     second membership of one Person in one tenant (mirrors the SQL
 //     unique index uq_memberships_person_tenant), joined_at
 //     ordering on ListForTenant, status='active' + tuple-comparison
-//     keyset on ListForTenantPage, active-only filter on
-//     ExistsActiveSuperAdmin (the fake answers conservatively false since
-//     it has no role-flag knowledge — see method doc).
+//     keyset on ListForTenantPage.
 //   - Single-test-owner pattern: each test creates its OWN
 //     FakeRepository via [NewFakeRepository] — no shared mutable state
 //     across tests. t.Parallel is naturally safe because no two tests
@@ -60,8 +58,7 @@ type FakeRepository struct {
 	// row-level soft-deleted; the aggregate carries a Status enum
 	// (Active / Inactive). Lookups by ID succeed for every row
 	// regardless of status — the contract method that filters is
-	// the `_active_only` variants (ListForTenantPage, ListActiveForPerson,
-	// ExistsActiveSuperAdmin).
+	// the `_active_only` variants (ListForTenantPage, ListActiveForPerson).
 	rows map[memberid.ID]*membership.Membership
 
 	// emails is the person → email the SQL adapter joins for ListByEmails; a test records it

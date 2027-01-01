@@ -288,10 +288,8 @@ const (
 	ErrCodeTenantVersionConflict = "tenant_version_conflict"
 	msgTenantVersionConflict     = "the company was changed by someone else since you opened it: reload and apply your edit again"
 
-	// ErrCodePlatformTenantUndeletable — the suspend command targeted a
-	// tenant that holds an active SuperAdmin role-holder. 422 surface.
-	// Operators must rotate SuperAdmins off the tenant first per migration
-	// 20260507000008's guard. (The code keeps its name: the web matches it.)
+	// ErrCodePlatformTenantUndeletable — the suspend command targeted the
+	// platform company. 422 surface. (The code keeps its name: the web matches it.)
 	ErrCodePlatformTenantUndeletable = "platform_tenant_undeletable"
 
 	// ErrCodeUserNotFound — membership ID has no row in caller's
