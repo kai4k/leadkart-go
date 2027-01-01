@@ -100,12 +100,18 @@ func approverFor(member authority.Member) emailchange.Approver {
 // mayDecide reports whether actor may decide req from inside the company: a company
 // request whose requester actor may manage ([authority.Actor.MayManageCredentials] on
 // the token's actor; the command re-decides under the lock).
-func (c emailChangeCore) mayDecide(ctx context.Context, tenantID tenancy.ID, req *emailchange.Request, actor authority.Actor) bool {
+func (c emailChangeCore) mayDecide(ctx context.Context, tenantID tenancy.ID, req *emailchange.Request, actor authority.Actor) (bool, error) {
 	if req.Approver() != emailchange.ApproverCompany || actor.MayManageCredentialsIn(tenantID) != nil {
-		return false
+		return false, nil
 	}
 	_, member, err := c.w.facts.memberByID(ctx, tenantID, req.RequesterMembershipID(), c.w.now())
-	return err == nil && actor.MayManageCredentials(member) == nil
+	if noMemberToDecide(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return actor.MayManageCredentials(member) == nil, nil
 }
 
 // apply records the decision and, on approval, moves the requester's membership to the new
@@ -328,7 +334,11 @@ func (h DecideEmailChangeRequestHandler) Handle(ctx context.Context, cmd DecideE
 	if cmd.Actor.ActsAsMemberOf(cmd.TenantID) && req.RequesterMembershipID() == cmd.Actor.MembershipID() {
 		return emailchange.ErrSelfDecision
 	}
-	if !c.mayDecide(ctx, cmd.TenantID, req, cmd.Actor) {
+	may, err := c.mayDecide(ctx, cmd.TenantID, req, cmd.Actor)
+	if err != nil {
+		return translateRequestWrite("decide_email_change_request", err)
+	}
+	if !may {
 		return ErrEmailChangeRequestNotFound
 	}
 	if req.State() != emailchange.StatePending {
@@ -469,7 +479,11 @@ func (h AuthorizeEmailChangeRequestViewHandler) Handle(ctx context.Context, cmd 
 	if cmd.Actor.ActsAsMemberOf(cmd.TenantID) && req.RequesterMembershipID() == cmd.Actor.MembershipID() {
 		return nil
 	}
-	if !h.c.mayDecide(ctx, cmd.TenantID, req, cmd.Actor) {
+	may, err := h.c.mayDecide(ctx, cmd.TenantID, req, cmd.Actor)
+	if err != nil {
+		return translateRequestWrite("authorize_email_change_request_view", err)
+	}
+	if !may {
 		return ErrEmailChangeRequestNotFound
 	}
 	return nil

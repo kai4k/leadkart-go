@@ -97,11 +97,14 @@ func (h AuthorizePermissionRequestViewHandler) Handle(ctx context.Context, cmd A
 			return nil
 		}
 		requesterM, requester, err := h.facts.memberByID(ctx, cmd.TenantID, req.RequesterMembershipID(), now)
-		if err != nil {
+		if noMemberToDecide(err) {
 			return ErrPermissionRequestNotFound
 		}
+		if err != nil {
+			return fmt.Errorf("authorize_permission_request_view: %w", err)
+		}
 		if requester, err = h.facts.withEffectiveManager(ctx, cmd.TenantID, requesterM, requester, now); err != nil {
-			return ErrPermissionRequestNotFound
+			return fmt.Errorf("authorize_permission_request_view: %w", err)
 		}
 		if actor.MayDeny(requester) != nil {
 			return ErrPermissionRequestNotFound

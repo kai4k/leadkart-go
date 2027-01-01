@@ -301,3 +301,15 @@ func TestApprove_InconsistentRequesterIsNotAnOracleForIneligibleCallers(t *testi
 		t.Errorf("a stranger denies: %v, want ErrPermissionRequestNotFound", err)
 	}
 }
+
+func TestAuthorizePermissionRequestView_ReadFailureIsNotNotFound(t *testing.T) {
+	t.Parallel()
+	w := newPRWorld(t)
+	c := w.cast(t)
+	r := w.pending(t, c.exec, permission.IdentityPermissions.Crm.Leads.Read, 0)
+	broken := command.NewAuthorizePermissionRequestViewHandler(fakeUoW{}, w.reqs, failingMember{Repository: w.members, id: c.exec.ID()}, w.roles, anyPersons{}, awClock)
+	err := broken.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r.ID(), Actor: actorAs(t, c.admin.ID(), authority.RankAdmin, tenantAdminEffective()...)})
+	if !errors.Is(err, errReadDown) {
+		t.Fatalf("view: %v, want the read error", err)
+	}
+}

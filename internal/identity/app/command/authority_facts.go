@@ -203,6 +203,12 @@ func (f authorityFacts) memberByID(ctx context.Context, tenantID tenancy.ID, id 
 	return m, out, nil
 }
 
+// noMemberToDecide reports whether err from [authorityFacts.memberByID] means there is no member
+// the policy can decide on, as opposed to a read that failed.
+func noMemberToDecide(err error) bool {
+	return errors.Is(err, membership.ErrNotFound) || errors.Is(err, person.ErrNotFound) || errors.Is(err, ErrMemberRolesInconsistent)
+}
+
 // role loads a role of the tenant by id, soft-deleted ones included (the
 // policy decides what a deleted role may still be used for). role.ErrNotFound
 // when the tenant has no such row.
