@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
 	"github.com/leadkart/leadkart-go/internal/common/pan"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 )
 
 // ErrInvalid is the sentinel for lead-form invariant violations.
@@ -336,6 +337,10 @@ const (
 // maxContactName is the longest contact name, in bytes.
 const maxContactName = 200
 
+// maxStreet is the longest street, in characters: a buyer's CRM takes the street whole into its
+// address line.
+const maxStreet = 200
+
 // refuse is a refusal of field with a stable code. Its message names the field and the rule, never the value the caller typed.
 func refuse(field, code, rule string) error {
 	return fieldcheck.Invalid(ErrInvalid, field, code, "%s", rule)
@@ -348,6 +353,9 @@ func checkForm(in Input) error {
 	}
 	if len(in.ContactName) > maxContactName {
 		return refuse("contact_name", CodeTooLong, "contact_name too long (max 200)")
+	}
+	if textlimit.Chars("street", strings.TrimSpace(in.Street), maxStreet) != nil {
+		return refuse("street", CodeTooLong, "street too long (max 200)")
 	}
 	if !mobileRE.MatchString(in.MobileE164) {
 		return refuse("mobile_e164", CodeInvalidFormat, "mobile_e164 must match +91XXXXXXXXXX")

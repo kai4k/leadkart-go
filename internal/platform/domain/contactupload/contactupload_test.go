@@ -22,6 +22,8 @@ func newUpload(t *testing.T) *contactupload.Upload {
 	return u
 }
 
+var standard = platformlead.TierConfig{Code: platformlead.TierStandard, DefaultSaleLimit: 6, BasePricePaisa: 50000}
+
 func TestNew_TrimsTheNameAndStartsOpenAndEmpty(t *testing.T) {
 	t.Parallel()
 	u := newUpload(t)
@@ -69,20 +71,20 @@ func TestApprove_OnceAndNeedsAReason(t *testing.T) {
 	u := newUpload(t)
 	by := unverifiedcontact.MembershipID(ids.NewV7().String())
 	limit := 5
-	err := u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, SaleLimit: &limit, Reason: "  "}, by, at)
+	err := u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, SaleLimit: &limit, Reason: "  "}, standard, by, at)
 	fe, ok := fieldcheck.Of(err)
 	require.True(t, ok, "a blank reason is a field refusal: %v", err)
 	require.Equal(t, "reason", fe.Field)
 	require.Equal(t, "reason_required", fe.Code)
 
-	require.NoError(t, u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, SaleLimit: &limit, Reason: " the list was called "}, by, at))
+	require.NoError(t, u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, SaleLimit: &limit, Reason: " the list was called "}, standard, by, at))
 	got := u.Approval()
 	require.NotNil(t, got)
 	require.Equal(t, "the list was called", got.Reason)
 	require.Equal(t, by, got.By)
 	require.Equal(t, at, got.At)
 
-	err = u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, Reason: "again"}, by, at)
+	err = u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, Reason: "again"}, standard, by, at)
 	require.ErrorIs(t, err, contactupload.ErrAlreadyApproved)
 }
 
@@ -98,7 +100,7 @@ func TestApprove_RefusesWhatTheTierAndBoundsRefuse(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			u := newUpload(t)
-			err := u.Approve(a, by, at)
+			err := u.Approve(a, standard, by, at)
 			require.ErrorIs(t, err, platformlead.ErrInvalid)
 			require.Nil(t, u.Approval())
 		})
@@ -110,7 +112,7 @@ func TestAddChunk_RefusedAfterApproval(t *testing.T) {
 	t.Parallel()
 	u := newUpload(t)
 	require.NoError(t, u.AddChunk(10, 10))
-	require.NoError(t, u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, Reason: "called them"}, unverifiedcontact.MembershipID(ids.NewV7().String()), at))
+	require.NoError(t, u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, Reason: "called them"}, standard, unverifiedcontact.MembershipID(ids.NewV7().String()), at))
 	require.ErrorIs(t, u.AddChunk(5, 5), contactupload.ErrAlreadyApproved)
 	require.Equal(t, 10, u.Created())
 }

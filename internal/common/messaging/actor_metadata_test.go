@@ -105,3 +105,17 @@ func TestActorFromMetadata_JudgesThePersonAndTheClaimApart(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, actclaim.Claim{OperatorID: operator}, claim)
 }
+
+// The request's correlation id crosses the outbox, so a change an event handler makes is history of the same
+// request as the change that raised the event.
+func TestActorFromMetadata_CarriesTheCorrelationID(t *testing.T) {
+	t.Parallel()
+	request := uuid.NewString()
+	producer := message.NewMessage(uuid.NewString(), nil)
+	producer.SetContext(actor.WithCorrelation(producer.Context(), request))
+	stampOutboxMetadata(producer, uuid.New(), nil)
+	require.Equal(t, request, producer.Metadata.Get(HeaderCorrelationID))
+
+	seen := run(t, producer.Copy())
+	require.Equal(t, request, actor.CorrelationFromContext(seen.Context()))
+}

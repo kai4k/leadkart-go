@@ -193,7 +193,8 @@ func (h UpdateTenantAdminContactHandler) Handle(ctx context.Context, cmd UpdateT
 			return fmt.Errorf("update_tenant_admin_contact: phone: %w", err)
 		}
 	}
-	if cmd.AddressPincode != "" || cmd.AddressCity != "" || cmd.AddressStreet != "" {
+	// All six empty clears the address; anything less than an address is refused by [postaladdress.New].
+	if cmd.AddressStreet+cmd.AddressCity+cmd.AddressDistrict+cmd.AddressState+cmd.AddressStateCode+cmd.AddressPincode != "" {
 		addrVO, err = postaladdress.New(
 			cmd.AddressStreet, cmd.AddressCity, cmd.AddressDistrict,
 			cmd.AddressState, cmd.AddressStateCode, cmd.AddressPincode,

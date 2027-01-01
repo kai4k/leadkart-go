@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/leadkart/leadkart-go/internal/common/actclaim"
+	"github.com/leadkart/leadkart-go/internal/common/actor"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
@@ -103,6 +105,18 @@ func SetCustomPlansOnTx(ctx context.Context, tx pgx.Tx) error {
 func SetPlatformOnTx(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `SELECT set_config($1, 'true', true)`, GUCIsPlatform); err != nil {
 		return fmt.Errorf("pg: bind is_platform GUC: %w", err)
+	}
+	return nil
+}
+
+// setAuthorOnTx names who is writing, for the change-history triggers (common.record_row_history): the
+// person, the operator acting for them and the request, each empty when there is none.
+func setAuthorOnTx(ctx context.Context, tx pgx.Tx) error {
+	person, _ := actor.PersonFromContext(ctx)
+	claim, _ := actclaim.FromContext(ctx)
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.actor_id', $1, true), set_config('app.act_operator_id', $2, true),
+		set_config('app.correlation_id', $3, true)`, person, claim.OperatorID, actor.CorrelationFromContext(ctx)); err != nil {
+		return fmt.Errorf("pg: bind author GUCs: %w", err)
 	}
 	return nil
 }

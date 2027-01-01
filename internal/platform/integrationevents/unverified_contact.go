@@ -111,7 +111,7 @@ var (
 )
 
 // ContactUploadApprovedV1 signals staff approved a bulk upload (marketplace D15): its open contacts are verified, one by one, with the
-// tier, sale limit and price the approval names (the tier's defaults where omitted). It carries no personal data. Platform-scoped.
+// tier, sale limit, base price and price override the approval fixed. It carries no personal data. Platform-scoped.
 type ContactUploadApprovedV1 struct {
 	platformMarker
 
@@ -119,6 +119,7 @@ type ContactUploadApprovedV1 struct {
 	Tier               string `json:"tier"`
 	SaleLimit          *int   `json:"sale_limit,omitzero"`
 	PriceOverridePaisa *int64 `json:"price_override_paisa,omitzero"`
+	BasePricePaisa     int64  `json:"base_price_paisa,omitzero"`
 	Reason             string `json:"reason"`
 	ByMembershipID     string `json:"by_membership_id"`
 

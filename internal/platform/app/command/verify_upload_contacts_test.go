@@ -47,6 +47,7 @@ func (f fakeOpenContacts) OpenContactIDs(ctx context.Context, upload contactuplo
 }
 
 type uploadRig struct {
+	tiers    *platformtest.FakeTierReader
 	contacts *platformtest.FakeUnverifiedContactRepository
 	calls    *platformtest.FakeVerificationCallRepository
 	outbox   *platformtest.FakeOutbox
@@ -61,13 +62,14 @@ func newUploadRig(t *testing.T) uploadRig {
 	calls := platformtest.NewFakeVerificationCallRepository()
 	outbox := platformtest.NewFakeOutbox()
 	uow := platformtest.NewFakeUnitOfWork(contacts)
-	one := command.NewVerifyUploadContactHandler(uow, contacts, calls, platformtest.NewFakeTierReader(), outbox, nowFunc,
+	tiers := platformtest.NewFakeTierReader()
+	one := command.NewVerifyUploadContactHandler(uow, contacts, calls, outbox, nowFunc,
 		func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
 	h := command.NewVerifyUploadContactsHandler(fakeOpenContacts{contacts}, one, 2)
 	id := contactupload.ID(ids.NewV7().String())
 	by := ids.NewV7().String()
-	return uploadRig{contacts: contacts, calls: calls, outbox: outbox, h: h, upload: id, ev: integrationevents.ContactUploadApprovedV1{
-		UploadID: id.String(), Tier: "standard", Reason: "called", ByMembershipID: by, OccurredAtUTC: nowFunc(),
+	return uploadRig{tiers: tiers, contacts: contacts, calls: calls, outbox: outbox, h: h, upload: id, ev: integrationevents.ContactUploadApprovedV1{
+		UploadID: id.String(), Tier: "standard", SaleLimit: &tiers.Cfg.DefaultSaleLimit, BasePricePaisa: tiers.Cfg.BasePricePaisa, Reason: "called", ByMembershipID: by, OccurredAtUTC: nowFunc(),
 	}}
 }
 
@@ -188,7 +190,7 @@ func TestVerifyUploadContacts_OneBadContactDoesNotStallTheRun(t *testing.T) {
 	a := rig.addContact(t, "+919822200031", rig.upload, nil)
 	bad := rig.addContact(t, "+919822200032", rig.upload, nil)
 	z := rig.addContact(t, "+919822200033", rig.upload, nil)
-	one := command.NewVerifyUploadContactHandler(platformtest.NewFakeUnitOfWork(rig.contacts), poisoned{rig.contacts, bad}, rig.calls, platformtest.NewFakeTierReader(), rig.outbox, nowFunc,
+	one := command.NewVerifyUploadContactHandler(platformtest.NewFakeUnitOfWork(rig.contacts), poisoned{rig.contacts, bad}, rig.calls, rig.outbox, nowFunc,
 		func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
 	h := command.NewVerifyUploadContactsHandler(fakeOpenContacts{rig.contacts}, one, 1)
 
@@ -228,7 +230,7 @@ func TestVerifyUploadContact_SkipsAContactThatDeclinedOnACall(t *testing.T) {
 	require.Equal(t, unverifiedcontact.StateVerified, o.State())
 	require.Len(t, rig.outbox.Events, 1)
 
-	one := command.NewVerifyUploadContactHandler(platformtest.NewFakeUnitOfWork(rig.contacts), rig.contacts, rig.calls, platformtest.NewFakeTierReader(), rig.outbox, nowFunc,
+	one := command.NewVerifyUploadContactHandler(platformtest.NewFakeUnitOfWork(rig.contacts), rig.contacts, rig.calls, rig.outbox, nowFunc,
 		func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
 	cmd := command.VerifyUploadContactCommand{ContactID: declined, UploadID: rig.upload, Tier: platformlead.TierStandard, ApprovedBy: unverifiedcontact.MembershipID(rig.ev.ByMembershipID)}
 	out, err := one.Handle(t.Context(), cmd)

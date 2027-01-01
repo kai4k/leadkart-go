@@ -17,8 +17,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest/stockrequesttest"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	"github.com/stretchr/testify/require"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // testOrigin is the provenance of one imported record: a fresh import and a source key of its own.
@@ -641,4 +643,14 @@ func TestReserveOrderStock_ABlockedBatchIsNotHeld(t *testing.T) {
 	require.False(t, res.Reserved)
 	require.Len(t, res.Shortfalls, 1)
 	require.Zero(t, res.Shortfalls[0].AvailableQuantity)
+}
+
+// A composed reason is cut to the column's characters, never inside one (PostgreSQL refuses the
+// half, and the release that carries it would be retried until dead-lettered).
+func TestTruncateReason_CutsByCharacters(t *testing.T) {
+	t.Parallel()
+	got := command.TruncateReason("x" + strings.Repeat("é", stockmovement.ReasonMaxLength))
+	if !utf8.ValidString(got) || utf8.RuneCountInString(got) != stockmovement.ReasonMaxLength {
+		t.Fatalf("got %d characters, valid=%v", utf8.RuneCountInString(got), utf8.ValidString(got))
+	}
 }

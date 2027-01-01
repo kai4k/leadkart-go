@@ -44,12 +44,13 @@ type ID string
 // String returns the id as text.
 func (i ID) String() string { return string(i) }
 
-// Approval is the one decision that verifies an upload's open contacts: the tier and the sale limit and price they are published
-// with (the tier's own defaults when omitted), why, who and when.
+// Approval is the one decision that verifies an upload's open contacts: the tier, the sale limit and price they are published
+// with, why, who and when. [Upload.Approve] fixes the tier's base price, and its sale limit when none was typed.
 type Approval struct {
 	Tier               platformlead.Tier
 	SaleLimit          *int
 	PriceOverridePaisa *int64
+	BasePricePaisa     int64
 	Reason             string
 	By                 unverifiedcontact.MembershipID
 	At                 time.Time
@@ -147,9 +148,9 @@ func (u *Upload) AddChunk(rows, created int) error {
 	return nil
 }
 
-// Approve records the upload's one approval. The tier, the sale limit and the price override are judged as a verify judges them,
+// Approve records the upload's one approval on the tier's terms of this moment. The tier, the sale limit and the price override are judged as a verify judges them,
 // and the reason is required. A second approval is [ErrAlreadyApproved].
-func (u *Upload) Approve(a Approval, by unverifiedcontact.MembershipID, now time.Time) error {
+func (u *Upload) Approve(a Approval, tier platformlead.TierConfig, by unverifiedcontact.MembershipID, now time.Time) error {
 	if u.approval != nil {
 		return ErrAlreadyApproved
 	}
@@ -170,6 +171,10 @@ func (u *Upload) Approve(a Approval, by unverifiedcontact.MembershipID, now time
 		return err
 	}
 	a.Reason, a.By, a.At = reason, by, now
+	if a.SaleLimit == nil {
+		a.SaleLimit = &tier.DefaultSaleLimit
+	}
+	a.BasePricePaisa = tier.BasePricePaisa
 	a.SaleLimit, a.PriceOverridePaisa = cloneInt(a.SaleLimit), cloneInt64(a.PriceOverridePaisa)
 	u.approval = &a
 	return nil

@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -448,10 +450,7 @@ func (h ReserveOrderStockHandler) gapOf(ctx context.Context, tenantID tenancy.ID
 	return nil, nil //nolint:nilnil // nil gap is "the stock is simply not there", by contract
 }
 
-// truncateReason caps a reason at stockmovement.ReasonMaxLength.
+// truncateReason caps a composed reason at stockmovement.ReasonMaxLength characters.
 func truncateReason(s string) string {
-	if len(s) > stockmovement.ReasonMaxLength {
-		return s[:stockmovement.ReasonMaxLength]
-	}
-	return s
+	return textlimit.Cut(s, stockmovement.ReasonMaxLength, stockmovement.ReasonMaxLength*utf8.UTFMax)
 }

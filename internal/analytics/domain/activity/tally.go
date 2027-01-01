@@ -55,15 +55,6 @@ type Day struct {
 	Counts   Counts
 }
 
-// IsConnected reports whether a call outcome means the person was spoken to.
-func IsConnected(outcome string) bool {
-	switch outcome {
-	case "connected", "interested", "not_interested", "callback_requested", "converted":
-		return true
-	}
-	return false
-}
-
 type verdict int
 
 const (
@@ -261,7 +252,7 @@ func (t *tallier) count(f Fact) {
 	switch f.Kind {
 	case KindCall:
 		c := Counts{Calls: 1}
-		if IsConnected(f.Detail) {
+		if f.Detail == DetailConnected {
 			c.CallsConnected = 1
 		}
 		t.add(f.MemberID, f.At, c)

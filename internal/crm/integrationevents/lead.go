@@ -113,6 +113,7 @@ type CrmCallLoggedV1 struct {
 	LeadID                uuid.UUID `json:"lead_id"`
 	TenantIDClaim         uuid.UUID `json:"tenant_id"`
 	Outcome               string    `json:"outcome"`
+	Connected             bool      `json:"connected,omitzero"`
 	LoggedByMembershipID  uuid.UUID `json:"logged_by_membership_id"`
 	CallbackWindowStartAt time.Time `json:"callback_window_start_at,omitzero"`
 	CallbackWindowEndAt   time.Time `json:"callback_window_end_at,omitzero"`

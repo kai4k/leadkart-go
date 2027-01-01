@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // The device label falls back to the ORIGINATING client address, never the
@@ -54,5 +56,15 @@ func TestWriteLockoutError_RetryAfterIsRoundedUp(t *testing.T) {
 	}
 	if w.Code != http.StatusLocked {
 		t.Fatalf("status = %d", w.Code)
+	}
+}
+
+func TestResolveDeviceLabel_NeverLeavesHalfACharacter(t *testing.T) {
+	t.Parallel()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/auth/login", nil)
+	for _, supplied := range []string{"a" + strings.Repeat("é", 64), "Firefox \xe9"} {
+		if got := resolveDeviceLabel(supplied, r); !utf8.ValidString(got) || len(got) > deviceLabelMaxLen {
+			t.Fatalf("label %q is not valid text within %d bytes", got, deviceLabelMaxLen)
+		}
 	}
 }

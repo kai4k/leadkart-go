@@ -27,6 +27,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 )
@@ -117,7 +118,7 @@ func NewSession(id ID, operatorID, targetTenantID, reason string, duration time.
 	}
 	// Measured and stored after trimming: ten spaces are not an audit reason.
 	reason = strings.TrimSpace(reason)
-	if len(reason) < MinReasonLength {
+	if utf8.RuneCountInString(reason) < MinReasonLength {
 		return Session{}, errors.New("impersonation: reason too short — DPDP / SOC2 audit minimum 10 chars")
 	}
 	if err := humantext.Check("reason", reason); err != nil {

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
 
@@ -55,6 +56,9 @@ type SearchQuery struct {
 // has fewer than 2 trimmed characters. HTTP maps to 400.
 var ErrSearchQueryTooShort = errors.New("search: query too short (min 2 chars)")
 
+// ErrSearchQueryTooLong is returned for a query of more than 100 characters after trimming.
+var ErrSearchQueryTooLong = errors.New("search: query too long (max 100 characters)")
+
 // Search parameter clamps. Closed-set per ADR 0040 (bounded cache key space).
 const (
 	searchQueryMinLen          = 2
@@ -92,11 +96,8 @@ func NewSearchHandler(index SearchIndex) SearchHandler {
 // sub-query sets HasPartial=true rather than failing the whole call.
 func (h SearchHandler) Handle(ctx context.Context, q SearchQuery) (SearchView, error) {
 	q.Q = strings.TrimSpace(q.Q)
-	if len(q.Q) < searchQueryMinLen {
-		return SearchView{}, ErrSearchQueryTooShort
-	}
-	if len(q.Q) > searchQueryMaxLen {
-		q.Q = q.Q[:searchQueryMaxLen]
+	if err := checkSearchQuery(q.Q); err != nil {
+		return SearchView{}, err
 	}
 
 	limit := q.PerCategoryLimit
@@ -225,11 +226,8 @@ func NewCachedSearchHandler(inner SearchHandler, hc *cache.HybridCache) CachedSe
 // Handle dispatches through the cache facade; revalidates q as belt-and-braces.
 func (h CachedSearchHandler) Handle(ctx context.Context, q SearchQuery) (SearchView, error) {
 	q.Q = strings.TrimSpace(q.Q)
-	if len(q.Q) < searchQueryMinLen {
-		return SearchView{}, ErrSearchQueryTooShort
-	}
-	if len(q.Q) > searchQueryMaxLen {
-		q.Q = q.Q[:searchQueryMaxLen]
+	if err := checkSearchQuery(q.Q); err != nil {
+		return SearchView{}, err
 	}
 	limit := q.PerCategoryLimit
 	if limit <= 0 {
@@ -249,4 +247,14 @@ func (h CachedSearchHandler) Handle(ctx context.Context, q SearchQuery) (SearchV
 		return partial.view, nil
 	}
 	return view, err
+}
+
+func checkSearchQuery(q string) error {
+	switch n := utf8.RuneCountInString(q); {
+	case n < searchQueryMinLen:
+		return ErrSearchQueryTooShort
+	case n > searchQueryMaxLen:
+		return ErrSearchQueryTooLong
+	}
+	return nil
 }

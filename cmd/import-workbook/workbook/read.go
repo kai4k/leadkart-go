@@ -162,7 +162,7 @@ type reader struct {
 	date1904 bool
 }
 
-// sheet reads s: its header row, then every row with a member value.
+// sheet reads s: its header row, then every row with a member value or a warning on a member cell.
 func (r *reader) sheet(s Sheet) (SheetData, []string, error) {
 	rows, err := r.f.GetRows(s.Name, excelize.Options{RawCellValue: true})
 	if err != nil {
@@ -269,7 +269,8 @@ func (r *reader) row(s Sheet, cols []header, cells []string, n int) (Row, bool, 
 			row.Warnings = append(row.Warnings, s.Name+"!"+ref+": "+warning)
 		}
 	}
-	return row, len(row.Members) > 0, nil
+	// A row of only unreadable cells is kept, so it ends as refused with a reason.
+	return row, len(row.Members) > 0 || len(row.Warnings) > 0, nil
 }
 
 // warnFormula is the warning on a formula cell with no stored value: it reads as empty.
@@ -282,10 +283,17 @@ func (r *reader) cell(sheet, ref string, c Column, raw string) (value, warning s
 		if err != nil {
 			return "", "", fmt.Errorf("%s!%s: %w", sheet, ref, err)
 		}
-		if formula != "" {
-			return "", warnFormula, nil
+		if formula == "" {
+			return "", "", nil
 		}
-		return "", "", nil
+		typ, err := r.f.GetCellType(sheet, ref)
+		if err != nil {
+			return "", "", fmt.Errorf("%s!%s: %w", sheet, ref, err)
+		}
+		if typ == excelize.CellTypeFormula { // computed text that is empty, as a pre-filled formula gives
+			return "", "", nil
+		}
+		return "", warnFormula, nil
 	}
 	typ, err := r.f.GetCellType(sheet, ref)
 	if err != nil {

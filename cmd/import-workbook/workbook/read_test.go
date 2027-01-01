@@ -231,6 +231,51 @@ func TestRead_ErrorCellsReadAsEmptyAndWarned(t *testing.T) {
 	require.Contains(t, row.Warnings[0], "#N/A")
 }
 
+func TestRead_RowOfOnlyUnreadableCellsIsKept(t *testing.T) {
+	t.Parallel()
+	name := workbooktest.CellOf(v1Sheet("Suppliers"), "Name", 10)
+	path := synthetic(t, func(f *excelize.File) {
+		require.NoError(t, f.SetCellValue("Suppliers", name, "to be replaced"))
+	})
+	workbooktest.SetRawCell(t, path, "Suppliers", name, "e", "#N/A")
+	b, err := workbook.Read(path)
+	require.NoError(t, err)
+	rows := sheetOf(t, b, "Suppliers").Rows
+	require.Len(t, rows, 4)
+	require.Equal(t, 10, rows[3].Number)
+	require.Empty(t, rows[3].Members)
+	require.Len(t, rows[3].Warnings, 1)
+}
+
+func TestRead_RowOfOnlyUncachedFormulasIsKept(t *testing.T) {
+	t.Parallel()
+	name := workbooktest.CellOf(v1Sheet("Suppliers"), "Name", 10)
+	b, err := workbook.Read(synthetic(t, func(f *excelize.File) {
+		require.NoError(t, f.SetCellFormula("Suppliers", name, "A9"))
+	}))
+	require.NoError(t, err)
+	rows := sheetOf(t, b, "Suppliers").Rows
+	require.Len(t, rows, 4)
+	require.Len(t, rows[3].Warnings, 1)
+}
+
+func TestRead_PrefilledFormulaWithAnEmptyResultIsNoRow(t *testing.T) {
+	t.Parallel()
+	name := workbooktest.CellOf(v1Sheet("Suppliers"), "Name", 10)
+	path := synthetic(t, func(f *excelize.File) {
+		require.NoError(t, f.SetCellValue("Suppliers", name, "to be replaced"))
+	})
+	f, err := excelize.OpenFile(path)
+	require.NoError(t, err)
+	require.NoError(t, f.SetCellValue("Suppliers", name, nil))
+	require.NoError(t, f.SetCellFormula("Suppliers", name, `IF(A10="","",A10)`)) // computed text, here empty
+	require.NoError(t, f.Save())
+	require.NoError(t, f.Close())
+	b, err := workbook.Read(path)
+	require.NoError(t, err)
+	require.Len(t, sheetOf(t, b, "Suppliers").Rows, 3)
+}
+
 func TestRead_PercentCellsScaleBy100(t *testing.T) {
 	t.Parallel()
 	cell := workbooktest.CellOf(v1Sheet("Products"), "GST %", 2)

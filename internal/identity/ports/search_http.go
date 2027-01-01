@@ -101,6 +101,11 @@ func handleSearch(log *slog.Logger, a app.Application) http.Handler {
 			IncludePersons:   includePersons,
 			IncludeTenants:   includeTenants,
 		})
+		if errors.Is(err, query.ErrSearchQueryTooLong) {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeSearchQueryTooLong,
+				"q parameter must be at most 100 characters")
+			return
+		}
 		if errors.Is(err, query.ErrSearchQueryTooShort) {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeSearchQueryTooShort,
 				"q parameter must be at least 2 characters")

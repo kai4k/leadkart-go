@@ -10,7 +10,8 @@ import (
 
 // ActorFromMetadata restores, onto the message's context, who started the work the message belongs to: the
 // person (HeaderActorID) and the RFC 8693 act claim of an operator impersonating a company
-// (HeaderActOperatorID, HeaderActSessionID, HeaderActReason). The outbox stamped them on the message from
+// (HeaderActOperatorID, HeaderActSessionID, HeaderActReason), and the request it belongs to
+// (HeaderCorrelationID). The outbox stamped them on the message from
 // its producer's context ([stampOutboxMetadata]), so a saga's later steps, which run on another module's
 // subscriber, write their rows and their own outbox messages as the same person and under the same claim
 // as the single transaction did (design X4E §7).
@@ -25,6 +26,9 @@ func ActorFromMetadata() message.HandlerMiddleware {
 			ctx := msg.Context()
 			if person := validUUIDHeader(msg, HeaderActorID); person != "" {
 				ctx = actor.WithPerson(ctx, person)
+			}
+			if id := validUUIDHeader(msg, HeaderCorrelationID); id != "" {
+				ctx = actor.WithCorrelation(ctx, id)
 			}
 			if claim, ok := actClaimOf(msg); ok {
 				ctx = actclaim.WithContext(ctx, claim)

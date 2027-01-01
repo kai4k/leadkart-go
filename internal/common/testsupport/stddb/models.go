@@ -123,6 +123,22 @@ type CommonOutbox struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+// no-author: written only by the row_history triggers, which name the actor
+type CommonRowHistory struct {
+	ID            int64
+	TableName     string
+	RowKey        json.RawMessage
+	TenantID      pgtype.UUID
+	ActorID       string
+	ActOperatorID *string
+	CorrelationID *string
+	DbRole        string
+	ChangedAt     pgtype.Timestamptz
+	Operation     string
+	OldValues     json.RawMessage
+	NewValues     json.RawMessage
+}
+
 // no-author: bytes only; the row that points at a file (documents upload, export request, employee document) carries the author
 type CommonStoredFile struct {
 	TenantID    string
@@ -2135,6 +2151,7 @@ type PlatformContactUpload struct {
 	ApprovalReason             *string
 	ApprovedByMembershipID     pgtype.UUID
 	ApprovedAt                 pgtype.Timestamptz
+	ApprovalBasePricePaisa     *int64
 }
 
 // The do-not-contact register: one row per phone number that was ever marked, the only holder of the mark. Platform-only. Never deleted (ADR 0071): a lift sets marked to false and moves the version.

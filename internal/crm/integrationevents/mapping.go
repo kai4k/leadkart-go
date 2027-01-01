@@ -333,6 +333,7 @@ func FromDomainEvent(d any) (Event, error) {
 			LeadID:               leadID,
 			TenantIDClaim:        tenantID,
 			Outcome:              e.Outcome.String(),
+			Connected:            e.Outcome.Connected(),
 			LoggedByMembershipID: loggedBy,
 			OccurredAtUTC:        e.At.UTC(),
 		}
