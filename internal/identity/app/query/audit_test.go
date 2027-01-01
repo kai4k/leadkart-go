@@ -2,6 +2,7 @@ package query_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
@@ -101,11 +102,11 @@ func TestListPlatformAccess_ProjectsThePayloadAndForwardsTheFilter(t *testing.T)
 	if len(r.accessArgs) != 1 || r.accessArgs[0].filter.OperatorID != op || r.accessArgs[0].limit != 21 || r.accessArgs[0].beforeID != uuid.Max {
 		t.Errorf("reader args = %+v", r.accessArgs)
 	}
-	// a row whose payload is not what the middleware writes still lists, with the typed fields empty
+	// a row whose payload does not parse is an error, never a row with an empty route and reason
 	r2 := &fakeAuditReader{accessEntries: []audit.Entry{{Action: audit.ActionPlatformScopeWrite, OccurredAtUTC: at, Stored: []byte(`not json`)}}}
-	page, err = query.NewListPlatformAccessHandler(r2).Handle(t.Context(), query.ListPlatformAccessQuery{})
-	if err != nil || len(page.Items) != 1 || page.Items[0].Route != "" {
-		t.Errorf("a malformed payload must list, empty: %+v err %v", page.Items, err)
+	var syntax *json.SyntaxError
+	if _, err = query.NewListPlatformAccessHandler(r2).Handle(t.Context(), query.ListPlatformAccessQuery{}); !errors.As(err, &syntax) {
+		t.Errorf("a malformed payload: err = %v, want the decode failure", err)
 	}
 	boom := errors.New("boom")
 	if _, err := query.NewListPlatformAccessHandler(&fakeAuditReader{accessErr: boom}).Handle(t.Context(), query.ListPlatformAccessQuery{}); !errors.Is(err, boom) {
@@ -187,18 +188,15 @@ func TestListAuditByTenant_CursorOverridesSentinel(t *testing.T) {
 	}
 }
 
-func TestListAuditByTenant_MalformedCursorIDFallsBackToSentinel(t *testing.T) {
+func TestListAuditByTenant_MalformedCursorIDIsInvalid(t *testing.T) {
 	t.Parallel()
 	r := &fakeAuditReader{}
-	h := query.NewListAuditEventsByTenantHandler(r)
-	if _, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{
+	_, err := query.NewListAuditEventsByTenantHandler(r).Handle(t.Context(), query.ListAuditEventsByTenantQuery{
 		TenantID: tenancy.ID(auditTenantUUID),
 		Cursor:   pagination.Cursor{SortValue: testNow, ID: "not-a-uuid"},
-	}); err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if !r.tenantArgs[0].before.Equal(pagination.FirstPageSortValue()) {
-		t.Errorf("before should fall back to sentinel; got %v", r.tenantArgs[0].before)
+	})
+	if !errors.Is(err, pagination.ErrInvalidCursor) || len(r.tenantArgs) != 0 {
+		t.Errorf("err = %v, reader calls = %d, want an invalid cursor and no call", err, len(r.tenantArgs))
 	}
 }
 
@@ -408,9 +406,9 @@ func TestListPlatformAccess_NamesTheOperatorsInOneLookup(t *testing.T) {
 	t.Parallel()
 	op1, op2 := uuid.New(), uuid.New()
 	reader := &fakeAuditReader{accessEntries: []audit.Entry{
-		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, UserID: op1, OccurredAtUTC: auditAt},
-		{ID: uuid.New(), Action: audit.ActionPlatformScopeWrite, UserID: op1, OccurredAtUTC: auditAt},
-		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, UserID: op2, OccurredAtUTC: auditAt},
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, UserID: op1, OccurredAtUTC: auditAt, Stored: []byte(`{}`)},
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeWrite, UserID: op1, OccurredAtUTC: auditAt, Stored: []byte(`{}`)},
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, UserID: op2, OccurredAtUTC: auditAt, Stored: []byte(`{}`)},
 	}}
 	actors := &fakeActors{names: map[person.ID]string{person.ID(op1.String()): "Staff One"}} // op2 has no name on file
 	page, err := query.NewListPlatformAccessHandler(reader, query.WithActors(actors)).Handle(t.Context(), query.ListPlatformAccessQuery{})
@@ -430,8 +428,8 @@ func TestListPlatformAccess_NamesTheOperatorsInOneLookup(t *testing.T) {
 func twoAuditEntries() []audit.Entry {
 	at := time.Date(2026, 11, 26, 9, 30, 0, 0, time.UTC)
 	return []audit.Entry{
-		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, OccurredAtUTC: at},
-		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, OccurredAtUTC: at.Add(-time.Minute)},
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, OccurredAtUTC: at, Stored: []byte(`{}`)},
+		{ID: uuid.New(), Action: audit.ActionPlatformScopeRead, OccurredAtUTC: at.Add(-time.Minute), Stored: []byte(`{}`)},
 	}
 }
 

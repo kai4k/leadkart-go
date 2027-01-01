@@ -1148,8 +1148,11 @@ func capabilitiesApp(t *testing.T) app.Application {
 	t.Cleanup(hc.Close)
 	mems := membershiptest.NewFakeRepository()
 	inner := query.NewGetCapabilitiesHandler(persontest.NewFakeRepository(), mems, roletest.NewFakeRepository())
+	companies := tenanttest.NewFakeRepository()
+	addAcme(t, companies)
 	var a app.Application
 	a.Queries.GetCapabilities = query.NewCachedGetCapabilitiesHandler(inner, hc, mems)
+	a.Queries.GetOwnPasswordPolicy = query.NewGetOwnPasswordPolicyHandler(companies)
 	return a
 }
 

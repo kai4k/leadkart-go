@@ -138,7 +138,10 @@ func (h ListAuditEventsByTenantHandler) Handle(ctx context.Context, q ListAuditE
 		return pagination.Page[AuditEventView]{}, errors.New("list_audit_by_tenant: tenant id required")
 	}
 	pageSize := pagination.ClampPageSize(q.PageSize)
-	beforeAt, beforeID := cursorOrAuditSentinel(q.Cursor)
+	beforeAt, beforeID, err := cursorOrAuditSentinel(q.Cursor)
+	if err != nil {
+		return pagination.Page[AuditEventView]{}, err
+	}
 
 	tenantUUID, err := uuid.Parse(q.TenantID.String())
 	if err != nil {
@@ -249,7 +252,10 @@ func (h ListAuditEventsByUserHandler) Handle(ctx context.Context, q ListAuditEve
 		return pagination.Page[AuditEventView]{}, errors.New("list_audit_by_user: user id required")
 	}
 	pageSize := pagination.ClampPageSize(q.PageSize)
-	beforeAt, beforeID := cursorOrAuditSentinel(q.Cursor)
+	beforeAt, beforeID, err := cursorOrAuditSentinel(q.Cursor)
+	if err != nil {
+		return pagination.Page[AuditEventView]{}, err
+	}
 
 	userUUID, err := uuid.Parse(q.UserID.String())
 	if err != nil {
@@ -346,7 +352,10 @@ func NewListPlatformAccessHandler(reader audit.Reader, opts ...AuditOption) List
 // Handle returns one page of platform-access rows.
 func (h ListPlatformAccessHandler) Handle(ctx context.Context, q ListPlatformAccessQuery) (pagination.Page[PlatformAccessView], error) {
 	pageSize := pagination.ClampPageSize(q.PageSize)
-	beforeAt, beforeID := cursorOrAuditSentinel(q.Cursor)
+	beforeAt, beforeID, err := cursorOrAuditSentinel(q.Cursor)
+	if err != nil {
+		return pagination.Page[PlatformAccessView]{}, err
+	}
 	//nolint:gosec // pageSize capped at 200 by ClampPageSize
 	entries, err := h.reader.ListPlatformAccess(ctx, q.Filter, beforeAt, beforeID, int32(pageSize+1))
 	if err != nil {
@@ -358,17 +367,11 @@ func (h ListPlatformAccessHandler) Handle(ctx context.Context, q ListPlatformAcc
 			ID: uuidStringOrEmpty(e.ID), Action: e.Action, OperatorPersonID: uuidStringOrEmpty(e.UserID),
 			TenantID: uuidStringOrEmpty(e.TenantID), OccurredAt: e.OccurredAtUTC, DurationMs: e.Duration.Milliseconds(),
 		}
-		// The payload is what the scope middleware wrote; a row that does not parse still lists.
-		var p struct {
-			Method  string            `json:"method"`
-			Route   string            `json:"route"`
-			PathIDs map[string]string `json:"path_ids"`
-			Status  int               `json:"status"`
-			Reason  string            `json:"reason"`
+		var p audit.ScopeAccess
+		if err := json.Unmarshal(e.Stored, &p); err != nil {
+			return pagination.Page[PlatformAccessView]{}, fmt.Errorf("list_platform_access: payload of row %s: %w", v.ID, err)
 		}
-		if json.Unmarshal(e.Stored, &p) == nil {
-			v.Method, v.Route, v.PathIDs, v.Status, v.Reason = p.Method, p.Route, p.PathIDs, p.Status, p.Reason
-		}
+		v.Method, v.Route, v.PathIDs, v.Status, v.Reason = p.Method, p.Route, p.PathIDs, p.Status, p.Reason
 		views = append(views, v)
 	}
 	page, err := pagination.BuildPage(views, pageSize, pagination.BindPlatform(pagination.ListIdentityPlatformAccess), func(v PlatformAccessView) pagination.Cursor {
@@ -433,19 +436,17 @@ func (h ListPlatformAccessHandler) nameOperators(ctx context.Context, items []Pl
 
 // ----- helpers --------------------------------------------------------------
 
-// cursorOrAuditSentinel decodes the keyset cursor to (occurred_at, id),
-// falling back to the audit package's first-page sentinel when empty or malformed.
-func cursorOrAuditSentinel(c pagination.Cursor) (time.Time, uuid.UUID) {
+// cursorOrAuditSentinel decodes the keyset cursor to (occurred_at, id); an empty cursor is the
+// first page's sentinel.
+func cursorOrAuditSentinel(c pagination.Cursor) (time.Time, uuid.UUID, error) {
 	if c.ID == "" && c.SortValue.IsZero() {
-		return pagination.FirstPageSortValue(), uuid.Max
+		return pagination.FirstPageSortValue(), uuid.Max, nil
 	}
 	id, err := uuid.Parse(c.ID)
 	if err != nil {
-		// Malformed cursor ID — fall back to sentinel (belt-and-braces;
-		// HTTP boundary should already reject invalid cursors).
-		return pagination.FirstPageSortValue(), uuid.Max
+		return time.Time{}, uuid.Nil, fmt.Errorf("%w: id: %w", pagination.ErrInvalidCursor, err)
 	}
-	return c.SortValue, id
+	return c.SortValue, id, nil
 }
 
 func entriesToViews(entries []audit.Entry) []AuditEventView {
