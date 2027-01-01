@@ -103,7 +103,7 @@ func TestOrderStockReserved_CarriesThePrintedBatchFacts(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, []integrationevents.ReservedAllocation{{
 		ProductID: uuid.MustParse(r.product.ID().String()), BatchID: uuid.MustParse(b.ID().String()), BatchNumber: "B-7",
-		ExpiryMonth: "2028-03", ManufacturedOn: "2026-01-01", MRPPaise: 12050, Quantity: 4,
+		ManufacturerName: "Acme", ExpiryMonth: "2028-03", ManufacturedOn: "2026-01-01", MRPPaise: 12050, Quantity: 4,
 	}}, held.Allocations)
 	require.Equal(t, fixedNow.UTC(), held.ReservedAtUTC)
 }

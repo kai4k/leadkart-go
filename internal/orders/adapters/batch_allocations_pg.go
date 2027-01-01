@@ -74,6 +74,7 @@ func (b *BatchAllocations) ReplaceCurrent(
 		ins.BatchIds = append(ins.BatchIds, bid)
 		ins.Quantities = append(ins.Quantities, r.Quantity)
 		ins.BatchNumbers = append(ins.BatchNumbers, r.BatchNumber)
+		ins.ManufacturerNames = append(ins.ManufacturerNames, r.ManufacturerName)
 		ins.ExpiryMonths = append(ins.ExpiryMonths, r.ExpiryMonth)
 		made := pgtype.Date{}
 		if r.ManufacturedOn != nil {
@@ -122,7 +123,7 @@ func (b *BatchAllocations) CurrentBatches(
 			pid := pgconv.UUIDFromPg(r.ProductID).String()
 			out[pid] = append(out[pid], quotation.LineBatch{
 				BatchID: pgconv.UUIDFromPg(r.BatchID).String(), BatchNumber: r.BatchNumber,
-				ExpiryMonth: r.ExpiryMonth, ManufacturedOn: made, MRPPaise: r.MrpPaise, Quantity: r.Quantity,
+				ManufacturerName: r.ManufacturerName, ExpiryMonth: r.ExpiryMonth, ManufacturedOn: made, MRPPaise: r.MrpPaise, Quantity: r.Quantity,
 			})
 		}
 		return nil

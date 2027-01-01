@@ -53,6 +53,7 @@ type Party struct {
 // Batch is one batch a line was served from.
 type Batch struct {
 	Number         string `json:"number"`
+	Manufacturer   string `json:"manufacturer"`
 	ExpiryMonth    string `json:"expiry_month"`
 	ManufacturedOn string `json:"manufactured_on"`
 	MRPPaise       int64  `json:"mrp_paise"`

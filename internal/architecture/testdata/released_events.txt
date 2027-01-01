@@ -1373,6 +1373,7 @@ inventory.order_stock_reserved.v1 allocations[].batch_id string required
 inventory.order_stock_reserved.v1 allocations[].batch_number string required
 inventory.order_stock_reserved.v1 allocations[].expiry_month string required
 inventory.order_stock_reserved.v1 allocations[].manufactured_on string optional
+inventory.order_stock_reserved.v1 allocations[].manufacturer_name string optional
 inventory.order_stock_reserved.v1 allocations[].mrp_paise integer required
 inventory.order_stock_reserved.v1 allocations[].product_id string required
 inventory.order_stock_reserved.v1 allocations[].quantity integer required

@@ -23,12 +23,13 @@ import (
 // domain struct's Go field names (state-based persistence, ADR 0063).
 
 type jsonLineBatch struct {
-	BatchID        string `json:"batch_id"`
-	BatchNumber    string `json:"batch_number"`
-	ExpiryMonth    string `json:"expiry_month"`
-	ManufacturedOn string `json:"manufactured_on,omitempty"`
-	MRPPaise       int64  `json:"mrp_paise"`
-	Quantity       int64  `json:"quantity"`
+	BatchID          string `json:"batch_id"`
+	BatchNumber      string `json:"batch_number"`
+	ExpiryMonth      string `json:"expiry_month"`
+	ManufacturerName string `json:"manufacturer_name"`
+	ManufacturedOn   string `json:"manufactured_on,omitempty"`
+	MRPPaise         int64  `json:"mrp_paise"`
+	Quantity         int64  `json:"quantity"`
 }
 
 type jsonLineItem struct {

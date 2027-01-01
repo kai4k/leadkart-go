@@ -46,12 +46,13 @@ type LineItemDto struct {
 
 // LineBatchDto is one batch on an invoice line; expiry_month is "YYYY-MM", manufactured_on "YYYY-MM-DD".
 type LineBatchDto struct {
-	BatchID        string `json:"batch_id"`
-	BatchNumber    string `json:"batch_number"`
-	ExpiryMonth    string `json:"expiry_month"`
-	ManufacturedOn string `json:"manufactured_on,omitzero"`
-	MRPPaise       int64  `json:"mrp_paise"`
-	Quantity       int64  `json:"quantity"`
+	BatchID          string `json:"batch_id"`
+	BatchNumber      string `json:"batch_number"`
+	ExpiryMonth      string `json:"expiry_month"`
+	ManufacturerName string `json:"manufacturer_name"`
+	ManufacturedOn   string `json:"manufactured_on,omitzero"`
+	MRPPaise         int64  `json:"mrp_paise"`
+	Quantity         int64  `json:"quantity"`
 }
 
 // SalesTaxDto is a sales document's GST by head (PUR-I26), embedded in the quotation, order and

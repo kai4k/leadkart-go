@@ -197,3 +197,28 @@ func TestHTTP_SalesReprintsKeepTheOpeningBillNote(t *testing.T) {
 	assert.JSONEq(t, seen, view())
 	assert.JSONEq(t, issued, f.Printed(t, tok, "credit-note/"+noteID))
 }
+
+// An invoice and the scheduled-drug register name the maker of the batch sold, not the product's maker today.
+func TestHTTP_InvoiceKeepsTheMaker(t *testing.T) {
+	t.Parallel()
+	r := hosttest.NewTxRigAt(t, newSourcesFixture(t), "maker")
+	f, tok := r.F, r.Tok
+	listed := f.AuthedJSON(t, http.MethodGet, "/api/v1/company/drug-schedule-classes", tok, nil)
+	var classes companysettingsports.ScheduleClassesDto
+	require.NoError(t, json.Unmarshal(listed.Body, &classes))
+	require.NotEmpty(t, classes.Items)
+	productID := hosttest.InvCreateProduct(t, f, tok, "MAKER-1", map[string]any{"drug_schedule": classes.Items[0].ID})
+	batchID := r.Batch(t, productID, "LOT-M1", 100)
+	o := r.ReadyOrder(t, []ordersports.QuotationLineRequest{hosttest.Line(productID, "MAKER-1")}, []string{batchID})
+	invoice := "invoice/" + hosttest.ReadOrder(t, f, tok, o.OrderID).InvoiceID
+
+	renamed := f.AuthedJSON(t, http.MethodPatch, "/api/v1/inventory/products/"+productID, tok,
+		invports.UpdateProductRequest{Manufacturer: hosttest.Ptr("Other Labs")})
+	f.WantStatus(t, "change the product's maker", renamed, http.StatusOK)
+
+	assert.Contains(t, f.Printed(t, tok, invoice), `"manufacturer":"Acme"`)
+	today := hosttest.PurchaseToday()
+	report := f.AuthedJSON(t, http.MethodGet, "/api/v1/orders/reports/scheduled-drug-sales?from="+today+"&to="+today, tok, nil)
+	f.WantStatus(t, "scheduled drug sales", report, http.StatusOK)
+	assert.Contains(t, string(report.Body), `"manufacturer":"Acme"`)
+}

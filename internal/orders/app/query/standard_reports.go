@@ -90,7 +90,7 @@ type ChequeBounceRow struct {
 }
 
 // ProductFact is what the inventory knows about a product.
-type ProductFact struct{ Manufacturer, DrugSchedule string }
+type ProductFact struct{ DrugSchedule string }
 
 // ProductFactsReader asks the inventory about products; an unknown id is absent from the answer.
 type ProductFactsReader interface {
@@ -234,7 +234,7 @@ func (h StandardReports) ScheduledDrugSales(ctx context.Context, q StandardRepor
 		ids = append(ids, r.ProductID)
 	}
 	slices.Sort(ids)
-	// shortcut: the schedule and manufacturer are the product's current ones, snapshot them on the invoice line when a product changes schedule
+	// the schedule is the product's current one; the maker is the one the batch was sold with
 	facts, err := h.products.ProductFacts(ctx, q.TenantID, slices.Compact(ids))
 	if err != nil {
 		return nil, fmt.Errorf("standard report: product facts: %w", err)
@@ -242,7 +242,7 @@ func (h StandardReports) ScheduledDrugSales(ctx context.Context, q StandardRepor
 	kept := rows[:0]
 	for _, r := range rows {
 		if f := facts[r.ProductID]; f.DrugSchedule != "" {
-			r.Manufacturer, r.DrugSchedule = f.Manufacturer, f.DrugSchedule
+			r.DrugSchedule = f.DrugSchedule
 			kept = append(kept, r)
 		}
 	}
@@ -256,7 +256,8 @@ func batchRows(docs []*ReportSaleDoc, offset int) []SaleRow {
 		day := expiry.BusinessDay(d.IssuedAt, offset)
 		row := func(it quotation.LineItem, b quotation.LineBatch) SaleRow {
 			return SaleRow{Doc: d, Day: day, ProductID: it.ProductID, SKU: it.SKU, Product: it.Description, HSN: it.HSN,
-				BatchID: b.BatchID, BatchNumber: b.BatchNumber, Expiry: b.ExpiryMonth}
+				BatchID: b.BatchID, BatchNumber: b.BatchNumber, Expiry: b.ExpiryMonth,
+				Manufacturer: b.ManufacturerName}
 		}
 		if d.Kind == string(invoicenumber.KindInvoice) {
 			if d.Cancelled {

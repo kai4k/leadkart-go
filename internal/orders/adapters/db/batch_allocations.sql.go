@@ -14,16 +14,16 @@ import (
 const insertOrderBatchAllocations = `-- name: InsertOrderBatchAllocations :exec
 INSERT INTO orders.order_batch_allocations (
     tenant_id, reservation_request_id, order_id, product_id, batch_id, quantity,
-    batch_number, expiry_month, manufactured_on, mrp_paise, reserved_at, created_by_membership_id
+    batch_number, manufacturer_name, expiry_month, manufactured_on, mrp_paise, reserved_at, created_by_membership_id
 )
 SELECT $1::uuid, $2::uuid, $3::uuid,
-       a.product_id, a.batch_id, a.quantity, a.batch_number, a.expiry_month, a.manufactured_on, a.mrp_paise,
+       a.product_id, a.batch_id, a.quantity, a.batch_number, a.manufacturer_name, a.expiry_month, a.manufactured_on, a.mrp_paise,
        $4::timestamptz, $5::uuid
 FROM   ROWS FROM (
            unnest($6::uuid[]), unnest($7::uuid[]), unnest($8::bigint[]),
-           unnest($9::text[]), unnest($10::text[]),
-           unnest($11::date[]), unnest($12::bigint[])
-       ) AS a(product_id, batch_id, quantity, batch_number, expiry_month, manufactured_on, mrp_paise)
+           unnest($9::text[]), unnest($10::text[]), unnest($11::text[]),
+           unnest($12::date[]), unnest($13::bigint[])
+       ) AS a(product_id, batch_id, quantity, batch_number, manufacturer_name, expiry_month, manufactured_on, mrp_paise)
 ON CONFLICT (tenant_id, reservation_request_id, batch_id) DO NOTHING
 `
 
@@ -37,6 +37,7 @@ type InsertOrderBatchAllocationsParams struct {
 	BatchIds              []pgtype.UUID
 	Quantities            []int64
 	BatchNumbers          []string
+	ManufacturerNames     []string
 	ExpiryMonths          []string
 	ManufacturedOns       []pgtype.Date
 	Mrps                  []int64
@@ -54,6 +55,7 @@ func (q *Queries) InsertOrderBatchAllocations(ctx context.Context, arg InsertOrd
 		arg.BatchIds,
 		arg.Quantities,
 		arg.BatchNumbers,
+		arg.ManufacturerNames,
 		arg.ExpiryMonths,
 		arg.ManufacturedOns,
 		arg.Mrps,
@@ -62,7 +64,7 @@ func (q *Queries) InsertOrderBatchAllocations(ctx context.Context, arg InsertOrd
 }
 
 const listCurrentOrderBatchAllocations = `-- name: ListCurrentOrderBatchAllocations :many
-SELECT product_id, batch_id, quantity, batch_number, expiry_month, manufactured_on, mrp_paise
+SELECT product_id, batch_id, quantity, batch_number, manufacturer_name, expiry_month, manufactured_on, mrp_paise
 FROM   orders.order_batch_allocations
 WHERE  tenant_id = $1
 AND    reservation_request_id = $2
@@ -78,13 +80,14 @@ type ListCurrentOrderBatchAllocationsParams struct {
 }
 
 type ListCurrentOrderBatchAllocationsRow struct {
-	ProductID      pgtype.UUID
-	BatchID        pgtype.UUID
-	Quantity       int64
-	BatchNumber    string
-	ExpiryMonth    string
-	ManufacturedOn pgtype.Date
-	MrpPaise       int64
+	ProductID        pgtype.UUID
+	BatchID          pgtype.UUID
+	Quantity         int64
+	BatchNumber      string
+	ManufacturerName string
+	ExpiryMonth      string
+	ManufacturedOn   pgtype.Date
+	MrpPaise         int64
 }
 
 // The batches of the order's current reservation request, first expiry first; reads the primary key's prefix.
@@ -102,6 +105,7 @@ func (q *Queries) ListCurrentOrderBatchAllocations(ctx context.Context, arg List
 			&i.BatchID,
 			&i.Quantity,
 			&i.BatchNumber,
+			&i.ManufacturerName,
 			&i.ExpiryMonth,
 			&i.ManufacturedOn,
 			&i.MrpPaise,

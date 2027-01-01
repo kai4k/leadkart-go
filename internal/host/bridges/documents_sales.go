@@ -369,7 +369,7 @@ func invoiceLines(v *ordersquery.InvoiceView) ([]documentsquery.LineFacts, error
 		}
 		for _, batch := range it.Batches {
 			line.Batches = append(line.Batches, documentsquery.BatchFacts{
-				Number: batch.BatchNumber, ExpiryMonth: batch.ExpiryMonth, ManufacturedOn: batch.ManufacturedOn,
+				Number: batch.BatchNumber, Manufacturer: batch.ManufacturerName, ExpiryMonth: batch.ExpiryMonth, ManufacturedOn: batch.ManufacturedOn,
 				MRPPaise: batch.MRPPaise, Quantity: int64(batch.Quantity),
 			})
 		}
