@@ -261,6 +261,9 @@ func seedRealisticOrders(t *testing.T, tid tenancy.ID) {
 	require.NoError(t, adapterstest.SeedHomeCompany(ctx, owner, tenancy.ID(tid.String()), realisticOrders))
 	pgtest.Analyze(t, owner, "orders.orders", "orders.payments", "orders.receipts", "orders.invoices", "orders.receivables", "orders.sales_ledger", "orders.target_plans", "orders.target_plan_lines")
 	pgtest.SeedTail(t, owner, tail, tailed...)
+	// autovacuum marks a real table's pages all-visible, which is what prices an index-only scan
+	_, err = owner.Exec(ctx, `VACUUM orders.orders`)
+	require.NoError(t, err)
 }
 
 // The Home statements as the application runs them, under RLS: the month count and the
@@ -370,7 +373,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		"HomeRecentOrdersOfLeads": {{indexes: byLead, restricted: true}},
 		// plan 2 Task 11 (F28): the newest receipts and the newest payments, each arm walking its index in the list's order
 		// under its LIMIT, then one sort of at most 2 x row_limit rows; a payment's order is a key probe
-		"HomeRecentPayments": {{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date", "orders_pkey"},
+		"HomeRecentPayments": {{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date"},
 			orderedArms: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date"}, boundedSort: true}},
 		// a scope: per lead, its newest payments and its newest receipts, each walked in the list's order under its LIMIT
 		// (fix round, review M6: the payments arm read and sorted each lead's whole payment history through its orders),
