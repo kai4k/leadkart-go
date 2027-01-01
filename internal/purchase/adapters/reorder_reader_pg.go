@@ -17,15 +17,24 @@ type ReorderReader struct{ *Reader }
 
 var _ query.ReorderReader = ReorderReader{}
 
-// MaterialsBelowReorder lists active packing material at or under its reorder level, the lowest first.
-func (r ReorderReader) MaterialsBelowReorder(ctx context.Context, tenantID tenancy.ID, limit int) ([]query.LowStockItem, error) {
+// MaterialsBelowReorder lists active packing material under its reorder level once onOrder is counted, the
+// lowest first.
+func (r ReorderReader) MaterialsBelowReorder(ctx context.Context, tenantID tenancy.ID, onOrder map[string]int64, limit int) ([]query.LowStockItem, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return nil, err
 	}
+	ids, qtys := make([]pgtype.UUID, 0, len(onOrder)), make([]int64, 0, len(onOrder))
+	for s, qty := range onOrder {
+		id, perr := parseID("item id", s)
+		if perr != nil {
+			return nil, fmt.Errorf("purchase reader: %w", perr)
+		}
+		ids, qtys = append(ids, pgconv.PgUUID(id)), append(qtys, qty)
+	}
 	out := []query.LowStockItem{}
 	err = r.read(ctx, tenantID, func(q *db.Queries) error {
-		rows, qerr := q.MaterialsBelowReorder(ctx, db.MaterialsBelowReorderParams{TenantID: tid, RowLimit: int32(limit)}) //nolint:gosec // bounded by query.ReorderLimit
+		rows, qerr := q.MaterialsBelowReorder(ctx, db.MaterialsBelowReorderParams{TenantID: tid, OnOrderIds: ids, OnOrderQty: qtys, RowLimit: int32(limit)}) //nolint:gosec // bounded by query.ReorderLimit
 		for _, x := range rows {
 			out = append(out, query.LowStockItem{ItemID: idStr(x.ID), Name: x.Name, OnHand: x.QuantityOnHand, ReorderLevel: x.ReorderLevel})
 		}
@@ -35,14 +44,14 @@ func (r ReorderReader) MaterialsBelowReorder(ctx context.Context, tenantID tenan
 }
 
 // OpenOrderQty is what is on order and not yet received, per item of one kind.
-func (r ReorderReader) OpenOrderQty(ctx context.Context, tenantID tenancy.ID, kind string, itemIDs []string) (map[string]int64, error) {
+func (r ReorderReader) OpenOrderQty(ctx context.Context, tenantID tenancy.ID, kind string) (map[string]int64, error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]int64{}
 	err = r.read(ctx, tenantID, func(q *db.Queries) error {
-		rows, qerr := q.OpenOrderQuantities(ctx, db.OpenOrderQuantitiesParams{TenantID: tid, Kind: kind, ItemIds: itemIDs})
+		rows, qerr := q.OpenOrderQuantities(ctx, db.OpenOrderQuantitiesParams{TenantID: tid, Kind: kind})
 		for _, x := range rows {
 			out[x.ItemID] = x.OpenQty
 		}

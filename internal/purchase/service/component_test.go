@@ -570,7 +570,7 @@ func (fakeQuarantine) RebatchedFrom(context.Context, tenancy.ID, string) ([]stri
 
 type fakeLowStock struct{}
 
-func (fakeLowStock) ProductsBelowReorder(context.Context, tenancy.ID, time.Time, int) ([]purchasequery.LowStockItem, error) {
+func (fakeLowStock) ProductsBelowReorder(context.Context, tenancy.ID, time.Time, map[string]int64, int) ([]purchasequery.LowStockItem, error) {
 	return nil, nil
 }
 

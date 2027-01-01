@@ -19447,9 +19447,9 @@ paths:
       summary: What to order
       description: |
         Products under their reorder level counting sellable stock (the Inventory low-stock rule) and
-        packing material at or under its reorder level, less what is on order and not yet received, with
+        packing material under its reorder level, both counting what is on order and not yet received, with
         the quantity that takes each back to its level and its last supplier, rate and date. The lowest
-        stock first, at most 100 of each kind. Gate `purchase.orders.read`.
+        stock first, at most 100 of each kind (`truncated` says there were more). Gate `purchase.orders.read`.
       parameters:
         - name: as_of
           in: query
@@ -19463,8 +19463,9 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, truncated]
                 properties:
+                  truncated: { type: boolean, description: More items of a kind need ordering than the answer lists. }
                   items:
                     type: array
                     items:

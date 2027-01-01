@@ -125,13 +125,16 @@ VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT DO NOTHING;
 
 -- name: MaterialsBelowReorder :many
--- Reorder suggestions: active packing material at or under its reorder level, the lowest first.
+-- Reorder suggestions: active packing material under its reorder level once what is on order
+-- (on_order_ids[i] has on_order_qty[i]) is counted, the lowest first: a covered item takes no slot.
 SELECT id, name, quantity_on_hand, reorder_level
 FROM   purchase.materials
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    is_active
 AND    reorder_level > 0
-AND    quantity_on_hand <= reorder_level
+AND    quantity_on_hand
+       + COALESCE((sqlc.arg('on_order_qty')::bigint[])[array_position(sqlc.arg('on_order_ids')::uuid[], id)], 0)
+       < reorder_level
 ORDER  BY quantity_on_hand - reorder_level, id
 LIMIT  sqlc.arg('row_limit');
 
@@ -145,7 +148,6 @@ CROSS  JOIN LATERAL jsonb_array_elements(o.lines) AS l(e)
 WHERE  o.tenant_id = sqlc.arg('tenant_id')
 AND    o.state IN ('placed', 'part_received')
 AND    (l.e ->> 'kind') = sqlc.arg('kind')::text
-AND    (l.e ->> 'item_id') = ANY (sqlc.arg('item_ids')::text[])
 GROUP  BY 1;
 
 -- name: LastPurchasesOfItems :many

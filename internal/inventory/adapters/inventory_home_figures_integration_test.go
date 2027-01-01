@@ -115,6 +115,14 @@ func TestHomeFacts_StockAlerts_CountPerKind_AndNameTheFirstFew(t *testing.T) {
 	require.EqualValues(t, 10, low.Quantity)
 	require.EqualValues(t, 50, low.ReorderLevel)
 
+	// What is on order counts towards the level, before the limit takes its rows.
+	open, err := facts.ProductsBelowReorder(t.Context(), tenancy.ID(tid), today, nil, 10)
+	require.NoError(t, err)
+	require.Len(t, open, 1)
+	covered, err := facts.ProductsBelowReorder(t.Context(), tenancy.ID(tid), today, map[string]int64{pb.String(): 40}, 10)
+	require.NoError(t, err)
+	require.Empty(t, covered)
+
 	names, err := facts.ProductNames(t.Context(), tenancy.ID(tid), []string{pa.String(), pb.String(), ids.NewV7().String()})
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{pa.String(): "Product AZEE", pb.String(): "Product LOW"}, names)
@@ -171,6 +179,7 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 		"tenant_id": tid, "today": time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC),
 		"horizon": time.Date(2027, 11, 24, 0, 0, 0, 0, time.UTC), "min_sellable": time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC),
 		"per_kind": int32(3), "ids": products,
+		"on_order_ids": nil, "on_order_qty": nil, // as Home sends them
 	}
 	// The held list reads the held batches only, through one of the two partial indexes over exactly
 	// those rows (idx_batches_tenant_held for this list, idx_batches_tenant_quarantined for the C-7

@@ -61,7 +61,8 @@ LIMIT  sqlc.arg('per_kind');
 -- name: HomeStockLow :many
 -- Active products under their reorder level, counting only sellable units (on hand less
 -- quarantined, expiry not before min_sellable, an MRP and a batch number: what FEFO may reserve): how many in all and the lowest per_kind
--- first. Bounded by the products that carry a reorder level. A product's batches are found by
+-- first. on_order_qty[i] units of on_order_ids[i] count towards the level, so a product covered by open
+-- purchase orders takes no slot of the reorder suggestions (the Home passes none). Bounded by the products that carry a reorder level. A product's batches are found by
 -- the product alone: fk_batches_product_same_tenant (product_id, tenant_id) makes every batch of
 -- p p's company's, and with `b.tenant_id = p.tenant_id` the generic plan ANDed each product's
 -- batches with the company's whole stocked range.
@@ -81,7 +82,9 @@ FROM (
     AND    p.is_active
     AND    p.reorder_level > 0
     GROUP  BY p.id, p.name, p.reorder_level
-    HAVING COALESCE(SUM(b.quantity_on_hand - b.quantity_quarantined), 0) < p.reorder_level
+    HAVING COALESCE(SUM(b.quantity_on_hand - b.quantity_quarantined), 0)
+           + COALESCE((sqlc.arg('on_order_qty')::bigint[])[array_position(sqlc.arg('on_order_ids')::uuid[], p.id)], 0)
+           < p.reorder_level
 ) low
 ORDER BY stock_on_hand, product_id
 LIMIT sqlc.arg('per_kind');

@@ -62,3 +62,26 @@ func TestMaterialRepository_TheNameIsUniquePerCompany(t *testing.T) {
 	})
 	require.ErrorIs(t, err, material.ErrNameTaken)
 }
+
+// Packing material already on order up to its level is left out before the limit takes its rows.
+func TestReorderReader_MaterialsCountWhatIsOnOrder(t *testing.T) {
+	t.Parallel()
+	pool := purchasePool(t)
+	repo := adapters.NewMaterialRepository(pool, pg.NewTransactor(pool))
+	reader := adapters.ReorderReader{Reader: adapters.NewReader(pool, pg.NewTransactor(pool))}
+	tid := tenancy.ID(ids.NewV7().String())
+	add := func(name string) string {
+		t.Helper()
+		m, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tid, Actor: memberid.ID(ids.NewV7().String()),
+			Details: material.Details{Name: name, Unit: "nos", HSN: "7310", GSTRateBps: 1800, ReorderLevel: 10}, Now: time.Now().UTC()})
+		require.NoError(t, err)
+		require.NoError(t, repo.Add(t.Context(), m))
+		return m.ID().String()
+	}
+	covered, short := add("Box"), add("Carton")
+
+	got, err := reader.MaterialsBelowReorder(t.Context(), tid, map[string]int64{covered: 10, short: 9}, 1)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, short, got[0].ItemID)
+}

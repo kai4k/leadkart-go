@@ -22,9 +22,9 @@ type LowStockProduct struct {
 
 // ProductsBelowReorderReader lists the active products under their reorder level on today, counting
 // sellable units only (on hand less quarantined, expiry not before the company's sellable bound); the
-// lowest stock first, at most limit. It is the read the Home's low-stock alert makes, so the two agree.
+// lowest stock first, at most limit. onOrder (units by product id) counts towards the level. It is the read the Home's low-stock alert makes, so the two agree.
 type ProductsBelowReorderReader interface {
-	ProductsBelowReorder(ctx context.Context, tenantID tenancy.ID, today time.Time, limit int) ([]LowStockProduct, error)
+	ProductsBelowReorder(ctx context.Context, tenantID tenancy.ID, today time.Time, onOrder map[string]int64, limit int) ([]LowStockProduct, error)
 }
 
 // ProductsBelowReorderHandler answers Purchase's reorder question from the one low-stock read.
@@ -44,6 +44,7 @@ func NewProductsBelowReorderHandler(reader ProductsBelowReorderReader) ProductsB
 type ProductsBelowReorderQuery struct {
 	TenantID tenancy.ID
 	Today    time.Time
+	OnOrder  map[string]int64
 	Limit    int
 }
 
@@ -55,7 +56,7 @@ func (h ProductsBelowReorderHandler) Handle(ctx context.Context, q ProductsBelow
 	if q.Limit < 1 || q.Limit > MaxBelowReorder {
 		return nil, fmt.Errorf("products below reorder: limit must be 1 to %d", MaxBelowReorder)
 	}
-	out, err := h.reader.ProductsBelowReorder(ctx, q.TenantID, q.Today, q.Limit)
+	out, err := h.reader.ProductsBelowReorder(ctx, q.TenantID, q.Today, q.OnOrder, q.Limit)
 	if err != nil {
 		return nil, fmt.Errorf("products below reorder: %w", err)
 	}
