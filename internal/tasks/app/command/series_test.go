@@ -86,7 +86,7 @@ func TestSeries_ChangeKeepsAnotherEditMadeAfterTheRead(t *testing.T) {
 		other func(*taskseries.Definition)
 		err   error
 	}{
-		"another field":     {func(d *taskseries.Definition) { d.Title = "Count cold room" }, nil},
+		"another field":    {func(d *taskseries.Definition) { d.Title = "Count cold room" }, nil},
 		"the people on it": {func(d *taskseries.Definition) { d.AssigneeID = successor }, command.ErrSeriesChanged},
 	} {
 		tenantID := tenancy.ID(uuid.NewString())
