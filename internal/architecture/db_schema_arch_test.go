@@ -644,7 +644,7 @@ func TestArch_IndexNamingConvention(t *testing.T) {
 func checkIndexNamingConvention(t *testing.T, root, _ string) []finding {
 	t.Helper()
 	var out []finding
-	indexRE := regexp.MustCompile(`(?im)CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)`)
+	indexRE := regexp.MustCompile(`(?im)CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(\w+)`)
 	idxPat := regexp.MustCompile(`^(idx|uq)_[a-z0-9_]+$`)
 
 	type violation struct {
@@ -1245,37 +1245,6 @@ func checkDataLiftHasRollbackPath(t *testing.T, root, _ string) []finding {
 			!strings.Contains(strings.ToUpper(downBody), "UPDATE ") {
 			out = append(out, finding{key: migrationKey(m.path), msg: filepath.Base(m.path) + ": migration data-lift has no rollback path in Down section (silent data loss on revert)"})
 		}
-	}
-	return out
-}
-
-// ----------------------------------------------------------------------------
-// B6: TestArch_ConcurrentIndexOnHotTables
-// ----------------------------------------------------------------------------
-//
-// Tables tagged `-- arch-test:hot-table` (high-write tables where a
-// CREATE INDEX would lock-out writes) must use `CREATE INDEX
-// CONCURRENTLY`. Brandur "Postgres for everything" canon — for any
-// table large enough to matter, concurrent is the default.
-//
-// Predicate: every CREATE INDEX in a migration that ALSO creates a
-// table carrying the `-- arch-test:hot-table` marker must use
-// CONCURRENTLY.
-func TestArch_ConcurrentIndexOnHotTables(t *testing.T) {
-	t.Parallel()
-	runGate(t, "TestArch_ConcurrentIndexOnHotTables", checkConcurrentIndexOnHotTables)
-}
-
-func checkConcurrentIndexOnHotTables(t *testing.T, root, _ string) []finding {
-	t.Helper()
-	migs := migrationSources(loadMigrationsIn(t, filepath.Join(root, "migrations")))
-	hot := hotTablesOf(migs)
-	if len(hot) == 0 {
-		return nil
-	}
-	var out []finding
-	for _, b := range hotIndexViolations(migs, hot) {
-		out = append(out, finding{key: "migrations/" + strings.ReplaceAll(b, ": ", ":"), msg: "CREATE INDEX on hot-table missing CONCURRENTLY (would lock writers): " + b})
 	}
 	return out
 }

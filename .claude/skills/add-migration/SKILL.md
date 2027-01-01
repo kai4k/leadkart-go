@@ -22,6 +22,10 @@ breaks in a way that looks unrelated. This skill runs the chain in order.
 
 2. **Write the SQL.** `migrations/*.sql`, always both `-- +goose Up` and
    `-- +goose Down`. A migration with no working `Down` is a finding.
+   - An index added to or dropped from an existing table is `CONCURRENTLY`, alone
+     in a `-- +goose NO TRANSACTION` migration, each section doing `DROP INDEX
+     CONCURRENTLY IF EXISTS` before `CREATE INDEX CONCURRENTLY` (no `IF NOT
+     EXISTS`).
    - `-- +goose StatementBegin` / `-- +goose StatementEnd` around any
      statement goose's naive splitter would cut — function bodies,
      dollar-quoted blocks, multi-statement DO blocks.
