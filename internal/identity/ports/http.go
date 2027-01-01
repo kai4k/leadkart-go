@@ -3,6 +3,7 @@ package ports
 import (
 	"encoding/json"
 	"errors"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"log/slog"
 	"math"
 	"net/http"
@@ -586,10 +587,10 @@ const deviceLabelMaxLen = 128
 
 func resolveDeviceLabel(supplied string, r *http.Request) string {
 	if v := strings.TrimSpace(supplied); v != "" {
-		return truncateLabel(v)
+		return boundLabel(v)
 	}
 	if ua := strings.TrimSpace(r.UserAgent()); ua != "" {
-		return truncateLabel(ua)
+		return boundLabel(ua)
 	}
 	if ip := httpmw.ClientIPFromContext(r.Context()); ip != "" {
 		return ip
@@ -597,11 +598,10 @@ func resolveDeviceLabel(supplied string, r *http.Request) string {
 	return "Unknown device"
 }
 
-func truncateLabel(s string) string {
-	if len(s) <= deviceLabelMaxLen {
-		return s
-	}
-	return s[:deviceLabelMaxLen]
+// boundLabel makes a caller's text storable: a User-Agent may hold any bytes, and a cut must not
+// leave half a character.
+func boundLabel(s string) string {
+	return textlimit.Cut(strings.ToValidUTF8(s, ""), deviceLabelMaxLen, deviceLabelMaxLen)
 }
 
 // handleLoginChallenge answers a signed sign-in captcha (ADR 0093), in the ALTCHA widget's own

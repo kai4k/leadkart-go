@@ -217,3 +217,11 @@ func TestNewSession_ReasonIsTrimmedBeforeTheLengthCheckAndStoredTrimmed(t *testi
 		t.Errorf("exactly 10 characters once trimmed was refused: %v", err)
 	}
 }
+
+func TestNewSession_CountsTheReasonInCharacters(t *testing.T) {
+	t.Parallel()
+	_, err := impersonation.NewSession(impersonation.ID(ids.NewV7().String()), "op-1", "tenant-1", "जाँचा", time.Hour, fixedNow)
+	if err == nil {
+		t.Fatal("five characters passed the ten-character audit minimum")
+	}
+}

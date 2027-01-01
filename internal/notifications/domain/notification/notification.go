@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -128,6 +129,12 @@ type NewInput struct {
 	Now                   time.Time
 }
 
+// TitleMax and BodyMax bound the two texts, in characters, as their columns do.
+const (
+	TitleMax = 200
+	BodyMax  = 2000
+)
+
 // New constructs an unread Notification. Title is required; Body is
 // optional (some notifications are title-only).
 func New(in NewInput) (*Notification, error) {
@@ -147,8 +154,8 @@ func New(in NewInput) (*Notification, error) {
 	if title == "" {
 		return nil, fmt.Errorf("%w: title required", ErrInvalid)
 	}
-	if len(title) > 200 {
-		return nil, fmt.Errorf("%w: title max 200 chars (got %d)", ErrInvalid, len(title))
+	if utf8.RuneCountInString(title) > TitleMax {
+		return nil, fmt.Errorf("%w: title max %d chars (got %d)", ErrInvalid, TitleMax, utf8.RuneCountInString(title))
 	}
 	if in.Now.IsZero() {
 		return nil, fmt.Errorf("%w: now required", ErrInvalid)

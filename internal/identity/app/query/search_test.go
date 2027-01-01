@@ -3,6 +3,7 @@ package query_test
 import (
 	"context"
 	"errors"
+	"github.com/stretchr/testify/require"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -82,19 +83,6 @@ func TestSearch_RejectsShortQuery(t *testing.T) {
 				t.Fatalf("err = %v, want ErrSearchQueryTooShort", err)
 			}
 		})
-	}
-}
-
-func TestSearch_LongQueryClampedTo100(t *testing.T) {
-	t.Parallel()
-	idx := &fakeSearchIndex{}
-	h := query.NewSearchHandler(idx)
-	long := strings.Repeat("a", 150)
-	if _, err := h.Handle(t.Context(), query.SearchQuery{Q: long, IncludePersons: true}); err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if got := idx.personsCapturedQ; len(got) != 100 {
-		t.Errorf("captured q len = %d, want 100", len(got))
 	}
 }
 
@@ -311,4 +299,13 @@ func TestCachedSearch_PartialResultIsNotCached(t *testing.T) {
 	if got := idx.personsCalls.Load(); got != 2 {
 		t.Errorf("personsCalls = %d, want 2", got)
 	}
+}
+
+func TestSearch_RejectsTooLongAQueryByCharacters(t *testing.T) {
+	t.Parallel()
+	h := query.NewSearchHandler(&fakeSearchIndex{})
+	_, err := h.Handle(t.Context(), query.SearchQuery{Q: strings.Repeat("क", 101)})
+	require.ErrorIs(t, err, query.ErrSearchQueryTooLong)
+	_, err = h.Handle(t.Context(), query.SearchQuery{Q: strings.Repeat("क", 100)})
+	require.NoError(t, err)
 }

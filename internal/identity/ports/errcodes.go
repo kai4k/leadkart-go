@@ -517,7 +517,7 @@ const (
 	// fewer than 2 characters after trim. 400 surface.
 	ErrCodeSearchQueryTooShort = "search_query_too_short"
 
-	// ErrCodeSearchQueryTooLong — GET /v1/users/search ?q= was over 100
+	// ErrCodeSearchQueryTooLong — GET /v1/search or /v1/users/search ?q= was over 100
 	// characters after trim. 400 surface.
 	ErrCodeSearchQueryTooLong = "search_query_too_long"
 
