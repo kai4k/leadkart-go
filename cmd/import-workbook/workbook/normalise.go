@@ -3,6 +3,7 @@ package workbook
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -183,11 +184,17 @@ func digits(f float64) string {
 	return strconv.FormatFloat(rounded, 'f', -1, 64)
 }
 
-// moneyText drops the ₹ sign and the grouping commas (Indian or Western) of a money cell typed as text.
+// groupedAmount is an amount whose commas group thousands, the Indian way or the Western way.
+var groupedAmount = regexp.MustCompile(`^-?(\d{1,2}(,\d{2})*,\d{3}|\d{1,3}(,\d{3})+)(\.\d+)?$`)
+
+// moneyText drops the ₹ sign and the grouping commas of a money cell typed as text. Any other comma
+// stays, so the server refuses "12,50" rather than reading 1250.
 func moneyText(raw string) string {
-	s := strings.ReplaceAll(raw, "₹", "")
-	s = strings.ReplaceAll(s, ",", "")
-	return strings.TrimSpace(s)
+	s := strings.TrimSpace(strings.ReplaceAll(raw, "₹", ""))
+	if groupedAmount.MatchString(s) {
+		return strings.ReplaceAll(s, ",", "")
+	}
+	return s
 }
 
 // formatCode is a number format code without its quoted text, bracketed sections ([$-409], [Red])

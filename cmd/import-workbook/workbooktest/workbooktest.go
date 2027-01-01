@@ -155,10 +155,50 @@ func Build(seed int64, size Size) *excelize.File {
 func Write(tb testing.TB, f *excelize.File) string {
 	tb.Helper()
 	path := filepath.Join(tb.TempDir(), "synthetic-v1.xlsx")
-	if err := f.SaveAs(path); err != nil {
+	if err := Save(f, path); err != nil {
 		tb.Fatalf("workbooktest: save: %v", err)
 	}
 	return path
+}
+
+// typedFormula is a formula cell with no stored value as excelize writes it: typed as computed text.
+var typedFormula = regexp.MustCompile(`(<c [^>]*?) t="str"(><f>[^<]*</f></c>)`)
+
+// Save writes f to path, a formula with no stored value left untyped, as openpyxl writes one:
+// typed as computed text it reads as a formula whose result is empty.
+func Save(f *excelize.File, path string) error {
+	saved, err := f.WriteToBuffer()
+	if err != nil {
+		return err
+	}
+	zr, err := zip.NewReader(bytes.NewReader(saved.Bytes()), int64(saved.Len()))
+	if err != nil {
+		return err
+	}
+	var out bytes.Buffer
+	zw := zip.NewWriter(&out)
+	for _, e := range zr.File {
+		rc, err := e.Open()
+		if err != nil {
+			return err
+		}
+		body, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			return err
+		}
+		w, err := zw.Create(e.Name)
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(typedFormula.ReplaceAll(body, []byte("$1$2"))); err != nil {
+			return err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	return os.WriteFile(path, out.Bytes(), 0o600)
 }
 
 // CellOf is the cell reference of column name on row (1-based, the header is row 1) of sheet s.
