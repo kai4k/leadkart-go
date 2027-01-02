@@ -22,6 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog/calllogtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadsettings/leadsettingstest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
@@ -206,8 +207,8 @@ func newAccessWorld(t *testing.T) *accessWorld {
 		Commands: app.Commands{
 			BulkAssignLeads:       command.NewBulkAssignLeadsHandler(assign, w.leads, inlineUoW{}, uuid.NewString),
 			AssignLead:            assign,
-			CreateLead:            command.NewCreateLeadHandler(w.leads, w.leads, history, crmleadtest.InlineTenantUoW{}, fakeDirectory{}, now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }),
-			UpdateLeadProfile:     command.NewUpdateLeadProfileHandler(w.leads, w.leads, crmleadtest.InlineTenantUoW{}, now),
+			CreateLead:            command.NewCreateLeadHandler(w.leads, w.leads, history, leadsettingstest.NewFakeRepository(), crmleadtest.InlineTenantUoW{}, fakeDirectory{}, now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }),
+			UpdateLeadProfile:     command.NewUpdateLeadProfileHandler(w.leads, w.leads, leadsettingstest.NewFakeRepository(), crmleadtest.InlineTenantUoW{}, now),
 			ChangeLeadStage:       command.NewChangeLeadStageHandler(w.leads, now),
 			ChangeLeadTemperature: command.NewChangeLeadTemperatureHandler(w.leads, now),
 			LogCall:               command.NewLogCallHandler(w.leads, calls, crmleadtest.InlineTenantUoW{}, now, func() calllog.ID { return calllog.ID(uuid.NewString()) }),

@@ -58,7 +58,7 @@ var leadsList = &listquery.ListSpec{
 	},
 	Filters: []string{
 		"stage", "temperature", "source", "city", "district", "state", "pincode", "business_type",
-		"medicine_system", "product_range", "dosage_form", "name", "phone", "gstin",
+		"medicine_system", "product_range", "dosage_form", "tag", "name", "phone", "gstin",
 		"created_from", "created_to", "converted_from", "converted_to", "last_contacted_from", "last_contacted_to",
 		"not_contacted_since", "follow_up", "has_phone", "has_gst", "has_drug_licence", "owner", "team",
 		"missing", "handover",

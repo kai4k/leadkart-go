@@ -52,6 +52,9 @@ const (
 	ListCrmLeadNotes           = "crm.lead_notes"
 	ListCrmReminderAssignments = "crm.reminder_assignments"
 	ListCrmClosedReminders     = "crm.closed_reminders"
+	ListCrmCampaigns           = "crm.campaigns"
+	ListCrmCampaignLeads       = "crm.campaign_leads"
+	ListCrmWebEnquiries        = "crm.web_enquiries"
 	// tasks
 	ListTasksWorkItems   = "tasks.work_items"
 	ListTasksSeries      = "tasks.series"

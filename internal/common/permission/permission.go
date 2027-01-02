@@ -147,6 +147,8 @@ type crmPermissions struct {
 	Leads             crmLeadsPermissions
 	DistributionRules crmDistributionRulesPermissions
 	Customers         crmCustomersPermissions
+	LeadSettings      crmLeadSettingsPermissions
+	Campaigns         crmCampaignsPermissions
 }
 
 // crmCustomersPermissions: Import lands the company's customers through the workbook importer's
@@ -178,6 +180,12 @@ type platformMarketplaceCataloguePermissions struct{ Manage string }
 
 // crmDistributionRulesPermissions gates a company's lead distribution rules.
 type crmDistributionRulesPermissions struct{ Manage string }
+
+// crmLeadSettingsPermissions gates a company's lead settings (mature days, web form, custom fields).
+type crmLeadSettingsPermissions struct{ Manage string }
+
+// crmCampaignsPermissions gates campaigns; their routes also require crm.leads.read_all.
+type crmCampaignsPermissions struct{ Manage string }
 
 // inventoryCatalogPermissions cover Product master reads + writes
 // (name, SKU, dosage form, pack size, HSN, gst_rate_bps, is_active,
@@ -524,6 +532,8 @@ var IdentityPermissions = struct {
 		},
 		Customers:         crmCustomersPermissions{Import: "crm.customers.import"},
 		DistributionRules: crmDistributionRulesPermissions{Manage: "crm.distribution_rules.manage"},
+		LeadSettings:      crmLeadSettingsPermissions{Manage: "crm.lead_settings.manage"},
+		Campaigns:         crmCampaignsPermissions{Manage: "crm.campaigns.manage"},
 	},
 
 	PlatformUnverifiedContacts: platformUnverifiedContactsPermissions{
@@ -732,7 +742,7 @@ func allNames() []string {
 
 		// CRM bounded context (ADR 0060).
 		p.Crm.Leads.Read, p.Crm.Leads.Assign, p.Crm.Leads.Manage, p.Crm.Leads.ReadTeam, p.Crm.Leads.ReadAll, p.Crm.Leads.ReadUnassigned, p.Crm.Leads.Import, p.Crm.Leads.Export,
-		p.Crm.Customers.Import, p.Crm.DistributionRules.Manage,
+		p.Crm.Customers.Import, p.Crm.DistributionRules.Manage, p.Crm.LeadSettings.Manage, p.Crm.Campaigns.Manage,
 
 		// Platform bounded context (ADR 0059).
 		p.PlatformUnverifiedContacts.Manage,

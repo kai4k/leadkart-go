@@ -23,10 +23,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
 
-// MatureLeadThreshold is the BRD §4.7 cutoff ("Threshold fixed at 3 months"): a converted lead whose
-// last order is older than this, or that never ordered and converted longer ago, is due a reorder follow-up.
-const MatureLeadThreshold = 90 * 24 * time.Hour
-
 // MatureLeadScanInterval is the periodic run cadence. Daily at 03:00
 // UTC per the slice brief — once a day matches the BRD's notification
 // cadence without noising operator dashboards.
@@ -43,6 +39,8 @@ type MatureLeadCandidate struct {
 	LeadID                 crmlead.ID
 	AssignedToMembershipID string
 	ConvertedAt            time.Time
+	// MatureAfterDays is the company's own threshold.
+	MatureAfterDays int
 	// LastRaisedAt is when the lead's latest reorder reminder was raised; zero when it never was.
 	LastRaisedAt time.Time
 }
@@ -57,13 +55,13 @@ type LastOrderReader interface {
 // depends on. The composition root wires a concrete pg-backed
 // implementation from internal/crm/adapters/ at boot.
 type LeadScanner interface {
-	// MatureLeads returns up to `limit` converted leads, without a pending reorder reminder, whose converted_at
-	// predates `cutoff` and which sort after `after` (the zero value starts from the beginning). Runs cross-tenant under
+	// MatureLeads returns up to `limit` converted leads, without a pending reorder reminder, that at `now`
+	// converted longer ago than their company's mature-lead days and which sort after `after` (the zero value starts from the beginning). Runs cross-tenant under
 	// TxScopePlatform so the scanner doesn't have to know the tenant
 	// list up-front. The returned slice carries the per-lead
 	// tenant_id; the worker dispatches the CreateReminderCommand
 	// per-row under the correct scope.
-	MatureLeads(ctx context.Context, cutoff time.Time, after MatureLeadCandidate, limit int) ([]MatureLeadCandidate, error)
+	MatureLeads(ctx context.Context, now time.Time, after MatureLeadCandidate, limit int) ([]MatureLeadCandidate, error)
 }
 
 // MatureLeadScanJob is the [river.JobArgs] payload. Empty by design —
@@ -130,19 +128,17 @@ func NewMatureLeadScanWorker(scanner LeadScanner, orders LastOrderReader, create
 // scan query itself.
 func (w *MatureLeadScanWorker) Work(ctx context.Context, _ *river.Job[MatureLeadScanJob]) error {
 	now := w.now()
-	cutoff := now.Add(-MatureLeadThreshold)
 	scanned := 0
 	created := 0
 	duplicates := 0
 	failures := 0
-	due := now.Add(MatureLeadThreshold) // give the assignee a window equal to the threshold to act
 	var cust *custodian
 	if w.dir != nil {
 		cust = newCustodian(w.dir)
 	}
 	var after MatureLeadCandidate
 	for {
-		candidates, err := w.scanner.MatureLeads(ctx, cutoff, after, MatureLeadScanLimit)
+		candidates, err := w.scanner.MatureLeads(ctx, now, after, MatureLeadScanLimit)
 		if err != nil {
 			return fmt.Errorf("crm mature-lead scan: %w", err)
 		}
@@ -159,6 +155,7 @@ func (w *MatureLeadScanWorker) Work(ctx context.Context, _ *river.Job[MatureLead
 			if !lastOrder.IsZero() {
 				quietSince = lastOrder
 			}
+			cutoff := now.AddDate(0, 0, -c.MatureAfterDays)
 			if !quietSince.Before(cutoff) || (!c.LastRaisedAt.IsZero() && !c.LastRaisedAt.Before(quietSince)) {
 				continue
 			}
@@ -177,7 +174,7 @@ func (w *MatureLeadScanWorker) Work(ctx context.Context, _ *river.Job[MatureLead
 				AssignedToMembershipID:  c.AssignedToMembershipID,
 				ResponsibleMembershipID: responsible,
 				Type:                    reminder.TypeMatureLead,
-				DueAt:                   due,
+				DueAt:                   now.AddDate(0, 0, c.MatureAfterDays), // one more period to act
 				Notes:                   reorderNotes(c.ConvertedAt, lastOrder),
 			})
 			switch {
@@ -204,7 +201,6 @@ func (w *MatureLeadScanWorker) Work(ctx context.Context, _ *river.Job[MatureLead
 		after = candidates[len(candidates)-1]
 	}
 	w.log.InfoContext(ctx, "crm mature-lead scan complete",
-		"cutoff", cutoff.Format(time.RFC3339),
 		"scanned", scanned,
 		"created", created,
 		"duplicates", duplicates,

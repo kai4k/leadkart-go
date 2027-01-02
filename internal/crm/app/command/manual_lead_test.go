@@ -14,6 +14,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadsettings"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadsettings/leadsettingstest"
 )
 
 const (
@@ -44,14 +46,18 @@ func (t teamOf) Subtree(_ context.Context, _ tenancy.ID, m string) ([]hierarchy.
 }
 
 func newCreateLead(leads *crmleadtest.FakeRepository, history *assignmenthistorytest.FakeRepository) command.CreateLeadHandler {
-	return command.NewCreateLeadHandler(leads, leads, history, crmleadtest.InlineTenantUoW{}, currentMembers{creatorM: true, teammateM: true}, fixedTime, newTestLeadID, newTestHistoryID)
+	return newCreateLeadWith(leads, history, leadsettingstest.NewFakeRepository())
+}
+
+func newCreateLeadWith(leads *crmleadtest.FakeRepository, history *assignmenthistorytest.FakeRepository, settings leadsettings.Repository) command.CreateLeadHandler {
+	return command.NewCreateLeadHandler(leads, leads, history, settings, crmleadtest.InlineTenantUoW{}, currentMembers{creatorM: true, teammateM: true}, fixedTime, newTestLeadID, newTestHistoryID)
 }
 
 func TestNewCreateLeadHandler_NeedsTheMemberDirectory(t *testing.T) {
 	t.Parallel()
 	leads, history := newFakeLeads(), newFakeHistory()
 	require.Panics(t, func() {
-		command.NewCreateLeadHandler(leads, leads, history, crmleadtest.InlineTenantUoW{}, nil, fixedTime, newTestLeadID, newTestHistoryID)
+		command.NewCreateLeadHandler(leads, leads, history, leadsettingstest.NewFakeRepository(), crmleadtest.InlineTenantUoW{}, nil, fixedTime, newTestLeadID, newTestHistoryID)
 	}, "the W5 check is never optional: a missing directory is a wiring error, not an open door")
 }
 
@@ -131,7 +137,7 @@ func TestCreateLead_ThePhoneOfAnotherLeadIsRefusedWithItsHolder(t *testing.T) {
 }
 
 func newUpdateProfile(leads *crmleadtest.FakeRepository) command.UpdateLeadProfileHandler {
-	return command.NewUpdateLeadProfileHandler(leads, leads, crmleadtest.InlineTenantUoW{}, fixedTime)
+	return command.NewUpdateLeadProfileHandler(leads, leads, leadsettingstest.NewFakeRepository(), crmleadtest.InlineTenantUoW{}, fixedTime)
 }
 
 func ptr[T any](v T) *T { return &v }

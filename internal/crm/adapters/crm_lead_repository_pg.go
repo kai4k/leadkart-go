@@ -321,6 +321,10 @@ func insertLeadRow(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) error
 		return fmt.Errorf("crm lead repo: marshal extra_profile: %w", err)
 	}
 	p := l.Profile()
+	custom, err := customFieldsJSON(p.CustomFields)
+	if err != nil {
+		return err
+	}
 	return q.InsertCrmLead(ctx, db.InsertCrmLeadParams{
 		ID:                      pgconv.PgUUID(lid),
 		TenantID:                pgconv.PgUUID(tid),
@@ -365,6 +369,8 @@ func insertLeadRow(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) error
 		ImportKind:              pgconv.ZeroToNil(string(l.ImportKind())),
 		Channel:                 p.Channel,
 		Campaign:                p.Campaign,
+		Tags:                    notNilStrings(p.Tags),
+		CustomFields:            custom,
 		OperatorPersonID:        pgconv.PgUUIDOrNull(l.OperatorPersonID()),
 	})
 }
@@ -379,7 +385,13 @@ func persistLeadState(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) er
 		return fmt.Errorf("crm lead repo: marshal extra_profile: %w", err)
 	}
 	p := l.Profile()
+	custom, err := customFieldsJSON(p.CustomFields)
+	if err != nil {
+		return err
+	}
 	return q.UpdateCrmLead(ctx, db.UpdateCrmLeadParams{
+		Tags:                         notNilStrings(p.Tags),
+		CustomFields:                 custom,
 		ID:                           pgconv.PgUUID(lid),
 		Stage:                        l.Stage().String(),
 		Temperature:                  l.Temperature().String(),
@@ -470,6 +482,10 @@ func rowToLead(row db.CrmCrmLead) (*crmlead.CrmLead, error) {
 			return nil, fmt.Errorf("crm lead repo: decode extra_profile: %w", err)
 		}
 	}
+	var customFields map[string]string
+	if err := json.Unmarshal(row.CustomFields, &customFields); err != nil {
+		return nil, fmt.Errorf("crm lead repo: decode custom_fields: %w", err)
+	}
 	stage := crmlead.Stage(row.Stage)
 	if !stage.IsValid() && stage != crmlead.StageMerged {
 		return nil, fmt.Errorf("crm lead repo: stored stage %q invalid", row.Stage)
@@ -508,6 +524,8 @@ func rowToLead(row db.CrmCrmLead) (*crmlead.CrmLead, error) {
 			ContactPerson:      deref(row.ContactPerson),
 			Channel:            row.Channel,
 			Campaign:           row.Campaign,
+			Tags:               row.Tags,
+			CustomFields:       customFields,
 			Extra:              extra,
 		},
 		MergedInto:                 crmlead.ID(uuidStringOrEmpty(row.MergedIntoID)),
@@ -583,6 +601,18 @@ func notNilStrings(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// customFieldsJSON is a custom_fields column's value: the column is NOT NULL, so no values is {}.
+func customFieldsJSON(m map[string]string) ([]byte, error) {
+	if m == nil {
+		return []byte("{}"), nil
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil, fmt.Errorf("crm lead repo: marshal custom_fields: %w", err)
+	}
+	return b, nil
 }
 
 // nullableTextArray returns the slice or nil if empty — sqlc treats

@@ -13,6 +13,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
+	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
 	documentsports "github.com/leadkart/leadkart-go/internal/documents/ports"
 	"github.com/leadkart/leadkart-go/internal/host"
@@ -29,6 +31,7 @@ func TestRouteRateLimits_KeysAreRegisteredRoutes(t *testing.T) {
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, hosttest.SilentLogger(), app.Application{}, hosttest.NoVerifier{}, hosttest.NoStamp{})
 	documentsports.AddRoutes(mux, hosttest.SilentLogger(), documentsapp.Application{}, hosttest.NoVerifier{}, hosttest.NoStamp{})
+	crmports.AddRoutes(mux, hosttest.SilentLogger(), crmapp.Application{}, hosttest.NoVerifier{}, hosttest.NoStamp{}, nil, nil)
 	registered := func(key string) {
 		t.Helper()
 		method, path, _ := strings.Cut(key, " ")
@@ -39,8 +42,8 @@ func TestRouteRateLimits_KeysAreRegisteredRoutes(t *testing.T) {
 		}
 	}
 	limits := host.RouteRateLimits(config.Defaults().RateLimit)
-	if len(limits) != 3 {
-		t.Fatalf("%d per-address route limits, want 3 (tenant registration, shared documents, captcha challenge)", len(limits))
+	if len(limits) != 5 {
+		t.Fatalf("%d per-address route limits, want 5 (tenant registration, shared documents, captcha challenge, the web form read and submit)", len(limits))
 	}
 	for key, cfg := range limits {
 		if cfg.RatePerSecond <= 0 || cfg.Burst <= 0 {

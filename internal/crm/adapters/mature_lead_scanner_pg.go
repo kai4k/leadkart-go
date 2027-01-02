@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadsettings"
 )
 
 // MatureLeadScannerPG is the pgx/sqlc-backed implementation of
@@ -43,7 +44,7 @@ var _ jobs.LeadScanner = (*MatureLeadScannerPG)(nil)
 // MatureLeads runs the cross-tenant scan under TxScopePlatform.
 // Returns the per-lead tenant_id so the worker can dispatch reminder
 // writes under the correct tenant scope.
-func (s *MatureLeadScannerPG) MatureLeads(ctx context.Context, cutoff time.Time, after jobs.MatureLeadCandidate, limit int) ([]jobs.MatureLeadCandidate, error) {
+func (s *MatureLeadScannerPG) MatureLeads(ctx context.Context, now time.Time, after jobs.MatureLeadCandidate, limit int) ([]jobs.MatureLeadCandidate, error) {
 	if limit <= 0 {
 		limit = jobs.MatureLeadScanLimit
 	}
@@ -61,7 +62,8 @@ func (s *MatureLeadScannerPG) MatureLeads(ctx context.Context, cutoff time.Time,
 	err := s.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		rows, err := q.ListConvertedLeadsForMatureScanAllTenants(ctx, db.ListConvertedLeadsForMatureScanAllTenantsParams{
-			Cutoff:           pgconv.PgRequiredTimestamp(cutoff),
+			DefaultDays:      leadsettings.DefaultMatureAfterDays,
+			Now:              pgconv.PgRequiredTimestamp(now),
 			AfterTenant:      pgconv.PgUUID(afterTenant),
 			AfterConvertedAt: pgconv.PgRequiredTimestamp(after.ConvertedAt),
 			AfterLead:        pgconv.PgUUID(afterLead),
@@ -77,6 +79,7 @@ func (s *MatureLeadScannerPG) MatureLeads(ctx context.Context, cutoff time.Time,
 				LeadID:                 crmlead.ID(pgconv.UUIDFromPg(row.ID).String()),
 				AssignedToMembershipID: uuidStringOrEmpty(row.AssigneeMembershipID),
 				ConvertedAt:            pgconv.TimeFromPg(row.ConvertedAt),
+				MatureAfterDays:        int(row.MatureAfterDays),
 				LastRaisedAt:           pgconv.TimeFromPg(row.LastRaisedAt),
 			})
 		}

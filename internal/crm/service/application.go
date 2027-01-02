@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/campaign"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/contactperson"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
@@ -73,6 +74,10 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 	importFollowUps := command.NewImportFollowUpsHandler(tx, calls, leads, leads, n.HeldRows, adapters.NewOutboxEnqueuer(), now,
 		func() calllog.ID { return calllog.ID(ids.NewV7().String()) }, ids.NewV7).WithMembers(n.Owners)
 	distributionRules := adapters.NewDistributionRepository(pool, tx)
+	leadSettings := adapters.NewLeadSettingsRepository(pool, tx)
+	enquiries := adapters.NewWebEnquiryRepository(pool, tx)
+	campaigns := adapters.NewCampaignRepository(pool, tx)
+	newStringID := func() string { return ids.NewV7().String() }
 	return app.Application{
 		// the team tier of the lead scope walks the reporting n.Team (ADR 0075, 0076); the same
 		// reader names who has left and who stands in for them
@@ -81,8 +86,13 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 		Holdings:  adapters.NewHoldingsReader(pool, tx),
 		Commands: app.Commands{
 			IngestPurchasedLead:   command.NewIngestPurchasedLeadHandler(leads, leads, history, tx, n.Team, now, newCrmLeadID, newHistoryID),
-			CreateLead:            command.NewCreateLeadHandler(leads, leads, history, tx, n.Team, now, newCrmLeadID, newHistoryID),
-			UpdateLeadProfile:     command.NewUpdateLeadProfileHandler(leads, leads, tx, now),
+			CreateLead:            command.NewCreateLeadHandler(leads, leads, history, leadSettings, tx, n.Team, now, newCrmLeadID, newHistoryID),
+			UpdateLeadProfile:     command.NewUpdateLeadProfileHandler(leads, leads, leadSettings, tx, now),
+			SaveLeadSettings:      command.NewSaveLeadSettingsHandler(leadSettings, newStringID, now),
+			SubmitWebEnquiry:      command.NewSubmitWebEnquiryHandler(leadSettings, leads, leads, enquiries, tx, now, newCrmLeadID, newStringID),
+			CreateCampaign:        command.NewCreateCampaignHandler(campaigns, now, func() campaign.ID { return campaign.ID(newStringID()) }),
+			AddCampaignLeads:      command.NewAddCampaignLeadsHandler(campaigns, tx, now),
+			CloseCampaign:         command.NewCloseCampaignHandler(campaigns, now),
 			AssignLead:            assignLead,
 			BulkAssignLeads:       command.NewBulkAssignLeadsHandler(assignLead, leads, tx, func() string { return ids.NewV7().String() }),
 			BulkChangeStage:       command.NewBulkChangeStageHandler(command.NewChangeLeadStageHandler(leads, now), command.NewLoseLeadHandler(leads, now), command.NewConvertLeadHandler(leads, now), newBatchID),
@@ -130,6 +140,10 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 			CustomersByKey:       query.NewCustomersByKeyHandler(reads),
 			LeadOwnersAmong:      query.NewLeadOwnersAmongHandler(adapters.NewLeadOwners(pool, tx)),
 			GetDistributionRules: query.NewGetDistributionRulesHandler(distributionRules),
+			GetLeadSettings:      query.NewGetLeadSettingsHandler(leadSettings),
+			GetWebForm:           query.NewGetWebFormHandler(leadSettings),
+			ListWebEnquiries:     query.NewListWebEnquiriesHandler(enquiries),
+			Campaigns:            query.NewCampaigns(campaigns, campaigns),
 		},
 	}
 }

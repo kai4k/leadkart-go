@@ -49,7 +49,7 @@ The lead marketplace side run by platform staff: unverified contacts, verificati
 
 ## CRM (`internal/crm`)
 
-The company's leads and customers (stage and temperature state machines, custody), call logs, reminders (callback, mature lead, manual) and assignment history, lead handover between members, the customer workbook import. Tables: `crm_leads`, `call_logs`, `reminders`, `reminder_assignment_history`, `assignment_history`. Wave 2 (ADR 0090): distribution rules (`distribution_rules`, `distribution_picks`) route new leads and create a first-call reminder.
+The company's leads and customers (stage and temperature state machines, custody), call logs, reminders (callback, mature lead, manual) and assignment history, lead handover between members, the customer workbook import. Tables: `crm_leads`, `call_logs`, `reminders`, `reminder_assignment_history`, `assignment_history`. Wave 2 (ADR 0090): distribution rules (`distribution_rules`, `distribution_picks`) route new leads and create a first-call reminder. PBI-74: campaigns (a named list of leads and its results; nothing is sent), a public web enquiry form, per-company lead settings (mature days, custom fields) and lead tags. Tables also `campaigns`, `campaign_leads`, `web_enquiries`, `lead_settings`.
 
 ## Orders (`internal/orders`, ADR 0063)
 

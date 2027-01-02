@@ -315,23 +315,26 @@ func (q *Queries) ListClosedRemindersPageByLead(ctx context.Context, arg ListClo
 
 const listConvertedLeadsForMatureScanAllTenants = `-- name: ListConvertedLeadsForMatureScanAllTenants :many
 SELECT l.id, l.tenant_id, l.assignee_membership_id, l.contact_name, l.converted_at,
+       COALESCE(s.mature_after_days, $1::int)::int AS mature_after_days,
        (SELECT max(r.created_at) FROM crm.reminders r
         WHERE r.tenant_id = l.tenant_id AND r.lead_id = l.id AND r.type = 'mature_lead')::timestamptz AS last_raised_at
 FROM   crm.crm_leads l
+LEFT   JOIN crm.lead_settings s ON s.tenant_id = l.tenant_id
 WHERE  l.stage       = 'converted'
   AND  l.converted_at IS NOT NULL
-  AND  l.converted_at < $1
+  AND  l.converted_at < $2::timestamptz - make_interval(days => COALESCE(s.mature_after_days, $1::int))
   AND  l.assignee_membership_id IS NOT NULL
   AND  NOT EXISTS (SELECT 1 FROM crm.reminders r
                    WHERE r.tenant_id = l.tenant_id AND r.lead_id = l.id
                      AND r.type = 'mature_lead' AND r.state = 'pending')
-  AND  (l.tenant_id, l.converted_at, l.id) > ($2::uuid, $3::timestamptz, $4::uuid)
+  AND  (l.tenant_id, l.converted_at, l.id) > ($3::uuid, $4::timestamptz, $5::uuid)
 ORDER  BY l.tenant_id, l.converted_at ASC, l.id ASC
-LIMIT  $5
+LIMIT  $6
 `
 
 type ListConvertedLeadsForMatureScanAllTenantsParams struct {
-	Cutoff           pgtype.Timestamptz
+	DefaultDays      int32
+	Now              pgtype.Timestamptz
 	AfterTenant      pgtype.UUID
 	AfterConvertedAt pgtype.Timestamptz
 	AfterLead        pgtype.UUID
@@ -344,12 +347,13 @@ type ListConvertedLeadsForMatureScanAllTenantsRow struct {
 	AssigneeMembershipID pgtype.UUID
 	ContactName          string
 	ConvertedAt          pgtype.Timestamptz
+	MatureAfterDays      int32
 	LastRaisedAt         pgtype.Timestamptz
 }
 
 // Cross-tenant variant for the daily scan running under TxScopePlatform.
-// Returns (tenant_id, lead_id, assignee, contact_name, converted_at, last_raised_at)
-// for every converted lead older than the cutoff. The river worker
+// Returns (tenant_id, lead_id, assignee, contact_name, converted_at, mature_after_days, last_raised_at)
+// for every converted lead older than its company's mature days. The river worker
 // runs once per day for the whole installation; using a single
 // platform-scoped query avoids a per-tenant tx round-trip when most
 // tenants have no qualifying leads.
@@ -358,7 +362,8 @@ type ListConvertedLeadsForMatureScanAllTenantsRow struct {
 // last row it read (tenant, converted_at, id), so one run reaches every candidate.
 func (q *Queries) ListConvertedLeadsForMatureScanAllTenants(ctx context.Context, arg ListConvertedLeadsForMatureScanAllTenantsParams) ([]ListConvertedLeadsForMatureScanAllTenantsRow, error) {
 	rows, err := q.db.Query(ctx, listConvertedLeadsForMatureScanAllTenants,
-		arg.Cutoff,
+		arg.DefaultDays,
+		arg.Now,
 		arg.AfterTenant,
 		arg.AfterConvertedAt,
 		arg.AfterLead,
@@ -377,6 +382,7 @@ func (q *Queries) ListConvertedLeadsForMatureScanAllTenants(ctx context.Context,
 			&i.AssigneeMembershipID,
 			&i.ContactName,
 			&i.ConvertedAt,
+			&i.MatureAfterDays,
 			&i.LastRaisedAt,
 		); err != nil {
 			return nil, err

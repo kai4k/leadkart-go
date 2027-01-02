@@ -87,6 +87,7 @@ func TestCatalogue_MarketplaceNames(t *testing.T) {
 	for _, n := range []string{
 		"marketplace.leads.browse", "marketplace.leads.purchase", "marketplace.purchases.read", "marketplace.wallet.read",
 		"platform.lead_entitlements.manage", "platform.marketplace_catalogue.manage", "crm.distribution_rules.manage",
+		"crm.lead_settings.manage", "crm.campaigns.manage",
 	} {
 		if !permission.IsKnown(n) {
 			t.Errorf("%s must be a known permission", n)

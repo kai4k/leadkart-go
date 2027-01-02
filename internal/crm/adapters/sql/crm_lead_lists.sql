@@ -23,7 +23,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
        pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
        channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason,
-       contacted_at, interested_at, negotiation_at
+       contacted_at, interested_at, negotiation_at, tags, custom_fields
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  id IN (SELECT h.lead_id FROM crm.assignment_history h
@@ -42,6 +42,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+  AND  (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
   AND  (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -98,6 +99,7 @@ SELECT count(*) FROM (
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+  AND  (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
   AND  (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -154,6 +156,7 @@ SELECT count(*) FROM (
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+  AND  (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
   AND  (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -191,7 +194,7 @@ SELECT count(*) FROM (
 -- name: WalkCrmLeadsByCreatedDesc :many
 -- Sort created:desc.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_time')::timestamptz AS created_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -208,6 +211,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -239,7 +243,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -256,7 +260,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -273,6 +277,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -304,7 +309,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -323,7 +328,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -331,7 +336,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByCreatedAsc :many
 -- Sort created:asc.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_time')::timestamptz AS created_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -348,6 +353,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -379,7 +385,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -396,7 +402,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY created_at ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -413,6 +419,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -444,7 +451,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -463,7 +470,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -471,7 +478,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByLastContactedDesc :many
 -- Sort last_contacted:desc, the leads that have been contacted.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_time')::timestamptz AS last_contacted_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -488,6 +495,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -517,7 +525,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -532,7 +540,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY last_contacted_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -549,6 +557,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -578,7 +587,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -595,7 +604,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -603,7 +612,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByLastContactedNullsDesc :many
 -- The null segment of LastContactedDesc: the leads with no last_contacted_at, by the rest of the key; the cursor's null flag says the walk is here.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -620,6 +629,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -651,7 +661,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -663,7 +673,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -680,6 +690,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -711,7 +722,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -725,7 +736,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -733,7 +744,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByLastContactedAsc :many
 -- Sort last_contacted:asc, the leads that have been contacted (the never contacted come first: see its null segment).
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_time')::timestamptz AS last_contacted_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -750,6 +761,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -779,7 +791,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -794,7 +806,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY last_contacted_at ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -811,6 +823,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -840,7 +853,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -857,7 +870,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -865,7 +878,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByLastContactedNullsAsc :many
 -- The null segment of LastContactedAsc: the leads with no last_contacted_at, by the rest of the key; the cursor's null flag says the walk is here.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -882,6 +895,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -913,7 +927,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -925,7 +939,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -942,6 +956,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -973,7 +988,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -987,7 +1002,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -995,7 +1010,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByNextFollowUpAsc :many
 -- Sort next_follow_up:asc, the leads with a follow-up.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_time')::timestamptz AS next_follow_up_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1012,6 +1027,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -1043,7 +1059,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -1057,7 +1073,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY next_follow_up_at ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1074,6 +1090,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -1105,7 +1122,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -1121,7 +1138,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -1129,7 +1146,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByNextFollowUpNullsAsc :many
 -- The null segment of NextFollowUpAsc: the leads with no next_follow_up_at, by the rest of the key; the cursor's null flag says the walk is here.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1146,6 +1163,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -1178,7 +1196,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -1190,7 +1208,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1207,6 +1225,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -1239,7 +1258,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -1253,7 +1272,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -1261,7 +1280,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByNameAsc :many
 -- Sort name:asc.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_text')::text AS contact_name_key, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1278,6 +1297,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
             AND (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -1309,7 +1329,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -1323,7 +1343,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY contact_name_key ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1340,6 +1360,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
             AND (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -1371,7 +1392,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -1387,7 +1408,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -1395,7 +1416,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByNameDesc :many
 -- Sort name:desc.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_text')::text AS contact_name_key, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1412,6 +1433,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
             AND (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -1443,7 +1465,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -1457,7 +1479,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY contact_name_key DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1474,6 +1496,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
             AND (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -1505,7 +1528,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -1521,7 +1544,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -1529,7 +1552,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByTemperatureDesc :many
 -- Sort temperature:desc (hottest first, newest first within a rank).
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_num')::bigint AS temperature_rank, sqlc.arg('cursor_time')::timestamptz AS created_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1546,6 +1569,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -1579,7 +1603,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -1591,7 +1615,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY temperature_rank DESC, created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1608,6 +1632,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -1641,7 +1666,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -1655,7 +1680,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -1663,7 +1688,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByCreatedDescBatch :batchmany
 -- Sort created:desc.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_time')::timestamptz AS created_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1680,6 +1705,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -1711,7 +1737,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -1728,7 +1754,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1745,6 +1771,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -1776,7 +1803,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -1795,7 +1822,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -1803,7 +1830,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByCreatedAscBatch :batchmany
 -- Sort created:asc.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_time')::timestamptz AS created_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1820,6 +1847,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -1851,7 +1879,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -1868,7 +1896,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY created_at ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1885,6 +1913,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -1916,7 +1945,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -1935,7 +1964,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -1943,7 +1972,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByLastContactedDescBatch :batchmany
 -- Sort last_contacted:desc, the leads that have been contacted.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_time')::timestamptz AS last_contacted_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -1960,6 +1989,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -1989,7 +2019,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2004,7 +2034,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY last_contacted_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2021,6 +2051,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -2050,7 +2081,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2067,7 +2098,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -2075,7 +2106,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByLastContactedNullsDescBatch :batchmany
 -- The null segment of LastContactedDesc: the leads with no last_contacted_at, by the rest of the key; the cursor's null flag says the walk is here.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2092,6 +2123,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -2123,7 +2155,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2135,7 +2167,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2152,6 +2184,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -2183,7 +2216,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2197,7 +2230,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -2205,7 +2238,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByLastContactedAscBatch :batchmany
 -- Sort last_contacted:asc, the leads that have been contacted (the never contacted come first: see its null segment).
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_time')::timestamptz AS last_contacted_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2222,6 +2255,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -2251,7 +2285,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2266,7 +2300,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY last_contacted_at ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2283,6 +2317,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -2312,7 +2347,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2329,7 +2364,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -2337,7 +2372,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByLastContactedNullsAscBatch :batchmany
 -- The null segment of LastContactedAsc: the leads with no last_contacted_at, by the rest of the key; the cursor's null flag says the walk is here.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2354,6 +2389,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -2385,7 +2421,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2397,7 +2433,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2414,6 +2450,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -2445,7 +2482,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2459,7 +2496,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -2467,7 +2504,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByNextFollowUpAscBatch :batchmany
 -- Sort next_follow_up:asc, the leads with a follow-up.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_time')::timestamptz AS next_follow_up_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2484,6 +2521,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -2515,7 +2553,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2529,7 +2567,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY next_follow_up_at ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2546,6 +2584,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -2577,7 +2616,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2593,7 +2632,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -2601,7 +2640,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByNextFollowUpNullsAscBatch :batchmany
 -- The null segment of NextFollowUpAsc: the leads with no next_follow_up_at, by the rest of the key; the cursor's null flag says the walk is here.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2618,6 +2657,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -2650,7 +2690,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2662,7 +2702,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2679,6 +2719,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -2711,7 +2752,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2725,7 +2766,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -2733,7 +2774,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByNameAscBatch :batchmany
 -- Sort name:asc.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_text')::text AS contact_name_key, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2750,6 +2791,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
             AND (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -2781,7 +2823,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2795,7 +2837,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY contact_name_key ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2812,6 +2854,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
             AND (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -2843,7 +2886,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2859,7 +2902,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -2867,7 +2910,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByNameDescBatch :batchmany
 -- Sort name:desc.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_text')::text AS contact_name_key, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2884,6 +2927,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
             AND (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -2915,7 +2959,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2929,7 +2973,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY contact_name_key DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -2946,6 +2990,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
             AND (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -2977,7 +3022,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -2993,7 +3038,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -3001,7 +3046,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkCrmLeadsByTemperatureDescBatch :batchmany
 -- Sort temperature:desc (hottest first, newest first within a rank).
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg('cursor_num')::bigint AS temperature_rank, sqlc.arg('cursor_time')::timestamptz AS created_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -3018,6 +3063,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -3051,7 +3097,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -3063,7 +3109,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY temperature_rank DESC, created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.tags, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -3080,6 +3126,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
             AND (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
             AND (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+            AND (sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])
             AND (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
             AND (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
@@ -3113,7 +3160,7 @@ WITH RECURSIVE walk AS (
            ELSE false
        END), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
                  FROM   crm.crm_leads
                  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
              AND    stage <> 'merged'
@@ -3127,7 +3174,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.tags, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));

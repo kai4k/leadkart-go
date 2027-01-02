@@ -164,6 +164,7 @@ var leadFilterActive = map[string]func(crmlead.ListFilter) bool{
 	"medicine_systems":    func(f crmlead.ListFilter) bool { return len(f.MedicineSystems) > 0 },
 	"product_ranges":      func(f crmlead.ListFilter) bool { return len(f.ProductRanges) > 0 },
 	"dosage_forms":        func(f crmlead.ListFilter) bool { return len(f.DosageForms) > 0 },
+	"tags":                func(f crmlead.ListFilter) bool { return len(f.Tags) > 0 },
 	"name":                func(f crmlead.ListFilter) bool { return strings.TrimSpace(f.NameQuery) != "" },
 	"phone_exact":         func(f crmlead.ListFilter) bool { return f.PhoneExact != "" },
 	"phone_prefix":        func(f crmlead.ListFilter) bool { return f.PhonePrefix != "" },

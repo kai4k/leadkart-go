@@ -113,6 +113,8 @@ func RouteRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 		"POST /api/v1/tenants":                                         perSecond(rl.TenantRegistration),
 		"GET /api/v1/auth/login/challenges":                            perSecond(rl.CaptchaChallenge),
 		"GET " + documentsports.SharedDocumentsPath + "{shareTokenId}": perSecond(rl.SharedDocument),
+		"GET /api/v1/crm/web-forms/{formKey}":                          perSecond(rl.WebForm),
+		"POST /api/v1/crm/web-forms/{formKey}/enquiries":               perSecond(rl.WebForm),
 	}
 }
 

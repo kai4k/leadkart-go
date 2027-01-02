@@ -3,6 +3,8 @@ package crmlead
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,6 +44,9 @@ type ProfilePatch struct {
 	Channel, Campaign *string
 	// Email and PanNumber live in [ExtraProfile]; "" clears one.
 	Email, PanNumber *string
+	// Tags replaces the tags. CustomFields sets the fields it names and keeps the others; "" clears one.
+	Tags         *[]string
+	CustomFields *map[string]string
 }
 
 // IsEmpty reports whether the patch names no field at all.
@@ -99,6 +104,12 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 		if f.in != nil {
 			*f.dst = *f.in
 		}
+	}
+	if patch.Tags != nil {
+		next.Tags = *patch.Tags
+	}
+	if patch.CustomFields != nil {
+		next.CustomFields = mergeCustomFields(next.CustomFields, *patch.CustomFields)
 	}
 	next = next.trimmed() // the one normalisation of New and the edit (trim; GSTIN upper case)
 	unsetRemovedRegistrations(&next, l.profile)
@@ -163,7 +174,8 @@ func sameProfile(a, b Profile) bool {
 		a.GSTIN == b.GSTIN && a.AddressLine1 == b.AddressLine1 && a.AddressLine2 == b.AddressLine2 &&
 		a.DrugLicenceNumbers == b.DrugLicenceNumbers && a.ContactPerson == b.ContactPerson &&
 		a.Extra.Email == b.Extra.Email && a.Extra.PanNumber == b.Extra.PanNumber &&
-		a.Channel == b.Channel && a.Campaign == b.Campaign
+		a.Channel == b.Channel && a.Campaign == b.Campaign &&
+		slices.Equal(a.Tags, b.Tags) && maps.Equal(a.CustomFields, b.CustomFields)
 }
 
 // ProfileUpdatedAt is when the contact or profile was last edited by hand; zero when never.

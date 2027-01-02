@@ -173,6 +173,11 @@ type Profile struct {
 	// Channel is how the lead reached the company ("" = not recorded); Campaign is a free label.
 	Channel, Campaign string
 
+	// Tags are lower-case labels the company sorts its leads by; CustomFields are the values of the fields the company defined
+	// (leadsettings), keyed by field id.
+	Tags         []string
+	CustomFields map[string]string
+
 	Extra ExtraProfile // non-filterable supplementary fields (DB JSONB)
 }
 
@@ -926,6 +931,7 @@ func (p Profile) trimmed() Profile {
 	p.Campaign = strings.TrimSpace(p.Campaign)
 	p.Extra.PanNumber = strings.ToUpper(strings.TrimSpace(p.Extra.PanNumber))
 	p.Extra.Email = strings.TrimSpace(p.Extra.Email)
+	p.Tags = NormalizeTags(p.Tags)
 	// A recorded registration number is the registration: the list filters read these flags.
 	p.HasGst = p.HasGst || p.GSTIN != ""
 	p.HasDrugLicence = p.HasDrugLicence || p.DrugLicenceNumbers != ""
@@ -981,6 +987,9 @@ func validateProfile(p Profile, phone phonePolicy) error {
 		return fmt.Errorf("%w: %w: state_code %q is not the GST code of a current state or union territory", ErrInvalid, ErrStateCodeInvalid, p.StateCode)
 	}
 	if err := validateCustomerColumns(p); err != nil {
+		return err
+	}
+	if err := validateLabels(p); err != nil {
 		return err
 	}
 	if !p.BusinessType.IsValid() {

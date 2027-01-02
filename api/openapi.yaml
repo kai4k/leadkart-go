@@ -8115,6 +8115,10 @@ paths:
           in: query
           description: A GST state code (`GstStateCode`).
           schema: { type: array, items: { type: string } }
+        - name: tag
+          in: query
+          description: 'Repeatable: the leads carrying ANY of the tags.'
+          schema: { type: array, items: { type: string } }
         - name: pincode
           in: query
           schema: { type: array, items: { type: string, pattern: '^[1-9][0-9]{5}$' } }
@@ -8235,6 +8239,10 @@ paths:
         - name: state
           in: query
           description: A GST state code (`GstStateCode`).
+          schema: { type: array, items: { type: string } }
+        - name: tag
+          in: query
+          description: 'Repeatable: the leads carrying ANY of the tags.'
           schema: { type: array, items: { type: string } }
         - name: pincode
           in: query
@@ -16289,6 +16297,246 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/crm/lead-settings:
+    get:
+      tags: [crm]
+      summary: Read the company's lead settings
+      description: |
+        When a converted lead is mature, the public enquiry form and the company's custom lead fields. A company that never saved
+        any answers the defaults (30 days, form off, no fields, `version` 0). Gate `crm.leads.read`.
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadSettingsDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [crm]
+      summary: Replace the company's lead settings
+      description: |
+        Replaces the settings and answers them as stored. Every custom field the company has must be sent (a field is turned off,
+        never removed); one without an `id` is new. Turning the form on makes its `key`; turning it off retires that address for good.
+        Gate `crm.lead_settings.manage`. Refusals are 422 with a per-field code.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetLeadSettingsRequest' }
+      responses:
+        '200':
+          description: The settings as stored
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadSettingsDto' }
+        '204': { description: "The write committed but the follow-up read failed (ADR 0074)" }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /api/v1/crm/web-forms/{formKey}:
+    get:
+      tags: [crm]
+      summary: Read a public enquiry form
+      description: |
+        Public: the form key names the company. Answers only the heading. A key that is unknown or retired is 404. Limited per client
+        address (10 a minute, bursts of 10). Never cached.
+      parameters:
+        - { name: formKey, in: path, required: true, schema: { type: string }, description: "The company's form address (`web_form.key` of the lead settings)" }
+      security: []
+      responses:
+        '200':
+          description: The form's heading
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebFormDto' }
+        '404': { description: web_form_not_found, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/crm/web-forms/{formKey}/enquiries:
+    post:
+      tags: [crm]
+      summary: Send an enquiry from a public form
+      description: |
+        Public. Creates a lead with `source: website`, or records the enquiry on the lead that already holds the phone; the answer is
+        the same 204 either way. `consent` must be true. Limited per client address (10 a minute, bursts of 10). An unknown field is
+        400 `invalid_body`.
+      parameters:
+        - { name: formKey, in: path, required: true, schema: { type: string }, description: "The company's form address (`web_form.key` of the lead settings)" }
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebEnquiryRequest' }
+      responses:
+        '204': { description: The enquiry is saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { description: web_form_not_found, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/crm/web-enquiries:
+    get:
+      tags: [crm]
+      summary: List website enquiries
+      description: |
+        Newest first. Gate `crm.leads.read_all`.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: A page of enquiries
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListWebEnquiriesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/v1/crm/campaigns:
+    get:
+      tags: [crm]
+      summary: List campaigns
+      description: |
+        Newest first. A campaign is a named list of leads and what came of it; the system sends nothing. Gate `crm.campaigns.manage`
+        and `crm.leads.read_all`.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: A page of campaigns
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListCampaignsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [crm]
+      summary: Start a campaign
+      description: |
+        Gate `crm.campaigns.manage` and `crm.leads.read_all`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateCampaignRequest' }
+      responses:
+        '201':
+          description: The new campaign's id
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateCampaignResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /api/v1/crm/campaigns/{campaignId}:
+    get:
+      tags: [crm]
+      summary: Read a campaign and its results
+      description: |
+        `results` counts the leads on the list, those called since they were added, and those now converted or lost. Gate
+        `crm.campaigns.manage` and `crm.leads.read_all`.
+      parameters:
+        - { name: campaignId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The campaign
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CampaignDetailDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: campaign_not_found, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /api/v1/crm/campaigns/{campaignId}/leads:
+    get:
+      tags: [crm]
+      summary: List a campaign's leads
+      description: |
+        Gate `crm.campaigns.manage` and `crm.leads.read_all`.
+      parameters:
+        - { name: campaignId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: A page of the campaign's leads
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListCampaignLeadsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: campaign_not_found, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+    post:
+      tags: [crm]
+      summary: Add leads to a campaign
+      description: |
+        At most 200 ids; a lead already on the list is not counted again. A closed campaign is 409 `campaign_closed`. Gate
+        `crm.campaigns.manage` and `crm.leads.read_all`.
+      parameters:
+        - { name: campaignId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddCampaignLeadsRequest' }
+      responses:
+        '200':
+          description: How many were new
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AddCampaignLeadsResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: campaign_not_found, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /api/v1/crm/campaigns/{campaignId}/close:
+    post:
+      tags: [crm]
+      summary: Close a campaign
+      description: |
+        A closed campaign takes no more leads; its results still read. Gate `crm.campaigns.manage` and `crm.leads.read_all`.
+      parameters:
+        - { name: campaignId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '204': { description: Closed }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: campaign_not_found, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/crm/distribution-rules:
     get:
@@ -26181,6 +26429,8 @@ components:
         contact_person:              { type: string, maxLength: 200 }
         email:                       { type: string, maxLength: 254, description: 'The customer billing email; absent when none.' }
         pan_number:                  { type: string, description: 'The customer PAN; absent when none.' }
+        tags:                        { type: array, items: { type: string } }
+        custom_fields:               { type: object, additionalProperties: { type: string }, description: 'Values by custom field id.' }
         extra_profile:
           type: object
           additionalProperties: true
@@ -26300,6 +26550,168 @@ components:
       properties:
         loser_id: { type: string, format: uuid }
 
+    CustomFieldDto:
+      type: object
+      required: [label, active]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string, maxLength: 40 }
+        active: { type: boolean }
+
+    WebFormSettingsDto:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        key: { type: string }
+        title: { type: string }
+
+    LeadSettingsDto:
+      type: object
+      required: [mature_after_days, web_form, custom_fields, version]
+      properties:
+        mature_after_days: { type: integer }
+        web_form: { $ref: '#/components/schemas/WebFormSettingsDto' }
+        custom_fields: { type: array, items: { $ref: '#/components/schemas/CustomFieldDto' } }
+        version: { type: integer }
+        updated_at: { type: string, format: date-time }
+        updated_by_membership_id: { type: string, format: uuid }
+
+    SetLeadSettingsRequest:
+      type: object
+      required: [mature_after_days, web_form_enabled, web_form_title, custom_fields]
+      additionalProperties: false
+      properties:
+        mature_after_days: { type: integer, minimum: 1, maximum: 3650 }
+        web_form_enabled: { type: boolean }
+        web_form_title: { type: string, maxLength: 100, description: 'Required while the form is on' }
+        custom_fields: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/CustomFieldDto' } }
+
+    WebFormDto:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string }
+
+    WebEnquiryRequest:
+      type: object
+      required: [contact_name, phone, pincode, consent]
+      additionalProperties: false
+      properties:
+        contact_name: { type: string, maxLength: 200 }
+        phone: { type: string }
+        city: { type: string }
+        pincode: { type: string }
+        message: { type: string }
+        consent: { type: boolean }
+
+    WebEnquiryDto:
+      type: object
+      required: [id, lead_id, contact_name, phone, pincode, existing_lead, received_at]
+      properties:
+        id: { type: string, format: uuid }
+        lead_id: { type: string, format: uuid }
+        contact_name: { type: string }
+        phone: { type: string }
+        city: { type: string }
+        pincode: { type: string }
+        message: { type: string }
+        existing_lead: { type: boolean }
+        received_at: { type: string, format: date-time }
+
+    ListWebEnquiriesResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/WebEnquiryDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+
+    CreateCampaignRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, maxLength: 100 }
+
+    CreateCampaignResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    CampaignDto:
+      type: object
+      required: [id, name, created_by_membership_id, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        created_by_membership_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time }
+
+    CampaignResultsDto:
+      type: object
+      required: [targets, called, converted, lost]
+      properties:
+        targets: { type: integer }
+        called: { type: integer }
+        converted: { type: integer }
+        lost: { type: integer }
+
+    CampaignDetailDto:
+      type: object
+      required: [id, name, created_by_membership_id, created_at, results]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        created_by_membership_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time }
+        results: { $ref: '#/components/schemas/CampaignResultsDto' }
+
+    ListCampaignsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/CampaignDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+
+    AddCampaignLeadsRequest:
+      type: object
+      required: [lead_ids]
+      additionalProperties: false
+      properties:
+        lead_ids: { type: array, maxItems: 200, items: { type: string, format: uuid } }
+
+    AddCampaignLeadsResponse:
+      type: object
+      required: [added]
+      properties:
+        added: { type: integer }
+
+    CampaignLeadDto:
+      type: object
+      required: [lead_id, contact_name, stage, added_at, called]
+      properties:
+        lead_id: { type: string, format: uuid }
+        contact_name: { type: string }
+        phone_e164: { type: string }
+        city: { type: string }
+        stage: { type: string }
+        added_at: { type: string, format: date-time }
+        called: { type: boolean }
+
+    ListCampaignLeadsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/CampaignLeadDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+
     CreateLeadRequest:
       type: object
       required: [contact_name, phone_e164, pincode]
@@ -26324,6 +26736,8 @@ components:
         contact_person:         { type: string, maxLength: 200 }
         email:                  { type: string, maxLength: 254, description: 'One `@` with text on both sides (else 422 `errors.email` `invalid`).' }
         pan_number:             { type: string, description: 'Stored upper case; 422 `errors.pan_number` `invalid` when not a PAN.' }
+        tags:                   { type: array, maxItems: 20, items: { type: string }, description: 'Stored lower case, trimmed, without duplicates.' }
+        custom_fields:          { type: object, additionalProperties: { type: string }, description: 'Values by custom field id (see the lead settings).' }
 
     CreateLeadResponse:
       type: object
@@ -26357,6 +26771,8 @@ components:
         contact_person:  { type: string, maxLength: 200 }
         email:           { type: string, maxLength: 254, description: 'One `@` with text on both sides (else 422 `errors.email` `invalid`); "" clears it.' }
         pan_number:      { type: string, description: 'Stored upper case (422 `errors.pan_number` `invalid` when not a PAN, `gstin_pan_mismatch` when not the PAN of the GSTIN); "" clears it, and a lead with a GSTIN takes the GSTIN PAN again.' }
+        tags:            { type: array, maxItems: 20, items: { type: string }, description: 'Replaces the lead''s tags; `[]` clears them.' }
+        custom_fields:   { type: object, additionalProperties: { type: string }, description: 'Writes the fields named; "" clears one.' }
 
     ListLeadsResponse:
       type: object

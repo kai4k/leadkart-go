@@ -186,7 +186,8 @@ type ListFilter struct {
 	MedicineSystems []string
 	ProductRanges   []string
 	DosageForms     []string
-	NameQuery       string // partial-match search on contact_name
+	Tags            []string // a lead with any of them
+	NameQuery       string   // partial-match search on contact_name
 
 	Created, Converted, LastContacted TimeRange
 	// NotContactedSince narrows to leads never contacted, or last contacted before it.

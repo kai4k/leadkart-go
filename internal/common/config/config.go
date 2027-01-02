@@ -391,6 +391,9 @@ type RateLimitConfig struct {
 	// office signs in from one address, so the burst covers it.
 	CaptchaChallenge RouteLimit `koanf:"captcha_challenge"`
 
+	// WebForm is the per-client budget of the public enquiry form, its read and its submit each.
+	WebForm RouteLimit `koanf:"web_form"`
+
 	// ChangePassword is the per-PERSON budget of current-password checks on
 	// POST /api/v1/auth/change-password (a signed-in route, so keyed by the
 	// person, not the client address).
@@ -476,6 +479,7 @@ func Defaults() AppConfig {
 			BulkImport:         RouteLimit{PerMinute: 30, Burst: 60},
 			SharedDocument:     RouteLimit{PerMinute: 30, Burst: 10},
 			CaptchaChallenge:   RouteLimit{PerMinute: 120, Burst: 60},
+			WebForm:            RouteLimit{PerMinute: 10, Burst: 10},
 		},
 		Identity: IdentityConfig{TemporaryPasswordTTL: 24 * time.Hour, StaffMfa: StaffMfaOptional, SignInCaptcha: CaptchaOff},
 		// 16 slots x ~19.5 MiB = ~312 MiB of live Argon2 memory (the Go collector needs
@@ -591,6 +595,7 @@ func structToMap(cfg AppConfig) map[string]any {
 			"bulk_import":          rl(cfg.RateLimit.BulkImport),
 			"shared_document":      rl(cfg.RateLimit.SharedDocument),
 			"captcha_challenge":    rl(cfg.RateLimit.CaptchaChallenge),
+			"web_form":             rl(cfg.RateLimit.WebForm),
 		},
 		"argon2": map[string]any{
 			"max_concurrent": cfg.Argon2.MaxConcurrent,

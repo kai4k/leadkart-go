@@ -78,6 +78,7 @@ import (
 // at a token at all.
 var anonymousAPIRoutes = []string{
 	"GET /api/v1/auth/login/challenges",           // ADR 0093: the sign-in captcha; fetched before there is any credential
+	"GET /api/v1/crm/web-forms/{formKey}",         // public enquiry form (PBI-74): the form key names the company
 	"GET /api/v1/shared-documents/{shareTokenId}", // public share link: the token in the path is the credential
 	"POST /api/v1/auth/login",
 	"POST /api/v1/auth/login/companies",
@@ -87,6 +88,7 @@ var anonymousAPIRoutes = []string{
 	"POST /api/v1/auth/login/mfa/enrolment/confirmation",
 	"POST /api/v1/auth/logout",
 	"POST /api/v1/auth/refresh",
+	"POST /api/v1/crm/web-forms/{formKey}/enquiries", // public enquiry form (PBI-74)
 }
 
 // tokenFake serves one claims set for the bearer "tok".

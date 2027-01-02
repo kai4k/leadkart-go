@@ -7,9 +7,11 @@ package adapters_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadsettings"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
 
@@ -48,7 +51,10 @@ func TestMatureLeadScanner_LeadsAlreadyRemindedDoNotFillTheWindow(t *testing.T) 
 	require.NoError(t, err)
 	require.NoError(t, f.reminders.Add(ctx, r))
 
-	got, err := adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), jobs.MatureLeadCandidate{}, 1)
+	// this company's leads only: another test's older lead must not take the one place in the batch
+	fromHere := jobs.MatureLeadCandidate{TenantID: f.tid, LeadID: crmlead.ID(uuid.Nil.String())}
+
+	got, err := adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), fromHere, 1)
 
 	require.NoError(t, err)
 	require.Len(t, got, 1)
@@ -59,10 +65,41 @@ func TestMatureLeadScanner_LeadsAlreadyRemindedDoNotFillTheWindow(t *testing.T) 
 		return true, x.MarkSent(assignee, f.now.Add(time.Minute))
 	}))
 
-	got, err = adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), jobs.MatureLeadCandidate{}, 1)
+	got, err = adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), fromHere, 1)
 
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, reminded, got[0].LeadID)
 	require.True(t, f.now.Truncate(time.Microsecond).Equal(got[0].LastRaisedAt), "got %s", got[0].LastRaisedAt)
+}
+
+// A lead is mature after its own company's number of days, not the default 30.
+func TestMatureLeadScanner_UsesEachCompanysDays(t *testing.T) {
+	t.Parallel()
+	f := newReminderLockFixture(t)
+	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
+	pool := crmRepoFixture(t)
+	// older than any other test's conversions, so the shared limit reaches it
+	converted := time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+	id := ids.NewV7().String()
+	assignee, phone := ids.NewV7().String(), "+919800000003"
+	require.NoError(t, f.tx.WithinTxPgxTenant(ctx, f.tid, func(ctx context.Context, tx pgx.Tx) error {
+		return seeddb.New(tx).InsertSeedLead(ctx, seeddb.InsertSeedLeadParams{
+			ID: id, TenantID: f.tid.String(), Stage: crmlead.StageConverted.String(), Temperature: crmlead.TemperatureWarm.String(),
+			ContactName: "c", PhoneE164: &phone, CreatedAt: pgconv.PgRequiredTimestamp(converted), Assignee: &assignee, ConvertedAt: pgconv.PgRequiredTimestamp(converted),
+		})
+	}))
+	s, err := leadsettings.New(f.tid)
+	require.NoError(t, err)
+	require.NoError(t, s.Replace(leadsettings.Input{MatureAfterDays: 400}, uuid.NewString, assignee, f.now))
+	require.NoError(t, adapters.NewLeadSettingsRepository(pool, f.tx).Add(ctx, s))
+	scanner := adapters.NewMatureLeadScannerPG(pool, f.tx)
+	found := func(now time.Time) bool {
+		got, err := scanner.MatureLeads(t.Context(), now, jobs.MatureLeadCandidate{}, 1000)
+		require.NoError(t, err)
+		return slices.ContainsFunc(got, func(c jobs.MatureLeadCandidate) bool { return c.LeadID == crmlead.ID(id) && c.MatureAfterDays == 400 })
+	}
+
+	require.False(t, found(converted.AddDate(0, 0, 399)))
+	require.True(t, found(converted.AddDate(0, 0, 401)))
 }

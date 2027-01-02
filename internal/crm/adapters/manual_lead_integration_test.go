@@ -58,10 +58,10 @@ func newManualLeadWorld(t *testing.T) manualLeadWorld {
 		now:     time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC),
 	}
 	clock := func() time.Time { return w.now }
-	w.create = command.NewCreateLeadHandler(w.leads, w.leads, w.history, tx, everyoneActive{}, clock,
+	w.create = command.NewCreateLeadHandler(w.leads, w.leads, w.history, adapters.NewLeadSettingsRepository(pool, tx), tx, everyoneActive{}, clock,
 		func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) },
 		func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) })
-	w.update = command.NewUpdateLeadProfileHandler(w.leads, w.leads, tx, clock)
+	w.update = command.NewUpdateLeadProfileHandler(w.leads, w.leads, adapters.NewLeadSettingsRepository(pool, tx), tx, clock)
 	return w
 }
 
