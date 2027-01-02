@@ -153,6 +153,13 @@ func (h MintOpeningCreditNoteHandler) mint(ctx context.Context, cmd MintOpeningC
 			return fmt.Errorf("add credit note: %w", err)
 		}
 		result = MintCreditNoteResult{CreditNoteID: cn.ID(), NumberDisplay: num.String()}
+		ev, err := creditNoteIssued(cn, bill.CustomerLeadID(), "", "", "")
+		if err != nil {
+			return err
+		}
+		if err := h.d.Events.EnqueueInTx(ctx, ev); err != nil {
+			return fmt.Errorf("enqueue credit note issued: %w", err)
+		}
 		return enqueueSalesReturn(ctx, h.d.Events, cn, "")
 	})
 	return result, err
