@@ -23,6 +23,12 @@ const (
 // ErrInvalid is returned for an input that breaks a contact's rules.
 var ErrInvalid = errors.New("contactperson: invalid")
 
+// MaxPerLead bounds a lead's contacts, the deactivated ones included: the list reads them all.
+const MaxPerLead = 100
+
+// ErrTooMany is returned when the lead already has [MaxPerLead] contacts.
+var ErrTooMany = fieldcheck.Invalid(ErrInvalid, "name", "too_many_contacts", "a lead holds at most 100 contacts")
+
 // ErrNotFound is returned when the lead has no such contact.
 var ErrNotFound = errors.New("contactperson: not found")
 
@@ -123,6 +129,7 @@ func (c *Contact) Snapshot() Snapshot {
 
 // Repository persists contacts.
 type Repository interface {
+	// Add stores a new contact. ErrTooMany when the lead already holds [MaxPerLead], adds at once included.
 	Add(ctx context.Context, c *Contact) error
 	// UpdateByID changes one contact of the lead. ErrNotFound when the lead has no such contact.
 	UpdateByID(ctx context.Context, tenantID tenancy.ID, leadID crmlead.ID, id ID, update func(*Contact) (bool, error)) error
