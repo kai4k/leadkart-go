@@ -135,3 +135,32 @@ func TestUpdateProfile_AConvertedLeadStillHasAContactToCorrect(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, changed)
 }
+
+// The lead list's "Has a GSTIN" and "Has a drug licence" filters read the flags, so a number recorded
+// by hand sets its flag and removing the number clears it.
+func TestUpdateProfile_ARegistrationNumberSetsItsFlag(t *testing.T) {
+	t.Parallel()
+	l, now := handLead(t)
+	editor := ids.NewV7().String()
+
+	_, err := l.UpdateProfile(crmlead.ProfilePatch{GSTIN: ptr("27AAPFU0939F1ZV"), DrugLicenceNumbers: ptr("MH-20B-1")}, editor, now.Add(time.Hour))
+	require.NoError(t, err)
+	require.True(t, l.Profile().HasGst)
+	require.True(t, l.Profile().HasDrugLicence)
+
+	_, err = l.UpdateProfile(crmlead.ProfilePatch{GSTIN: ptr(""), DrugLicenceNumbers: ptr("")}, editor, now.Add(2*time.Hour))
+	require.NoError(t, err)
+	require.False(t, l.Profile().HasGst)
+	require.False(t, l.Profile().HasDrugLicence)
+}
+
+func TestNewManual_ARegistrationNumberSetsItsFlag(t *testing.T) {
+	t.Parallel()
+	l, err := crmlead.NewManual(crmlead.ID(ids.NewV7().String()), tenancy.ID(ids.NewV7().String()), crmlead.Profile{
+		ContactName: "Mahesh Agarwal", PhoneE164: "+919876543210", Pincode: "411001",
+		GSTIN: "27AAPFU0939F1ZV", DrugLicenceNumbers: "MH-20B-1",
+	}, ids.NewV7().String(), time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.True(t, l.Profile().HasGst)
+	require.True(t, l.Profile().HasDrugLicence)
+}

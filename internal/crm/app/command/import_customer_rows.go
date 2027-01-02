@@ -101,8 +101,6 @@ func normaliseCustomer(r ImportCustomerRow) customerRow {
 		return a.String(), err
 	})
 	c.profile.Extra.HasPan = c.profile.Extra.PanNumber != ""
-	c.profile.HasGst = c.profile.GSTIN != ""
-	c.profile.HasDrugLicence = c.profile.DrugLicenceNumbers != ""
 	c.profile.BusinessType = crmlead.BusinessType(c.choice("business_type", r.BusinessType, businessTypes))
 	c.profile.MedicineSystem = crmlead.MedicineSystem(c.choice("medicine_system", r.MedicineSystem, medicineSystems))
 	return c
