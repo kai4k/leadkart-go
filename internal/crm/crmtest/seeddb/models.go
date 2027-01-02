@@ -1216,6 +1216,7 @@ type InventoryStockChangeRequest struct {
 	MovementID              pgtype.UUID
 	TargetBatchID           pgtype.UUID
 	Version                 int64
+	ReversesMovementID      pgtype.UUID
 }
 
 // Physical stock counts. Never deleted; tenant-scoped, FORCE RLS.
@@ -1260,7 +1261,9 @@ type InventoryStockMovement struct {
 	SourceReference   *string
 	OccurredAt        pgtype.Timestamptz
 	// The LeadKart staff person who posted the movement inside operator scope (an imported batch's opening stock, ADR 0080); NULL otherwise.
-	OperatorPersonID pgtype.UUID
+	OperatorPersonID   pgtype.UUID
+	Correctable        bool
+	ReversesMovementID pgtype.UUID
 }
 
 // Inventory decision ledger of the saga requests (design X4E): one row per request id, decided once with its effect and reply; answered again from here. Append-only, tenant-scoped, FORCE RLS.

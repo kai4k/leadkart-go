@@ -2,6 +2,10 @@ package stockmovement_test
 
 import (
 	"errors"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/google/go-cmp/cmp"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -10,9 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
-	"strings"
-	"testing"
-	"time"
+	"github.com/stretchr/testify/require"
 )
 
 // fixedNow is the deterministic timestamp every test passes to
@@ -256,4 +258,31 @@ func TestMovement_NULInTextIsRefused(t *testing.T) {
 			t.Fatalf("%s: want ErrInvalid naming the field, got %v", field, err)
 		}
 	}
+}
+
+func TestReversalRow(t *testing.T) {
+	t.Parallel()
+	mid, bid, pid, tid, actor := freshIDs(t)
+	original, _, _, _, _ := freshIDs(t)
+	spec := stockmovement.Spec{
+		BatchID: bid, ProductID: pid, TenantID: tid, Type: batch.MovementReversal, Quantity: -4,
+		Reason: "entered twice", ActorMembershipID: actor,
+	}
+	_, err := stockmovement.New(mid, spec, fixedNow)
+	require.ErrorIs(t, err, stockmovement.ErrInvalid, "a reversal names the movement it reverses")
+
+	spec.ReversesMovementID = original
+	m, err := stockmovement.New(mid, spec, fixedNow)
+	require.NoError(t, err)
+	require.Equal(t, original, m.ReversesMovementID())
+	require.ErrorIs(t, m.CheckReversible(), stockmovement.ErrNotReversible, "a reversal is not reversed again")
+
+	spec.Correctable = true
+	_, err = stockmovement.New(mid, spec, fixedNow)
+	require.ErrorIs(t, err, stockmovement.ErrInvalid)
+
+	spec.ReversesMovementID, spec.Type, spec.Quantity = "", batch.MovementInbound, 4
+	m, err = stockmovement.New(mid, spec, fixedNow)
+	require.NoError(t, err)
+	require.NoError(t, m.CheckReversible())
 }

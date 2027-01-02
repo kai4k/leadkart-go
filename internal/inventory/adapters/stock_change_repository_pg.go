@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockchange"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
 
 // StockChangeRepository is the pgx/sqlc-backed [stockchange.Repository].
@@ -53,12 +54,23 @@ func (r *StockChangeRepository) Add(ctx context.Context, c *stockchange.Change) 
 			return fmt.Errorf("stock change repo: %w", err)
 		}
 	}
+	var reverses pgtype.UUID
+	if s.ReversesMovementID != "" {
+		if reverses, err = pgconv.ParseUUID("reversed movement id", s.ReversesMovementID); err != nil {
+			return fmt.Errorf("stock change repo: %w", err)
+		}
+	}
 	insert := func(ctx context.Context, tx pgx.Tx) error {
-		return r.q.WithTx(tx).InsertStockChange(ctx, db.InsertStockChangeParams{
+		added, ierr := r.q.WithTx(tx).InsertStockChange(ctx, db.InsertStockChangeParams{
 			ID: id, TenantID: tid, BatchID: bid, Type: string(s.Type), Direction: string(s.Direction), Quantity: s.Quantity,
 			Reason: s.Reason, State: string(s.State), RequestedByMembershipID: by, RequestedAt: pgconv.PgRequiredTimestamp(s.RequestedAt),
-			TargetBatchID: target,
+			TargetBatchID: target, ReversesMovementID: reverses,
 		})
+		// Only a second reversal of one movement is skipped by the insert.
+		if ierr == nil && added == 0 {
+			return stockmovement.ErrAlreadyReversed
+		}
+		return ierr
 	}
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		err = insert(ctx, tx)
@@ -103,6 +115,9 @@ func (r *StockChangeRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tenan
 	}
 	if row.TargetBatchID.Valid {
 		snap.TargetBatchID = batch.ID(pgconv.UUIDFromPg(row.TargetBatchID).String())
+	}
+	if row.ReversesMovementID.Valid {
+		snap.ReversesMovementID = pgconv.UUIDFromPg(row.ReversesMovementID).String()
 	}
 	c := stockchange.UnmarshalChangeFromDB(snap)
 	save, err := fn(c)

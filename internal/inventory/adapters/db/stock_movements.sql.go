@@ -112,7 +112,7 @@ const getStockMovementByID = `-- name: GetStockMovementByID :one
 SELECT id, batch_id, product_id, tenant_id,
        type, quantity, quantity_on_hand_after,
        reason, actor_membership_id, source_reference,
-       occurred_at, operator_person_id
+       occurred_at, operator_person_id, correctable, reverses_movement_id
 FROM   inventory.stock_movements
 WHERE  id = $1
 `
@@ -133,6 +133,8 @@ func (q *Queries) GetStockMovementByID(ctx context.Context, id pgtype.UUID) (Inv
 		&i.SourceReference,
 		&i.OccurredAt,
 		&i.OperatorPersonID,
+		&i.Correctable,
+		&i.ReversesMovementID,
 	)
 	return i, err
 }
@@ -143,12 +145,12 @@ INSERT INTO inventory.stock_movements (
     id, batch_id, product_id, tenant_id,
     type, quantity, quantity_on_hand_after,
     reason, actor_membership_id, source_reference,
-    occurred_at
+    occurred_at, correctable, reverses_movement_id
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6, $7,
     $8, $9, $10,
-    $11
+    $11, $12, $13
 )
 `
 
@@ -164,6 +166,8 @@ type InsertStockMovementParams struct {
 	ActorMembershipID   pgtype.UUID
 	SourceReference     *string
 	OccurredAt          pgtype.Timestamptz
+	Correctable         bool
+	ReversesMovementID  pgtype.UUID
 }
 
 // StockMovement queries — inventory.stock_movements is tenant-scoped +
@@ -181,6 +185,8 @@ func (q *Queries) InsertStockMovement(ctx context.Context, arg InsertStockMoveme
 		arg.ActorMembershipID,
 		arg.SourceReference,
 		arg.OccurredAt,
+		arg.Correctable,
+		arg.ReversesMovementID,
 	)
 	return err
 }
@@ -243,7 +249,7 @@ const listMovementsByBatchPage = `-- name: ListMovementsByBatchPage :many
 SELECT id, batch_id, product_id, tenant_id,
        type, quantity, quantity_on_hand_after,
        reason, actor_membership_id, source_reference,
-       occurred_at, operator_person_id
+       occurred_at, operator_person_id, correctable, reverses_movement_id
 FROM   inventory.stock_movements
 WHERE  batch_id = $1
 AND    ($2::text = '' OR type = $2)
@@ -291,6 +297,8 @@ func (q *Queries) ListMovementsByBatchPage(ctx context.Context, arg ListMovement
 			&i.SourceReference,
 			&i.OccurredAt,
 			&i.OperatorPersonID,
+			&i.Correctable,
+			&i.ReversesMovementID,
 		); err != nil {
 			return nil, err
 		}
@@ -306,7 +314,7 @@ const listMovementsByProductPage = `-- name: ListMovementsByProductPage :many
 SELECT m.id, m.batch_id, m.product_id, m.tenant_id,
        m.type, m.quantity, m.quantity_on_hand_after,
        m.reason, m.actor_membership_id, m.source_reference,
-       m.occurred_at, m.operator_person_id, b.batch_number
+       m.occurred_at, m.operator_person_id, m.correctable, m.reverses_movement_id, b.batch_number
 FROM   inventory.stock_movements m
 CROSS  JOIN LATERAL (
            SELECT COALESCE(lb.batch_number, lb.source_key, '')::text AS batch_number
@@ -344,6 +352,8 @@ type ListMovementsByProductPageRow struct {
 	SourceReference     *string
 	OccurredAt          pgtype.Timestamptz
 	OperatorPersonID    pgtype.UUID
+	Correctable         bool
+	ReversesMovementID  pgtype.UUID
 	BatchNumber         string
 }
 
@@ -385,7 +395,59 @@ func (q *Queries) ListMovementsByProductPage(ctx context.Context, arg ListMoveme
 			&i.SourceReference,
 			&i.OccurredAt,
 			&i.OperatorPersonID,
+			&i.Correctable,
+			&i.ReversesMovementID,
 			&i.BatchNumber,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMovementsByReference = `-- name: ListMovementsByReference :many
+SELECT id, batch_id, product_id, tenant_id,
+       type, quantity, quantity_on_hand_after,
+       reason, actor_membership_id, source_reference,
+       occurred_at, operator_person_id, correctable, reverses_movement_id
+FROM   inventory.stock_movements
+WHERE  tenant_id = $1 AND source_reference = $2
+ORDER  BY occurred_at, id
+`
+
+type ListMovementsByReferenceParams struct {
+	TenantID        pgtype.UUID
+	SourceReference *string
+}
+
+func (q *Queries) ListMovementsByReference(ctx context.Context, arg ListMovementsByReferenceParams) ([]InventoryStockMovement, error) {
+	rows, err := q.db.Query(ctx, listMovementsByReference, arg.TenantID, arg.SourceReference)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []InventoryStockMovement
+	for rows.Next() {
+		var i InventoryStockMovement
+		if err := rows.Scan(
+			&i.ID,
+			&i.BatchID,
+			&i.ProductID,
+			&i.TenantID,
+			&i.Type,
+			&i.Quantity,
+			&i.QuantityOnHandAfter,
+			&i.Reason,
+			&i.ActorMembershipID,
+			&i.SourceReference,
+			&i.OccurredAt,
+			&i.OperatorPersonID,
+			&i.Correctable,
+			&i.ReversesMovementID,
 		); err != nil {
 			return nil, err
 		}
@@ -450,6 +512,73 @@ func (q *Queries) ListOutstandingReservationsForSource(ctx context.Context, arg 
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReversedMovements = `-- name: ListReversedMovements :many
+SELECT reverses_movement_id
+FROM   inventory.stock_movements
+WHERE  tenant_id = $1 AND reverses_movement_id = ANY($2::uuid[])
+`
+
+type ListReversedMovementsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+func (q *Queries) ListReversedMovements(ctx context.Context, arg ListReversedMovementsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listReversedMovements, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var reverses_movement_id pgtype.UUID
+		if err := rows.Scan(&reverses_movement_id); err != nil {
+			return nil, err
+		}
+		items = append(items, reverses_movement_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUndoneMovements = `-- name: ListUndoneMovements :many
+SELECT m.reverses_movement_id
+FROM   inventory.stock_movements m
+WHERE  m.tenant_id = $1 AND m.reverses_movement_id = ANY($2::uuid[])
+UNION
+SELECT r.reverses_movement_id
+FROM   inventory.stock_change_requests r
+WHERE  r.tenant_id = $1 AND r.state = 'pending' AND r.reverses_movement_id = ANY($2::uuid[])
+`
+
+type ListUndoneMovementsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+// Movements reversed, or with a reversal waiting for approval.
+func (q *Queries) ListUndoneMovements(ctx context.Context, arg ListUndoneMovementsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listUndoneMovements, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var reverses_movement_id pgtype.UUID
+		if err := rows.Scan(&reverses_movement_id); err != nil {
+			return nil, err
+		}
+		items = append(items, reverses_movement_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

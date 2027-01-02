@@ -260,7 +260,13 @@ func insertMovementRow(ctx context.Context, q *db.Queries, m *stockmovement.Move
 	if err != nil {
 		return fmt.Errorf("stock movement repo: parse actor_membership_id: %w", err)
 	}
-	return q.InsertStockMovement(ctx, db.InsertStockMovementParams{
+	var reverses pgtype.UUID
+	if id := m.ReversesMovementID(); id != "" {
+		if reverses, err = pgconv.ParseUUID("reversed movement id", id.String()); err != nil {
+			return fmt.Errorf("stock movement repo: %w", err)
+		}
+	}
+	err = q.InsertStockMovement(ctx, db.InsertStockMovementParams{
 		ID:                  pgconv.PgUUID(mid),
 		BatchID:             pgconv.PgUUID(bid),
 		ProductID:           pgconv.PgUUID(pid),
@@ -272,7 +278,13 @@ func insertMovementRow(ctx context.Context, q *db.Queries, m *stockmovement.Move
 		ActorMembershipID:   pgconv.PgUUID(aid),
 		SourceReference:     m.SourceReference(),
 		OccurredAt:          pgconv.PgRequiredTimestamp(m.OccurredAt()),
+		Correctable:         m.Correctable(),
+		ReversesMovementID:  reverses,
 	})
+	if isUniqueViolationOn(err, "uq_stock_movements_reverses") {
+		return stockmovement.ErrAlreadyReversed
+	}
+	return err
 }
 
 func drainMovementEvents(ctx context.Context, tx pgx.Tx, m *stockmovement.Movement) error {
@@ -317,7 +329,97 @@ func rowToMovement(row db.InventoryStockMovement) *stockmovement.Movement {
 		OperatorPersonID:    pgconv.UUIDFromPg(row.OperatorPersonID),
 		SourceReference:     row.SourceReference,
 		OccurredAt:          pgconv.TimeFromPg(row.OccurredAt),
+		Correctable:         row.Correctable,
+		ReversesMovementID:  reversedID(row.ReversesMovementID),
 	})
+}
+
+func reversedID(id pgtype.UUID) stockmovement.ID {
+	if !id.Valid {
+		return ""
+	}
+	return stockmovement.ID(pgconv.UUIDFromPg(id).String())
+}
+
+// ListByReference satisfies [stockmovement.Repository]: oldest first.
+func (r *StockMovementRepository) ListByReference(ctx context.Context, tenantID tenancy.ID, sourceReference string) ([]*stockmovement.Movement, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("movement repo: %w", err)
+	}
+	var out []*stockmovement.Movement
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListMovementsByReference(ctx, db.ListMovementsByReferenceParams{TenantID: tid, SourceReference: &sourceReference})
+		if qerr != nil {
+			return fmt.Errorf("movement repo: by reference: %w", qerr)
+		}
+		for _, row := range rows {
+			out = append(out, rowToMovement(row))
+		}
+		return nil
+	})
+	return out, err
+}
+
+// Reversed satisfies [stockmovement.Repository]: which of ids the ledger already reverses.
+func (r *StockMovementRepository) ListReversed(ctx context.Context, tenantID tenancy.ID, ids []stockmovement.ID) (map[stockmovement.ID]bool, error) {
+	texts := make([]string, len(ids))
+	for i, id := range ids {
+		texts[i] = id.String()
+	}
+	found, err := r.findAmong(ctx, tenantID, texts, func(ctx context.Context, q *db.Queries, tid pgtype.UUID, ids []pgtype.UUID) ([]pgtype.UUID, error) {
+		return q.ListReversedMovements(ctx, db.ListReversedMovementsParams{TenantID: tid, Ids: ids})
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[stockmovement.ID]bool, len(found))
+	for _, id := range found {
+		out[reversedID(id)] = true
+	}
+	return out, nil
+}
+
+// UndoneMovements is which of ids are reversed, or have a reversal waiting for approval.
+func (r *StockMovementRepository) UndoneMovements(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]bool, error) {
+	found, err := r.findAmong(ctx, tenantID, ids, func(ctx context.Context, q *db.Queries, tid pgtype.UUID, ids []pgtype.UUID) ([]pgtype.UUID, error) {
+		return q.ListUndoneMovements(ctx, db.ListUndoneMovementsParams{TenantID: tid, Ids: ids})
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(found))
+	for _, id := range found {
+		out[reversedID(id).String()] = true
+	}
+	return out, nil
+}
+
+func (r *StockMovementRepository) findAmong(ctx context.Context, tenantID tenancy.ID, ids []string,
+	list func(context.Context, *db.Queries, pgtype.UUID, []pgtype.UUID) ([]pgtype.UUID, error),
+) ([]pgtype.UUID, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("movement repo: %w", err)
+	}
+	keys := make([]pgtype.UUID, len(ids))
+	for i, id := range ids {
+		if keys[i], err = pgconv.ParseUUID("movement id", id); err != nil {
+			return nil, fmt.Errorf("movement repo: %w", err)
+		}
+	}
+	var out []pgtype.UUID
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+		var qerr error
+		if out, qerr = list(ctx, r.q.WithTx(tx), tid, keys); qerr != nil {
+			return fmt.Errorf("movement repo: reversals: %w", qerr)
+		}
+		return nil
+	})
+	return out, err
 }
 
 // AddMany satisfies [stockmovement.Repository]: the opening stock of one import chunk

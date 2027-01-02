@@ -77,6 +77,8 @@ type StockCountDto struct {
 	CancelledAt     time.Time           `json:"cancelled_at,omitzero"`
 	ReturnReason    string              `json:"return_reason,omitzero"`
 	Lines           []StockCountLineDto `json:"lines,omitzero"`
+	// Reversible is whether a posted count can still be taken back.
+	Reversible bool `json:"reversible"`
 }
 
 // ListStockCountsResponse is one page of counts.
@@ -93,7 +95,7 @@ func stockCountDto(ctx context.Context, v query.StockCountView) StockCountDto {
 		StartedByName: v.StartedByName, StartedAt: v.StartedAt,
 		SubmittedByName: v.SubmittedByName, SubmittedByMe: c != nil && v.SubmittedBy != "" && c.MembershipID == v.SubmittedBy, SubmittedAt: v.SubmittedAt,
 		PostedByName: v.PostedByName, PostedAt: v.PostedAt, CancelledByName: v.CancelledByName, CancelledAt: v.CancelledAt,
-		ReturnReason: v.ReturnReason,
+		ReturnReason: v.ReturnReason, Reversible: v.Reversible,
 	}
 	if v.Lines == nil {
 		return d

@@ -195,7 +195,7 @@ func (h DecideStockCountHandler) post(ctx context.Context, cmd DecideStockCountC
 			if err := c.Post(cmd.ActorID, now); err != nil {
 				return false, err
 			}
-			submitter, ref := c.Snapshot().SubmittedBy, "stock_count:"+cmd.ID.String()
+			submitter, ref := c.Snapshot().SubmittedBy, countReference(cmd.ID)
 			for _, l := range c.Differences() {
 				direction, magnitude := batch.DirectionUp, l.Difference()
 				if magnitude < 0 {
@@ -204,6 +204,7 @@ func (h DecideStockCountHandler) post(ctx context.Context, cmd DecideStockCountC
 				if _, err := applyMovement(ctx, h.batches, h.movements, LogStockMovementCommand{
 					TenantID: cmd.TenantID, BatchID: l.BatchID, ActorMembershipID: submitter,
 					Type: batch.MovementAdjustment, Direction: direction, Quantity: magnitude, Reason: "stock count", SourceReference: &ref,
+					Correctable: true,
 				}, magnitude, h.newMovementID(), now, w); err != nil {
 					return false, h.lineError(ctx, cmd.TenantID, l.BatchID, err)
 				}
@@ -212,6 +213,9 @@ func (h DecideStockCountHandler) post(ctx context.Context, cmd DecideStockCountC
 		})
 	})
 }
+
+// countReference is the source reference of the movements a posted count wrote.
+func countReference(id stockcount.ID) string { return "stock_count:" + id.String() }
 
 // lineError names the line that stopped a posting by its batch number.
 func (h DecideStockCountHandler) lineError(ctx context.Context, tenantID tenancy.ID, id batch.ID, cause error) error {

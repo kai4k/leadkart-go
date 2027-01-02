@@ -6,12 +6,12 @@ INSERT INTO inventory.stock_movements (
     id, batch_id, product_id, tenant_id,
     type, quantity, quantity_on_hand_after,
     reason, actor_membership_id, source_reference,
-    occurred_at
+    occurred_at, correctable, reverses_movement_id
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6, $7,
     $8, $9, $10,
-    $11
+    $11, $12, $13
 );
 
 -- name: InsertStockMovements :exec
@@ -42,7 +42,7 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
 SELECT id, batch_id, product_id, tenant_id,
        type, quantity, quantity_on_hand_after,
        reason, actor_membership_id, source_reference,
-       occurred_at, operator_person_id
+       occurred_at, operator_person_id, correctable, reverses_movement_id
 FROM   inventory.stock_movements
 WHERE  id = $1;
 
@@ -53,7 +53,7 @@ WHERE  id = $1;
 SELECT id, batch_id, product_id, tenant_id,
        type, quantity, quantity_on_hand_after,
        reason, actor_membership_id, source_reference,
-       occurred_at, operator_person_id
+       occurred_at, operator_person_id, correctable, reverses_movement_id
 FROM   inventory.stock_movements
 WHERE  batch_id = $1
 AND    (sqlc.arg(type)::text = '' OR type = sqlc.arg(type))
@@ -74,7 +74,7 @@ LIMIT  sqlc.arg('limit');
 SELECT m.id, m.batch_id, m.product_id, m.tenant_id,
        m.type, m.quantity, m.quantity_on_hand_after,
        m.reason, m.actor_membership_id, m.source_reference,
-       m.occurred_at, m.operator_person_id, b.batch_number
+       m.occurred_at, m.operator_person_id, m.correctable, m.reverses_movement_id, b.batch_number
 FROM   inventory.stock_movements m
 CROSS  JOIN LATERAL (
            SELECT COALESCE(lb.batch_number, lb.source_key, '')::text AS batch_number
@@ -88,6 +88,30 @@ AND    (sqlc.arg('type')::text = '' OR m.type = sqlc.arg('type'))
 AND    (m.occurred_at, m.id) < (sqlc.arg('cursor_occurred_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY m.occurred_at DESC, m.id DESC
 LIMIT  sqlc.arg('row_limit');
+
+-- name: ListMovementsByReference :many
+SELECT id, batch_id, product_id, tenant_id,
+       type, quantity, quantity_on_hand_after,
+       reason, actor_membership_id, source_reference,
+       occurred_at, operator_person_id, correctable, reverses_movement_id
+FROM   inventory.stock_movements
+WHERE  tenant_id = sqlc.arg('tenant_id') AND source_reference = sqlc.arg('source_reference')
+ORDER  BY occurred_at, id;
+
+-- name: ListReversedMovements :many
+SELECT reverses_movement_id
+FROM   inventory.stock_movements
+WHERE  tenant_id = sqlc.arg('tenant_id') AND reverses_movement_id = ANY(sqlc.arg('ids')::uuid[]);
+
+-- name: ListUndoneMovements :many
+-- Movements reversed, or with a reversal waiting for approval.
+SELECT m.reverses_movement_id
+FROM   inventory.stock_movements m
+WHERE  m.tenant_id = sqlc.arg('tenant_id') AND m.reverses_movement_id = ANY(sqlc.arg('ids')::uuid[])
+UNION
+SELECT r.reverses_movement_id
+FROM   inventory.stock_change_requests r
+WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.state = 'pending' AND r.reverses_movement_id = ANY(sqlc.arg('ids')::uuid[]);
 
 -- name: ProductExistsForTenant :one
 SELECT EXISTS (SELECT 1 FROM inventory.products WHERE tenant_id = $1 AND id = $2);

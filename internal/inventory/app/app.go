@@ -20,14 +20,16 @@ type Application struct {
 
 // Commands aggregates all Inventory command handlers.
 type Commands struct {
-	CreateProduct     command.CreateProductHandler
-	UpdateProduct     command.UpdateProductHandler
-	CorrectProduct    command.CorrectProductHandler
-	DeactivateProduct command.DeactivateProductHandler
-	BulkProductState  command.BulkProductStateHandler
-	ReactivateProduct command.ReactivateProductHandler
-	AddBatch          command.AddBatchHandler
-	LogStockMovement  command.LogStockMovementHandler
+	CreateProduct        command.CreateProductHandler
+	UpdateProduct        command.UpdateProductHandler
+	CorrectProduct       command.CorrectProductHandler
+	DeactivateProduct    command.DeactivateProductHandler
+	BulkProductState     command.BulkProductStateHandler
+	ReactivateProduct    command.ReactivateProductHandler
+	AddBatch             command.AddBatchHandler
+	ReverseStockMovement command.ReverseStockMovementHandler
+	ReverseStockCount    command.ReverseStockCountHandler
+	LogStockMovement     command.LogStockMovementHandler
 	// RequestStockChange and DecideStockChange are the two-person write-off and adjustment.
 	RequestStockChange command.RequestStockChangeHandler
 	DecideStockChange  command.DecideStockChangeHandler

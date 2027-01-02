@@ -136,12 +136,16 @@ func (h DecideStockChangeHandler) approve(ctx context.Context, cmd DecideStockCh
 				return false, err
 			}
 			s := c.Snapshot()
-			if s.Type == stockchange.TypeRebatch {
+			switch s.Type {
+			case stockchange.TypeRebatch:
 				return true, h.rebatch(ctx, s, movementID, now, w)
+			case batch.MovementReversal:
+				return true, h.reverse(ctx, s, movementID, now)
 			}
 			if _, err := applyMovement(ctx, h.batches, h.movements, LogStockMovementCommand{
 				TenantID: cmd.TenantID, BatchID: s.BatchID, ActorMembershipID: s.RequestedBy,
 				Type: s.Type, Direction: s.Direction, Quantity: s.Quantity, Reason: s.Reason,
+				Correctable: true,
 			}, s.Quantity, movementID, now, w); err != nil {
 				return false, err
 			}
@@ -176,7 +180,7 @@ func (h DecideStockChangeHandler) rebatch(ctx context.Context, s stockchange.Sna
 	reference := string(s.ID)
 	if _, err := applyMovement(ctx, h.batches, h.movements, LogStockMovementCommand{
 		TenantID: s.TenantID, BatchID: s.BatchID, ActorMembershipID: s.RequestedBy,
-		Type: batch.MovementRebatchOut, Reason: s.Reason, SourceReference: &reference,
+		Type: batch.MovementRebatchOut, Reason: s.Reason, SourceReference: &reference, Correctable: true,
 	}, s.Quantity, movementID, now, w); err != nil {
 		return err
 	}

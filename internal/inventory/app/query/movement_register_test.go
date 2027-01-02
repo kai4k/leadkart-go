@@ -33,7 +33,7 @@ func TestListMovementRegisterHandler_ReadsDaysAsTheCompanysBusinessDays(t *testi
 	reader := &movementReader{}
 	first := day(2026, 12, 1)
 
-	_, err := query.NewListMovementRegisterHandler(reader, policytest.Default()).Handle(t.Context(), query.ListMovementRegisterQuery{
+	_, err := query.NewListMovementRegisterHandler(reader, undone{}, policytest.Default()).Handle(t.Context(), query.ListMovementRegisterQuery{
 		TenantID: tenancy.ID(uuid.NewString()), Sort: listquery.Sort{Key: "occurred", Dir: listquery.Desc}, From: &first, To: &first,
 	})
 
@@ -49,7 +49,7 @@ func TestListMovementRegisterHandler_AShortScanStillOffersTheNextPage(t *testing
 	sort := listquery.Sort{Key: "occurred", Dir: listquery.Desc}
 	resume := query.MovementKey{ID: uuid.NewString(), OccurredAt: registerNow()}.Cursor(sort)
 
-	page, err := query.NewListMovementRegisterHandler(&movementReader{resume: &resume}, policytest.Default()).Handle(t.Context(),
+	page, err := query.NewListMovementRegisterHandler(&movementReader{resume: &resume}, undone{}, policytest.Default()).Handle(t.Context(),
 		query.ListMovementRegisterQuery{TenantID: tenancy.ID(uuid.NewString()), Sort: sort})
 
 	require.NoError(t, err)

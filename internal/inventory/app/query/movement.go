@@ -32,6 +32,33 @@ type MovementView struct {
 	OperatorPersonID  string
 	SourceReference   *string
 	OccurredAt        time.Time
+	// Reversible is whether the movement can be reversed now.
+	Reversible bool
+	// ReversesMovementID is the movement a reversal row undoes, "" for any other row.
+	ReversesMovementID string
+}
+
+// UndoneMovementReader says which movements are already reversed, or have a reversal waiting for approval.
+type UndoneMovementReader interface {
+	UndoneMovements(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]bool, error)
+}
+
+// withdrawUndone clears Reversible on the ledger rows that are already undone.
+func withdrawUndone[T any](ctx context.Context, r UndoneMovementReader, tenantID tenancy.ID, rows []T, movement func(*T) *MovementView) error {
+	ids := make([]string, len(rows))
+	for i := range rows {
+		ids[i] = movement(&rows[i]).ID
+	}
+	undone, err := r.UndoneMovements(ctx, tenantID, ids)
+	if err != nil {
+		return fmt.Errorf("read reversed movements: %w", err)
+	}
+	for i := range rows {
+		if v := movement(&rows[i]); undone[v.ID] {
+			v.Reversible = false
+		}
+	}
+	return nil
 }
 
 // NewMovementView maps the write aggregate to the flat read View — the single source of truth for
@@ -51,8 +78,10 @@ func NewMovementView(m *stockmovement.Movement) MovementView {
 		OperatorPersonID:    operatorOf(m),
 		// *string round-trip preserves absent-vs-empty distinction per
 		// ADR 0061 amendment 1 (M3) — domain stores *string.
-		SourceReference: m.SourceReference(),
-		OccurredAt:      m.OccurredAt(),
+		SourceReference:    m.SourceReference(),
+		OccurredAt:         m.OccurredAt(),
+		Reversible:         m.CheckReversible() == nil,
+		ReversesMovementID: m.ReversesMovementID().String(),
 	}
 }
 
@@ -74,6 +103,7 @@ type ListBatchMovementsPageQuery struct {
 // BatchMovementLister reads a batch's ledger a page at a time; the write model's repository satisfies it.
 type BatchMovementLister interface {
 	ListByBatchPage(ctx context.Context, tenantID tenancy.ID, batchID batch.ID, req stockmovement.PageRequest) (pagination.Page[*stockmovement.Movement], error)
+	UndoneMovementReader
 }
 
 // ListBatchMovementsPageHandler returns a keyset-paginated page.
@@ -103,6 +133,9 @@ func (h ListBatchMovementsPageHandler) Handle(ctx context.Context, q ListBatchMo
 	views := make([]MovementView, 0, len(page.Items))
 	for _, m := range page.Items {
 		views = append(views, NewMovementView(m))
+	}
+	if err := withdrawUndone(ctx, h.movements, q.TenantID, views, func(v *MovementView) *MovementView { return v }); err != nil {
+		return pagination.Page[MovementView]{}, err
 	}
 	return pagination.Page[MovementView]{
 		Items:      views,

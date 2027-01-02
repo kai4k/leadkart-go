@@ -153,6 +153,16 @@ func stockChangeView(row db.GetStockChangeViewRow) query.StockChangeView {
 		DecisionReason: row.DecisionReason, Version: row.Version,
 		BatchID: pgconv.UUIDFromPg(row.BatchID).String(), ExpiryDate: pgconv.TimeFromPgDate(row.ExpiryDate),
 		ProductID: pgconv.UUIDFromPg(row.ProductID).String(), ProductName: row.ProductName, SKU: row.Sku,
+		Reversible: row.Reversible,
+	}
+	if row.MovementID.Valid {
+		v.MovementID = pgconv.UUIDFromPg(row.MovementID).String()
+	}
+	if row.OriginalID.Valid {
+		v.Reverses = &query.ReversedMovementView{
+			MovementID: pgconv.UUIDFromPg(row.OriginalID).String(), Type: *row.OriginalType,
+			Quantity: *row.OriginalQuantity, OccurredAt: row.OriginalOccurredAt.Time,
+		}
 	}
 	if row.DecidedByMembershipID.Valid {
 		v.DecidedBy, v.DecidedAt = pgconv.UUIDFromPg(row.DecidedByMembershipID).String(), row.DecidedAt.Time

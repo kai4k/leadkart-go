@@ -151,6 +151,11 @@ type fakeMovementRepo struct {
 	listPage pagination.Page[*stockmovement.Movement]
 	listErr  error
 	gotReq   stockmovement.PageRequest
+	undone   map[string]bool
+}
+
+func (r *fakeMovementRepo) UndoneMovements(context.Context, tenancy.ID, []string) (map[string]bool, error) {
+	return r.undone, nil
 }
 
 func (r *fakeMovementRepo) Add(context.Context, *stockmovement.Movement) error { return nil }
@@ -542,4 +547,12 @@ func TestGetBatchHandler_AnImportedBatchCarriesItsSourceKeyAndUncountedStock(t *
 
 func (f *fakeProductReader) ListProductsSorted(context.Context, tenancy.ID, query.ProductListFilter, batch.SaleWindow, listquery.Sort, pagination.Cursor, int) (query.ProductScan, error) {
 	return query.ProductScan{}, nil
+}
+
+func (r *fakeMovementRepo) ListByReference(context.Context, tenancy.ID, string) ([]*stockmovement.Movement, error) {
+	return nil, nil
+}
+
+func (r *fakeMovementRepo) ListReversed(context.Context, tenancy.ID, []stockmovement.ID) (map[stockmovement.ID]bool, error) {
+	return nil, nil
 }
