@@ -187,10 +187,8 @@ func (h OrderTokenHandler) chequeToken(ctx context.Context, tid tenancy.ID, o Or
 		return nil, fmt.Errorf("the token payment %s is not the order's", id)
 	}
 	amount := line.AmountPaise()
-	for _, p := range paid {
-		if p.Kind() == payment.KindChequeReturn && p.ChequeID() == line.ChequeID() && p.ChequePresentation() == line.ChequePresentation() {
-			amount = 0 // the bank took the line back
-		}
+	if payment.ChequeLineTakenBack(paid, id, line.ChequeID(), line.ChequePresentation()) {
+		amount = 0 // the bank took the line back, or the clearance was undone
 	}
 	c, err := h.cheques.GetByID(ctx, tid, cheque.ID(line.ChequeID()))
 	if err != nil {

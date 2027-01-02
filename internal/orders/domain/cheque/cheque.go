@@ -161,6 +161,7 @@ type Cheque struct {
 	notes          string
 	allocations    []Allocation
 	returns        []Return
+	corrections    []Correction
 	createdBy      memberid.ID
 	recordedAt     time.Time
 	events         []Event
@@ -668,6 +669,7 @@ type Snapshot struct {
 	Notes          string
 	Allocations    []Allocation
 	Returns        []Return
+	Corrections    []Correction
 	CreatedBy      memberid.ID
 	RecordedAt     time.Time
 }
@@ -681,6 +683,7 @@ func UnmarshalFromDB(s Snapshot) *Cheque {
 		presentations: s.Presentations, depositedOn: s.DepositedOn, clearedOn: s.ClearedOn, bouncedOn: s.BouncedOn,
 		returnedOn: s.ReturnedOn, returnedReason: s.ReturnedReason, notes: s.Notes,
 		allocations: append([]Allocation(nil), s.Allocations...), returns: append([]Return(nil), s.Returns...),
-		createdBy: s.CreatedBy, recordedAt: s.RecordedAt,
+		corrections: append([]Correction(nil), s.Corrections...),
+		createdBy:   s.CreatedBy, recordedAt: s.RecordedAt,
 	}
 }

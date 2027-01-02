@@ -3,6 +3,7 @@ package payment
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -70,3 +71,17 @@ func NewReversal(original *Payment, in ReversalInput) (*Payment, error) {
 
 // ReversesPaymentID is the payment this row reverses, or empty.
 func (p *Payment) ReversesPaymentID() ID { return p.reversesPaymentID }
+
+// ChequeLineTakenBack reports whether a row of paid took back the cleared cheque payment id: the reversal naming it, or
+// the cheque_return a bank memo wrote for its cheque and presentation, which names no payment.
+func ChequeLineTakenBack(paid []*Payment, id ID, chequeID string, presentation int) bool {
+	return slices.ContainsFunc(paid, func(p *Payment) bool {
+		if p.Kind() != KindChequeReturn {
+			return false
+		}
+		if of := p.ReversesPaymentID(); !of.IsZero() {
+			return of == id
+		}
+		return p.ChequeID() == chequeID && p.ChequePresentation() == presentation
+	})
+}

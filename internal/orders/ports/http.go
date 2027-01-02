@@ -251,6 +251,9 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/notices", reconcile(handleChequeNotice(log, a)))
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/complaints", reconcile(handleFileChequeComplaint(log, a)))
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/settlements", reconcile(handleSettleCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/deposit-reversals", reconcile(handleUndoChequeStep(log, a, "undo cheque deposit", a.Commands.UndoChequeDeposit)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/clearance-reversals", reconcile(handleUndoChequeStep(log, a, "undo cheque clearance", a.Commands.UndoChequeClearance)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/settlement-reversals", reconcile(handleUndoChequeStep(log, a, "undo cheque settlement", a.Commands.UndoChequeSettlement)))
 
 	// deposit slips: accounts' own documents (they list cheques of every customer), so every route is
 	// orders.cheques.reconcile and none is narrowed by a lead scope

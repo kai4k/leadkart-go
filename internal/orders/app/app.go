@@ -105,6 +105,10 @@ type Commands struct {
 	ChequeNotice         command.ChequeNoticeHandler
 	FileChequeComplaint  command.FileChequeComplaintHandler
 	SettleCheque         command.SettleChequeHandler
+	// UndoChequeDeposit, UndoChequeClearance and UndoChequeSettlement take back a step recorded by mistake (PBI-87a).
+	UndoChequeDeposit    command.UndoChequeDepositHandler
+	UndoChequeClearance  command.UndoChequeClearanceHandler
+	UndoChequeSettlement command.UndoChequeSettlementHandler
 	// Deposit slips batch in-hand cheques for one company bank account: made, changed while draft,
 	// deposited (every cheque on it goes to the bank) and cleared (every cheque but the excepted).
 	CreateDepositSlip     command.CreateDepositSlipHandler

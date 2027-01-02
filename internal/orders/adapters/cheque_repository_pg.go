@@ -109,10 +109,12 @@ func (r *ChequeRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *cheque.Che
 type chequeChildren struct {
 	allocs  []cheque.Allocation
 	returns []cheque.Return
+	// corrections only grow: the ones past this count are new.
+	corrections int
 }
 
 func childrenOf(c *cheque.Cheque) *chequeChildren {
-	return &chequeChildren{allocs: c.Allocations(), returns: c.Returns()}
+	return &chequeChildren{allocs: c.Allocations(), returns: c.Returns(), corrections: len(c.Corrections())}
 }
 
 func sameAllocations(a, b []cheque.Allocation) bool {
@@ -359,6 +361,23 @@ func writeAllocationsAndRefresh(ctx context.Context, tx pgx.Tx, q *db.Queries, c
 			return fmt.Errorf("orders repo: upsert cheque return: %w", err)
 		}
 	}
+	var stored int
+	if prior != nil {
+		stored = prior.corrections
+	}
+	for _, x := range c.Corrections()[stored:] {
+		by, err := parseUUID("correction member id", string(x.By))
+		if err != nil {
+			return err
+		}
+		if err := q.InsertChequeCorrection(ctx, db.InsertChequeCorrectionParams{
+			ID: pgconv.PgUUID(uuid.New()), TenantID: ids.tenant, ChequeID: ids.id, Step: string(x.Step),
+			Presentation: int32(x.Presentation), //nolint:gosec // a handful at most
+			UndoneDate:   pgconv.PgDate(x.UndoneDate), Reason: x.Reason, RecordedBy: by, RecordedAt: pgconv.PgRequiredTimestamp(x.At),
+		}); err != nil {
+			return fmt.Errorf("orders repo: insert cheque correction: %w", err)
+		}
+	}
 	for _, o := range allocationOrders(c, before) {
 		oid, err := uuid.Parse(o)
 		if err != nil {
@@ -414,6 +433,18 @@ func (r *ChequeRepository) hydrate(ctx context.Context, q *db.Queries, tid pgtyp
 	if err != nil {
 		return nil, fmt.Errorf("orders repo: list cheque returns: %w", err)
 	}
+	fixes, err := q.ListChequeCorrections(ctx, db.ListChequeCorrectionsParams{TenantID: tid, ChequeIds: idList})
+	if err != nil {
+		return nil, fmt.Errorf("orders repo: list cheque corrections: %w", err)
+	}
+	byFix := map[string][]cheque.Correction{}
+	for _, x := range fixes {
+		k := pgconv.UUIDFromPg(x.ChequeID).String()
+		byFix[k] = append(byFix[k], cheque.Correction{
+			Step: cheque.Step(x.Step), Presentation: int(x.Presentation), UndoneDate: pgconv.TimeFromPgDate(x.UndoneDate), Reason: x.Reason,
+			By: memberid.ID(pgconv.UUIDFromPg(x.CreatedByMembershipID).String()), At: pgconv.TimeFromPg(x.RecordedAt),
+		})
+	}
 	byAlloc := map[string][]cheque.Allocation{}
 	for _, a := range allocs {
 		k := pgconv.UUIDFromPg(a.ChequeID).String()
@@ -443,7 +474,7 @@ func (r *ChequeRepository) hydrate(ctx context.Context, q *db.Queries, tid pgtyp
 			ChequeDate: pgconv.TimeFromPgDate(row.ChequeDate), ReceivedOn: pgconv.TimeFromPgDate(row.ReceivedOn),
 			State: cheque.State(row.State), Presentations: int(row.Presentations), DepositedOn: dateOut(row.DepositedOn),
 			ClearedOn: dateOut(row.ClearedOn), BouncedOn: dateOut(row.BouncedOn), ReturnedOn: dateOut(row.ReturnedOn),
-			ReturnedReason: row.ReturnedReason, Notes: row.Notes, Allocations: byAlloc[k], Returns: byRet[k],
+			ReturnedReason: row.ReturnedReason, Notes: row.Notes, Allocations: byAlloc[k], Returns: byRet[k], Corrections: byFix[k],
 			CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()), RecordedAt: pgconv.TimeFromPg(row.RecordedAt),
 		}))
 	}

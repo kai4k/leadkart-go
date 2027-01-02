@@ -807,6 +807,21 @@ type ChequeReturnDto struct {
 	ComplaintFiledOn    *string `json:"complaint_filed_on"`
 }
 
+// ChequeCorrectionDto is one step of a cheque taken back.
+type ChequeCorrectionDto struct {
+	Step                  string `json:"step"`
+	Presentation          int    `json:"presentation"`
+	UndoneDate            string `json:"undone_date"`
+	Reason                string `json:"reason"`
+	CorrectedByMembership string `json:"corrected_by_membership_id"`
+	CorrectedAt           string `json:"corrected_at"`
+}
+
+// UndoChequeStepRequest takes back a deposit, clearance or settlement.
+type UndoChequeStepRequest struct {
+	Reason string `json:"reason"`
+}
+
 // ChequeLegalDto is the Section 138 NI Act clock of the latest bounce, derived on read.
 type ChequeLegalDto struct {
 	Stage          string  `json:"stage"`
@@ -847,6 +862,7 @@ type ChequeDto struct {
 	UnallocatedPaise int64                 `json:"unallocated_paise"`
 	Allocations      []ChequeAllocationDto `json:"allocations"`
 	Returns          []ChequeReturnDto     `json:"returns"`
+	Corrections      []ChequeCorrectionDto `json:"corrections"`
 	Legal            *ChequeLegalDto       `json:"legal"`
 }
 

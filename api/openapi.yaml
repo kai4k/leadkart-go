@@ -14059,6 +14059,108 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/cheques/{chequeId}/deposit-reversals:
+    post:
+      tags: [orders]
+      summary: Undo a cheque deposit recorded by mistake
+      description: |
+        `deposited` to `in_hand`. A cheque on a draft deposit slip is not affected by this route.
+        409 `invalid_cheque_transition` from any other state. The cheque keeps the undone step in
+        `corrections`. Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/ChequeId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UndoChequeStepRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequeDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/cheques/{chequeId}/clearance-reversals:
+    post:
+      tags: [orders]
+      summary: Undo a cheque clearance recorded by mistake
+      description: |
+        `cleared` to `deposited`, and in the SAME transaction a second `cheque_return` payment row takes back each payment the clearance wrote.
+        409 `invalid_cheque_transition` from any other state. The cheque keeps the undone step in
+        `corrections`. Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/ChequeId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UndoChequeStepRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequeDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/cheques/{chequeId}/settlement-reversals:
+    post:
+      tags: [orders]
+      summary: Undo a settlement recorded by mistake
+      description: |
+        `settled` to `bounced`: the Section 138 clock runs again and the follow-up that is due reopens.
+        409 `invalid_cheque_transition` from any other state. The cheque keeps the undone step in
+        `corrections`. Gate `orders.cheques.reconcile`.
+      x-required-permissions: [orders.cheques.reconcile]
+      parameters:
+        - { $ref: '#/components/parameters/ChequeId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UndoChequeStepRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequeDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/orders:
     get:
       tags: [orders]
@@ -30074,6 +30176,23 @@ components:
         settled_on:            { type: [string, 'null'], format: date }
         complaint_filed_on:    { type: [string, 'null'], format: date }
 
+    ChequeCorrectionDto:
+      type: object
+      required: [step, presentation, undone_date, reason, corrected_by_membership_id, corrected_at]
+      properties:
+        step:                       { type: string, enum: [deposit, clearance, settlement] }
+        presentation:               { type: integer, minimum: 1 }
+        undone_date:                { type: string, format: date, description: 'The date the undone step had.' }
+        reason:                     { type: string }
+        corrected_by_membership_id: { type: string, format: uuid }
+        corrected_at:               { type: string, format: date-time }
+
+    UndoChequeStepRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 10, maxLength: 1000 }
+
     ChequeLegalDto:
       type: object
       required: [stage, notice_due_by, payment_due_by, complaint_from, complaint_by, next_deadline, next_deadline_of, days_left]
@@ -30089,7 +30208,7 @@ components:
 
     ChequeDto:
       type: object
-      required: [id, customer_lead_id, customer_name, number, drawee_bank, drawee_ifsc, drawee_micr, drawer_name, amount_paise, cheque_date, received_on, state, presentations, post_dated, stale_on, days_to_date, days_to_stale, deposited_on, cleared_on, bounced_on, returned_on, returned_reason, notes, unallocated_paise, allocations, returns, legal]
+      required: [id, customer_lead_id, customer_name, number, drawee_bank, drawee_ifsc, drawee_micr, drawer_name, amount_paise, cheque_date, received_on, state, presentations, post_dated, stale_on, days_to_date, days_to_stale, deposited_on, cleared_on, bounced_on, returned_on, returned_reason, notes, unallocated_paise, allocations, returns, corrections, legal]
       properties:
         id:                { type: string, format: uuid }
         customer_lead_id:  { type: string, format: uuid }
@@ -30117,6 +30236,7 @@ components:
         unallocated_paise: { type: integer, format: int64 }
         allocations:       { type: array, items: { $ref: '#/components/schemas/ChequeAllocationDto' } }
         returns:           { type: array, items: { $ref: '#/components/schemas/ChequeReturnDto' } }
+        corrections:       { type: array, items: { $ref: '#/components/schemas/ChequeCorrectionDto' }, description: 'Steps taken back, oldest first.' }
         legal:             { oneOf: [{ $ref: '#/components/schemas/ChequeLegalDto' }, { type: 'null' }], description: 'The Section 138 clock of the latest bounce; null when the cheque never bounced.' }
 
     ListChequesResponse:

@@ -284,6 +284,9 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			ChequeNotice:         orderscommand.NewChequeNoticeHandler(tx, customerAccounts, cheques, policyReplica, now),
 			FileChequeComplaint:  orderscommand.NewFileChequeComplaintHandler(tx, customerAccounts, cheques, policyReplica, now),
 			SettleCheque:         orderscommand.NewSettleChequeHandler(tx, customerAccounts, cheques, policyReplica, now),
+			UndoChequeDeposit:    orderscommand.NewUndoChequeDepositHandler(tx, customerAccounts, cheques, now),
+			UndoChequeClearance:  orderscommand.NewUndoChequeClearanceHandler(tx, customerAccounts, cheques, payments, enqueuer, now, newPaymentID),
+			UndoChequeSettlement: orderscommand.NewUndoChequeSettlementHandler(tx, customerAccounts, cheques, now),
 
 			CreateDepositSlip:     orderscommand.NewCreateDepositSlipHandler(tx, customerAccounts, depositSlips, cheques, n.BankAccounts, documentNumbers, now, func() depositslip.ID { return depositslip.ID(ids.NewV7().String()) }),
 			SetDepositSlipCheques: orderscommand.NewSetDepositSlipChequesHandler(tx, customerAccounts, depositSlips, cheques, now),

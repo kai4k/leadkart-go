@@ -1406,6 +1406,19 @@ type OrdersChequeAllocation struct {
 	CreatedByMembershipID pgtype.UUID
 }
 
+// Append-only. Tenant-scoped, FORCE RLS: one row per cheque step taken back, with the date the step had, why, and who.
+type OrdersChequeCorrection struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	ChequeID              pgtype.UUID
+	Step                  string
+	Presentation          int32
+	UndoneDate            pgtype.Date
+	Reason                string
+	CreatedByMembershipID pgtype.UUID
+	RecordedAt            pgtype.Timestamptz
+}
+
 type OrdersChequeReturn struct {
 	ID                    pgtype.UUID
 	TenantID              pgtype.UUID
