@@ -19001,18 +19001,55 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [purchase]
+      summary: Edit a held bill
+      description: |
+        Gate `purchase.bills.manage`. Only a bill held as `needs_review` can be edited (409 `bill_not_held`); it
+        keeps its number, supplier, receipt lines and quantities (`supplier_id` is not read), and every line states its
+        `rate_paise` (422 without it). The totals are
+        checked as when posting, and the bill stays held only if a rate still varies. Nobody who ever edited it can
+        release it (403 `own_bill`). `version` is the bill's version as read: a bill changed since is refused 409
+        `version_conflict`. To reject a held bill, cancel it.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { name: billId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/PurchaseBillRequest' }
+                - { $ref: '#/components/schemas/PurchaseBillVersionRequest' }
+      responses:
+        '200': { description: The bill as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseBill' } } } }
+        '204': { description: Written; the caller may not read bills }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/bills/{billId}/variance-acceptances:
     post:
       tags: [purchase]
       summary: Accept a bill's rate variance
       description: |
         Releases a bill held as `needs_review`; a held bill takes no payment. Maker-checker: gate
-        `purchase.bills.accept_variance` (seeded to managers only), and the member who entered the bill is
-        refused 403 `own_bill`.
+        `purchase.bills.accept_variance` (seeded to managers only), and whoever entered or edited the bill is
+        refused 403 `own_bill`. `version` is the bill's version as read: a bill changed since is refused 409
+        `version_conflict`.
       parameters:
         - { $ref: '#/components/parameters/XCommandIdRequired' }
         - { name: billId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseBillVersionRequest' } } }
       responses:
         '200': { description: The bill as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseBill' } } } }
         '204': { description: Written; the caller may not read bills }
@@ -19020,7 +19057,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`no_variance_to_accept`, `bill_cancelled`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`no_variance_to_accept`, `bill_cancelled`, `version_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/bills/{billId}/cancellations:
@@ -30361,7 +30399,7 @@ components:
             type: object
             required: [kind, document_id, number, date, debit_paise, credit_paise, created_at]
             properties:
-              kind: { type: string, enum: [bill, payment, debit_note, opening_bill, opening_on_account], description: '`opening_bill` is an opening payable: owed at the cut-over (credit) or an advance paid (debit); its `number` is the old books'' number, empty for a bill imported without one. `opening_on_account` is an on-account payment of the old books (label it On-account payment): money paid the supplier that was never set against a bill (debit); its `number` is the voucher''s, maybe empty.' }
+              kind: { type: string, enum: [bill, payment, debit_note, bill_cancellation, payment_cancellation, opening_bill, opening_on_account], description: 'A cancelled bill or payment stays, and its `*_cancellation` row reverses it on the day it was cancelled (same number and document id). `opening_bill` is an opening payable: owed at the cut-over (credit) or an advance paid (debit); its `number` is the old books'' number, empty for a bill imported without one. `opening_on_account` is an on-account payment of the old books (label it On-account payment): money paid the supplier that was never set against a bill (debit); its `number` is the voucher''s, maybe empty.' }
               document_id: { type: string, format: uuid }
               number: { type: string }
               date: { type: string, format: date }
@@ -30464,6 +30502,12 @@ components:
         has_more: { type: boolean }
         next_cursor: { type: string }
 
+    PurchaseBillVersionRequest:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer, format: int64, description: The bill's `version` as read. }
+
     PurchaseReasonRequest:
       type: object
       required: [reason]
@@ -30478,7 +30522,7 @@ components:
         item_id: { type: string, format: uuid, description: An Inventory product id or a packing-material id }
         ordered_qty: { type: integer, format: int64, minimum: 1 }
         free_qty: { type: integer, format: int64, minimum: 0 }
-        rate_paise: { type: integer, format: int64, minimum: 0 }
+        rate_paise: { type: integer, format: int64, minimum: 1 }
 
     PurchaseOrderRequest:
       type: object
@@ -30556,7 +30600,7 @@ components:
         mfg_date: { type: string, format: date }
         expiry_date: { type: string, format: date, description: The last day of the printed month }
         mrp_paise: { type: integer, format: int64 }
-        rate_paise: { type: integer, format: int64, description: Empty against an order takes the order's rate }
+        rate_paise: { type: integer, format: int64, description: "Empty against an order takes the order's rate; above 0 where `received_qty` is" }
         received_qty: { type: integer, format: int64, description: Accepted units }
         free_qty: { type: integer, format: int64 }
         rejected_qty: { type: integer, format: int64, description: Goes back with the truck; never enters stock }
@@ -30651,7 +30695,7 @@ components:
         grn_id: { type: string, format: uuid }
         grn_line_no: { type: integer, minimum: 1 }
         qty: { type: integer, format: int64, minimum: 1 }
-        rate_paise: { type: integer, format: int64, minimum: 0, description: Absent takes the receipt's rate; 0 bills the line free }
+        rate_paise: { type: integer, format: int64, minimum: 1, description: Absent takes the receipt's rate }
         trade_discount_bps: { type: integer, minimum: 0, maximum: 10000, default: 0, description: "Off quantity x rate, first" }
         scheme_discount_paise: { type: integer, format: int64, minimum: 0, default: 0, description: An amount off what the trade discount left }
         cash_discount_bps: { type: integer, minimum: 0, maximum: 10000, default: 0, description: Off what the trade and scheme discounts left }
@@ -30757,7 +30801,7 @@ components:
               grn_id: { type: string }
               grn_line_no: { type: integer }
               qty: { type: integer, format: int64 }
-              rate_paise: { type: [integer, 'null'], format: int64, minimum: 0, description: Absent takes the receipt's rate }
+              rate_paise: { type: [integer, 'null'], format: int64, minimum: 1, description: Absent takes the receipt's rate }
               trade_discount_bps: { type: integer, minimum: 0, maximum: 10000 }
               scheme_discount_paise: { type: integer, format: int64, minimum: 0 }
               cash_discount_bps: { type: integer, minimum: 0, maximum: 10000 }
@@ -31283,7 +31327,7 @@ components:
           type: array
           items:
             type: object
-            required: [job_worker_id, job_worker_name, material_id, description, uqc, qty_sent, qty_returned, qty_consumed, balance]
+            required: [job_worker_id, job_worker_name, material_id, description, uqc, qty_sent, qty_returned, qty_consumed, qty_lost, balance]
             properties:
               job_worker_id: { type: string, format: uuid }
               job_worker_name: { type: string }
@@ -31293,6 +31337,7 @@ components:
               qty_sent: { type: integer, format: int64 }
               qty_returned: { type: integer, format: int64 }
               qty_consumed: { type: integer, format: int64 }
+              qty_lost: { type: integer, format: int64 }
               balance: { type: integer, format: int64 }
               oldest_challan_date: { type: string, format: date }
 

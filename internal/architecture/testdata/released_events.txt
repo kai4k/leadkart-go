@@ -2483,6 +2483,11 @@ purchase.bill_posted.v1 bill_id string required
 purchase.bill_posted.v1 occurred_at_utc string required
 purchase.bill_posted.v1 supplier_id string required
 purchase.bill_posted.v1 tenant_id string required
+purchase.bill_revised.v1 $ object required
+purchase.bill_revised.v1 bill_id string required
+purchase.bill_revised.v1 occurred_at_utc string required
+purchase.bill_revised.v1 supplier_id string required
+purchase.bill_revised.v1 tenant_id string required
 purchase.bill_variance_accepted.v1 $ object required
 purchase.bill_variance_accepted.v1 bill_id string required
 purchase.bill_variance_accepted.v1 occurred_at_utc string required
@@ -2571,6 +2576,7 @@ purchase.goods_receipt_cancel_requested.v1 $ object required
 purchase.goods_receipt_cancel_requested.v1 batches array required
 purchase.goods_receipt_cancel_requested.v1 batches[] object required
 purchase.goods_receipt_cancel_requested.v1 batches[].batch_id string required
+purchase.goods_receipt_cancel_requested.v1 batches[].cost_paise integer optional
 purchase.goods_receipt_cancel_requested.v1 batches[].quantity integer required
 purchase.goods_receipt_cancel_requested.v1 number string required
 purchase.goods_receipt_cancel_requested.v1 occurred_at_utc string required

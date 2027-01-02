@@ -158,6 +158,10 @@ func fromReceiptAndBill(d any) (ev Event, ok bool, err error) {
 		ev, err = mapDoc(e.BillID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
 			return BillPostedV1{BillID: id, TenantIDClaim: t, SupplierID: s, OccurredAtUTC: e.At.UTC()}
 		})
+	case bill.Revised:
+		ev, err = mapDoc(e.BillID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
+			return BillRevisedV1{BillID: id, TenantIDClaim: t, SupplierID: s, OccurredAtUTC: e.At.UTC()}
+		})
 	case bill.VarianceAccepted:
 		ev, err = mapDoc(e.BillID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
 			return BillVarianceAcceptedV1{BillID: id, TenantIDClaim: t, SupplierID: s, OccurredAtUTC: e.At.UTC()}

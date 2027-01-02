@@ -785,6 +785,29 @@ func TestApplyMovement_PurchaseReversalTakesOnlyFreeUnits(t *testing.T) {
 	}
 }
 
+// A cancelled receipt's units leave with the value they came in at, not at the blended average.
+func TestReversePurchase_TakesItsValueOutOfTheAverage(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ qty, value, wantCost int64 }{
+		"the second receipt":            {10, 2000, 100},
+		"part of it":                    {5, 1000, 133},
+		"free goods carried no value":   {10, 0, 300},
+		"more value than the stock has": {10, 3001, 150},
+		"every unit":                    {20, 3000, 150},
+	} {
+		b := freshBatch(t)
+		require.NoError(t, b.ReceivePurchase(10, 100, fixedNow, fixedNow))
+		require.NoError(t, b.ReceivePurchase(10, 200, fixedNow, fixedNow))
+		require.NoError(t, b.ReversePurchase(tc.qty, tc.value, fixedNow), name)
+		cost, known := b.PurchasePricePaise()
+		require.True(t, known, name)
+		require.Equal(t, tc.wantCost, cost, name)
+		require.Equal(t, 20-tc.qty, b.QuantityOnHand(), name)
+	}
+	b := freshBatch(t)
+	require.ErrorIs(t, b.ReversePurchase(1, 100, fixedNow), batch.ErrInsufficientStock)
+}
+
 // PBI-23: only free units leave in a re-batch, and units arriving past expiry are quarantined.
 func TestRebatch_OnlyFreeUnitsLeaveAndExpiredArrivalsAreQuarantined(t *testing.T) {
 	t.Parallel()

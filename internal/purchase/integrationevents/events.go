@@ -207,6 +207,28 @@ var (
 	_              = register(BillPostedV1{})
 )
 
+// BillRevisedV1 — a held supplier bill was entered again. Wire alias `purchase.bill_revised.v1`.
+type BillRevisedV1 struct {
+	BillID        uuid.UUID `json:"bill_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (BillRevisedV1) Topic() string { return "purchase.bill_revised.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e BillRevisedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e BillRevisedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = BillRevisedV1{}
+	_              = register(BillRevisedV1{})
+)
+
 // BillVarianceAcceptedV1 — the variance of a supplier bill against its receipt was accepted. Wire alias `purchase.bill_variance_accepted.v1`.
 type BillVarianceAcceptedV1 struct {
 	BillID        uuid.UUID `json:"bill_id"`

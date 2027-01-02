@@ -611,6 +611,28 @@ func (b *Batch) ReceivePurchase(quantity, landedRatePaise int64, now, today time
 	return nil
 }
 
+// ReversePurchase takes a cancelled receipt's free units back out together with the value they came in
+// at ([Batch.unblendCost]).
+func (b *Batch) ReversePurchase(quantity, valuePaise int64, now time.Time) error {
+	before := b.quantityOnHand
+	// The sale window plays no part: a reversal is allowed past the printed expiry.
+	if err := b.ApplyMovement(MovementPurchaseReversal, quantity, now, now); err != nil {
+		return err
+	}
+	b.unblendCost(valuePaise, before)
+	return nil
+}
+
+// unblendCost takes the value of units that left out of the average, so it is what it would have been
+// without them. Where the stock left is worth less than that value (the units were already sold at the
+// average), the average stays.
+func (b *Batch) unblendCost(valuePaise, before int64) {
+	left, value := b.quantityOnHand, b.purchasePricePaise*before-valuePaise
+	if b.hasPurchasePrice && left > 0 && value >= 0 {
+		b.purchasePricePaise = (value*2 + left) / (left * 2)
+	}
+}
+
 // ReceiveRebatched takes in units moved from a wrongly recorded batch and reports whether they were
 // set apart because this batch is past its printed expiry (they must not become sellable). The units
 // bring the source's cost into the weighted average; an unknown source cost leaves this batch's as is.

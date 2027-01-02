@@ -293,6 +293,9 @@ func buildLine(n int, l LineInput) (Line, error) {
 			return Line{}, err
 		}
 	}
+	if l.ReceivedQty > 0 && l.RatePaise == 0 {
+		return Line{}, fmt.Errorf("%w: %s rate_paise is required", ErrInvalid, pre)
+	}
 	if l.ReceivedQty+l.FreeQty+l.RejectedQty == 0 {
 		return Line{}, fmt.Errorf("%w: %s: nothing was received", ErrInvalid, pre)
 	}

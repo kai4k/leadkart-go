@@ -182,6 +182,49 @@ func (q *Queries) InsertOpeningPayables(ctx context.Context, arg InsertOpeningPa
 	return err
 }
 
+const listOpeningBillKeys = `-- name: ListOpeningBillKeys :many
+SELECT supplier_id, number, bill_date
+FROM   purchase.opening_payables
+WHERE  tenant_id   = $1::uuid
+AND    supplier_id = ANY($2::uuid[])
+AND    kind        = 'bill'
+AND    number     <> ''
+AND    cancelled_at IS NULL
+`
+
+type ListOpeningBillKeysParams struct {
+	TenantID    pgtype.UUID
+	SupplierIds []pgtype.UUID
+}
+
+type ListOpeningBillKeysRow struct {
+	SupplierID pgtype.UUID
+	Number     string
+	BillDate   pgtype.Date
+}
+
+// The suppliers' live, numbered opening bills: the invoices the books took over at the cut-over. Served by
+// uq_purchase_opening_payables_bill.
+func (q *Queries) ListOpeningBillKeys(ctx context.Context, arg ListOpeningBillKeysParams) ([]ListOpeningBillKeysRow, error) {
+	rows, err := q.db.Query(ctx, listOpeningBillKeys, arg.TenantID, arg.SupplierIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOpeningBillKeysRow
+	for rows.Next() {
+		var i ListOpeningBillKeysRow
+		if err := rows.Scan(&i.SupplierID, &i.Number, &i.BillDate); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpeningPayableIDsByKeys = `-- name: ListOpeningPayableIDsByKeys :many
 SELECT o.id, o.supplier_id, o.kind, o.number, o.bill_date
 FROM   (SELECT unnest($1::uuid[]) AS supplier_id,

@@ -290,6 +290,7 @@ type BalanceRow struct {
 	QtySent           int64
 	QtyReturned       int64
 	QtyConsumed       int64
+	QtyLost           int64
 	Balance           int64
 	OldestChallanDate *time.Time
 }
@@ -300,6 +301,7 @@ const LedgerOpeningOnAccount = "opening_on_account"
 
 // LedgerRow is one entry of a supplier's statement: a bill (credit), a payment or a debit note (debit), or an
 // opening payable (`opening_bill`: owed is a credit, an advance paid a debit; DocNumber its old number).
+// A cancelled bill or payment stays, with a `bill_cancellation` / `payment_cancellation` entry that reverses it.
 type LedgerRow struct {
 	Kind        string
 	DocNumber   string

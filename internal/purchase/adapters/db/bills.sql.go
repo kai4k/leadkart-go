@@ -104,7 +104,7 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
        variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
        status, cancel_reason, cancelled_at, cancelled_by_membership_id,
-       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier, revised_by_membership_ids
 FROM   purchase.bills
 WHERE  id = $1 AND tenant_id = $2
 `
@@ -157,6 +157,7 @@ func (q *Queries) GetBillByID(ctx context.Context, arg GetBillByIDParams) (Purch
 		&i.ChargesExemptPaise,
 		&i.TcsPaise,
 		&i.Supplier,
+		&i.RevisedByMembershipIds,
 	)
 	return i, err
 }
@@ -167,7 +168,7 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
        variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
        status, cancel_reason, cancelled_at, cancelled_by_membership_id,
-       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier, revised_by_membership_ids
 FROM   purchase.bills
 WHERE  id = $1 AND tenant_id = $2
 FOR UPDATE
@@ -221,6 +222,7 @@ func (q *Queries) GetBillByIDForUpdate(ctx context.Context, arg GetBillByIDForUp
 		&i.ChargesExemptPaise,
 		&i.TcsPaise,
 		&i.Supplier,
+		&i.RevisedByMembershipIds,
 	)
 	return i, err
 }
@@ -344,6 +346,49 @@ func (q *Queries) InsertBillReceipts(ctx context.Context, arg InsertBillReceipts
 		arg.GrnIds,
 	)
 	return err
+}
+
+const listBilledInvoices = `-- name: ListBilledInvoices :many
+SELECT supplier_id, invoice_key, fiscal_year
+FROM   purchase.bills
+WHERE  tenant_id   = $1
+AND    invoice_key = ANY($2::text[])
+AND    supplier_id = ANY($3::uuid[])
+AND    status      = 'live'
+`
+
+type ListBilledInvoicesParams struct {
+	TenantID    pgtype.UUID
+	InvoiceKeys []string
+	SupplierIds []pgtype.UUID
+}
+
+type ListBilledInvoicesRow struct {
+	SupplierID pgtype.UUID
+	InvoiceKey string
+	FiscalYear string
+}
+
+// Which of the suppliers' invoices with one of the keys have a live bill. Served by the unique key
+// (tenant_id, invoice_key, fiscal_year, supplier_id) over live bills.
+func (q *Queries) ListBilledInvoices(ctx context.Context, arg ListBilledInvoicesParams) ([]ListBilledInvoicesRow, error) {
+	rows, err := q.db.Query(ctx, listBilledInvoices, arg.TenantID, arg.InvoiceKeys, arg.SupplierIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBilledInvoicesRow
+	for rows.Next() {
+		var i ListBilledInvoicesRow
+		if err := rows.Scan(&i.SupplierID, &i.InvoiceKey, &i.FiscalYear); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listBillsPage = `-- name: ListBillsPage :many
@@ -647,7 +692,7 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
        variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
        status, cancel_reason, cancelled_at, cancelled_by_membership_id,
-       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier, revised_by_membership_ids
 FROM   purchase.bills
 WHERE  tenant_id = $1 AND supplier_id = $2 AND status <> 'cancelled'
 AND    lines @> ANY (ARRAY(SELECT jsonb_build_array(jsonb_build_object('grn_id', g)) FROM unnest($3::text[]) AS g))
@@ -710,6 +755,7 @@ func (q *Queries) ListLiveBillsByReceipts(ctx context.Context, arg ListLiveBills
 			&i.ChargesExemptPaise,
 			&i.TcsPaise,
 			&i.Supplier,
+			&i.RevisedByMembershipIds,
 		); err != nil {
 			return nil, err
 		}
@@ -1066,6 +1112,73 @@ func (q *Queries) PayablesAgeing(ctx context.Context, arg PayablesAgeingParams) 
 	return i, err
 }
 
+const reviseBill = `-- name: ReviseBill :exec
+UPDATE purchase.bills SET invoice_no = $2, invoice_key = $3, fiscal_year = $4, bill_date = $5, due_on = $6, itc_eligible = $7,
+       supplier_state = $8, company_state = $9, lines = $10, taxable_paise = $11, cgst_paise = $12, sgst_paise = $13, igst_paise = $14,
+       round_off_paise = $15, total_paise = $16, outstanding_paise = $16 - paid_paise - debited_paise, charges = $17, discount_paise = $18, charges_taxable_paise = $19,
+       charges_exempt_paise = $20, tcs_paise = $21, supplier = $22, revised_by_membership_ids = $23
+WHERE id = $1 AND tenant_id = $24
+`
+
+type ReviseBillParams struct {
+	ID                     pgtype.UUID
+	InvoiceNo              string
+	InvoiceKey             string
+	FiscalYear             string
+	BillDate               pgtype.Date
+	DueOn                  pgtype.Date
+	ItcEligible            bool
+	SupplierState          string
+	CompanyState           string
+	Lines                  []byte
+	TaxablePaise           int64
+	CgstPaise              int64
+	SgstPaise              int64
+	IgstPaise              int64
+	RoundOffPaise          int64
+	TotalPaise             int64
+	Charges                []byte
+	DiscountPaise          int64
+	ChargesTaxablePaise    int64
+	ChargesExemptPaise     int64
+	TcsPaise               int64
+	Supplier               []byte
+	RevisedByMembershipIds []pgtype.UUID
+	TenantID               pgtype.UUID
+}
+
+// A held bill entered again: what was typed and what is computed from it. The total and what is owed move together
+// (bills_check), so this runs before UpdateBillState, which writes the rest.
+func (q *Queries) ReviseBill(ctx context.Context, arg ReviseBillParams) error {
+	_, err := q.db.Exec(ctx, reviseBill,
+		arg.ID,
+		arg.InvoiceNo,
+		arg.InvoiceKey,
+		arg.FiscalYear,
+		arg.BillDate,
+		arg.DueOn,
+		arg.ItcEligible,
+		arg.SupplierState,
+		arg.CompanyState,
+		arg.Lines,
+		arg.TaxablePaise,
+		arg.CgstPaise,
+		arg.SgstPaise,
+		arg.IgstPaise,
+		arg.RoundOffPaise,
+		arg.TotalPaise,
+		arg.Charges,
+		arg.DiscountPaise,
+		arg.ChargesTaxablePaise,
+		arg.ChargesExemptPaise,
+		arg.TcsPaise,
+		arg.Supplier,
+		arg.RevisedByMembershipIds,
+		arg.TenantID,
+	)
+	return err
+}
+
 const searchBillIDsByInvoice = `-- name: SearchBillIDsByInvoice :many
 SELECT b.id
 FROM   purchase.bills b
@@ -1155,7 +1268,6 @@ bill_walk AS (
                     0::bigint AS debit_paise, y.total_paise AS credit_paise, y.created_at
              FROM   purchase.bills y
              WHERE  y.tenant_id = $4 AND y.supplier_id = c.supplier_id
-             AND    y.status = 'live' -- a cancelled bill leaves the ledger (status is the index's last key: skipped unread)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -1167,7 +1279,6 @@ bill_walk AS (
                     0::bigint AS debit_paise, y.total_paise AS credit_paise, y.created_at
              FROM   purchase.bills y
              WHERE  y.tenant_id = $4 AND y.supplier_id = w.supplier_id
-             AND    y.status = 'live' -- a cancelled bill leaves the ledger (status is the index's last key: skipped unread)
              AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -1182,7 +1293,6 @@ payment_walk AS (
                     y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $4 AND y.supplier_id = c.supplier_id
-             AND    y.cancelled_at IS NULL
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -1194,7 +1304,6 @@ payment_walk AS (
                     y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $4 AND y.supplier_id = w.supplier_id
-             AND    y.cancelled_at IS NULL
              AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -1226,6 +1335,60 @@ debit_note_walk AS (
              AND    (y.status = 'issued' OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
              AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
              ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $5::integer
+)
+,
+bill_cancel_walk AS (
+    SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, 1 AS n
+    FROM   (SELECT $1::uuid AS supplier_id, $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'bill_cancellation'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.cancelled_at AT TIME ZONE 'UTC') + make_interval(mins => $6::int))::date AS doc_date,
+                    y.total_paise AS debit_paise, 0::bigint AS credit_paise, y.cancelled_at AS created_at
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = $4 AND y.supplier_id = c.supplier_id AND y.status = 'cancelled'
+             AND    (y.cancelled_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.cancelled_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, w.n + 1
+    FROM   bill_cancel_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'bill_cancellation'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.cancelled_at AT TIME ZONE 'UTC') + make_interval(mins => $6::int))::date AS doc_date,
+                    y.total_paise AS debit_paise, 0::bigint AS credit_paise, y.cancelled_at AS created_at
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = $4 AND y.supplier_id = w.supplier_id AND y.status = 'cancelled'
+             AND    (y.cancelled_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.cancelled_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $5::integer
+)
+,
+payment_cancel_walk AS (
+    SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, 1 AS n
+    FROM   (SELECT $1::uuid AS supplier_id, $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'payment_cancellation'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.cancelled_at AT TIME ZONE 'UTC') + make_interval(mins => $6::int))::date AS doc_date,
+                    0::bigint AS debit_paise, y.amount_paise AS credit_paise, y.cancelled_at AS created_at
+             FROM   purchase.supplier_payments y
+             WHERE  y.tenant_id = $4 AND y.supplier_id = c.supplier_id AND y.cancelled_at IS NOT NULL
+             AND    (y.cancelled_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.cancelled_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, w.n + 1
+    FROM   payment_cancel_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'payment_cancellation'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.cancelled_at AT TIME ZONE 'UTC') + make_interval(mins => $6::int))::date AS doc_date,
+                    0::bigint AS debit_paise, y.amount_paise AS credit_paise, y.cancelled_at AS created_at
+             FROM   purchase.supplier_payments y
+             WHERE  y.tenant_id = $4 AND y.supplier_id = w.supplier_id AND y.cancelled_at IS NOT NULL
+             AND    (y.cancelled_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.cancelled_at DESC, y.id DESC
              LIMIT  1) x
     WHERE  w.n < $5::integer
 )
@@ -1263,6 +1426,10 @@ SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise
     UNION ALL
     SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM debit_note_walk
     UNION ALL
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM bill_cancel_walk
+    UNION ALL
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM payment_cancel_walk
+    UNION ALL
     SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM opening_walk
 ) AS ledger
 ORDER  BY created_at DESC, doc_id DESC
@@ -1293,24 +1460,21 @@ type SupplierStatementRow struct {
 // cut-over (`opening_bill`, migration 20261210040002: what was owed is a credit, an advance paid a debit;
 // `opening_on_account`, an on-account payment of the old books, migration 20261214210001: a debit;
 // doc_number is the old books' bill or voucher number, empty for the other documents), newest first, keyset
-// on (created_at, id) DESC. Each of the four documents is a recursive walk down its (tenant, supplier,
+// on (created_at, id) DESC. Each of the documents is a recursive walk down its (tenant, supplier,
 // created_at) index, every step a LIMIT 1 seek after the previous document (the first after the cursor), at
-// most a page of steps a document; the page is the newest of those four walks (one sort of at most four
-// pages). Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's documents at its table
+// most a page of steps a document; the page is the newest of those walks (one sort of at most a page a walk). Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's documents at its table
 // frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
 // and sorts them.
 // A LIMIT 1 seek walks: every seek binds the supplier and its bound as parameters of a LATERAL (the
 // cursor behind OFFSET 0), so every supplier shares one parameterised plan, priced at the average
 // supplier's per-seek estimate. That plan is gated at the seed's estimate (1 row a seek) and at a denser
 // seed's (3 to 6 rows, fix round 1d); a higher estimate favours the walk (the LIMIT discounts it).
-// A page reads at most four pages, never the supplier's ledger.
-// a cancelled payment is kept on the payment list but leaves the ledger (its money no longer counted); the
-// walk seeks idx_purchase_payments_supplier_statement, whose predicate is that condition, so a seek never
-// reads past a payment the ledger skips (as the debit notes below)
+// A page reads at most one a walk of pages, never the supplier's ledger.
 // a debit note is dated on the business day it was issued: its UTC instant at the company's offset
 // (company.BusinessDay, the one rule; Go passes its BusinessDayOffsetMinutes), not the UTC day nor a zone of
 // SQL's own; the walk seeks idx_purchase_dn_supplier_statement, whose predicate is the status below, so a
 // seek never reads past a debit note the ledger skips (fix round 1b)
+// a cancelled bill or payment stays in the ledger and is reversed on the day it was cancelled
 func (q *Queries) SupplierStatement(ctx context.Context, arg SupplierStatementParams) ([]SupplierStatementRow, error) {
 	rows, err := q.db.Query(ctx, supplierStatement,
 		arg.SupplierID,

@@ -280,19 +280,14 @@ func TestImportSuppliers_AGSTINTakenUnderTheCommitIsAConflict(t *testing.T) {
 	require.Empty(t, r.events.events)
 }
 
-// The live-GSTIN rule is about live suppliers (the index is WHERE is_active): an inactive row never
-// clashes on its GSTIN, and never blocks a later row of the chunk.
-func TestImportSuppliers_AnInactiveRowNeverClashesOnItsGSTIN(t *testing.T) {
+// One supplier per GSTIN, active or not: an inactive row takes its GSTIN as any other row does.
+func TestImportSuppliers_AnInactiveRowTakesItsGSTIN(t *testing.T) {
 	t.Parallel()
 	r := newImportRig(t)
 	res := commit(t, r, rows(
-		supplierRow("I1", "Old Branch", gstin(takenGSTIN), status("Inactive"), licences(drugLicence, "")),
 		supplierRow("I2", "Closed Co", gstin(validGSTIN27), status("Inactive"), licences(drugLicence, "")),
 		supplierRow("I3", "Open Co", gstin(validGSTIN27), licences(drugLicence, ""))))
-	require.Equal(t, []bulkimport.State{"created", "created", "created"}, states(res))
-	for i := range res.Rows {
-		require.Empty(t, res.Rows[i].Reasons)
-	}
+	require.Equal(t, []bulkimport.State{"created", "to_fix"}, states(res))
 }
 
 // A row left without a state (no State cell, and a GSTIN dropped as invalid) lands incomplete with its

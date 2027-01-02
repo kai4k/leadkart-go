@@ -116,7 +116,7 @@ func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 		   SELECT md5('pk' || (g % 5))::uuid, 'product', md5('item' || g)::uuid, md5('sup' || (1 + g % 200))::uuid, 100, current_date,
 		          gen_random_uuid(), 0, now(), gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
-		// one in fifty cancelled: kept on the payment list, left out of the statement (its walk reads none of them)
+		// one in fifty cancelled: listed, and reversed on the statement
 		`INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, paid_on, on_account_paise, created_at, created_by_membership_id,
 		        cancelled_at, cancel_reason, cancelled_by_membership_id)
 		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, ` + supplier + `, 100, 'neft', current_date, CASE WHEN g % 50 = 7 THEN 100 ELSE 0 END,
@@ -586,11 +586,11 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 		          '[]'::jsonb, 100, 0, 0, 0, 100, CASE WHEN g % 4 = 0 THEN 100 ELSE 0 END, 0, CASE WHEN g % 4 = 0 THEN 0 ELSE 100 END, 0,
 		          ` + at + `, now(), gen_random_uuid()
 		   FROM generate_series(1, 150) g`,
-		// one in seven cancelled: the statement leaves it out
+		// one in seven cancelled, a day after it was recorded: the statement reverses it
 		`INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, paid_on, on_account_paise, created_at, created_by_membership_id,
 		        cancelled_at, cancel_reason, cancelled_by_membership_id)
 		   SELECT gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, 100, 'neft', ` + day + `, CASE WHEN g % 7 = 4 THEN 100 ELSE 0 END, ` + at + `, gen_random_uuid(),
-		          CASE WHEN g % 7 = 4 THEN ` + at + ` END, CASE WHEN g % 7 = 4 THEN 'entered twice' ELSE '' END, CASE WHEN g % 7 = 4 THEN gen_random_uuid() END
+		          CASE WHEN g % 7 = 4 THEN ` + at + ` + interval '1 day' END, CASE WHEN g % 7 = 4 THEN 'entered twice' ELSE '' END, CASE WHEN g % 7 = 4 THEN gen_random_uuid() END
 		   FROM generate_series(1, 150) g`,
 		// every status: issued, pending against a bill, pending without one, failed (the statement keeps the first two)
 		`INSERT INTO purchase.debit_notes (seller, supplier, id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id,
@@ -670,19 +670,21 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 	var ties int
 	require.NoError(t, owner.QueryRow(ctx, `SELECT count(*) FROM (
 		    SELECT created_at FROM purchase.bills WHERE tenant_id = $1 AND supplier_id = $2
-		    INTERSECT SELECT created_at FROM purchase.supplier_payments WHERE tenant_id = $1 AND supplier_id = $2 AND cancelled_at IS NULL
+		    INTERSECT SELECT created_at FROM purchase.supplier_payments WHERE tenant_id = $1 AND supplier_id = $2
 		    INTERSECT SELECT created_at FROM purchase.opening_payables WHERE tenant_id = $1 AND supplier_id = $2) x`, tidS, a).Scan(&ties))
 	require.Positive(t, ties, "the seed ties created_at across the statement's kinds")
 	var cancelled int
 	require.NoError(t, owner.QueryRow(ctx, `SELECT count(*) FROM purchase.supplier_payments WHERE tenant_id = $1 AND supplier_id = $2 AND cancelled_at IS NOT NULL`,
 		tidS, a).Scan(&cancelled))
-	require.Positive(t, cancelled, "the seed cancels some of the supplier's payments, which the statement leaves out")
+	require.Positive(t, cancelled, "the seed cancels some of the supplier's payments, which the statement reverses")
 	statement := collectPages(t, query.StatementFiltered(pagination.BindTenant(pagination.ListPurchaseStatement, tid), a), func(p query.Page) (pagination.Page[query.LedgerRow], error) {
 		return adapters.StatementReader{Reader: base}.Statement(ctx, tid, a, p)
 	}, func(x query.LedgerRow) string { return x.DocID })
 	require.Equal(t, pages(`SELECT id::text FROM (
 		    SELECT id, created_at FROM purchase.bills WHERE tenant_id = $1 AND supplier_id = $2
-		    UNION ALL SELECT id, created_at FROM purchase.supplier_payments WHERE tenant_id = $1 AND supplier_id = $2 AND cancelled_at IS NULL
+		    UNION ALL SELECT id, created_at FROM purchase.supplier_payments WHERE tenant_id = $1 AND supplier_id = $2
+		    UNION ALL SELECT id, cancelled_at FROM purchase.supplier_payments WHERE tenant_id = $1 AND supplier_id = $2 AND cancelled_at IS NOT NULL
+		    UNION ALL SELECT id, cancelled_at FROM purchase.bills WHERE tenant_id = $1 AND supplier_id = $2 AND status = 'cancelled'
 		    UNION ALL SELECT id, created_at FROM purchase.debit_notes WHERE tenant_id = $1 AND supplier_id = $2
 		              AND (status = 'issued' OR (status = 'pending' AND bill_id IS NOT NULL))
 		    UNION ALL SELECT id, created_at FROM purchase.opening_payables WHERE tenant_id = $1 AND supplier_id = $2) d`+newest, tidS, a),
@@ -781,11 +783,16 @@ func TestPurchaseSupplierSeeks_WalkAtDenserEstimates(t *testing.T) {
 		 UNION ALL
 		   SELECT md5('pdx' || g)::uuid, md5('pdt' || (g % 50))::uuid, 'Other ' || g, 'other', '29', true, 0, now(), now(), gen_random_uuid() FROM generate_series(1, 20000) g`,
 		`INSERT INTO purchase.bills (supplier, id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review, supplier_state, company_state,
-		        lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id)
+		        lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id,
+		        status, cancelled_at, cancel_reason, cancelled_by_membership_id)
 		   SELECT '{}'::jsonb, gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 'D' || g, 'D' || g, '2026-27', ` + day + ` - 60, ` + day + ` - g % 30, 'ok', '29', '29',
-		          '[]'::jsonb, 100, 0, 0, 0, 100, 0, 0, 100, 0, ` + at + `, now(), gen_random_uuid()` + docs,
-		`INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, paid_on, on_account_paise, created_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 100, 'neft', ` + day + `, 0, ` + at + `, gen_random_uuid()` + docs,
+		          '[]'::jsonb, 100, 0, 0, 0, 100, 0, 0, CASE WHEN ` + half + ` THEN 0 ELSE 100 END, 0, ` + at + `, now(), gen_random_uuid(),
+		          CASE WHEN ` + half + ` THEN 'cancelled' ELSE 'live' END, CASE WHEN ` + half + ` THEN ` + at + ` + interval '1 day' END,
+		          CASE WHEN ` + half + ` THEN 'entered twice' ELSE '' END, CASE WHEN ` + half + ` THEN gen_random_uuid() END` + docs,
+		`INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, paid_on, on_account_paise, created_at, created_by_membership_id,
+		        cancelled_at, cancel_reason, cancelled_by_membership_id)
+		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 100, 'neft', ` + day + `, CASE WHEN ` + half + ` THEN 100 ELSE 0 END, ` + at + `, gen_random_uuid(),
+		          CASE WHEN ` + half + ` THEN ` + at + ` + interval '1 day' END, CASE WHEN ` + half + ` THEN 'entered twice' ELSE '' END, CASE WHEN ` + half + ` THEN gen_random_uuid() END` + docs,
 		`INSERT INTO purchase.debit_notes (seller, supplier, id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id, status, requested_at)
 		   SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 'short', '[]'::jsonb, 100, 100, ` + at + `, gen_random_uuid(), 'issued', ` + at + docs,
 		`INSERT INTO purchase.goods_receipts (id, tenant_id, number_seq, supplier_id, supplier_ref, received_on, billing, lines, version, created_at, created_by_membership_id, status, requested_at)
@@ -860,10 +867,12 @@ func collectPages[T any](t *testing.T, bind pagination.Binding, read func(query.
 const (
 	byTenant = "tenant_id = "
 	keyset   = "ROW(created_at, id) < "
-	bySup    = "supplier_id = "
-	byWorker = "job_worker_id = "
-	byNumber = "number_seq = "
-	dueAfter = "ROW(due_on, id) > "
+	// cancelledKeyset bounds a walk of documents by when they were cancelled.
+	cancelledKeyset = "ROW(cancelled_at, id) < "
+	bySup           = "supplier_id = "
+	byWorker        = "job_worker_id = "
+	byNumber        = "number_seq = "
+	dueAfter        = "ROW(due_on, id) > "
 )
 
 // The documents' keys, which a walked page is read back by.
@@ -904,7 +913,7 @@ func unnumberedReads() reads {
 }
 
 // supplierSeekCases are one supplier's lists (id, named name) in company tid: every one a recursive walk
-// of LIMIT 1 seeks (fix round 1, C-1), the statement's four walks merged.
+// of LIMIT 1 seeks (fix round 1, C-1), the statement's walks merged.
 func supplierSeekCases(tid string, today time.Time, name, id string) []listCase {
 	page := func(extra map[string]any) map[string]any { return pageArgs(tid, extra) }
 	payables := func(extra map[string]any) map[string]any { return payablesArgs(tid, today, extra) }
@@ -926,9 +935,10 @@ func supplierSeekCases(tid string, today time.Time, name, id string) []listCase 
 			reads{"idx_purchase_bills_supplier_payables": {byTenant, bySup, dueAfter}, "idx_purchase_opening_payables_supplier_payables": {byTenant, bySup, dueAfter}}, seek},
 		listCase{"payables 1 to 15 days past due of the " + name, "sql/bills.sql", "ListPayablesPageOfSupplier", payables(map[string]any{"supplier_id": id, "min_days_past_due": 1, "max_days_past_due": 15}),
 			reads{"idx_purchase_bills_supplier_payables": {byTenant, bySup, "due_on >= ", "due_on <= ", dueAfter}, "idx_purchase_opening_payables_supplier_payables": {byTenant, bySup, "due_on >= ", "due_on <= ", dueAfter}}, seek},
-		// a supplier's ledger: each of its four documents walked a seek at a time, the four walks merged
+		// a supplier's ledger: each of its documents walked a seek at a time, the walks merged
 		listCase{"the statement of the " + name, "sql/bills.sql", "SupplierStatement", page(map[string]any{"supplier_id": id, "business_day_offset_minutes": company.BusinessDayOffsetMinutes()}),
-			reads{"idx_purchase_bills_tenant_supplier_created": {byTenant, bySup, keyset}, "idx_purchase_payments_supplier_statement": {byTenant, bySup, keyset},
+			reads{"idx_purchase_bills_tenant_supplier_created": {byTenant, bySup, keyset}, "idx_purchase_payments_tenant_supplier_created": {byTenant, bySup, keyset},
+				"idx_purchase_bills_supplier_cancelled": {byTenant, bySup, cancelledKeyset}, "idx_purchase_payments_supplier_cancelled": {byTenant, bySup, cancelledKeyset},
 				"idx_purchase_dn_supplier_statement": {byTenant, bySup, keyset}, "idx_purchase_opening_payables_supplier": {byTenant, bySup, keyset}}, seek},
 	}
 }

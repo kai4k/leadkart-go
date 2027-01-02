@@ -368,14 +368,15 @@ const jobworkBalances = `-- name: JobworkBalances :many
 SELECT t.job_worker_id, t.job_worker_name, t.material_id, max(t.description)::text AS description,
        max(t.uqc)::text AS uqc,
        (sum(t.qty_sent))::bigint AS qty_sent, (sum(t.qty_returned))::bigint AS qty_returned,
-       (sum(t.qty_consumed))::bigint AS qty_consumed,
-       (sum(t.qty_sent - t.qty_returned - t.qty_consumed))::bigint AS balance,
-       (min(t.challan_date) FILTER (WHERE t.qty_sent - t.qty_returned - t.qty_consumed > 0))::date AS oldest_challan_date
+       (sum(t.qty_consumed))::bigint AS qty_consumed, (sum(t.qty_lost))::bigint AS qty_lost,
+       (sum(t.qty_sent - t.qty_returned - t.qty_consumed - t.qty_lost))::bigint AS balance,
+       (min(t.challan_date) FILTER (WHERE t.qty_sent - t.qty_returned - t.qty_consumed - t.qty_lost > 0))::date AS oldest_challan_date
 FROM (
     SELECT c.job_worker_id, s.name AS job_worker_name, c.challan_date,
            (l.e ->> 'material_id')::uuid AS material_id, (l.e ->> 'description')::text AS description,
            (l.e ->> 'uqc')::text AS uqc, (l.e ->> 'qty_sent')::bigint AS qty_sent,
-           (l.e ->> 'qty_returned')::bigint AS qty_returned, (l.e ->> 'qty_consumed')::bigint AS qty_consumed
+           (l.e ->> 'qty_returned')::bigint AS qty_returned, (l.e ->> 'qty_consumed')::bigint AS qty_consumed,
+           (coalesce(l.e ->> 'qty_lost', '0'))::bigint AS qty_lost
     FROM   purchase.jobwork_challans c
     JOIN   purchase.suppliers s ON s.id = c.job_worker_id
     CROSS  JOIN LATERAL jsonb_array_elements(c.lines) AS l(e)
@@ -384,7 +385,7 @@ FROM (
     AND    ($2::uuid IS NULL OR c.job_worker_id = $2::uuid)
 ) AS t
 GROUP  BY t.job_worker_id, t.job_worker_name, t.material_id
-HAVING sum(t.qty_sent - t.qty_returned - t.qty_consumed) > 0
+HAVING sum(t.qty_sent - t.qty_returned - t.qty_consumed - t.qty_lost) > 0
 ORDER  BY t.job_worker_name, description
 LIMIT  $3
 `
@@ -404,11 +405,12 @@ type JobworkBalancesRow struct {
 	QtySent           int64
 	QtyReturned       int64
 	QtyConsumed       int64
+	QtyLost           int64
 	Balance           int64
 	OldestChallanDate pgtype.Date
 }
 
-// What is with each job worker, per material: sent, returned, consumed and the balance, over the open
+// What is with each job worker, per material: sent, returned, consumed, lost and the balance, over the open
 // challans only (a closed challan has no balance). One row per (job worker, material).
 func (q *Queries) JobworkBalances(ctx context.Context, arg JobworkBalancesParams) ([]JobworkBalancesRow, error) {
 	rows, err := q.db.Query(ctx, jobworkBalances, arg.TenantID, arg.JobWorkerID, arg.RowLimit)
@@ -428,6 +430,7 @@ func (q *Queries) JobworkBalances(ctx context.Context, arg JobworkBalancesParams
 			&i.QtySent,
 			&i.QtyReturned,
 			&i.QtyConsumed,
+			&i.QtyLost,
 			&i.Balance,
 			&i.OldestChallanDate,
 		); err != nil {

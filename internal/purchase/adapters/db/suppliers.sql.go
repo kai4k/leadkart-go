@@ -226,7 +226,7 @@ type InsertSuppliersParams struct {
 // multi-row statement for a chunk of ONE tenant. INSERT ... SELECT FROM unnest, never COPY: COPY FROM is
 // refused on a table with row-level security (ADR 0080). An imported supplier carries no events. A
 // missing GSTIN or PAN travels as ” and is stored NULL; a missing author as a NULL uuid.
-// uq_purchase_suppliers_live_gstin refuses a second live supplier of a GSTIN.
+// uq_purchase_suppliers_gstin refuses a second supplier of a GSTIN.
 func (q *Queries) InsertSuppliers(ctx context.Context, arg InsertSuppliersParams) error {
 	_, err := q.db.Exec(ctx, insertSuppliers,
 		arg.TenantID,
@@ -250,47 +250,6 @@ func (q *Queries) InsertSuppliers(ctx context.Context, arg InsertSuppliersParams
 		arg.SourceKeys,
 	)
 	return err
-}
-
-const listLiveSupplierGSTINs = `-- name: ListLiveSupplierGSTINs :many
-SELECT gstin::text AS gstin, id
-FROM   purchase.suppliers
-WHERE  tenant_id = $1
-AND    is_active
-AND    gstin IS NOT NULL
-AND    gstin = ANY($2::text[])
-`
-
-type ListLiveSupplierGSTINsParams struct {
-	TenantID pgtype.UUID
-	Gstins   []string
-}
-
-type ListLiveSupplierGSTINsRow struct {
-	Gstin string
-	ID    pgtype.UUID
-}
-
-// The live (active) suppliers of the company holding one of the GSTINs: an import's clash check (rule
-// 4). Served by uq_purchase_suppliers_live_gstin (tenant_id, gstin) WHERE gstin IS NOT NULL AND is_active.
-func (q *Queries) ListLiveSupplierGSTINs(ctx context.Context, arg ListLiveSupplierGSTINsParams) ([]ListLiveSupplierGSTINsRow, error) {
-	rows, err := q.db.Query(ctx, listLiveSupplierGSTINs, arg.TenantID, arg.Gstins)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListLiveSupplierGSTINsRow
-	for rows.Next() {
-		var i ListLiveSupplierGSTINsRow
-		if err := rows.Scan(&i.Gstin, &i.ID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listSupplierFactsByIDs = `-- name: ListSupplierFactsByIDs :many
@@ -418,6 +377,46 @@ func (q *Queries) ListSupplierFactsBySourceKeys(ctx context.Context, arg ListSup
 			&i.Name,
 			&i.MfgLicence,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSupplierGSTINs = `-- name: ListSupplierGSTINs :many
+SELECT gstin::text AS gstin, id
+FROM   purchase.suppliers
+WHERE  tenant_id = $1
+AND    gstin IS NOT NULL
+AND    gstin = ANY($2::text[])
+`
+
+type ListSupplierGSTINsParams struct {
+	TenantID pgtype.UUID
+	Gstins   []string
+}
+
+type ListSupplierGSTINsRow struct {
+	Gstin string
+	ID    pgtype.UUID
+}
+
+// The suppliers of the company holding one of the GSTINs, active or not: the clash check. Served by
+// uq_purchase_suppliers_gstin (tenant_id, gstin) WHERE gstin IS NOT NULL.
+func (q *Queries) ListSupplierGSTINs(ctx context.Context, arg ListSupplierGSTINsParams) ([]ListSupplierGSTINsRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierGSTINs, arg.TenantID, arg.Gstins)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupplierGSTINsRow
+	for rows.Next() {
+		var i ListSupplierGSTINsRow
+		if err := rows.Scan(&i.Gstin, &i.ID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

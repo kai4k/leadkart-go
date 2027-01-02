@@ -85,6 +85,8 @@ type Line struct {
 	CGSTPaise    int64 `json:"cgst_paise"`
 	SGSTPaise    int64 `json:"sgst_paise"`
 	IGSTPaise    int64 `json:"igst_paise"`
+	// ITCIneligible: the bill the units were drawn from claimed no input credit, so the note reverses none.
+	ITCIneligible bool `json:"itc_ineligible,omitempty"`
 }
 
 // Taxable is the amount before GST.
@@ -239,7 +241,7 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 		}
 		out = append(out, Line{LineNo: i + 1, ProductID: l.ProductID, BatchID: l.BatchID, GRNID: l.GRNID, GRNLineNo: l.GRNLineNo,
 			BillLineNo: l.BillLineNo, Description: desc, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: l.TaxablePaise,
-			CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise})
+			CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise, ITCIneligible: l.ITCIneligible})
 	}
 	return out, nil
 }

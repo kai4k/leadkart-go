@@ -162,6 +162,7 @@ func itcSummaryColumns() []tablehttp.Column[query.CreditSummaryRow] {
 		money("reversed_sgst", "ITC reversed SGST", 3, func(v row) int64 { return v.ReversedSGST }),
 		money("reversed_igst", "ITC reversed IGST", 3, func(v row) int64 { return v.ReversedIGST }),
 		money("net_itc", "Net ITC", 1, func(v row) int64 { return v.NetITCPaise }),
+		money("held_itc", "ITC held for review", 2, func(v row) int64 { return v.HeldITCPaise }),
 	}
 }
 
@@ -294,7 +295,12 @@ func purchaseRegisterReport(s server) tablehttp.Report[query.PurchaseRegisterRow
 			page, err := s.a.Queries.PurchaseRegister.Handle(ctx, q)
 			return page.Items, err
 		},
-		Ref:  func(v row) *tablehttp.Ref { return &tablehttp.Ref{Kind: v.Kind, ID: v.ID} },
+		Ref: func(v row) *tablehttp.Ref {
+			if v.Kind == query.RegisterBillCancellation {
+				return &tablehttp.Ref{Kind: query.RegisterBill, ID: v.ID}
+			}
+			return &tablehttp.Ref{Kind: v.Kind, ID: v.ID}
+		},
 		Fail: func(w http.ResponseWriter, r *http.Request, err error) { s.fail(w, r, err, "purchase register") },
 		Dimensions: []tablehttp.Dimension[row]{
 			{Key: "supplier", Label: "Supplier", IDName: "supplier_id", Value: func(v row) (string, string) { return v.SupplierID, v.SupplierName }},
@@ -412,8 +418,11 @@ func msmeReport(s server) tablehttp.Report[query.MSMEOutstandingRow, query.MSMEO
 }
 
 func documentLabel(kind string) string {
-	if kind == query.RegisterDebitNote {
+	switch kind {
+	case query.RegisterDebitNote:
 		return "Debit note"
+	case query.RegisterBillCancellation:
+		return "Bill cancellation"
 	}
 	return "Bill"
 }

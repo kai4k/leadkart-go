@@ -344,7 +344,7 @@ func challanRowDto(r query.ChallanRow) ChallanRowDto {
 
 func balanceDto(r query.BalanceRow) BalanceDto {
 	return BalanceDto{JobWorkerID: r.JobWorkerID, JobWorkerName: r.JobWorkerName, MaterialID: r.MaterialID, Description: r.Description, UQC: r.UQC,
-		QtySent: r.QtySent, QtyReturned: r.QtyReturned, QtyConsumed: r.QtyConsumed, Balance: r.Balance, OldestChallanDate: dayPtr(r.OldestChallanDate)}
+		QtySent: r.QtySent, QtyReturned: r.QtyReturned, QtyConsumed: r.QtyConsumed, QtyLost: r.QtyLost, Balance: r.Balance, OldestChallanDate: dayPtr(r.OldestChallanDate)}
 }
 
 func itc04Dto(v query.Itc04) Itc04Dto {

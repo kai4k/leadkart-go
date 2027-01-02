@@ -277,6 +277,17 @@ type ReasonRequest struct {
 	Reason string `json:"reason"`
 }
 
+// BillVersionRequest names the bill as the caller read it.
+type BillVersionRequest struct {
+	Version *int64 `json:"version"`
+}
+
+// ReviseBillRequest is the body of PUT /bills/{id}: the bill entered again, and the version edited.
+type ReviseBillRequest struct {
+	BillRequest
+	BillVersionRequest
+}
+
 // ----- goods receipts ------------------------------------------------------------------
 
 // ReceiptLineDto is one line of a goods receipt.
@@ -879,6 +890,7 @@ type BalanceDto struct {
 	QtySent           int64   `json:"qty_sent"`
 	QtyReturned       int64   `json:"qty_returned"`
 	QtyConsumed       int64   `json:"qty_consumed"`
+	QtyLost           int64   `json:"qty_lost"`
 	Balance           int64   `json:"balance"`
 	OldestChallanDate *string `json:"oldest_challan_date,omitzero"`
 }
