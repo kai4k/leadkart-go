@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
@@ -99,6 +100,15 @@ type CreateUserHandler struct {
 // ErrUserAlreadyMember means the person already has a membership in the company, an inactive
 // one (re-review 2 OOS-A): the way back is a reactivation, never a second membership.
 var ErrUserAlreadyMember = errors.New("create user: the person is already a member of this company; reactivate them")
+
+// AlreadyMemberError is [ErrUserAlreadyMember] naming the membership to act on. A refusal that
+// only the unique key caught (a racing add, a member who has left) is the bare sentinel.
+type AlreadyMemberError struct{ Membership membership.Ref }
+
+func (e *AlreadyMemberError) Error() string { return ErrUserAlreadyMember.Error() }
+
+// Unwrap lets errors.Is match the sentinel.
+func (e *AlreadyMemberError) Unwrap() error { return ErrUserAlreadyMember }
 
 // WithTemporaryPasswordTTL sets the lifetime of every initial password the handler issues, a
 // brand-new person's and a returning person's (re-review 2 RR2-M6; config
@@ -278,6 +288,9 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 		}
 		if err := refuseStaff(cmd.TenantID, staff, back.current); err != nil {
 			return CreateUserResult{}, err
+		}
+		if i := slices.IndexFunc(back.current, func(r membership.Ref) bool { return r.TenantID == cmd.TenantID }); i >= 0 {
+			return CreateUserResult{}, &AlreadyMemberError{Membership: back.current[i]}
 		}
 		existing = back.person
 	}

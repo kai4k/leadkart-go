@@ -830,8 +830,7 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 				"this email belongs to LeadKart staff; a company cannot add it")
 			return
 		case errors.Is(err, command.ErrUserAlreadyMember):
-			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserAlreadyMember,
-				"this person is already a member of this company; reactivate them")
+			writeAlreadyMember(w, err)
 			return
 		case errors.Is(err, membership.ErrInvalid), errors.Is(err, person.ErrInvalid):
 			// person.ErrInvalid: the new member's first or last name (the route's own code)
@@ -850,6 +849,23 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 }
 
 // ----- helpers --------------------------------------------------------------
+
+// userAlreadyMemberProblem adds which membership refused the add, when it is known.
+type userAlreadyMemberProblem struct {
+	httpanswer.Problem
+	MembershipID string `json:"membership_id,omitzero"`
+	Status       string `json:"membership_status,omitzero"`
+}
+
+func writeAlreadyMember(w http.ResponseWriter, err error) {
+	body := userAlreadyMemberProblem{Problem: httpanswer.NewProblem(http.StatusConflict, ErrCodeUserAlreadyMember,
+		"this person is already a member of this company; reactivate them")}
+	var already *command.AlreadyMemberError
+	if errors.As(err, &already) {
+		body.MembershipID, body.Status = already.Membership.ID.String(), already.Membership.Status.String()
+	}
+	httpanswer.WriteJSON(w, http.StatusConflict, body)
+}
 
 // writeTextRefusal answers 422 with the text refusal's own code: "<field>_too_long" for a text
 // over its limit, "<field>_invalid_characters" for one holding U+0000.
