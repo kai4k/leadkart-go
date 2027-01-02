@@ -1013,9 +1013,19 @@ func NewJobWorkBalancesHandler(r JobWorkReader) JobWorkBalancesHandler {
 	return JobWorkBalancesHandler{r: r}
 }
 
+// JobWorkBalances is the balance list, at most [BalancesLimit] rows; Truncated reports that there are more.
+type JobWorkBalances struct {
+	Rows      []BalanceRow
+	Truncated bool
+}
+
 // Handle returns the balances.
-func (h JobWorkBalancesHandler) Handle(ctx context.Context, q JobWorkBalancesQuery) ([]BalanceRow, error) {
-	return h.r.Balances(ctx, q.TenantID, q.JobWorker, BalancesLimit)
+func (h JobWorkBalancesHandler) Handle(ctx context.Context, q JobWorkBalancesQuery) (JobWorkBalances, error) {
+	rows, err := h.r.Balances(ctx, q.TenantID, q.JobWorker, BalancesLimit+1)
+	if err != nil || len(rows) <= BalancesLimit {
+		return JobWorkBalances{Rows: rows}, err
+	}
+	return JobWorkBalances{Rows: rows[:BalancesLimit], Truncated: true}, nil
 }
 
 // Itc04Query is the input of GET /purchase/job-work/itc-04.

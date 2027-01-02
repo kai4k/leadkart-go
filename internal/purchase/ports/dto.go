@@ -925,6 +925,8 @@ type BalanceDto struct {
 // BalancesResponse is the answer of GET /job-work/balances.
 type BalancesResponse struct {
 	Items []BalanceDto `json:"items"`
+	// Truncated: more balances exist than the list holds; filter by job worker.
+	Truncated bool `json:"truncated"`
 }
 
 // Itc04SentDto is one row of ITC-04 table 4 (goods sent to a job worker).

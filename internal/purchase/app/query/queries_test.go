@@ -353,3 +353,23 @@ func TestMaterialOptionsHandler_SaysWhenTheListIsCut(t *testing.T) {
 		require.Equal(t, cut, got.Truncated, "%d materials", total)
 	}
 }
+
+// manyBalances answers as many rows as it is asked for, up to n.
+type manyBalances struct {
+	query.JobWorkReader
+	n int
+}
+
+func (m manyBalances) Balances(_ context.Context, _ tenancy.ID, _ string, limit int) ([]query.BalanceRow, error) {
+	return make([]query.BalanceRow, min(m.n, limit)), nil
+}
+
+func TestJobWorkBalances_SaysWhenTheListIsCut(t *testing.T) {
+	t.Parallel()
+	for n, want := range map[int]bool{query.BalancesLimit: false, query.BalancesLimit + 1: true} {
+		got, err := query.NewJobWorkBalancesHandler(manyBalances{n: n}).Handle(t.Context(), query.JobWorkBalancesQuery{})
+		require.NoError(t, err)
+		require.Len(t, got.Rows, query.BalancesLimit)
+		require.Equal(t, want, got.Truncated, "%d rows", n)
+	}
+}
