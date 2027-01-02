@@ -27,25 +27,10 @@ import (
 
 func wireExports(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	builds := exportsadapters.NewBuildEnqueuer()
-	returns := purchasequery.NewItc04Handler(purchaseadapters.JobWorkReader{Reader: purchaseadapters.NewReader(deps.Pool, deps.Tx)},
-		bridges.NewPurchaseCompany(deps.Tx))
-	// the lists' own parsers read the stored asks, and they take only sealed list specs
-	if err := listregistry.Seal(); err != nil {
-		return moduleWiring{}, fmt.Errorf("seal list specs: %w", err)
+	files, err := exportBuilders(deps)
+	if err != nil {
+		return moduleWiring{}, err
 	}
-	lists := bridges.NewOrdersLists(deps.Tx, deps.Now, deps.Tree)
-	reports := tablehttp.NewExporter(deps.Log, deps.Now)
-	files := append([]tablehttp.Builder{exportfiles.ITC04(returns)},
-		ordersports.ExportBuilders(reports, lists, deps.Log)...)
-	files = append(files, ordersports.ReturnBuilders(tablehttp.NewExporter(deps.Log, deps.Now), lists)...)
-	files = append(files, crmports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
-		bridges.NewCrmLists(deps.Tx, deps.Now, deps.Tree), bridges.NewMemberNames(deps.Tx), deps.Log)...)
-	files = append(files, inventoryports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
-		bridges.NewInventoryLists(deps.Tx, deps.Now), deps.Log)...)
-	files = append(files, purchaseports.ExportBuilders(reports,
-		bridges.NewPurchaseLists(deps.Tx, deps.Now), deps.Log)...)
-	files = append(files, peopleports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
-		workerPeople(deps), deps.Log)...)
 	module := exportsservice.NewWorker(deps.Tx, deps.ExportFiles, builds, exportsbuilders.From(files...), deps.Now, deps.Log)
 	if err := river.AddWorkerSafely(workers, module.Build); err != nil {
 		return moduleWiring{}, fmt.Errorf("register export build worker: %w", err)
@@ -67,4 +52,28 @@ func exportQueues() map[string]river.QueueConfig {
 		river.QueueDefault:     {MaxWorkers: 10},
 		exportsjobs.QueueBuild: {MaxWorkers: exportsjobs.BuildWorkers},
 	}
+}
+
+// exportBuilders are the builders of every file the export job writes, over the worker's own composition.
+func exportBuilders(deps hostDeps) ([]tablehttp.Builder, error) {
+	returns := purchasequery.NewItc04Handler(purchaseadapters.JobWorkReader{Reader: purchaseadapters.NewReader(deps.Pool, deps.Tx)},
+		bridges.NewPurchaseCompany(deps.Tx))
+	// the lists' own parsers read the stored asks, and they take only sealed list specs
+	if err := listregistry.Seal(); err != nil {
+		return nil, fmt.Errorf("seal list specs: %w", err)
+	}
+	lists := bridges.NewOrdersLists(deps.Tx, deps.Now, deps.Tree)
+	reports := tablehttp.NewExporter(deps.Log, deps.Now)
+	files := append([]tablehttp.Builder{exportfiles.ITC04(returns)},
+		ordersports.ExportBuilders(reports, lists, deps.Log)...)
+	files = append(files, ordersports.ReturnBuilders(tablehttp.NewExporter(deps.Log, deps.Now), lists)...)
+	files = append(files, crmports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
+		bridges.NewCrmLists(deps.Tx, deps.Now, deps.Tree), bridges.NewMemberNames(deps.Tx), deps.Log)...)
+	files = append(files, inventoryports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
+		bridges.NewInventoryLists(deps.Tx, deps.Now), deps.Log)...)
+	files = append(files, purchaseports.ExportBuilders(reports,
+		bridges.NewPurchaseLists(deps.Tx, deps.Now), deps.Log)...)
+	files = append(files, peopleports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
+		workerPeople(deps), deps.Log)...)
+	return files, nil
 }

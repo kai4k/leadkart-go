@@ -141,6 +141,8 @@ func DefaultRoleCatalog() []RoleSpec {
 		p.Orders.Payments.Read, p.Orders.Payments.Record,
 		p.Orders.Invoices.Read,
 		p.Orders.PriceLists.Read,
+		// a quote's lines are picked from the product list
+		p.Inventory.Catalog.Read,
 	}
 	ordersRead := []string{
 		p.Orders.Quotations.Read, p.Orders.Orders.Read,

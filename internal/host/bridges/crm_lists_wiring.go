@@ -10,7 +10,7 @@ import (
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 )
 
-// NewCrmLists builds the lead list and the follow-ups worklist, for the worker that writes their export files; only
+// NewCrmLists builds the lead list, the follow-ups worklist and the reports, for the worker that writes their export files; only
 // those queries and what its parser reads are set.
 func NewCrmLists(tx *pg.Transactor, now func() time.Time, tree interface {
 	crmquery.TeamReader
@@ -23,6 +23,7 @@ func NewCrmLists(tx *pg.Transactor, now func() time.Time, tree interface {
 		LeadTeam:  tree,
 		Directory: tree,
 		Queries: crmapp.Queries{
+			Reports:       crmquery.NewReports(crmadapters.NewReportReader(pool, tx), NewMemberNames(tx), business),
 			ListLeads:     crmquery.NewListLeadsHandler(crmadapters.NewCrmLeadRepository(pool, tx), tree, business, now),
 			ListFollowUps: crmquery.NewListFollowUpsHandler(crmadapters.NewReminderRepository(pool, tx), directory, directory, tree, business, now),
 		},
