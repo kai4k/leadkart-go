@@ -127,6 +127,11 @@ type Commands struct {
 	CreateScheme    command.CreateSchemeHandler
 	UpdateScheme    command.UpdateSchemeHandler
 	SetSchemeActive command.SetSchemeActiveHandler
+	// CreatePriceList and the three after it keep the price lists (PBI-60).
+	CreatePriceList    command.CreatePriceListHandler
+	UpdatePriceList    command.UpdatePriceListHandler
+	SetPriceListItems  command.SetPriceListItemsHandler
+	SetPriceListActive command.SetPriceListActiveHandler
 }
 
 // Queries aggregates all Orders query handlers.
@@ -215,4 +220,6 @@ type Queries struct {
 	GetScheme              query.GetSchemeHandler
 	UnknownSchemeCustomers query.UnknownSchemeCustomersHandler
 	ApplicableSchemes      query.ApplicableSchemesHandler
+	ListPriceLists         query.ListPriceListsHandler
+	GetPriceList           query.GetPriceListHandler
 }

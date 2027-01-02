@@ -607,6 +607,7 @@ func viewItemsToDto(in []query.LineItemView) []LineItemDto {
 			ProductID: li.ProductID, SKU: li.SKU, Description: li.Description,
 			Quantity: li.Quantity, UnitMrpPaise: li.UnitMrpPaise,
 			ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
+			PriceSource: li.PriceSource, PTSRateMissing: li.PTSRateMissing,
 			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, HSN: li.HSN, RateOverridden: li.RateOverridden,
 		}
 		out[i].SchemeID, out[i].FreeQuantity = li.SchemeID, li.FreeQuantity

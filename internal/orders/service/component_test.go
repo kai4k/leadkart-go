@@ -216,6 +216,31 @@ func TestComponent_DiscountBeyondTheSellersLimitIsApprovedByTheOwner(t *testing.
 	}
 }
 
+func TestComponent_ThePartysPriceListSetsTheQuotedRate(t *testing.T) {
+	t.Parallel()
+	s := newStack(t)
+	owner := s.token(uuid.NewString(), 0)
+	const lists = "/api/v1/orders/price-lists"
+
+	var list struct {
+		ID      string `json:"id"`
+		Version int64  `json:"version"`
+	}
+	s.call(t, owner, http.MethodPost, lists,
+		map[string]any{"name": "Party rates", "tier": "party", "customer_lead_id": s.lead, "valid_from": today()}, http.StatusCreated, &list)
+	s.call(t, owner, http.MethodPut, lists+"/"+list.ID+"/items",
+		map[string]any{"items": []map[string]any{{"product_id": s.product, "rate_paise": 7700}}, "expected_version": list.Version}, http.StatusOK, &list)
+	s.call(t, owner, http.MethodPost, lists+"/"+list.ID+"/activations", map[string]any{"expected_version": list.Version}, http.StatusOK, nil)
+
+	var quoted ordersports.CreateQuotationResponse
+	s.call(t, owner, http.MethodPost, "/api/v1/orders/quotations", s.quote(0), http.StatusCreated, &quoted)
+	var got ordersports.QuotationDto
+	s.call(t, owner, http.MethodGet, "/api/v1/orders/quotations/"+quoted.QuotationID, nil, http.StatusOK, &got)
+	if line := got.Items[0]; line.UnitSalePaise != 7700 || line.PriceSource != list.ID {
+		t.Fatalf("line rate %d from %q, want 7700 from the list %s", line.UnitSalePaise, line.PriceSource, list.ID)
+	}
+}
+
 // stack is the module served over HTTP with its subscribers running.
 type stack struct {
 	url     string
@@ -237,6 +262,7 @@ func newStack(t *testing.T) *stack {
 	neighbours := ordersservice.Neighbours{
 		Team: fakeTeam{}, MemberNames: fakeTeam{}, TargetPeople: unasked{},
 		Leads: fakeLeads{}, Customers: fakeLeads{}, Prices: fakeCatalog{},
+		SKUs:  fakeCatalog{},
 		Stock: fakeStock{}, HeldGaps: fakeStock{}, SupplyStates: fakeParties{}, InvoiceParties: fakeParties{},
 		CustomerKeys: unasked{}, BatchProducts: unasked{}, TargetProducts: unasked{}, BankAccounts: unasked{}, HeldRows: unasked{},
 		CompanyGSTIN: fakeParties{},
@@ -349,7 +375,7 @@ func (s *stack) token(membershipID string, rank int) string {
 	perms := []string{
 		p.Quotations.Read, p.Quotations.Manage, p.Quotations.ReadAll,
 		p.Orders.Read, p.Orders.Manage, p.Orders.ReadAll,
-		p.Payments.Read, p.Payments.Record, p.Invoices.Read,
+		p.Payments.Read, p.Payments.Record, p.Invoices.Read, p.PriceLists.Read, p.PriceLists.Write,
 		permission.IdentityPermissions.Reports.Sales.View, permission.IdentityPermissions.Reports.GST.View,
 	}
 	if rank == 0 {
@@ -510,6 +536,10 @@ func (fakeLeads) SearchByPhone(context.Context, tenancy.ID, string, int) ([]stri
 
 func (fakeLeads) SearchByPhoneAssignedTo(context.Context, tenancy.ID, string, []string, int) ([]string, error) {
 	return nil, nil
+}
+
+func (fakeCatalog) ProductIDsBySKU(context.Context, tenancy.ID, []string) (map[string]string, error) {
+	return map[string]string{}, nil
 }
 
 // fakeCatalog is Inventory's product master: list rate ₹90, MRP ₹100, GST 18%.

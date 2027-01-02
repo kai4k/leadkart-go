@@ -17,6 +17,7 @@ const (
 	ListOrdersReceipts           = "orders.receipts"
 	ListOrdersInvoices           = "orders.invoices"
 	ListOrdersSchemes            = "orders.schemes"
+	ListOrdersPriceLists         = "orders.price_lists"
 	// identity
 	ListIdentityTenants                  = "identity.tenants"
 	ListIdentityUsers                    = "identity.users"

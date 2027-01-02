@@ -78,6 +78,11 @@ type LineItem struct {
 	// Schedule is stamped with the price, so a confirm judges the goods as they were quoted.
 	Schedule       drugschedule.Schedule
 	RateOverridden bool
+	// PriceSource is where ListRatePaise came from: a price list's id, [PriceFromProduct] or
+	// [PriceFromMRP] ("" on lines priced before price lists). PTSRateMissing flags a PTS customer
+	// priced at PTR.
+	PriceSource    string
+	PTSRateMissing bool
 	// SchemeID is the free-quantity scheme the line was priced under, "" when none. FreeQuantity are
 	// the units it gives: reserved and shipped with Quantity, worth nothing. SchemeValuation is how the
 	// company presented schemes when the line was priced (pricing.scheme_valuation), frozen with it.

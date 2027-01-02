@@ -191,6 +191,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		// A scheme is switched off, never deleted; its customer list is versioned.
 		"orders.schemes":          {"SELECT", "INSERT", "UPDATE"},
 		"orders.scheme_customers": {"SELECT", "INSERT"},
+		"orders.price_lists":      {"SELECT", "INSERT", "UPDATE"},
+		"orders.price_list_items": {"SELECT", "INSERT", "UPDATE"},
 		// Dispatch's record of an order's latest reopen is moved forward, never deleted; an order cancelled before its note
 		// existed is recorded once, never changed or deleted (apply credit plan 2 T8).
 		"dispatch.order_reopens":       {"SELECT", "INSERT", "UPDATE"},

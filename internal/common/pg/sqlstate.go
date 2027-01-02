@@ -21,6 +21,9 @@ const (
 	// `ErrAlreadyExists` / `ErrConflict` per the table involved.
 	SQLStateUniqueViolation = "23505"
 
+	// SQLStateExclusionViolation — Class 23, "exclusion_violation" 23P01.
+	SQLStateExclusionViolation = "23P01"
+
 	// SQLStateForeignKeyViolation — Class 23, "foreign_key_violation" 23503.
 	// Repository surfaces this as `ErrParentNotFound` for inserts whose FK
 	// target row was deleted concurrently.
