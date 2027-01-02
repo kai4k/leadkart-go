@@ -138,13 +138,13 @@ func Price(inv *invoice.Invoice, existing []*CreditNote, asks []LineRequest, rul
 			if a.TaxablePaise != 0 {
 				return Credit{}, &LineError{Index: i, Err: fmt.Errorf("%w: line %d: returned units carry their own value, none is typed beside them", ErrInvalid, a.Line)}
 			}
-			before, now, err := checkReturns(i, l.item, a.Line, existing, a.Returns)
+			before, now, free, err := checkReturns(i, l.item, a.Line, existing, a.Returns)
 			if err != nil {
 				return Credit{}, err
 			}
 			// Zero once price corrections have used up the line: the goods still come back.
-			a.TaxablePaise = min(returnValue(l.full, l.item.Units(), before, now), l.taxable)
-			units, billed = now, returnValue(int64(l.item.Quantity), l.item.Units(), before, now)
+			a.TaxablePaise = min(returnValue(l.full, int64(l.item.Quantity), before, now), l.taxable)
+			units, billed = now+free, now
 		}
 		if a.TaxablePaise > l.taxable {
 			return Credit{}, &LineError{Index: i, Err: fmt.Errorf("%w: line %d has %d paise of taxable value left to credit, %d asked", ErrExceedsInvoice, a.Line, l.taxable, a.TaxablePaise)}

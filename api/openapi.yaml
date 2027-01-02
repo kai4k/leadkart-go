@@ -29738,14 +29738,15 @@ components:
           minItems: 1
           items:
             type: object
-            required: [product_id, batch_id, qty, condition, unit_taxable_paise, gst_rate_bps]
+            required: [product_id, batch_id, qty, condition, gst_rate_bps]
             properties:
               product_id:         { type: string, format: uuid }
               batch_id:           { type: string, format: uuid, description: 'a batch of the product' }
               qty:                { type: integer, format: int64, minimum: 1 }
               condition:          { type: string, enum: [saleable, expired, damaged] }
-              unit_taxable_paise: { type: integer, format: int64, minimum: 1, description: 'taxable value credited per unit, before tax' }
-              gst_rate_bps:       { type: integer, format: int32, enum: [0, 500, 1800, 4000], description: 'GST rate the old bill charged, in basis points' }
+              unit_taxable_paise: { type: integer, format: int64, minimum: 0, description: 'taxable value credited per unit, before tax; 0 or absent exactly when `free`' }
+              gst_rate_bps:       { type: integer, format: int32, enum: [0, 500, 1200, 1800, 2800, 4000], description: 'GST rate the old bill charged, in basis points; 1200 and 2800 only on a bill dated before 22 September 2025' }
+              free:               { type: boolean, description: 'given free: comes back as stock only, with no value and no tax' }
 
     CreditNoteReturnDto:
       type: object
@@ -29754,6 +29755,7 @@ components:
         batch_id:  { type: string, format: uuid }
         qty:       { type: integer, format: int64, minimum: 1 }
         condition: { type: string, enum: [saleable, expired, damaged] }
+        free:      { type: boolean, description: 'given free: comes back as stock only, with no value and no tax' }
 
     MintCreditNoteResponse:
       type: object

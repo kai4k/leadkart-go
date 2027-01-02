@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -99,7 +100,7 @@ func (h MintOpeningCreditNoteHandler) mint(ctx context.Context, cmd MintOpeningC
 		return MintCreditNoteResult{}, ErrOpeningNumberMissing
 	}
 	// every read of another module happens before the transaction: an opening bill's figures never change
-	credit, err := h.price(ctx, cmd, bill.CustomerLeadID())
+	credit, err := h.price(ctx, cmd, bill)
 	if err != nil {
 		return MintCreditNoteResult{}, err
 	}
@@ -169,7 +170,7 @@ func (h MintOpeningCreditNoteHandler) mint(ctx context.Context, cmd MintOpeningC
 
 // price reads each line's product and batch and taxes the note at the line's rate on the company's and the customer's
 // states as recorded now.
-func (h MintOpeningCreditNoteHandler) price(ctx context.Context, cmd MintOpeningCreditNoteCommand, leadID string) (creditnote.Credit, error) {
+func (h MintOpeningCreditNoteHandler) price(ctx context.Context, cmd MintOpeningCreditNoteCommand, bill *openingreceivable.OpeningReceivable) (creditnote.Credit, error) {
 	ids := make([]string, len(cmd.Lines))
 	for i, l := range cmd.Lines {
 		ids[i] = l.ProductID
@@ -197,7 +198,7 @@ func (h MintOpeningCreditNoteHandler) price(ctx context.Context, cmd MintOpening
 	if err != nil {
 		return creditnote.Credit{}, fmt.Errorf("read the company: %w", err)
 	}
-	buyer, err := h.d.SupplyStates.Buyer(ctx, cmd.TenantID, leadID)
+	buyer, err := h.d.SupplyStates.Buyer(ctx, cmd.TenantID, bill.CustomerLeadID())
 	if err != nil {
 		return creditnote.Credit{}, fmt.Errorf("read the customer: %w", err)
 	}
@@ -205,5 +206,5 @@ func (h MintOpeningCreditNoteHandler) price(ctx context.Context, cmd MintOpening
 	if err != nil {
 		return creditnote.Credit{}, err
 	}
-	return creditnote.PriceOpening(asks, basis, salesTax)
+	return creditnote.PriceOpening(asks, basis, bill.BillDate(), gsttax.Sales{BilledOn: bill.BillDate()})
 }

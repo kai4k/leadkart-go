@@ -100,6 +100,7 @@ type jsonReturn struct {
 	BatchID   string `json:"batch_id"`
 	Qty       int64  `json:"qty"`
 	Condition string `json:"condition"`
+	Free      bool   `json:"free,omitzero"`
 }
 
 func marshalCreditLines(lines []creditnote.Line) ([]byte, error) {
@@ -110,7 +111,7 @@ func marshalCreditLines(lines []creditnote.Line) ([]byte, error) {
 			CGSTPaise: l.Tax.CGST, SGSTPaise: l.Tax.SGST, IGSTPaise: l.Tax.IGST, Units: l.Units, BilledUnits: l.BilledUnits,
 		}
 		for _, r := range l.Returns {
-			out[i].Returns = append(out[i].Returns, jsonReturn{BatchID: r.BatchID, Qty: r.Qty, Condition: string(r.Condition)})
+			out[i].Returns = append(out[i].Returns, jsonReturn{BatchID: r.BatchID, Qty: r.Qty, Condition: string(r.Condition), Free: r.Free})
 		}
 	}
 	b, err := json.Marshal(out)
@@ -132,7 +133,7 @@ func unmarshalCreditLines(raw []byte) ([]creditnote.Line, error) {
 			Tax: quotation.Tax{CGST: j.CGSTPaise, SGST: j.SGSTPaise, IGST: j.IGSTPaise}, Units: j.Units, BilledUnits: j.BilledUnits,
 		}
 		for _, r := range j.Returns {
-			out[i].Returns = append(out[i].Returns, creditnote.Return{BatchID: r.BatchID, Qty: r.Qty, Condition: creditnote.Condition(r.Condition)})
+			out[i].Returns = append(out[i].Returns, creditnote.Return{BatchID: r.BatchID, Qty: r.Qty, Condition: creditnote.Condition(r.Condition), Free: r.Free})
 		}
 	}
 	return out, nil
