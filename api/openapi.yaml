@@ -15053,7 +15053,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ReasonRequest' }
+            schema: { $ref: '#/components/schemas/ReverseRefundRequest' }
       responses:
         '201':
           description: Reversed; `payment_id` is the reversing row
@@ -28201,6 +28201,12 @@ components:
         issued_at:           { type: string, format: date-time }
         reverses_id:         { type: string, format: uuid, description: 'Set on a reversal: the write-off it takes back.' }
         reversed_by_id:      { type: string, format: uuid, description: 'Set on a write-off that has been taken back.' }
+
+    ReverseRefundRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 10, maxLength: 1000 }
 
     ReverseWriteOffRequest:
       type: object
