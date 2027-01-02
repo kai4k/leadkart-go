@@ -120,3 +120,36 @@ func TestMintOpeningCreditNote_ACancelledBillIsRefused(t *testing.T) {
 		require.ErrorIs(t, err, openingreceivable.ErrCancelled, "cancelled while waiting: %v", whileWaiting)
 	}
 }
+
+// A bill from before GST 2.0 charged 12%: its goods come back at that rate, and free ones with nothing.
+func TestMintOpeningCreditNote_AnOldBillKeepsItsRate(t *testing.T) {
+	t.Parallel()
+	tid := tenancy.ID(uuid.NewString())
+	openings, notes := openingreceivabletest.NewFakeRepository(), creditnotetest.NewFakeRepository()
+	bill, err := openingreceivable.New(openingreceivable.NewInput{
+		ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: uuid.NewString(),
+		Kind: openingreceivable.KindBill, Number: "OLD-12", BillDate: time.Date(2025, 9, 1, 0, 0, 0, 0, time.UTC),
+		TermsDays: 30, OpenPaise: 40_000, ImportID: uuid.NewString(), Actor: memberid.ID(uuid.NewString()), Now: now(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, openings.AddMany(t.Context(), tid, []*openingreceivable.OpeningReceivable{bill}))
+	product, events := uuid.NewString(), &fakeEnqueuer{}
+	h := command.NewMintOpeningCreditNoteHandler(command.MintOpeningCreditNoteDeps{
+		UOW: fakeUoW{}, Money: &fakeMoneyLock{}, Openings: openings, CreditNotes: notes,
+		Allocator: invoicenumbertest.NewFakeAllocator(), Catalog: quotationtest.NewFakeCatalog(), Batches: batchesOf(product),
+		SupplyStates: quotationtest.SupplyStates{}, Parties: invoicetest.Parties{}, Terms: fakeTerms{offset: 330}, Events: events, Now: now, NewCreditNoteID: cnID,
+	})
+
+	res, err := h.Handle(t.Context(), command.MintOpeningCreditNoteCommand{
+		TenantID: tid, OpeningReceivableID: bill.ID(), Reason: "goods came back", IssuedByMembership: memberid.ID(uuid.NewString()),
+		Lines: []command.OpeningReturnLine{
+			{ProductID: product, UnitTaxablePaise: 10_000, GSTRateBps: 1200, Return: creditnote.Return{BatchID: uuid.NewString(), Qty: 1, Condition: creditnote.ConditionSaleable}},
+			{ProductID: product, GSTRateBps: 1200, Return: creditnote.Return{BatchID: uuid.NewString(), Qty: 2, Condition: creditnote.ConditionSaleable, Free: true}},
+		},
+	})
+
+	require.NoError(t, err)
+	note, err := notes.GetByID(t.Context(), tid, res.CreditNoteID)
+	require.NoError(t, err)
+	require.Equal(t, int64(11_200), note.AmountPaise())
+}

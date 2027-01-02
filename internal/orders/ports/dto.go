@@ -1015,11 +1015,13 @@ type CreditNoteLineDto struct {
 	Returns []CreditNoteReturnDto `json:"returns"`
 }
 
-// CreditNoteReturnDto is units of one batch taken back; condition is saleable, expired or damaged.
+// CreditNoteReturnDto is units of one batch taken back; condition is saleable, expired or damaged. Free says they
+// were given free: they come back as stock only, with no value and no tax.
 type CreditNoteReturnDto struct {
 	BatchID   string `json:"batch_id"`
 	Qty       int64  `json:"qty"`
 	Condition string `json:"condition"`
+	Free      bool   `json:"free,omitzero"`
 }
 
 // ListCreditNotesResponse wraps the credit notes of an order, oldest first.
@@ -1063,6 +1065,8 @@ type MintOpeningCreditNoteLineRequest struct {
 	Condition        string `json:"condition"`
 	UnitTaxablePaise int64  `json:"unit_taxable_paise"`
 	GSTRateBps       *int32 `json:"gst_rate_bps"`
+	// Free units come back with no unit value.
+	Free bool `json:"free,omitzero"`
 }
 
 // ----- Write-offs and approvals -----------------------------------------------

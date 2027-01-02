@@ -22,11 +22,16 @@ const (
 // GST 2.0 (in force from 22 September 2025): goods are taxed at one of these rates, in basis points:
 // nil, 5%, 18% and the 40% demerit rate, and at no other. This is the one rate rule: the company's GST
 // rate list, the product master, the purchase material master, every document line and the tax
-// arithmetic (common/gsttax) take only these. Pre-launch no document from before GST 2.0 exists, so the
-// retired 12% and 28% are kept nowhere. This list is the single source in code; the schema repeats it
+// arithmetic (common/gsttax) take only these; the retired 12% and 28% are taken only by a return against an
+// opening bill dated before GST 2.0 ([IsGSTSlabOn]). This list is the single source in code; the schema repeats it
 // in four CHECKs (migration 20261130080007) and the spec as an enum. A change of the slabs by the GST
 // Council is a code release plus a migration, never a company setting (ADR 0070, addendum of 2026-12-03).
 var gstSlabsBps = []int{0, 500, 1800, 4000}
+
+var (
+	gst2From     = time.Date(2025, 9, 22, 0, 0, 0, 0, time.UTC)
+	gst1SlabsBps = []int{0, 500, 1200, 1800, 2800}
+)
 
 // MaxGSTRateBps is the highest GST rate (the 40% slab).
 const MaxGSTRateBps = 4000
@@ -36,6 +41,15 @@ func GSTSlabsBps() []int { return slices.Clone(gstSlabsBps) }
 
 // IsGSTSlab reports whether rateBps is a GST 2.0 slab.
 func IsGSTSlab(rateBps int) bool { return slices.Contains(gstSlabsBps, rateBps) }
+
+// IsGSTSlabOn reports whether rateBps was a slab on day. Only a return of goods billed before GST 2.0 asks: it
+// carries the rate the old bill charged (CGST Act s.14, s.34).
+func IsGSTSlabOn(rateBps int, day time.Time) bool {
+	if day.Before(gst2From) {
+		return slices.Contains(gst1SlabsBps, rateBps)
+	}
+	return IsGSTSlab(rateBps)
+}
 
 // CodeNotAGSTSlab refuses a rate inside 0..[MaxGSTRateBps] that is not a GST 2.0 slab.
 const CodeNotAGSTSlab = "not_a_gst_slab"
