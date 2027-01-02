@@ -219,16 +219,17 @@ func NewRouter(deps Deps) (*Router, error) {
 	}
 
 	// Durable DLQ consumer — reads DeadLetterTopic + persists each poisoned
-	// message to common.dead_letter. Registered directly on the raw
-	// router with ONLY Recoverer: it must NOT carry the PoisonQueue/Retry
-	// stack, or a failed DLQ write would re-poison into the same topic (a
-	// loop). The persister is best-effort (acks on write failure).
+	// message to common.dead_letter. Registered directly on the raw router
+	// with Retry and Recoverer only: it must NOT carry the PoisonQueue, or a
+	// failed DLQ write would re-poison into the same topic (a loop). A failed
+	// write is retried with backoff and then nacked, so it is redelivered and
+	// backs off again: the message is acked only once its row is written.
 	r.AddConsumerHandler(
 		"messaging.dead_letter.persist",
 		DeadLetterTopic,
 		deps.Subscriber,
 		func(msg *message.Message) error { return deps.DeadLetters.persist(msg.Context(), msg) },
-	).AddMiddleware(wmw.Recoverer)
+	).AddMiddleware(retryMiddleware(retry), wmw.Recoverer)
 
 	return router, nil
 }
