@@ -36,6 +36,7 @@ companysettings.policy_changed.v1 policy.drug_schedule.classes[] object required
 companysettings.policy_changed.v1 policy.drug_schedule.classes[].active boolean required
 companysettings.policy_changed.v1 policy.drug_schedule.classes[].id string required
 companysettings.policy_changed.v1 policy.drug_schedule.classes[].label string required
+companysettings.policy_changed.v1 policy.drug_schedule.classes[].prescription_schedule string optional
 companysettings.policy_changed.v1 policy.drug_schedule.mode string required
 companysettings.policy_changed.v1 policy.einvoice object required
 companysettings.policy_changed.v1 policy.einvoice.mode string required
@@ -121,6 +122,7 @@ companysettings.policy_republished.v1 policy.drug_schedule.classes[] object requ
 companysettings.policy_republished.v1 policy.drug_schedule.classes[].active boolean required
 companysettings.policy_republished.v1 policy.drug_schedule.classes[].id string required
 companysettings.policy_republished.v1 policy.drug_schedule.classes[].label string required
+companysettings.policy_republished.v1 policy.drug_schedule.classes[].prescription_schedule string optional
 companysettings.policy_republished.v1 policy.drug_schedule.mode string required
 companysettings.policy_republished.v1 policy.einvoice object required
 companysettings.policy_republished.v1 policy.einvoice.mode string required

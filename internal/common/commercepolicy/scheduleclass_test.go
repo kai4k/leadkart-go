@@ -1,6 +1,8 @@
 package commercepolicy_test
 
 import (
+	"encoding/json"
+	"maps"
 	"slices"
 	"testing"
 
@@ -93,23 +95,35 @@ func TestValidate_ClassListRules(t *testing.T) {
 	}
 }
 
-func TestPrescriptionSchedule_HH1AndXBySeededIDOrLabelOnly(t *testing.T) {
+func TestDefaultClasses_CarryTheirPrescriptionSchedule(t *testing.T) {
 	t.Parallel()
-	got := map[drugschedule.Schedule]int{}
+	got := map[string]drugschedule.Schedule{}
 	for _, c := range commercepolicy.Default().DrugSchedule.Classes {
-		s := commercepolicy.PrescriptionSchedule(c)
-		got[s]++
-		renamed := c
-		renamed.Label = "renamed"
-		if r := commercepolicy.PrescriptionSchedule(renamed); r != s {
-			t.Errorf("rename changed %q: %q -> %q", c.Label, s, r)
-		}
+		got[c.Label] = c.PrescriptionSchedule
 	}
-	if got[drugschedule.ScheduleH] != 1 || got[drugschedule.ScheduleH1] != 1 || got[drugschedule.ScheduleX] != 1 {
+	want := map[string]drugschedule.Schedule{
+		"Schedule G": "", "Schedule H": drugschedule.ScheduleH,
+		"Schedule H1": drugschedule.ScheduleH1, "Schedule X": drugschedule.ScheduleX,
+	}
+	if !maps.Equal(got, want) {
 		t.Fatalf("shipped classes = %v", got)
 	}
-	own := commercepolicy.ScheduleClass{ID: uuid.NewString(), Label: "Schedule H1"}
-	if commercepolicy.PrescriptionSchedule(own) != drugschedule.ScheduleH1 {
-		t.Fatal("a company's own class is known by its label")
+}
+
+// The schedule of a class is what the company chose for it, whatever its label says.
+func TestPrescriptionSchedule_IsChosenNotGuessedFromTheLabel(t *testing.T) {
+	t.Parallel()
+	for body, want := range map[string]drugschedule.Schedule{
+		`{"label":"Sch. H1 drugs","prescription_schedule":"schedule_h1"}`: drugschedule.ScheduleH1,
+		`{"label":"Schedule H1"}`: "",
+		`{"id":"0197a2c0-0000-7000-8000-000000000002","label":"Herbals"}`: "",
+	} {
+		var c commercepolicy.ScheduleClass
+		if err := json.Unmarshal([]byte(body), &c); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.PrescriptionSchedule; got != want {
+			t.Errorf("%s: schedule = %q, want %q", body, got, want)
+		}
 	}
 }

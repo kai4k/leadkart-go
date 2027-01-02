@@ -112,6 +112,8 @@ type ScheduleClassDto struct {
 	// Active is false for an inactive class: it cannot be set on a product, and a product that
 	// carries it keeps it (ADR 0073).
 	Active bool `json:"active"`
+	// PrescriptionSchedule is schedule_h, schedule_h1 or schedule_x; absent when the class stands for none.
+	PrescriptionSchedule string `json:"prescription_schedule,omitzero"`
 }
 
 // ScheduleClassesDto is the company class list, the schedule mode and the
@@ -130,14 +132,17 @@ type ScheduleClassesDto struct {
 
 // CreateScheduleClassRequest adds a class. reason is required.
 type CreateScheduleClassRequest struct {
-	Label  string `json:"label"`
-	Reason string `json:"reason"`
+	Label                string `json:"label"`
+	PrescriptionSchedule string `json:"prescription_schedule,omitzero"`
+	Reason               string `json:"reason"`
 }
 
-// PatchScheduleClassRequest renames a class. reason is required.
+// PatchScheduleClassRequest changes a class. reason is required; an absent prescription_schedule is kept
+// and "" clears it.
 type PatchScheduleClassRequest struct {
-	Label  string `json:"label"`
-	Reason string `json:"reason"`
+	Label                string  `json:"label"`
+	PrescriptionSchedule *string `json:"prescription_schedule,omitzero"`
+	Reason               string  `json:"reason"`
 }
 
 // ScheduleClassStatusRequest is the body of deactivate and reactivate. reason is required (it is
