@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -43,14 +44,16 @@ type ReverseCreditNoteDeps struct {
 	Money    MoneyLocker
 	Restocks creditnote.RestockRepository
 	Openings openingreceivable.Repository
-	Notes    MintCreditNoteDeps
+	// Orders answers whether an invoice's order has been cancelled.
+	Orders order.Repository
+	Notes  MintCreditNoteDeps
 	// NewRequestID names one attempt to take a note's goods out again.
 	NewRequestID func() string
 }
 
 func (d ReverseCreditNoteDeps) check() {
 	n := d.Notes
-	if d.UOW == nil || d.Money == nil || d.Restocks == nil || d.Openings == nil || d.NewRequestID == nil || n.CreditNotes == nil || n.Invoices == nil ||
+	if d.UOW == nil || d.Money == nil || d.Restocks == nil || d.Openings == nil || d.Orders == nil || d.NewRequestID == nil || n.CreditNotes == nil || n.Invoices == nil ||
 		n.Allocator == nil || n.Now == nil || n.NewCreditNoteID == nil || n.Events == nil {
 		panic("command: every dependency of a credit note reversal is required")
 	}
@@ -105,6 +108,29 @@ func (d ReverseCreditNoteDeps) reversed(ctx context.Context, n *creditnote.Credi
 	return creditnote.IsReversed(notes, n.ID()), nil
 }
 
+// checkBillStands refuses the note of a cancelled order or opening bill, under the money lock its cancel takes too. A
+// cancel cannot overtake a waiting reversal: that one took goods back, so its order is dispatched, which nothing cancels.
+func (d ReverseCreditNoteDeps) checkBillStands(ctx context.Context, on noteOnBill) error {
+	var cancelled bool
+	if on.orderID == "" {
+		bill, err := d.Openings.GetByID(ctx, on.note.TenantID(), on.note.OpeningReceivableID())
+		if err != nil {
+			return fmt.Errorf("load the opening bill: %w", err)
+		}
+		cancelled = !bill.CancelledAt().IsZero()
+	} else {
+		o, err := d.Orders.GetByID(ctx, on.note.TenantID(), order.ID(on.orderID))
+		if err != nil {
+			return fmt.Errorf("load the invoice's order: %w", err)
+		}
+		cancelled = o.State() == order.StateCancelled
+	}
+	if cancelled {
+		return fmt.Errorf("%w: its bill is cancelled", creditnote.ErrNotReversible)
+	}
+	return nil
+}
+
 // issue numbers and stores the debit note of on.note, inside the locked transaction.
 func (d ReverseCreditNoteDeps) issue(ctx context.Context, on noteOnBill, by memberid.ID, reason, operatorPersonID string) (*creditnote.CreditNote, error) {
 	now := d.Notes.Now().UTC()
@@ -153,6 +179,12 @@ func (h ReverseCreditNoteHandler) Handle(ctx context.Context, cmd ReverseCreditN
 
 func (h ReverseCreditNoteHandler) reverse(ctx context.Context, cmd ReverseCreditNoteCommand) (ReverseCreditNoteResult, error) {
 	var res ReverseCreditNoteResult
+	// checked before the goods are asked for: their leaving stock cannot be undone by a late refusal
+	reason, err := creditnote.CheckReversalReason(cmd.Reason)
+	if err != nil {
+		return res, err
+	}
+	cmd.Reason = reason
 	on, err := h.d.load(ctx, cmd.TenantID, cmd.CreditNoteID)
 	if err != nil {
 		return res, err
@@ -164,6 +196,9 @@ func (h ReverseCreditNoteHandler) reverse(ctx context.Context, cmd ReverseCredit
 		return res, ErrSuperAdminRequired
 	}
 	err = h.d.locked(ctx, cmd.TenantID, on.leadID, func(ctx context.Context) error {
+		if err := h.d.checkBillStands(ctx, on); err != nil {
+			return err
+		}
 		done, err := h.d.reversed(ctx, on.note)
 		if err != nil {
 			return err

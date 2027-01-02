@@ -133,7 +133,7 @@ func NewSubscribers(p Platform, n Neighbours) []cqrs.EventHandler {
 		orderscommand.NewMarkRestockedHandler(ordersadapters.NewCreditNoteRepository(pool, tx), now)))...)
 	// A reversed return gets its debit note once Inventory has taken the goods out again.
 	reversal := orderscommand.ReverseCreditNoteDeps{NewRequestID: uuid.NewString,
-		UOW: tx, Money: ordersAccounts, Restocks: ordersCreditNoteRepo, Openings: ordersadapters.NewOpeningReceivableRepository(pool, tx),
+		UOW: tx, Money: ordersAccounts, Restocks: ordersCreditNoteRepo, Openings: ordersadapters.NewOpeningReceivableRepository(pool, tx), Orders: ordersOrderRepo,
 		Notes: orderscommand.MintCreditNoteDeps{Events: ordersadapters.NewOutboxEnqueuer(), CreditNotes: ordersCreditNoteRepo, Invoices: ordersInvoiceRepo,
 			Allocator: ordersAllocator, Now: now, NewCreditNoteID: newOrdersCreditNoteID},
 	}

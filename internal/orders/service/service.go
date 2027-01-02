@@ -235,7 +235,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			PostWriteOff: orderscommand.NewPostWriteOffHandler(tx, customerAccounts, orders, writeOffs, approvals, balances, documentNumbers, policyReplica, now,
 				newWriteOffID, newApprovalID),
 			ReverseCreditNote: orderscommand.NewReverseCreditNoteHandler(orderscommand.ReverseCreditNoteDeps{NewRequestID: uuid.NewString,
-				UOW: tx, Money: customerAccounts, Restocks: creditNotes, Openings: openingReceivables,
+				UOW: tx, Money: customerAccounts, Restocks: creditNotes, Openings: openingReceivables, Orders: orders,
 				Notes: orderscommand.MintCreditNoteDeps{Events: enqueuer, CreditNotes: creditNotes, Invoices: invoices,
 					Allocator: allocator, Now: now, NewCreditNoteID: newCreditNoteID},
 			}),

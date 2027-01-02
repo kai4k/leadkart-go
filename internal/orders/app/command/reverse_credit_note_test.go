@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +19,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable/openingreceivabletest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -27,6 +30,7 @@ type reversalFixture struct {
 	events *fakeEnqueuer
 	tid    tenancy.ID
 	inv    *invoice.Invoice
+	orders *ordertest.FakeRepository
 }
 
 func newReversalFixture(t *testing.T) reversalFixture {
@@ -36,10 +40,12 @@ func newReversalFixture(t *testing.T) reversalFixture {
 	invoices := invoicetest.NewFakeRepository()
 	require.NoError(t, invoices.Add(t.Context(), inv))
 	notes, events := creditnotetest.NewFakeRepository(), &fakeEnqueuer{}
+	orders := ordertest.NewFakeRepository()
+	require.NoError(t, orders.Add(t.Context(), order.UnmarshalFromDB(order.Snapshot{ID: inv.OrderID(), TenantID: tid, State: order.StateInvoiced})))
 	return reversalFixture{
-		notes: notes, events: events, tid: tid, inv: inv,
+		notes: notes, events: events, tid: tid, inv: inv, orders: orders,
 		deps: command.ReverseCreditNoteDeps{NewRequestID: uuid.NewString,
-			UOW: fakeUoW{}, Money: &fakeMoneyLock{}, Restocks: notes, Openings: openingreceivabletest.NewFakeRepository(),
+			UOW: fakeUoW{}, Money: &fakeMoneyLock{}, Orders: orders, Restocks: notes, Openings: openingreceivabletest.NewFakeRepository(),
 			Notes: command.MintCreditNoteDeps{
 				CreditNotes: notes, Invoices: invoices, Allocator: invoicenumbertest.NewFakeAllocator(), Now: now, NewCreditNoteID: cnID, Events: events,
 			},
@@ -193,4 +199,77 @@ func TestReverseCreditNote_TheOperatorWhoAskedIsTheDebitNotesAuthor(t *testing.T
 	require.True(t, ok)
 	require.Equal(t, operator, issued.IssuedByOperatorPersonID)
 	require.Empty(t, issued.IssuedByMembershipID)
+}
+
+// The goods leave stock for good, so a reason the debit note would refuse is refused before they are asked for.
+func TestReverseCreditNote_TheReasonIsCheckedBeforeTheGoodsAreAskedFor(t *testing.T) {
+	t.Parallel()
+	for name, reason := range map[string]string{"blank": "   ", "too long": strings.Repeat("a", creditnote.MaxReasonChars+1)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newReversalFixture(t)
+			n := f.note(t, "", creditnote.Return{BatchID: uuid.NewString(), Qty: 1, Condition: creditnote.ConditionSaleable})
+			require.True(t, n.Restock().MarkRestocked(now()))
+
+			_, err := command.NewReverseCreditNoteHandler(f.deps).Handle(t.Context(), command.ReverseCreditNoteCommand{
+				TenantID: f.tid, CreditNoteID: n.ID(), Reason: reason, ReversedBy: memberid.ID(uuid.NewString()),
+			})
+
+			require.ErrorIs(t, err, creditnote.ErrInvalid)
+			require.Empty(t, f.events.events)
+			require.Equal(t, creditnote.Reversal{}, n.Restock().Reversal())
+		})
+	}
+	t.Run("kept trimmed", func(t *testing.T) {
+		t.Parallel()
+		f := newReversalFixture(t)
+		n := f.note(t, "", creditnote.Return{BatchID: uuid.NewString(), Qty: 1, Condition: creditnote.ConditionSaleable})
+		require.True(t, n.Restock().MarkRestocked(now()))
+
+		_, err := command.NewReverseCreditNoteHandler(f.deps).Handle(t.Context(), command.ReverseCreditNoteCommand{
+			TenantID: f.tid, CreditNoteID: n.ID(), Reason: "  wrong bill  ", ReversedBy: memberid.ID(uuid.NewString()),
+		})
+
+		require.NoError(t, err)
+		require.Equal(t, "wrong bill", n.Restock().Reversal().Reason)
+	})
+}
+
+// A debit note would make the customer owe again on a bill that no longer stands.
+func TestReverseCreditNote_ACancelledBillsNoteStays(t *testing.T) {
+	t.Parallel()
+	t.Run("a cancelled order, even with no cancellation note", func(t *testing.T) {
+		t.Parallel()
+		f := newReversalFixture(t)
+		n := f.note(t, "")
+		require.NoError(t, f.orders.UpdateByID(t.Context(), f.tid, f.inv.OrderID(), func(o *order.Order) (bool, error) {
+			*o = *order.UnmarshalFromDB(order.Snapshot{ID: o.ID(), TenantID: f.tid, State: order.StateCancelled})
+			return true, nil
+		}))
+
+		_, err := f.reverse(t, n, true)
+
+		require.ErrorIs(t, err, creditnote.ErrNotReversible)
+		require.Empty(t, f.events.events)
+	})
+	t.Run("a cancelled opening bill", func(t *testing.T) {
+		t.Parallel()
+		f := newReversalFixture(t)
+		billed := int64(1_000)
+		bill, err := openingreceivable.New(openingreceivable.NewInput{
+			ID: openingreceivable.ID(uuid.NewString()), TenantID: f.tid, CustomerLeadID: uuid.NewString(), Kind: openingreceivable.KindBill,
+			Number: "OLD-2", BillDate: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), TermsDays: 30, BillAmountPaise: &billed, OpenPaise: 500,
+			ImportID: uuid.NewString(), Actor: memberid.ID(uuid.NewString()), Now: now(),
+		})
+		require.NoError(t, err)
+		_, err = bill.Cancel("imported twice", memberid.ID(uuid.NewString()), "", now(), 0)
+		require.NoError(t, err)
+		require.NoError(t, f.deps.Openings.AddMany(t.Context(), f.tid, []*openingreceivable.OpeningReceivable{bill}))
+		n := f.note(t, bill.ID())
+
+		_, err = f.reverse(t, n, true)
+
+		require.ErrorIs(t, err, creditnote.ErrNotReversible)
+		require.Empty(t, f.events.events)
+	})
 }

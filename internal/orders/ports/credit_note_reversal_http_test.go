@@ -63,7 +63,7 @@ func TestCreditNoteReversalHTTP_OpeningBillNoteNeedsASuperAdmin(t *testing.T) {
 	require.NoError(t, notes.Add(t.Context(), note))
 	a := app.Application{
 		Commands: app.Commands{ReverseCreditNote: command.NewReverseCreditNoteHandler(command.ReverseCreditNoteDeps{NewRequestID: uuid.NewString,
-			UOW: inlineUoW{}, Money: freeMoney{}, Restocks: notes, Openings: openings,
+			UOW: inlineUoW{}, Money: freeMoney{}, Restocks: notes, Openings: openings, Orders: ordertest.NewFakeRepository(),
 			Notes: command.MintCreditNoteDeps{
 				CreditNotes: notes, Invoices: invoices, Allocator: invoicenumbertest.NewFakeAllocator(), Now: now,
 				NewCreditNoteID: func() creditnote.ID { return creditnote.ID(uuid.NewString()) }, Events: noEvents{},

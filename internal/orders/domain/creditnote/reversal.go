@@ -31,20 +31,31 @@ type ReversalInput struct {
 	IssuedByMembership memberid.ID
 }
 
+// CheckReversalReason is why a note is taken back, trimmed, or [ErrInvalid]: blank or past [MaxReasonChars].
+func CheckReversalReason(reason string) (string, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return "", fmt.Errorf("%w: reason required", ErrInvalid)
+	}
+	if err := textlimit.Chars("reason", reason, MaxReasonChars); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	return reason, nil
+}
+
 // NewReversal makes the debit note that takes original back.
 func NewReversal(original *CreditNote, in ReversalInput) (*CreditNote, error) {
 	if original.kind != invoicenumber.KindCreditNote {
 		return nil, ErrNotReversible
 	}
-	reason := strings.TrimSpace(in.Reason)
+	reason, err := CheckReversalReason(in.Reason)
 	switch {
-	case in.ID.IsZero(), in.IssuedAt.IsZero(), in.IssuedByMembership == "", reason == "":
-		return nil, fmt.Errorf("%w: id, reason, issued_at and issued_by_membership required", ErrInvalid)
+	case err != nil:
+		return nil, err
+	case in.ID.IsZero(), in.IssuedAt.IsZero(), in.IssuedByMembership == "":
+		return nil, fmt.Errorf("%w: id, issued_at and issued_by_membership required", ErrInvalid)
 	case in.Number.Kind() != invoicenumber.KindDebitNote:
 		return nil, fmt.Errorf("%w: a reversal is numbered as a debit note", ErrInvalid)
-	}
-	if err := textlimit.Chars("reason", reason, MaxReasonChars); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	negate := func(t quotation.Tax) quotation.Tax { return quotation.Tax{CGST: -t.CGST, SGST: -t.SGST, IGST: -t.IGST} }
 	lines := original.Lines()

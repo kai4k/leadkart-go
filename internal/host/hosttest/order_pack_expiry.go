@@ -168,7 +168,7 @@ func StartFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts FulfilmentO
 	notes := ordersadapters.NewCreditNoteRepository(pool, tx)
 	reversal := orderscommand.ReverseCreditNoteDeps{NewRequestID: uuid.NewString,
 		UOW: tx, Money: ordersadapters.NewCustomerAccountRepository(pool, tx), Restocks: notes,
-		Openings: ordersadapters.NewOpeningReceivableRepository(pool, tx),
+		Openings: ordersadapters.NewOpeningReceivableRepository(pool, tx), Orders: orderRepo,
 		Notes: orderscommand.MintCreditNoteDeps{Events: ordersadapters.NewOutboxEnqueuer(), CreditNotes: notes,
 			Invoices: ordersadapters.NewInvoiceRepository(pool, tx), Allocator: ordersadapters.NewInvoiceNumberAllocator(pool), Now: time.Now,
 			NewCreditNoteID: func() creditnote.ID { return creditnote.ID(ids.NewV7().String()) }},
