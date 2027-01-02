@@ -258,7 +258,7 @@ func (h HandoverPreviewHandler) Handle(ctx context.Context, q HandoverPreviewQue
 		return HandoverPreviewView{}, fmt.Errorf("handover_preview: pending: %w", err)
 	}
 	out.PendingRequestsRaised = len(pending)
-	waiting, err := h.requests.ListOldestPending(ctx, q.TenantID, permissionrequest.PendingFilter{ReportsTo: q.MembershipID}, 0, permissionrequest.HandoverCountWindow)
+	waiting, err := h.requests.ListOldestPending(ctx, q.TenantID, permissionrequest.PendingFilter{ReportsTo: q.MembershipID}, 0, 0)
 	if err != nil {
 		return HandoverPreviewView{}, fmt.Errorf("handover_preview: waiting: %w", err)
 	}

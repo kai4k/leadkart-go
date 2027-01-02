@@ -149,7 +149,7 @@ WITH RECURSIVE under AS (
                  AND  ra.tenant_id     = $2
                  AND  r.is_active), 99))
     ORDER  BY pr.created_at ASC, pr.id ASC
-    LIMIT  $5
+    LIMIT  $5 -- NULL: every one
 )
 SELECT d.id, d.tenant_id, d.requester_membership_id, d.permission_constant,
        d.duration_days, d.reason, d.state, d.approver_membership_id,
@@ -166,7 +166,7 @@ type ListOldestDecidablePermissionRequestsInTenantParams struct {
 	TenantID   pgtype.UUID
 	Excluding  pgtype.UUID
 	RankFloor  *int32
-	WindowSize int32
+	WindowSize *int32
 	RowLimit   int32
 }
 
