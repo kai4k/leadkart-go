@@ -73,7 +73,7 @@ func TestMatureLeadScanner_LeadsAlreadyRemindedDoNotFillTheWindow(t *testing.T) 
 	require.True(t, f.now.Truncate(time.Microsecond).Equal(got[0].LastRaisedAt), "got %s", got[0].LastRaisedAt)
 }
 
-// A lead is mature after its own company's number of days, not the default 90.
+// A lead is mature after its own company's number of days, not the default 30.
 func TestMatureLeadScanner_UsesEachCompanysDays(t *testing.T) {
 	t.Parallel()
 	f := newReminderLockFixture(t)

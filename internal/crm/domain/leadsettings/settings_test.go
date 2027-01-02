@@ -32,10 +32,10 @@ func fresh(t *testing.T) *leadsettings.Settings {
 	return s
 }
 
-func TestNewIsNinetyDaysWithNoWebForm(t *testing.T) {
+func TestNewIsThirtyDaysWithNoWebForm(t *testing.T) {
 	t.Parallel()
 	s := fresh(t)
-	if s.MatureAfterDays() != 90 || s.WebFormKey() != "" || s.Version() != 0 {
+	if s.MatureAfterDays() != 30 || s.WebFormKey() != "" || s.Version() != 0 {
 		t.Fatalf("default = %d days, key %q, version %d", s.MatureAfterDays(), s.WebFormKey(), s.Version())
 	}
 }

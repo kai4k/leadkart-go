@@ -25,7 +25,7 @@ var (
 
 // The bounds of the settings.
 const (
-	DefaultMatureAfterDays = 90
+	DefaultMatureAfterDays = 30
 	MaxMatureAfterDays     = 3650
 	MaxCustomFields        = 20
 	MaxFieldLabelChars     = 40

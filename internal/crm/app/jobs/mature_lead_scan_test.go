@@ -294,7 +294,7 @@ func TestMatureLeadScanWorker_OrderReadErrorPropagates(t *testing.T) {
 	require.ErrorIs(t, err, down)
 }
 
-// The quiet spell after the last order is measured in the company's own days, not a fixed 90.
+// The quiet spell after the last order is measured in the company's own days, not a fixed number.
 func TestMatureLeadScanWorker_LastOrderIsJudgedByTheCompanysDays(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {

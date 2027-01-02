@@ -16123,7 +16123,7 @@ paths:
       summary: Read the company's lead settings
       description: |
         When a converted lead is mature, the public enquiry form and the company's custom lead fields. A company that never saved
-        any answers the defaults (90 days, form off, no fields, `version` 0). Gate `crm.leads.read`.
+        any answers the defaults (30 days, form off, no fields, `version` 0). Gate `crm.leads.read`.
       parameters:
         - $ref: '#/components/parameters/XTenantId'
       responses:
