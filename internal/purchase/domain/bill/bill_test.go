@@ -236,6 +236,8 @@ func TestNew_Refusals(t *testing.T) {
 	big := line(100_000_001, 100_000_001)
 	_, err = bill.New(input(inState, 0, big))
 	require.ErrorIs(t, err, bill.ErrInvalid, "a rate over the bound")
+	_, err = bill.New(input(inState, 0, line(0, 0)))
+	require.ErrorContains(t, err, "rate_paise", "a billed line without a rate")
 }
 
 // A debit note that fails puts its amount back on what is owed (design X4E §4): the compensation of the lock

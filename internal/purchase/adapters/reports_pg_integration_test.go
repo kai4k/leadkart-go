@@ -11,9 +11,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 )
 
@@ -58,4 +60,46 @@ func TestPurchaseRegisterNotes_ReverseTheCreditOfEligibleLinesOnly(t *testing.T)
 	require.Len(t, ineligible, 1)
 	require.EqualValues(t, -5_000, ineligible[0].TaxablePaise)
 	require.Zero(t, ineligible[0].ITCPaise)
+}
+
+// SQL-contract: a cancelled eligible bill reverses its input credit head by head.
+func TestPurchaseRegister_ACancelledBillReversesItsCreditByHead(t *testing.T) {
+	t.Parallel()
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	bills := adapters.NewBillRepository(purchasePool(t), b.tx)
+	x, err := bill.New(bill.NewInput{ID: bill.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
+		SupplierID: b.supplier.String(), InvoiceNo: "INV-1", BillDate: listDay(10), ITCEligible: true, InvoiceTotalPaise: 11_800,
+		Terms: bill.Terms{SupplierState: "29", CompanyState: "29", SupplierRegistered: true, PaymentTermsDays: 30, InvoiceTotalTolerancePaise: 100,
+			TaxOf: func(taxable int64, rateBps int) (bill.Tax, error) {
+				v, err := gsttax.Compute("29", "29", taxable, rateBps)
+				return bill.Tax{CGST: v.CGST, SGST: v.SGST, IGST: v.IGST}, err
+			}},
+		Lines: []bill.LineInput{{GRNID: b.receipt(b.supplier, 1, "DC-1", listDay(10), false).ID().String(), GRNLineNo: 1, Kind: "material", ItemID: ids.NewV7().String(), Qty: 1,
+			RatePaise: 10_000, ReferenceRatePaise: 10_000, GSTRateBps: 1800}},
+		Now: creditNow()})
+	require.NoError(t, err)
+	require.NoError(t, bills.Add(ctx, x))
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		return bills.UpdateByID(ctx, b.tid, x.ID(), func(v *bill.Bill) (bool, error) {
+			return true, v.Cancel("entered twice", b.actor, creditNow())
+		})
+	}))
+
+	rows, err := adapters.NewReader(purchasePool(t), b.tx).PurchaseRegisterBills(ctx, b.tid, query.PurchaseRegisterFilter{
+		From: listDay(1), To: listDay(1).AddDate(1, 0, 0), Start: creditNow().AddDate(0, -1, 0), End: creditNow().AddDate(0, 1, 0)},
+		query.PurchaseRegisterAfter{}, 10)
+
+	require.NoError(t, err)
+	var got []query.PurchaseRegisterRow
+	for _, v := range rows {
+		if v.Kind == query.RegisterBillCancellation {
+			got = append(got, v)
+		}
+	}
+	require.Len(t, got, 1)
+	require.EqualValues(t, -1_800, got[0].ITCPaise)
+	require.EqualValues(t, -900, got[0].ITCCGSTPaise)
+	require.EqualValues(t, -900, got[0].ITCSGSTPaise)
+	require.Zero(t, got[0].ITCIGSTPaise)
 }
