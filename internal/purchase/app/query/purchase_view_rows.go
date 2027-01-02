@@ -248,6 +248,7 @@ type DebitNoteRow struct {
 	Reason            string
 	SupplierCreditRef string
 	AmountPaise       int64
+	NoteDate          time.Time
 	CreatedAt         time.Time
 	// the saga: Status is pending | issued | failed; RequestedAt is when Inventory was last asked, FailedAt when it refused
 	Status      string

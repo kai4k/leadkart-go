@@ -73,8 +73,12 @@ func (s server) issueDebitNote(w http.ResponseWriter, r *http.Request) {
 		lines = append(lines, command.DebitNoteLine{BatchID: batchID, ProductID: productID, BillLineNo: l.BillLineNo,
 			Description: l.Description, Qty: l.Qty, RatePaise: l.RatePaise})
 	}
+	noteDate, ok := dateField(w, "note_date", req.NoteDate)
+	if !ok {
+		return
+	}
 	out, err := s.a.Commands.IssueDebitNote.Handle(r.Context(), command.IssueDebitNoteCommand{TenantID: tid, Actor: actor, SupplierID: supplierID,
-		BillID: billID, Reason: debitnote.Reason(req.Reason), Lines: lines})
+		BillID: billID, Reason: debitnote.Reason(req.Reason), NoteDate: noteDate, ReasonText: req.ReasonText, Lines: lines})
 	if err != nil {
 		s.fail(w, r, err, "issue debit note")
 		return
@@ -112,7 +116,12 @@ func (s server) recordCreditNote(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	_, err := s.a.Commands.RecordCreditNote.Handle(r.Context(), command.RecordCreditNoteCommand{TenantID: tid, NoteID: debitnote.ID(id), CreditRef: req.SupplierCreditRef})
+	date, ok := dateField(w, "credit_note_date", req.CreditNoteDate)
+	if !ok {
+		return
+	}
+	_, err := s.a.Commands.RecordCreditNote.Handle(r.Context(), command.RecordCreditNoteCommand{TenantID: tid, NoteID: debitnote.ID(id),
+		CreditNote: debitnote.CreditNote{Ref: req.SupplierCreditRef, Date: date, AmountPaise: req.AmountPaise}})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Bills.Read, "record credit note", err, func(ctx context.Context) (DebitNoteDto, error) {
 		return s.readDebitNote(ctx, tid, id)
 	})

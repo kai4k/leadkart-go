@@ -35,7 +35,7 @@ func TestCancel_IssuedGoodsReturn(t *testing.T) {
 	require.Equal(t, []debitnote.Return{{BatchID: d.Lines()[0].BatchID, Quantity: 20}}, e.Returns)
 
 	require.ErrorIs(t, d.Cancel("again", by, now), debitnote.ErrCancelled)
-	require.ErrorIs(t, d.RecordCreditNote("CN-1", now), debitnote.ErrCancelled)
+	require.ErrorIs(t, d.RecordCreditNote(creditNote("CN-1"), now), debitnote.ErrCancelled)
 	require.Error(t, d.UseCredit(1, now))
 	require.Error(t, d.RestoreCredit(1, now))
 }

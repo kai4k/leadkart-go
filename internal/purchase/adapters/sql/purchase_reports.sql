@@ -75,7 +75,7 @@ LIMIT  sqlc.arg('row_limit');
 -- A note takes its bill's supplier state. A line reverses credit only if its bill, and the bill it drew from, claimed any.
 SELECT d.id, d.number_seq, d.supplier_id, coalesce(d.supplier->>'name', '')::text AS supplier_name, coalesce(d.supplier->>'gstin', '')::text AS supplier_gstin,
        coalesce(b.supplier_state, d.supplier->>'state_code', '')::text AS supplier_state, coalesce(b.invoice_no, '')::text AS invoice_no,
-       d.created_at, r.itc_eligible,
+       d.note_date, r.itc_eligible,
        r.rate_bps, r.taxable_paise, r.cgst_paise, r.sgst_paise, r.igst_paise, r.itc_cgst_paise, r.itc_sgst_paise, r.itc_igst_paise
 FROM   purchase.debit_notes d
 LEFT   JOIN purchase.bills b ON b.tenant_id = d.tenant_id AND b.id = d.bill_id
@@ -96,11 +96,11 @@ CROSS  JOIN LATERAL (
        GROUP  BY 1
 ) r
 WHERE  d.tenant_id = sqlc.arg('tenant_id') AND d.status IN ('issued', 'cancelled')
-AND    d.created_at < sqlc.arg('period_end')::timestamptz
-AND    (d.created_at, d.id) >= (sqlc.arg('after_at')::timestamptz, sqlc.arg('after_id')::uuid)
-AND    (d.created_at > sqlc.arg('after_at')::timestamptz OR d.id <> sqlc.arg('after_id')::uuid OR r.rate_bps > sqlc.arg('after_rate')::int)
+AND    d.note_date <= sqlc.arg('date_to')::date
+AND    (d.note_date, d.id) >= (sqlc.arg('after_date')::date, sqlc.arg('after_id')::uuid)
+AND    (d.note_date > sqlc.arg('after_date')::date OR d.id <> sqlc.arg('after_id')::uuid OR r.rate_bps > sqlc.arg('after_rate')::int)
 AND    (sqlc.narg('supplier_id')::uuid IS NULL OR d.supplier_id = sqlc.narg('supplier_id')::uuid)
-ORDER  BY d.created_at, d.id, r.rate_bps
+ORDER  BY d.note_date, d.id, r.rate_bps
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListPurchaseRegisterNoteCancellations :many
@@ -182,7 +182,7 @@ SELECT (SELECT count(*) FROM (
                    GROUP  BY 1
             ) r
             WHERE  sqlc.arg('with_notes')::boolean AND d.tenant_id = sqlc.arg('tenant_id') AND d.status IN ('issued', 'cancelled')
-            AND    d.created_at >= sqlc.arg('period_start')::timestamptz AND d.created_at < sqlc.arg('period_end')::timestamptz
+            AND    d.note_date >= sqlc.arg('date_from')::date AND d.note_date <= sqlc.arg('date_to')::date
             AND    (sqlc.narg('supplier_id')::uuid IS NULL OR d.supplier_id = sqlc.narg('supplier_id')::uuid)
             LIMIT  sqlc.arg('row_cap')) notes)
      + (SELECT count(*) FROM (

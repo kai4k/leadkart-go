@@ -55,6 +55,7 @@ func TestPurchaseRegisterNotes_ReverseTheCreditOfEligibleLinesOnly(t *testing.T)
 	}))
 	read := func(itc *bool) []query.PurchaseRegisterRow {
 		rows, err := adapters.NewReader(purchasePool(t), b.tx).PurchaseRegisterNotes(ctx, b.tid, query.PurchaseRegisterFilter{
+			From: creditNow().AddDate(0, -1, 0), To: creditNow().AddDate(0, 1, 0),
 			Start: creditNow().AddDate(0, -1, 0), End: creditNow().AddDate(0, 1, 0), ITC: itc}, query.PurchaseRegisterAfter{}, 10)
 		require.NoError(t, err)
 		return rows
@@ -131,7 +132,8 @@ func TestPurchaseRegisterAndStatement_ReverseACancelledDebitNote(t *testing.T) {
 		})
 	}))
 	reader := adapters.NewReader(purchasePool(t), b.tx)
-	f := query.PurchaseRegisterFilter{Start: creditNow().AddDate(0, 0, -1), End: cancelledAt.AddDate(0, 0, 1)}
+	f := query.PurchaseRegisterFilter{From: creditNow().AddDate(0, 0, -1), To: cancelledAt.AddDate(0, 0, 1),
+		Start: creditNow().AddDate(0, 0, -1), End: cancelledAt.AddDate(0, 0, 1)}
 
 	rows, err := reader.PurchaseRegisterNotes(ctx, b.tid, f, query.PurchaseRegisterAfter{}, 10)
 	require.NoError(t, err)

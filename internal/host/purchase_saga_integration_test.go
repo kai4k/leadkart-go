@@ -201,7 +201,7 @@ func TestHTTP_DebitNoteSaga_RefusalFailsTheNoteAndRestoresTheBill(t *testing.T) 
 		t.Fatalf("the bill is not restored: %v", bill)
 	}
 	// a failed note takes no credit-note number
-	if st, out = r.Post(t, "/debit-notes/"+note+"/credit-notes", purchaseports.CreditNoteRequest{SupplierCreditRef: "CN/1"}); st != http.StatusConflict || hosttest.CodeOf(out) != "debit_note_failed" {
+	if st, out = r.Post(t, "/debit-notes/"+note+"/credit-notes", purchaseports.CreditNoteRequest{SupplierCreditRef: "CN/1", CreditNoteDate: time.Now().Format(time.DateOnly), AmountPaise: 100}); st != http.StatusConflict || hosttest.CodeOf(out) != "debit_note_failed" {
 		t.Fatalf("credit note on a failed note: %d %v, want 409 debit_note_failed", st, out)
 	}
 	// and the statement counts neither the note nor its effect

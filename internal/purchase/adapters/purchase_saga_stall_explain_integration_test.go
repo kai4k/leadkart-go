@@ -53,8 +53,8 @@ func TestSagaStallPG_PlanReadsOnlyThePendingIndex(t *testing.T) {
 		          now() - (g || ' minutes')::interval, gen_random_uuid(),
 		          CASE WHEN g % 500 = 0 THEN 'pending' ELSE 'received' END, now() - ((g % 10) || ' minutes')::interval - (g || ' seconds')::interval
 		   FROM generate_series(1, 25000) g`, []any{lines.pendingReceipt, lines.receivedReceipt}},
-		{`INSERT INTO purchase.debit_notes (seller, supplier, id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, cgst_paise, sgst_paise, amount_paise, unapplied_paise, created_at, created_by_membership_id, status, requested_at)
-		   SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('st' || (g % 5))::uuid, g, md5('sup' || (g % 200))::uuid,
+		{`INSERT INTO purchase.debit_notes (note_date, seller, supplier, id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, cgst_paise, sgst_paise, amount_paise, unapplied_paise, created_at, created_by_membership_id, status, requested_at)
+		   SELECT current_date - (g / 1440)::int, '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('st' || (g % 5))::uuid, g, md5('sup' || (g % 200))::uuid,
 		          'expired', $1::jsonb, $2, $3, $4, $5, CASE WHEN g % 500 = 0 THEN 0 ELSE $6::bigint END,
 		          now() - (g || ' minutes')::interval, gen_random_uuid(),
 		          CASE WHEN g % 500 = 0 THEN 'pending' ELSE 'issued' END, now() - ((g % 10) || ' minutes')::interval - (g || ' seconds')::interval

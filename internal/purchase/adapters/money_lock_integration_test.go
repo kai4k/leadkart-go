@@ -246,7 +246,7 @@ func TestMoneyLock_MoneyChangedWithoutTheLockIsRefused(t *testing.T) {
 		b := newOpeningBooks(t)
 		note := b.shortNote(1, time.Date(2026, 12, 2, 5, 0, 0, 0, time.UTC))
 		require.NoError(t, adapters.NewDebitNoteRepository(pool, b.tx).UpdateByID(t.Context(), b.tid, note.ID(), func(d *debitnote.DebitNote) (bool, error) {
-			return true, d.RecordCreditNote("CN-77", creditNow())
+			return true, d.RecordCreditNote(debitnote.CreditNote{Ref: "CN-77", Date: creditNow(), AmountPaise: 100}, creditNow())
 		}), "the credit-note reference is not money")
 	})
 }

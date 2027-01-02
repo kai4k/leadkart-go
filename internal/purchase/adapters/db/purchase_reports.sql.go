@@ -92,7 +92,7 @@ SELECT (SELECT count(*) FROM (
                    GROUP  BY 1
             ) r
             WHERE  $11::boolean AND d.tenant_id = $3 AND d.status IN ('issued', 'cancelled')
-            AND    d.created_at >= $9::timestamptz AND d.created_at < $10::timestamptz
+            AND    d.note_date >= $4::date AND d.note_date <= $5::date
             AND    ($6::uuid IS NULL OR d.supplier_id = $6::uuid)
             LIMIT  $8) notes)
      + (SELECT count(*) FROM (
@@ -685,7 +685,7 @@ func (q *Queries) ListPurchaseRegisterNoteCancellations(ctx context.Context, arg
 const listPurchaseRegisterNotes = `-- name: ListPurchaseRegisterNotes :many
 SELECT d.id, d.number_seq, d.supplier_id, coalesce(d.supplier->>'name', '')::text AS supplier_name, coalesce(d.supplier->>'gstin', '')::text AS supplier_gstin,
        coalesce(b.supplier_state, d.supplier->>'state_code', '')::text AS supplier_state, coalesce(b.invoice_no, '')::text AS invoice_no,
-       d.created_at, r.itc_eligible,
+       d.note_date, r.itc_eligible,
        r.rate_bps, r.taxable_paise, r.cgst_paise, r.sgst_paise, r.igst_paise, r.itc_cgst_paise, r.itc_sgst_paise, r.itc_igst_paise
 FROM   purchase.debit_notes d
 LEFT   JOIN purchase.bills b ON b.tenant_id = d.tenant_id AND b.id = d.bill_id
@@ -706,11 +706,11 @@ CROSS  JOIN LATERAL (
        GROUP  BY 1
 ) r
 WHERE  d.tenant_id = $3 AND d.status IN ('issued', 'cancelled')
-AND    d.created_at < $4::timestamptz
-AND    (d.created_at, d.id) >= ($5::timestamptz, $6::uuid)
-AND    (d.created_at > $5::timestamptz OR d.id <> $6::uuid OR r.rate_bps > $7::int)
+AND    d.note_date <= $4::date
+AND    (d.note_date, d.id) >= ($5::date, $6::uuid)
+AND    (d.note_date > $5::date OR d.id <> $6::uuid OR r.rate_bps > $7::int)
 AND    ($8::uuid IS NULL OR d.supplier_id = $8::uuid)
-ORDER  BY d.created_at, d.id, r.rate_bps
+ORDER  BY d.note_date, d.id, r.rate_bps
 LIMIT  $9
 `
 
@@ -718,8 +718,8 @@ type ListPurchaseRegisterNotesParams struct {
 	RateBps     *int32
 	ItcEligible *bool
 	TenantID    pgtype.UUID
-	PeriodEnd   pgtype.Timestamptz
-	AfterAt     pgtype.Timestamptz
+	DateTo      pgtype.Date
+	AfterDate   pgtype.Date
 	AfterID     pgtype.UUID
 	AfterRate   int32
 	SupplierID  pgtype.UUID
@@ -734,7 +734,7 @@ type ListPurchaseRegisterNotesRow struct {
 	SupplierGstin string
 	SupplierState string
 	InvoiceNo     string
-	CreatedAt     pgtype.Timestamptz
+	NoteDate      pgtype.Date
 	ItcEligible   bool
 	RateBps       int32
 	TaxablePaise  int64
@@ -752,8 +752,8 @@ func (q *Queries) ListPurchaseRegisterNotes(ctx context.Context, arg ListPurchas
 		arg.RateBps,
 		arg.ItcEligible,
 		arg.TenantID,
-		arg.PeriodEnd,
-		arg.AfterAt,
+		arg.DateTo,
+		arg.AfterDate,
 		arg.AfterID,
 		arg.AfterRate,
 		arg.SupplierID,
@@ -774,7 +774,7 @@ func (q *Queries) ListPurchaseRegisterNotes(ctx context.Context, arg ListPurchas
 			&i.SupplierGstin,
 			&i.SupplierState,
 			&i.InvoiceNo,
-			&i.CreatedAt,
+			&i.NoteDate,
 			&i.ItcEligible,
 			&i.RateBps,
 			&i.TaxablePaise,

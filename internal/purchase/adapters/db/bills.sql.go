@@ -1315,7 +1315,7 @@ debit_note_walk AS (
     FROM   (SELECT $1::uuid AS supplier_id, $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT y.supplier_id, 'debit_note'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
-                    ((y.created_at AT TIME ZONE 'UTC') + make_interval(mins => $6::int))::date AS doc_date,
+                    y.note_date AS doc_date,
                     y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.debit_notes y
              WHERE  y.tenant_id = $4 AND y.supplier_id = c.supplier_id
@@ -1328,7 +1328,7 @@ debit_note_walk AS (
     FROM   debit_note_walk w
     CROSS  JOIN LATERAL (
              SELECT y.supplier_id, 'debit_note'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
-                    ((y.created_at AT TIME ZONE 'UTC') + make_interval(mins => $6::int))::date AS doc_date,
+                    y.note_date AS doc_date,
                     y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.debit_notes y
              WHERE  y.tenant_id = $4 AND y.supplier_id = w.supplier_id

@@ -20085,8 +20085,8 @@ paths:
   /api/v1/purchase/debit-notes/{noteId}/credit-notes:
     post:
       tags: [purchase]
-      summary: Record the supplier's credit-note number on a debit note
-      description: The ITC reversal follows the supplier's own GST credit note. Gate `purchase.bills.manage`.
+      summary: Record or correct the supplier's credit note against a debit note
+      description: Sent again, it corrects what was recorded; the row history keeps the old values. Gate `purchase.bills.manage`.
       parameters:
         - { $ref: '#/components/parameters/XCommandIdRequired' }
         - { name: noteId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -20103,8 +20103,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`debit_note_failed` (Inventory refused to send the goods back: a failed note is final)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`validation_failed` (`errors.supplier_credit_ref: [required]`), `supplier_credit_ref_too_long`, `supplier_credit_ref_invalid_characters`, `invalid_debit_note`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`debit_note_failed` (Inventory refused to send the goods back: a failed note is final), `debit_note_cancelled`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.supplier_credit_ref`, `errors.credit_note_date`: required or in_future; `errors.amount_paise`: positive), `supplier_credit_ref_too_long`, `supplier_credit_ref_invalid_characters`, `invalid_debit_note`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/debit-notes/{noteId}/retry:
@@ -31335,17 +31335,21 @@ components:
         supplier_id: { type: string, format: uuid }
         bill_id: { type: string, format: uuid, description: Required for a short or rate_difference note }
         reason: { type: string, enum: [expired, damaged, short, rate_difference] }
+        note_date: { type: string, format: date, description: 'The day the note is dated, today when left out; never in the future or before the bill date. The purchase register and ITC summary read it.' }
+        reason_text: { type: string, maxLength: 500, description: Printed after the reason }
         lines: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/PurchaseDebitNoteLineRequest' } }
 
     PurchaseCreditNoteRequest:
       type: object
-      required: [supplier_credit_ref]
+      required: [supplier_credit_ref, credit_note_date, amount_paise]
       properties:
         supplier_credit_ref: { type: string, maxLength: 100 }
+        credit_note_date: { type: string, format: date }
+        amount_paise: { type: integer, format: int64, minimum: 1, description: "The supplier's credit-note total; recorded only, it moves no balance and may differ from the debit note" }
 
     PurchaseDebitNote:
       type: object
-      required: [id, number, supplier_id, supplier_name, reason, supplier_credit_ref, lines, round_off_paise, amount_paise, unapplied_paise, created_at, status, stalled]
+      required: [id, number, supplier_id, supplier_name, reason, supplier_credit_ref, note_date, reason_text, lines, round_off_paise, amount_paise, unapplied_paise, created_at, status, stalled]
       properties:
         id: { type: string, format: uuid }
         number: { type: string, example: DN-0002 }
@@ -31354,6 +31358,10 @@ components:
         bill_id: { type: string, format: uuid }
         reason: { type: string, enum: [expired, damaged, short, rate_difference] }
         supplier_credit_ref: { type: string }
+        supplier_credit_date: { type: string, format: date, description: "Absent until the supplier's credit note is recorded" }
+        supplier_credit_paise: { type: integer, format: int64 }
+        note_date: { type: string, format: date }
+        reason_text: { type: string }
         lines: { type: array, items: { $ref: '#/components/schemas/PurchaseDebitNoteLine' } }
         taxable_paise: { type: integer, format: int64 }
         cgst_paise: { type: integer, format: int64 }
@@ -31383,7 +31391,7 @@ components:
           type: array
           items:
             type: object
-            required: [id, number, supplier_id, supplier_name, reason, supplier_credit_ref, amount_paise, created_at, status, stalled]
+            required: [id, number, supplier_id, supplier_name, reason, supplier_credit_ref, amount_paise, note_date, created_at, status, stalled]
             properties:
               id: { type: string, format: uuid }
               number: { type: string }
@@ -31393,6 +31401,7 @@ components:
               reason: { type: string }
               supplier_credit_ref: { type: string }
               amount_paise: { type: integer, format: int64 }
+              note_date: { type: string, format: date }
               created_at: { type: string, format: date-time }
               status: { type: string, enum: [pending, issued, failed, cancelled] }
               stalled: { type: boolean }

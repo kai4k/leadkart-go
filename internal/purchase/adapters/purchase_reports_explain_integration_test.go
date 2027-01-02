@@ -40,9 +40,9 @@ func purchaseReportSeed(t *testing.T) uuid.UUID {
 		        '[{"gst_rate_bps": 500, "taxable_paise": 100, "cgst_paise": 0, "sgst_paise": 0, "igst_paise": 5}]'::jsonb,
 		        100, 0, 0, 5, 105, 105, now(), now(), gen_random_uuid()
 		 FROM generate_series(1, 150000) g`,
-		`INSERT INTO purchase.debit_notes (seller, supplier, id, tenant_id, number_seq, supplier_id, bill_id, reason, lines, taxable_paise, igst_paise,
+		`INSERT INTO purchase.debit_notes (note_date, seller, supplier, id, tenant_id, number_seq, supplier_id, bill_id, reason, lines, taxable_paise, igst_paise,
 			amount_paise, created_at, created_by_membership_id, status, requested_at)
-		 SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pr' || (g % 5))::uuid, g, md5('prs' || (g % 1000))::uuid, md5('prb' || g)::uuid, 'damaged',
+		 SELECT current_date - (g / 1440)::int, '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pr' || (g % 5))::uuid, g, md5('prs' || (g % 1000))::uuid, md5('prb' || g)::uuid, 'damaged',
 		        '[{"gst_rate_bps": 500, "taxable_paise": 100, "cgst_paise": 0, "sgst_paise": 0, "igst_paise": 5}]'::jsonb,
 		        100, 5, 105, now() - (g || ' minutes')::interval, gen_random_uuid(), 'issued', now()
 		 FROM generate_series(1, 150000) g`,
@@ -59,7 +59,7 @@ func purchaseReportSeed(t *testing.T) uuid.UUID {
 	return tid
 }
 
-// The register's two sources walk (tenant_id, bill_date, id) and (tenant_id, created_at, id) inside the
+// The register's two sources walk (tenant_id, bill_date, id) and (tenant_id, note_date, id) inside the
 // period, under a custom and a generic plan.
 func TestPurchaseRegister_UsesTheDateIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	t.Parallel()
@@ -72,8 +72,8 @@ func TestPurchaseRegister_UsesTheDateIndexesUnderCustomAndGenericPlans(t *testin
 	}{
 		{"ListPurchaseRegisterBills", "idx_purchase_bills_tenant_bill_date",
 			map[string]any{"date_to": now, "after_date": now.Add(-48 * time.Hour)}},
-		{"ListPurchaseRegisterNotes", "idx_purchase_dn_tenant_created",
-			map[string]any{"period_end": now, "after_at": now.Add(-48 * time.Hour)}},
+		{"ListPurchaseRegisterNotes", "idx_purchase_dn_tenant_note_date",
+			map[string]any{"date_to": now, "after_date": now.Add(-48 * time.Hour)}},
 		{"ListPurchaseRegisterNoteCancellations", "idx_purchase_dn_tenant_cancelled_at",
 			map[string]any{"period_end": now, "after_at": now.Add(-48 * time.Hour)}},
 		{"ListPurchaseRegisterCancellations", "idx_purchase_bills_tenant_cancelled_at",

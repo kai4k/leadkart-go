@@ -128,22 +128,26 @@ func (r *Reader) PurchaseRegisterNotes(ctx context.Context, tid tenancy.ID, f qu
 	if err != nil {
 		return nil, err
 	}
-	p := db.ListPurchaseRegisterNotesParams{TenantID: tenant, PeriodEnd: pgconv.PgRequiredTimestamp(f.End), SupplierID: supplier,
+	p := db.ListPurchaseRegisterNotesParams{TenantID: tenant, DateTo: pgconv.PgDate(f.To), SupplierID: supplier,
 		ItcEligible: f.ITC, RateBps: rate, RowLimit: int32(limit)} //nolint:gosec // bounded by the row cap
-	p.AfterAt, p.AfterID, p.AfterRate = instantsAfter(f.Start, after)
+	p.AfterDate, p.AfterID, p.AfterRate = billsAfter(f.From, after.At, after.ID, int32(after.RateBps)) //nolint:gosec // a GST slab
+	c := db.ListPurchaseRegisterNoteCancellationsParams{TenantID: tenant, PeriodEnd: pgconv.PgRequiredTimestamp(f.End), SupplierID: supplier,
+		ItcEligible: f.ITC, RateBps: rate, RowLimit: int32(limit)} //nolint:gosec // bounded by the row cap
+	c.AfterAt, c.AfterID, c.AfterRate = instantsAfter(f.Start, after)
 	var out []query.PurchaseRegisterRow
 	err = r.readList(ctx, tid, func(q *db.Queries) error {
 		rows, err := q.ListPurchaseRegisterNotes(ctx, p)
 		if err != nil {
 			return err
 		}
-		cancelled, err := q.ListPurchaseRegisterNoteCancellations(ctx, db.ListPurchaseRegisterNoteCancellationsParams(p))
+		cancelled, err := q.ListPurchaseRegisterNoteCancellations(ctx, c)
 		if err != nil {
 			return err
 		}
 		out = make([]query.PurchaseRegisterRow, 0, len(rows)+len(cancelled))
 		for _, v := range rows {
-			out = append(out, noteRow(v, v.CreatedAt.Time))
+			day := pgconv.TimeFromPgDate(v.NoteDate)
+			out = append(out, noteRow(v, expiry.DayStart(day, company.BusinessDayOffsetMinutes())))
 		}
 		for _, v := range cancelled {
 			row := noteRow(db.ListPurchaseRegisterNotesRow{ID: v.ID, NumberSeq: v.NumberSeq, SupplierID: v.SupplierID, SupplierName: v.SupplierName,

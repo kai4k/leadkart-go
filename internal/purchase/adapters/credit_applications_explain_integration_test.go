@@ -51,9 +51,9 @@ func seedCreditDocuments(t *testing.T, owner *pgx.Conn, seed string) {
 		          CASE WHEN g % 10 = 1 THEN 0 ELSE 30 END, CASE WHEN g % 10 = 1 THEN -100 ELSE 100 END, 0, CASE WHEN g % 10 = 1 THEN -100 ELSE 100 END,
 		          md5($1::text || 'import' || (g % 5))::uuid, 0, now() - (g || ' minutes')::interval, now(), gen_random_uuid()
 		   FROM generate_series(0, 29999) g`,
-		`INSERT INTO purchase.debit_notes (seller, supplier, id, tenant_id, number_seq, supplier_id, bill_id, reason, lines, taxable_paise, amount_paise, created_at,
+		`INSERT INTO purchase.debit_notes (note_date, seller, supplier, id, tenant_id, number_seq, supplier_id, bill_id, reason, lines, taxable_paise, amount_paise, created_at,
 		        created_by_membership_id, status, requested_at, unapplied_paise)
-		   SELECT '{}'::jsonb, '{}'::jsonb, md5($1::text || 'dn' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'sup' || (1 + g % 200))::uuid,
+		   SELECT current_date - (g / 1440)::int, '{}'::jsonb, '{}'::jsonb, md5($1::text || 'dn' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'sup' || (1 + g % 200))::uuid,
 		          CASE WHEN g % 2 = 1 THEN md5($1::text || 'bill' || g)::uuid END, 'short', '[]'::jsonb, 100, 100, now() - (g || ' minutes')::interval,
 		          gen_random_uuid(), 'issued', now(), CASE WHEN g % 10 = 0 THEN 100 ELSE 0 END
 		   FROM generate_series(0, 29999) g`,

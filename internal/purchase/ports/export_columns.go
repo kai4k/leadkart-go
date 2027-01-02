@@ -127,7 +127,7 @@ func debitNoteExportColumns(int) []tablehttp.Column[query.DebitNoteRow] {
 	type row = query.DebitNoteRow
 	return []tablehttp.Column[row]{
 		textCol("number", "Debit note number", 1, func(v row) string { return number(docnumber.KindDebitNote, v.Number) }),
-		exportColumn("date", "Date", tablehttp.KindDate, 2, func(v row) tablehttp.Cell { return tablehttp.Date(company.BusinessDay(v.CreatedAt)) }),
+		exportColumn("date", "Date", tablehttp.KindDate, 2, func(v row) tablehttp.Cell { return tablehttp.Date(v.NoteDate) }),
 		textCol("supplier", "Supplier", 1, func(v row) string { return v.SupplierName }),
 		textCol("reason", "Reason", 2, func(v row) string { return v.Reason }),
 		textCol("supplier_credit_ref", "Supplier credit note", 2, func(v row) string { return v.SupplierCreditRef }),

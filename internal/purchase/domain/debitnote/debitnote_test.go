@@ -5,6 +5,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/stretchr/testify/require"
@@ -86,21 +87,59 @@ func TestNew_Refusals(t *testing.T) {
 	require.ErrorIs(t, err, debitnote.ErrInvalid)
 }
 
+// A supplier's credit note is recorded with its own number, date and amount, which may differ from the note's,
+// and can be corrected: the row history keeps what was there before.
 func TestRecordCreditNote(t *testing.T) {
 	t.Parallel()
 	d, err := debitnote.New(input(debitnote.ReasonExpired, goods()))
 	require.NoError(t, err)
 	d.PullEvents()
-	require.ErrorIs(t, d.RecordCreditNote(" ", now), debitnote.ErrInvalid)
-	require.NoError(t, d.RecordCreditNote("CN/22", now))
+	cn := creditNote("CN/22")
+	require.ErrorIs(t, d.RecordCreditNote(creditNote(" "), now), debitnote.ErrInvalid)
+	require.ErrorIs(t, d.RecordCreditNote(debitnote.CreditNote{Ref: "CN/22", AmountPaise: 1}, now), debitnote.ErrInvalid, "no date")
+	require.ErrorIs(t, d.RecordCreditNote(debitnote.CreditNote{Ref: "CN/22", Date: cn.Date}, now), debitnote.ErrInvalid, "no amount")
+	require.ErrorIs(t, d.RecordCreditNote(debitnote.CreditNote{Ref: "CN/22", Date: now.AddDate(0, 0, 2), AmountPaise: 1}, now),
+		debitnote.ErrInvalid, "a future date")
+	require.NoError(t, d.RecordCreditNote(cn, now))
 	require.Equal(t, "CN/22", d.SupplierCreditRef())
+	require.Equal(t, cn.Date, d.SupplierCreditDate())
+	require.Equal(t, cn.AmountPaise, d.SupplierCreditPaise())
 	require.Len(t, d.PullEvents(), 1)
 	require.EqualValues(t, 1, d.Version())
-	// PUR-M11: the same number again is a no-op; another number never overwrites it silently
-	require.NoError(t, d.RecordCreditNote("CN/22", now))
+	require.NoError(t, d.RecordCreditNote(cn, now))
 	require.Empty(t, d.PullEvents())
-	require.ErrorIs(t, d.RecordCreditNote("CN/23", now), debitnote.ErrCreditNoteRecorded)
-	require.Equal(t, "CN/22", d.SupplierCreditRef())
+	cn.Ref, cn.AmountPaise = "CN/23", cn.AmountPaise-500
+	require.NoError(t, d.RecordCreditNote(cn, now))
+	require.Equal(t, "CN/23", d.SupplierCreditRef())
+	require.Equal(t, cn.AmountPaise, d.SupplierCreditPaise())
+	require.Len(t, d.PullEvents(), 1)
+}
+
+// A note is dated today unless a day is given, which is never ahead of today nor before its bill.
+func TestNew_NoteDate(t *testing.T) {
+	t.Parallel()
+	today := company.BusinessDay(now)
+	d, err := debitnote.New(input(debitnote.ReasonExpired, goods()))
+	require.NoError(t, err)
+	require.Equal(t, today, d.NoteDate())
+
+	in := input(debitnote.ReasonExpired, goods())
+	in.NoteDate, in.ReasonText = today.AddDate(0, 0, -3), "  broken seals  "
+	d, err = debitnote.New(in)
+	require.NoError(t, err)
+	require.Equal(t, today.AddDate(0, 0, -3), d.NoteDate())
+	require.Equal(t, "broken seals", d.ReasonText())
+
+	in.NoteDate = today.AddDate(0, 0, 1)
+	_, err = debitnote.New(in)
+	require.ErrorIs(t, err, debitnote.ErrInvalid, "a future date")
+	in.NoteDate, in.BillDate = today.AddDate(0, 0, -3), today.AddDate(0, 0, -2)
+	_, err = debitnote.New(in)
+	require.ErrorIs(t, err, debitnote.ErrInvalid, "before the bill")
+}
+
+func creditNote(ref string) debitnote.CreditNote {
+	return debitnote.CreditNote{Ref: ref, Date: company.BusinessDay(now), AmountPaise: 84000}
 }
 
 // A line's field refusal names its wire field (lines[i].<field>), so the port answers errors[that] = [code].
@@ -188,7 +227,7 @@ func TestDebitNote_IssueAndFailOnlyFromPending(t *testing.T) {
 		require.EqualValues(t, 1, d.NumberSeq())
 		require.ErrorIs(t, d.Issue(now), debitnote.ErrNotPending, "a failed note is final")
 		require.ErrorIs(t, d.Resend(now), debitnote.ErrNotPending)
-		require.ErrorIs(t, d.RecordCreditNote("CN/1", now), debitnote.ErrFailed, "a failed note takes no supplier credit note")
+		require.ErrorIs(t, d.RecordCreditNote(creditNote("CN/1"), now), debitnote.ErrFailed, "a failed note takes no supplier credit note")
 	})
 	t.Run("fail refuses a code outside the closed list", func(t *testing.T) {
 		t.Parallel()

@@ -110,7 +110,6 @@ var refusals = []refusal{
 	{payment.ErrAlreadyCancelled, http.StatusConflict, settlement.CodeAlreadyCancelled},
 	{payment.ErrDuplicateReference, http.StatusConflict, settlement.CodePaymentDuplicateReference},
 	{debitnote.ErrNotFound, http.StatusNotFound, "debit_note_not_found"},
-	{debitnote.ErrCreditNoteRecorded, http.StatusConflict, "credit_note_recorded"},
 	{jobwork.ErrNotFound, http.StatusNotFound, "job_work_not_found"},
 	{jobwork.ErrClosed, http.StatusConflict, "job_work_closed"},
 	{jobwork.ErrOverReceived, http.StatusConflict, "over_received"},

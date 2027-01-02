@@ -706,18 +706,23 @@ type DebitNoteLineDto struct {
 
 // DebitNoteDto is the wire shape of a debit note.
 type DebitNoteDto struct {
-	ID                string             `json:"id"`
-	Number            string             `json:"number"`
-	SupplierID        string             `json:"supplier_id"`
-	SupplierName      string             `json:"supplier_name"`
-	BillID            string             `json:"bill_id,omitzero"`
-	Reason            string             `json:"reason"`
-	SupplierCreditRef string             `json:"supplier_credit_ref"`
-	Lines             []DebitNoteLineDto `json:"lines"`
-	TaxablePaise      int64              `json:"taxable_paise"`
-	CGSTPaise         int64              `json:"cgst_paise"`
-	SGSTPaise         int64              `json:"sgst_paise"`
-	IGSTPaise         int64              `json:"igst_paise"`
+	ID                string `json:"id"`
+	Number            string `json:"number"`
+	SupplierID        string `json:"supplier_id"`
+	SupplierName      string `json:"supplier_name"`
+	BillID            string `json:"bill_id,omitzero"`
+	Reason            string `json:"reason"`
+	SupplierCreditRef string `json:"supplier_credit_ref"`
+	// SupplierCreditDate and SupplierCreditPaise are the supplier's own credit note, once recorded.
+	SupplierCreditDate  *string            `json:"supplier_credit_date,omitzero"`
+	SupplierCreditPaise int64              `json:"supplier_credit_paise,omitzero"`
+	NoteDate            string             `json:"note_date"`
+	ReasonText          string             `json:"reason_text"`
+	Lines               []DebitNoteLineDto `json:"lines"`
+	TaxablePaise        int64              `json:"taxable_paise"`
+	CGSTPaise           int64              `json:"cgst_paise"`
+	SGSTPaise           int64              `json:"sgst_paise"`
+	IGSTPaise           int64              `json:"igst_paise"`
 	// RoundOffPaise is the bill's invoice round-off, on the note that debits its last units (else 0); signed, inside AmountPaise.
 	RoundOffPaise int64 `json:"round_off_paise"`
 	AmountPaise   int64 `json:"amount_paise"`
@@ -763,6 +768,7 @@ type DebitNoteRowDto struct {
 	Reason            string               `json:"reason"`
 	SupplierCreditRef string               `json:"supplier_credit_ref"`
 	AmountPaise       int64                `json:"amount_paise"`
+	NoteDate          string               `json:"note_date"`
 	CreatedAt         time.Time            `json:"created_at"`
 	Status            string               `json:"status"`
 	Stalled           bool                 `json:"stalled"`
@@ -772,15 +778,21 @@ type DebitNoteRowDto struct {
 // DebitNoteRequest is the body of POST /debit-notes. An expired or damaged note names the batch of each
 // line; a short or rate_difference note names a bill and its lines (no stock lines).
 type DebitNoteRequest struct {
-	SupplierID string                 `json:"supplier_id"`
-	BillID     string                 `json:"bill_id"`
-	Reason     string                 `json:"reason"`
+	SupplierID string `json:"supplier_id"`
+	BillID     string `json:"bill_id"`
+	Reason     string `json:"reason"`
+	// NoteDate is the day the note is dated, today when left out; never before the bill's date.
+	NoteDate   string                 `json:"note_date,omitzero"`
+	ReasonText string                 `json:"reason_text,omitzero"`
 	Lines      []DebitNoteLineRequest `json:"lines"`
 }
 
-// CreditNoteRequest is the body of POST /debit-notes/{id}/credit-note.
+// CreditNoteRequest is the body of POST /debit-notes/{id}/credit-notes: the supplier's credit note, sent
+// again to correct it.
 type CreditNoteRequest struct {
 	SupplierCreditRef string `json:"supplier_credit_ref"`
+	CreditNoteDate    string `json:"credit_note_date"`
+	AmountPaise       int64  `json:"amount_paise"`
 }
 
 // ----- job work ------------------------------------------------------------------------------

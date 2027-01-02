@@ -292,7 +292,8 @@ func debitNoteDto(v query.DebitNoteView, now time.Time) DebitNoteDto {
 	}
 	cgst, sgst, igst := d.Heads()
 	return DebitNoteDto{CancelledAt: instantPtr(d.Cancellation().At), CancelReason: d.Cancellation().Reason, ID: d.ID().String(), Number: number(docnumber.KindDebitNote, d.NumberSeq()), SupplierID: d.SupplierID(), SupplierName: v.SupplierName,
-		BillID: d.BillID(), Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), Lines: lines, TaxablePaise: d.Taxable(),
+		BillID: d.BillID(), Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), SupplierCreditDate: dayZeroNil(d.SupplierCreditDate()), SupplierCreditPaise: d.SupplierCreditPaise(),
+		NoteDate: day(d.NoteDate()), ReasonText: d.ReasonText(), Lines: lines, TaxablePaise: d.Taxable(),
 		CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst, RoundOffPaise: d.RoundOff(), AmountPaise: d.Amount(), UnappliedPaise: d.UnappliedPaise(), Version: d.Version(), CreatedAt: d.CreatedAt(),
 		Status: string(d.Status()), Stalled: messaging.SagaStalled(d.Status() == debitnote.StatusPending, d.RequestedAt(), now), Failure: debitNoteFailure(d.Status(), d.Failure(), d.FailedAt())}
 }
@@ -300,7 +301,7 @@ func debitNoteDto(v query.DebitNoteView, now time.Time) DebitNoteDto {
 func debitNoteRowDto(now time.Time) func(query.DebitNoteRow) DebitNoteRowDto {
 	return func(r query.DebitNoteRow) DebitNoteRowDto {
 		return DebitNoteRowDto{ID: r.ID, Number: number(docnumber.KindDebitNote, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName, BillID: r.BillID,
-			Reason: r.Reason, SupplierCreditRef: r.SupplierCreditRef, AmountPaise: r.AmountPaise, CreatedAt: r.CreatedAt,
+			Reason: r.Reason, SupplierCreditRef: r.SupplierCreditRef, AmountPaise: r.AmountPaise, NoteDate: day(r.NoteDate), CreatedAt: r.CreatedAt,
 			Status: r.Status, Stalled: messaging.SagaStalled(r.Status == string(debitnote.StatusPending), r.RequestedAt, now),
 			Failure: debitNoteFailure(debitnote.Status(r.Status), r.Failure, r.FailedAt)}
 	}

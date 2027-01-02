@@ -119,7 +119,7 @@ func TestComponent_AnOrderIsReceivedBilledPaidAndReturned(t *testing.T) {
 	// 10 quarantined units go back: 10 x 50.00 + 5% = 525.00 off the bill, once Inventory says they left.
 	s.quarantine[batch.String()] = 10
 	note := s.create(t, "/debit-notes", purchaseports.DebitNoteRequest{SupplierID: supplier, BillID: bill, Reason: "expired",
-		Lines: []purchaseports.DebitNoteLineRequest{{ProductID: s.product, BatchID: batch.String(), Qty: 10}}})
+		NoteDate: today(), ReasonText: "Seals broken", Lines: []purchaseports.DebitNoteLineRequest{{ProductID: s.product, BatchID: batch.String(), Qty: 10}}})
 	s.answer(t, inventoryevents.StockReturnedToMakerV1{NoteID: uuid.MustParse(note), TenantIDClaim: s.tenant, OccurredAtUTC: time.Now().UTC()})
 	s.waitStatus(t, "/debit-notes/"+note, "issued")
 	if got := s.get(t, "/bills/"+bill)["outstanding_paise"]; got != 57500.0 {
@@ -134,6 +134,17 @@ func TestComponent_AnOrderIsReceivedBilledPaidAndReturned(t *testing.T) {
 		t.Fatalf("register %v, want the bill and the note", rows)
 	}
 	wantCells(t, rows[1], map[string]any{"document": "Debit note", "taxable": -50000.0, "tax": -2500.0, "itc": -2500.0})
+
+	// The supplier's credit note is recorded and then corrected; their short amount moves no balance.
+	path := "/debit-notes/" + note + "/credit-notes"
+	s.call(t, http.MethodPost, path, purchaseports.CreditNoteRequest{SupplierCreditRef: "CN/1", CreditNoteDate: today(), AmountPaise: 52500}, http.StatusOK, nil)
+	s.call(t, http.MethodPost, path, purchaseports.CreditNoteRequest{SupplierCreditRef: "CN/2", CreditNoteDate: today(), AmountPaise: 50000}, http.StatusOK, nil)
+	got := s.get(t, "/debit-notes/"+note)
+	wantCells(t, got, map[string]any{"supplier_credit_ref": "CN/2", "supplier_credit_date": today(), "supplier_credit_paise": 50000.0,
+		"note_date": today(), "reason_text": "Seals broken"})
+	if got := s.get(t, "/bills/"+bill)["outstanding_paise"]; got != 57500.0 {
+		t.Fatalf("outstanding after the supplier's credit note %v, want 57500", got)
+	}
 
 	// Cancelling the note owes the bill again and adds a reversal row; the note's own row stays.
 	s.call(t, http.MethodPost, "/debit-notes/"+note+"/cancellations", purchaseports.ReasonRequest{Reason: "wrong batch"}, http.StatusOK, nil)

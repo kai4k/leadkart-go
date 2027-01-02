@@ -2487,6 +2487,10 @@ type PurchaseDebitNote struct {
 	CancelledAt             pgtype.Timestamptz
 	CancelReason            string
 	CancelledByMembershipID pgtype.UUID
+	NoteDate                pgtype.Date
+	ReasonText              string
+	SupplierCreditDate      pgtype.Date
+	SupplierCreditPaise     *int64
 }
 
 type PurchaseDocumentCounter struct {
