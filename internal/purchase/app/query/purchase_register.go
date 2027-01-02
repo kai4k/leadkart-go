@@ -17,11 +17,12 @@ import (
 
 // The kinds of the purchase register's rows.
 const (
-	RegisterBill      = "bill"
-	RegisterDebitNote = "debit_note"
+	RegisterBill             = "bill"
+	RegisterBillCancellation = "bill_cancellation" // a cancelled bill's reversal, on the day it was cancelled
+	RegisterDebitNote        = "debit_note"
 )
 
-// PurchaseRegisterRow is one document at one GST rate. A debit note's money is negative.
+// PurchaseRegisterRow is one document at one GST rate. A debit note's and a cancellation's money is negative.
 type PurchaseRegisterRow struct {
 	Kind, ID, Number                   string
 	SupplierID, SupplierName, GSTIN    string // name and GSTIN as the document recorded them

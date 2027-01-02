@@ -194,9 +194,13 @@ func TestComponent_ABillIsReadInTheRegistersAndITC(t *testing.T) {
 	}
 
 	s.call(t, http.MethodPost, "/bills/"+bill+"/cancellations", purchaseports.ReasonRequest{Reason: "wrong invoice"}, http.StatusOK, nil)
-	if rows = s.rows(t, "/reports/purchase-registers"); len(rows) != 0 {
-		t.Errorf("register %v, want none after the cancel", rows)
+	// the bill stays in its period and the cancellation reverses it, rate by rate
+	rows = s.rows(t, "/reports/purchase-registers")
+	if len(rows) != 6 {
+		t.Fatalf("register %v, want the bill and its reversal", rows)
 	}
+	wantCells(t, rows[4], map[string]any{"document": "Bill cancellation", "rate": "5%", "taxable": -180000.0, "igst": -9000.0, "itc": -9000.0, "tcs": 0.0})
+	wantCells(t, rows[3], map[string]any{"document": "Bill cancellation", "rate": "0%", "tcs": -200.0})
 
 	viewer, err := s.tokens.Verify(s.token)
 	if err != nil {
