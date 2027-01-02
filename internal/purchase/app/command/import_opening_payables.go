@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -46,6 +47,7 @@ type ImportOpeningPayableRowsCommand struct {
 // rows for the Import inbox, which the imports module projects. A retry reads its held rows, lands them
 // the same way under their import, and its event names them (Retried).
 type ImportOpeningPayablesHandler struct {
+	money      MoneyLocker
 	uow        pg.TenantUnitOfWork
 	payables   openingpayable.Repository
 	bills      bill.Repository
@@ -58,13 +60,13 @@ type ImportOpeningPayablesHandler struct {
 }
 
 // NewImportOpeningPayablesHandler wires the handler; every dependency is required.
-func NewImportOpeningPayablesHandler(uow pg.TenantUnitOfWork, payables openingpayable.Repository, bills bill.Repository, suppliers supplier.Repository, held HeldRowReader,
+func NewImportOpeningPayablesHandler(uow pg.TenantUnitOfWork, money MoneyLocker, payables openingpayable.Repository, bills bill.Repository, suppliers supplier.Repository, held HeldRowReader,
 	events ImportEventEnqueuer, now func() time.Time, newID func() openingpayable.ID, newChunkID func() uuid.UUID,
 ) ImportOpeningPayablesHandler {
-	if uow == nil || payables == nil || bills == nil || suppliers == nil || held == nil || events == nil || now == nil || newID == nil || newChunkID == nil {
+	if uow == nil || money == nil || payables == nil || bills == nil || suppliers == nil || held == nil || events == nil || now == nil || newID == nil || newChunkID == nil {
 		panic("command: NewImportOpeningPayablesHandler all dependencies required")
 	}
-	return ImportOpeningPayablesHandler{uow: uow, payables: payables, bills: bills, suppliers: suppliers, held: held, events: events,
+	return ImportOpeningPayablesHandler{uow: uow, money: money, payables: payables, bills: bills, suppliers: suppliers, held: held, events: events,
 		now: now, newID: newID, newChunkID: newChunkID}
 }
 
@@ -150,6 +152,11 @@ func (h ImportOpeningPayablesHandler) decide(ctx context.Context, cmd ImportOpen
 	drafts, err := h.link(ctx, cmd.TenantID, req, out, today)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if !req.DryRun { // a dry run writes nothing, so it waits for no one
+		if err := h.lockSuppliers(ctx, cmd.TenantID, drafts); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	posted, billed, terms, err := h.readPosted(ctx, cmd.TenantID, drafts)
 	if err != nil {
@@ -245,6 +252,24 @@ func (h ImportOpeningPayablesHandler) link(ctx context.Context, tid tenancy.ID, 
 		d.supplierID = id
 	}
 	return drafts, nil
+}
+
+// lockSuppliers takes the money lock of every supplier the chunk names, in id order, before their invoices are
+// read: a bill entered or revised meanwhile is then seen, and none is entered until the chunk is written.
+func (h ImportOpeningPayablesHandler) lockSuppliers(ctx context.Context, tid tenancy.ID, drafts map[int]*payableDraft) error {
+	var ids []string
+	for _, d := range drafts {
+		if d.supplierID != "" {
+			ids = append(ids, d.supplierID)
+		}
+	}
+	slices.Sort(ids)
+	for _, id := range slices.Compact(ids) {
+		if err := h.money.LockMoney(ctx, tid, id); err != nil {
+			return fmt.Errorf("import opening payables: lock the supplier's money: %w", err)
+		}
+	}
+	return nil
 }
 
 // readPosted reads what the rows that can land depend on: the entries already holding their natural keys

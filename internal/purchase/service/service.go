@@ -124,7 +124,7 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 			ApplyImportCredits:       purchasecommand.NewApplyImportCreditsHandler(applyCredit, importCredits, base, n.Log),
 			ReverseCreditApplication: purchasecommand.NewReverseCreditApplicationHandler(tx, money, creditApplications, payments, bills, openingPayables, notes, now, newApplicationID),
 			CancelPayment:            purchasecommand.NewCancelPaymentHandler(tx, money, creditApplications, payments, bills, openingPayables, now, newApplicationID),
-			FillOpeningPayableNumber: purchasecommand.NewFillOpeningPayableNumberHandler(openingPayables, bills, now),
+			FillOpeningPayableNumber: purchasecommand.NewFillOpeningPayableNumberHandler(tx, money, openingPayables, bills, now),
 			CancelOpeningPayable:     purchasecommand.NewCancelOpeningPayableHandler(tx, money, openingPayables, now),
 			IssueDebitNote:           purchasecommand.NewIssueDebitNoteHandler(tx, money, notes, bills, receipts, suppliers, company, quarantine, numbers, n.Seller, now, newNoteID),
 			RecordCreditNote:         purchasecommand.NewRecordCreditNoteHandler(notes, now),
@@ -218,6 +218,6 @@ func imports(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time, heldRo
 	newSupplierID := func() supplier.ID { return supplier.ID(ids.NewV7().String()) }
 	newPayableID := func() openingpayable.ID { return openingpayable.ID(ids.NewV7().String()) }
 	return purchasecommand.NewImportSuppliersHandler(tx, suppliers, heldRows, purchaseadapters.NewOutboxEnqueuer(), now, newSupplierID, ids.NewV7),
-		purchasecommand.NewImportOpeningPayablesHandler(tx, purchaseadapters.NewOpeningPayableRepository(pool, tx), purchaseadapters.NewBillRepository(pool, tx), suppliers, heldRows,
+		purchasecommand.NewImportOpeningPayablesHandler(tx, purchaseadapters.NewSupplierMoneyLock(pool), purchaseadapters.NewOpeningPayableRepository(pool, tx), purchaseadapters.NewBillRepository(pool, tx), suppliers, heldRows,
 			purchaseadapters.NewOutboxEnqueuer(), now, newPayableID, ids.NewV7)
 }

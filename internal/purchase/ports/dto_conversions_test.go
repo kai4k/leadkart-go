@@ -79,7 +79,7 @@ func TestFillOpeningPayable_AWriterWhoMayNotReadGets204(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := server{log: slog.New(slog.NewTextHandler(io.Discard, nil)), a: app.Application{
-		Commands: app.Commands{FillOpeningPayableNumber: command.NewFillOpeningPayableNumberHandler(openings, billtest.NewFakeRepository(), func() time.Time { return now })},
+		Commands: app.Commands{FillOpeningPayableNumber: command.NewFillOpeningPayableNumberHandler(inlineUoW{}, inlineUoW{}, openings, billtest.NewFakeRepository(), func() time.Time { return now })},
 	}}
 	c := &jwt.Claims{MembershipID: uuid.NewString(), TenantID: tid, TenantSlug: "acme",
 		Permissions: []string{permission.IdentityPermissions.Purchase.Suppliers.Import}}

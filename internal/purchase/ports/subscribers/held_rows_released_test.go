@@ -59,7 +59,7 @@ func newReleaseRig() *releaseRig {
 	now := func() time.Time { return at }
 	sup := command.NewImportSuppliersHandler(tenantUoW{}, r.suppliers, r.held, r.chunks, now,
 		func() supplier.ID { return supplier.ID(ids.NewV7().String()) }, uuid.New)
-	pay := command.NewImportOpeningPayablesHandler(tenantUoW{}, r.payables, billtest.NewFakeRepository(), r.suppliers, r.held, r.chunks, now,
+	pay := command.NewImportOpeningPayablesHandler(tenantUoW{}, noMoneyLock{}, r.payables, billtest.NewFakeRepository(), r.suppliers, r.held, r.chunks, now,
 		func() openingpayable.ID { return openingpayable.ID(ids.NewV7().String()) }, uuid.New)
 	r.sub = subscribers.NewHeldRowsReleasedSubscriber(sup, pay, slog.New(slog.NewJSONHandler(r.logs, nil)))
 	return r
@@ -209,3 +209,7 @@ func warnLines(b *bytes.Buffer) []string {
 	}
 	return out
 }
+
+type noMoneyLock struct{}
+
+func (noMoneyLock) LockMoney(context.Context, tenancy.ID, string) error { return nil }

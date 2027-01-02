@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -21,17 +22,19 @@ type FillOpeningPayableNumberCommand struct {
 
 // FillOpeningPayableNumberHandler runs the fill under the repository's transaction (TDL UpdateFn).
 type FillOpeningPayableNumberHandler struct {
+	uow      pg.TenantUnitOfWork
+	money    MoneyLocker
 	openings openingpayable.Repository
 	bills    bill.Repository
 	now      func() time.Time
 }
 
 // NewFillOpeningPayableNumberHandler wires the handler; now is the injected clock.
-func NewFillOpeningPayableNumberHandler(openings openingpayable.Repository, bills bill.Repository, now func() time.Time) FillOpeningPayableNumberHandler {
-	if openings == nil || bills == nil || now == nil {
-		panic("command: NewFillOpeningPayableNumberHandler openings, bills and now required")
+func NewFillOpeningPayableNumberHandler(uow pg.TenantUnitOfWork, money MoneyLocker, openings openingpayable.Repository, bills bill.Repository, now func() time.Time) FillOpeningPayableNumberHandler {
+	if uow == nil || money == nil || openings == nil || bills == nil || now == nil {
+		panic("command: NewFillOpeningPayableNumberHandler uow, money, openings, bills and now required")
 	}
-	return FillOpeningPayableNumberHandler{openings: openings, bills: bills, now: now}
+	return FillOpeningPayableNumberHandler{uow: uow, money: money, openings: openings, bills: bills, now: now}
 }
 
 // Handle fills the number once: the same number again changes nothing. openingpayable.ErrNotFound → 404;
@@ -39,20 +42,37 @@ func NewFillOpeningPayableNumberHandler(openings openingpayable.Repository, bill
 // imported history) → 422 field_already_set; ErrDuplicate (the supplier's bill of that date holds the
 // number, or a purchase bill holds the invoice) → 409.
 //
-// The duplicate is refused from an unlocked read before the entry is locked: the fill is a non-money write on a
-// supplier's money row and must wait for nothing while it holds that row ([creditSettlement], R3). Locked first, its
-// write would wait on uq_purchase_opening_payables_bill for a money write that rewrote the other entry while that
-// write waited for this one (40P01). The unique index stays the backstop and answers the same refusal.
+// A duplicate already on the books is refused from an unlocked read, waiting for no one. The fill then takes the
+// supplier's money lock and reads again, so a bill entered meanwhile is seen. The money lock comes before the entry's
+// row, as for every money write ([creditSettlement], R3): taken in that order the fill cannot deadlock one on
+// uq_purchase_opening_payables_bill. The index stays the backstop and answers the same refusal.
 func (h FillOpeningPayableNumberHandler) Handle(ctx context.Context, cmd FillOpeningPayableNumberCommand) error {
 	if cmd.TenantID.IsZero() {
 		return errors.New("fill_opening_payable_number: tenant id required")
 	}
-	if err := h.refuseDuplicate(ctx, cmd); err != nil {
+	// whose money lock to take: an opening's supplier never changes
+	seen, err := h.openings.GetByID(ctx, cmd.TenantID, cmd.OpeningPayableID)
+	if err != nil {
+		return fmt.Errorf("fill opening payable number: %w", err)
+	}
+	if err := h.refuseDuplicate(ctx, cmd, seen); err != nil {
 		return fmt.Errorf("fill opening payable number: %w", err)
 	}
 	now := h.now()
-	err := h.openings.UpdateByID(ctx, cmd.TenantID, cmd.OpeningPayableID, func(o *openingpayable.OpeningPayable) (bool, error) {
-		return o.FillNumber(cmd.Number, now)
+	err = h.uow.WithinTenantTx(ctx, cmd.TenantID, func(ctx context.Context) error {
+		if err := h.money.LockMoney(ctx, cmd.TenantID, seen.SupplierID()); err != nil {
+			return err
+		}
+		current, err := h.openings.GetByID(ctx, cmd.TenantID, cmd.OpeningPayableID)
+		if err != nil {
+			return err
+		}
+		if err := h.refuseDuplicate(ctx, cmd, current); err != nil {
+			return err
+		}
+		return h.openings.UpdateByID(ctx, cmd.TenantID, cmd.OpeningPayableID, func(o *openingpayable.OpeningPayable) (bool, error) {
+			return o.FillNumber(cmd.Number, now)
+		})
 	})
 	if err != nil {
 		return fmt.Errorf("fill opening payable number: %w", err)
@@ -61,13 +81,8 @@ func (h FillOpeningPayableNumberHandler) Handle(ctx context.Context, cmd FillOpe
 }
 
 // refuseDuplicate answers [openingpayable.ErrDuplicate] when the fill would give a bill imported without its number
-// one that another opening bill of the supplier holds on that date, read without a lock (an opening's supplier, kind
-// and date never change). Every other refusal, and a fill that changes nothing, is the entry's own under its lock.
-func (h FillOpeningPayableNumberHandler) refuseDuplicate(ctx context.Context, cmd FillOpeningPayableNumberCommand) error {
-	seen, err := h.openings.GetByID(ctx, cmd.TenantID, cmd.OpeningPayableID)
-	if err != nil {
-		return err
-	}
+// one that another opening bill of the supplier holds on that date, or that a purchase bill holds. Every other refusal, and a fill that changes nothing, is the entry's own under its lock.
+func (h FillOpeningPayableNumberHandler) refuseDuplicate(ctx context.Context, cmd FillOpeningPayableNumberCommand, seen *openingpayable.OpeningPayable) error {
 	if seen.Kind() != openingpayable.KindBill || seen.Number() != "" {
 		return nil
 	}
