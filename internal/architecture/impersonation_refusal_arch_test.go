@@ -115,6 +115,7 @@ var impersonationReads = map[string]pinnedReads{
 	"(github.com/leadkart/leadkart-go/internal/identity/domain/authority.Actor).mayDecide":                     {1, "the guard of its refusal"},
 	"(github.com/leadkart/leadkart-go/internal/orders/app/command.PostWriteOffHandler).Handle":                 {1, "the guard of its refusal"},
 	"(github.com/leadkart/leadkart-go/internal/orders/app/command.RequestDiscountApprovalHandler).Handle":      {1, "the guard of its refusal"},
+	"(github.com/leadkart/leadkart-go/internal/orders/app/command.ReverseWriteOffHandler).Handle":              {1, "the guard of its refusal"},
 	"github.com/leadkart/leadkart-go/internal/identity/ports.handleSwitchCompany":                              {1, "the guard of its refusal"},
 }
 

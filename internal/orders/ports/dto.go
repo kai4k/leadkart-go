@@ -534,6 +534,8 @@ type PaymentDto struct {
 	AmountPaise       int64     `json:"amount_paise"`
 	ExternalReference string    `json:"external_reference,omitzero"`
 	ReceivedAt        time.Time `json:"received_at"`
+	// ReversesPaymentID is the payment this one takes back.
+	ReversesPaymentID string `json:"reverses_payment_id,omitzero"`
 }
 
 // ListPaymentsResponse wraps the payments list.
@@ -805,6 +807,21 @@ type ChequeReturnDto struct {
 	ComplaintFiledOn    *string `json:"complaint_filed_on"`
 }
 
+// ChequeCorrectionDto is one step of a cheque taken back.
+type ChequeCorrectionDto struct {
+	Step                  string `json:"step"`
+	Presentation          int    `json:"presentation"`
+	UndoneDate            string `json:"undone_date"`
+	Reason                string `json:"reason"`
+	CorrectedByMembership string `json:"corrected_by_membership_id"`
+	CorrectedAt           string `json:"corrected_at"`
+}
+
+// UndoChequeStepRequest takes back a deposit, clearance or settlement.
+type UndoChequeStepRequest struct {
+	Reason string `json:"reason"`
+}
+
 // ChequeLegalDto is the Section 138 NI Act clock of the latest bounce, derived on read.
 type ChequeLegalDto struct {
 	Stage          string  `json:"stage"`
@@ -845,6 +862,7 @@ type ChequeDto struct {
 	UnallocatedPaise int64                 `json:"unallocated_paise"`
 	Allocations      []ChequeAllocationDto `json:"allocations"`
 	Returns          []ChequeReturnDto     `json:"returns"`
+	Corrections      []ChequeCorrectionDto `json:"corrections"`
 	Legal            *ChequeLegalDto       `json:"legal"`
 }
 
@@ -1061,6 +1079,11 @@ type PostWriteOffResponse struct {
 	Status string `json:"status"`
 }
 
+// ReverseWriteOffRequest is the body for POST /orders/orders/{orderId}/write-offs/{writeOffId}/reversals.
+type ReverseWriteOffRequest struct {
+	Reason string `json:"reason"`
+}
+
 // WriteOffDto is one write-off of an order.
 type WriteOffDto struct {
 	ID                string    `json:"id"`
@@ -1071,6 +1094,9 @@ type WriteOffDto struct {
 	Reason            string    `json:"reason"`
 	ApprovalRequestID string    `json:"approval_request_id,omitzero"`
 	IssuedAt          time.Time `json:"issued_at"`
+	// ReversesID is set on a reversal; ReversedByID on a write-off that has been taken back.
+	ReversesID   string `json:"reverses_id,omitzero"`
+	ReversedByID string `json:"reversed_by_id,omitzero"`
 }
 
 // ListWriteOffsResponse is the keyset envelope of an order's write-offs, oldest first.

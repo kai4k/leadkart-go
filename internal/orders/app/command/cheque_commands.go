@@ -793,10 +793,8 @@ func (h BounceChequeHandler) clearedPayment(ctx context.Context, tid tenancy.ID,
 	if err != nil {
 		return "", fmt.Errorf("read the payments a cheque made: %w", err)
 	}
-	for _, p := range paid {
-		if p.ChequeID() == id.String() && p.ChequePresentation() == presentation && p.Kind() != payment.KindChequeReturn {
-			return p.ID(), nil
-		}
+	if p, ok := liveClearedPayment(paid, id, presentation); ok {
+		return p.ID(), nil
 	}
 	return "", fmt.Errorf("orders cheque: the cleared payment of cheque %s presentation %d on order %s is missing", id, presentation, oid)
 }

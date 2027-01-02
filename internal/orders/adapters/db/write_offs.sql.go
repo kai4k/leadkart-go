@@ -30,12 +30,60 @@ func (q *Queries) CountWriteOffsByOrder(ctx context.Context, arg CountWriteOffsB
 	return n, err
 }
 
+const getWriteOffByID = `-- name: GetWriteOffByID :one
+SELECT w.id, w.tenant_id, w.order_id, w.invoice_id, w.number_seq, w.amount_paise, w.reason,
+       w.approval_request_id, w.created_by_membership_id, w.issued_at, w.reverses_id, r.id AS reversed_by_id
+FROM   orders.write_offs w
+LEFT   JOIN orders.write_offs r ON r.tenant_id = w.tenant_id AND r.reverses_id = w.id
+WHERE  w.tenant_id = $1 AND w.id = $2
+`
+
+type GetWriteOffByIDParams struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+type GetWriteOffByIDRow struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	OrderID               pgtype.UUID
+	InvoiceID             pgtype.UUID
+	NumberSeq             int64
+	AmountPaise           int64
+	Reason                string
+	ApprovalRequestID     pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	IssuedAt              pgtype.Timestamptz
+	ReversesID            pgtype.UUID
+	ReversedByID          pgtype.UUID
+}
+
+func (q *Queries) GetWriteOffByID(ctx context.Context, arg GetWriteOffByIDParams) (GetWriteOffByIDRow, error) {
+	row := q.db.QueryRow(ctx, getWriteOffByID, arg.TenantID, arg.ID)
+	var i GetWriteOffByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.OrderID,
+		&i.InvoiceID,
+		&i.NumberSeq,
+		&i.AmountPaise,
+		&i.Reason,
+		&i.ApprovalRequestID,
+		&i.CreatedByMembershipID,
+		&i.IssuedAt,
+		&i.ReversesID,
+		&i.ReversedByID,
+	)
+	return i, err
+}
+
 const insertWriteOff = `-- name: InsertWriteOff :exec
 
 INSERT INTO orders.write_offs (
     id, tenant_id, order_id, invoice_id, number_seq, amount_paise, reason,
-    approval_request_id, created_by_membership_id, issued_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    approval_request_id, created_by_membership_id, issued_at, reverses_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 `
 
 type InsertWriteOffParams struct {
@@ -49,6 +97,7 @@ type InsertWriteOffParams struct {
 	ApprovalRequestID     pgtype.UUID
 	CreatedByMembershipID pgtype.UUID
 	IssuedAt              pgtype.Timestamptz
+	ReversesID            pgtype.UUID
 }
 
 // Write-off vouchers (migration 20261130030001). Append-only.
@@ -64,17 +113,19 @@ func (q *Queries) InsertWriteOff(ctx context.Context, arg InsertWriteOffParams) 
 		arg.ApprovalRequestID,
 		arg.CreatedByMembershipID,
 		arg.IssuedAt,
+		arg.ReversesID,
 	)
 	return err
 }
 
 const listWriteOffsByOrder = `-- name: ListWriteOffsByOrder :many
-SELECT id, tenant_id, order_id, invoice_id, number_seq, amount_paise, reason,
-       approval_request_id, created_by_membership_id, issued_at
-FROM   orders.write_offs
-WHERE  tenant_id = $1 AND order_id = $2
-AND    (issued_at, id) > ($3::timestamptz, $4::uuid)
-ORDER  BY issued_at, id
+SELECT w.id, w.tenant_id, w.order_id, w.invoice_id, w.number_seq, w.amount_paise, w.reason,
+       w.approval_request_id, w.created_by_membership_id, w.issued_at, w.reverses_id, r.id AS reversed_by_id
+FROM   orders.write_offs w
+LEFT   JOIN orders.write_offs r ON r.tenant_id = w.tenant_id AND r.reverses_id = w.id
+WHERE  w.tenant_id = $1 AND w.order_id = $2
+AND    (w.issued_at, w.id) > ($3::timestamptz, $4::uuid)
+ORDER  BY w.issued_at, w.id
 LIMIT  $5
 `
 
@@ -86,9 +137,24 @@ type ListWriteOffsByOrderParams struct {
 	Limit          int32
 }
 
+type ListWriteOffsByOrderRow struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	OrderID               pgtype.UUID
+	InvoiceID             pgtype.UUID
+	NumberSeq             int64
+	AmountPaise           int64
+	Reason                string
+	ApprovalRequestID     pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	IssuedAt              pgtype.Timestamptz
+	ReversesID            pgtype.UUID
+	ReversedByID          pgtype.UUID
+}
+
 // One keyset page of an order's write-offs, oldest first: the rows after the cursor (issued_at, id),
 // read from idx_orders_write_offs_tenant_order. The first page passes the lowest cursor.
-func (q *Queries) ListWriteOffsByOrder(ctx context.Context, arg ListWriteOffsByOrderParams) ([]OrdersWriteOff, error) {
+func (q *Queries) ListWriteOffsByOrder(ctx context.Context, arg ListWriteOffsByOrderParams) ([]ListWriteOffsByOrderRow, error) {
 	rows, err := q.db.Query(ctx, listWriteOffsByOrder,
 		arg.TenantID,
 		arg.OrderID,
@@ -100,9 +166,9 @@ func (q *Queries) ListWriteOffsByOrder(ctx context.Context, arg ListWriteOffsByO
 		return nil, err
 	}
 	defer rows.Close()
-	var items []OrdersWriteOff
+	var items []ListWriteOffsByOrderRow
 	for rows.Next() {
-		var i OrdersWriteOff
+		var i ListWriteOffsByOrderRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -114,6 +180,8 @@ func (q *Queries) ListWriteOffsByOrder(ctx context.Context, arg ListWriteOffsByO
 			&i.ApprovalRequestID,
 			&i.CreatedByMembershipID,
 			&i.IssuedAt,
+			&i.ReversesID,
+			&i.ReversedByID,
 		); err != nil {
 			return nil, err
 		}

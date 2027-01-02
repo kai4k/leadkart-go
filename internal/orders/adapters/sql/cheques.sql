@@ -195,3 +195,17 @@ SELECT id, tenant_id, cheque_id, presentation, reason, s138_eligible, memo_recei
 FROM orders.cheque_returns
 WHERE  tenant_id = sqlc.arg('tenant_id') AND cheque_id = ANY(sqlc.arg('cheque_ids')::uuid[])
 ORDER  BY cheque_id, presentation;
+
+-- name: InsertChequeCorrection :exec
+INSERT INTO orders.cheque_corrections (
+    id, tenant_id, cheque_id, step, presentation, undone_date, reason, created_by_membership_id, recorded_at
+) VALUES (
+    sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('cheque_id'), sqlc.arg('step'), sqlc.arg('presentation'),
+    sqlc.arg('undone_date'), sqlc.arg('reason'), sqlc.arg('recorded_by'), sqlc.arg('recorded_at')
+);
+
+-- name: ListChequeCorrections :many
+SELECT cheque_id, step, presentation, undone_date, reason, created_by_membership_id, recorded_at
+FROM orders.cheque_corrections
+WHERE  tenant_id = sqlc.arg('tenant_id') AND cheque_id = ANY(sqlc.arg('cheque_ids')::uuid[])
+ORDER  BY cheque_id, recorded_at, id;

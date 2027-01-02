@@ -88,6 +88,7 @@ notifications.preferences = personal preference or screen layout
 orders.advance_refunds: id tenant_id number_seq customer_lead_id receipt_id order_id amount_paise method reference paid_on notes reverses_id reason created_at created_by_membership_id operator_person_id
 orders.approval_requests: id tenant_id kind quotation_id revision_number order_id invoice_id requested_value limit_at_request created_by_membership_id requester_rank reason state decided_by_membership_id decided_at decision_reason write_off_id created_at subject_ref customer_lead_id -version
 orders.cheque_allocations: tenant_id cheque_id order_id amount_paise created_by_membership_id
+orders.cheque_corrections: id tenant_id cheque_id step presentation undone_date reason created_by_membership_id recorded_at
 orders.cheque_returns: id tenant_id cheque_id presentation reason s138_eligible memo_received_on bank_charge_paise customer_charge_paise notice_sent_on notice_served_on settled_on complaint_filed_on created_by_membership_id recorded_at charged_order_id
 orders.cheques: id tenant_id customer_lead_id cheque_number drawee_bank drawee_key drawee_ifsc drawee_micr drawer_name amount_paise cheque_date received_on state presentations deposited_on cleared_on bounced_on returned_on returned_reason notes created_by_membership_id recorded_at updated_at
 orders.credit_applications: id tenant_id party_id source_kind source_id target_kind target_id amount_paise reverses_id reason applied_on created_at created_by_membership_id operator_person_id
@@ -110,7 +111,7 @@ orders.order_cancel_settlements: tenant_id order_id money kept_paise refunded_pa
 orders.order_token_answers: tenant_id receipt_id order_id outcome reason answered_at created_by_membership_id
 orders.orders: id tenant_id approved_quotation_id customer_lead_id state confirmed_items subtotal_paise tax_paise grand_total_paise invoice_id consignment_note_id confirmed_at packed_at invoiced_at dispatched_at delivered_at completed_at cancelled_at cancellation_reason created_at created_by_membership_id number_seq seller_membership_id credit_terms_days credit_override_by_membership_id credit_override_reason credit_override_at company_state_code place_of_supply round_off_rule cgst_paise sgst_paise igst_paise round_off_paise token_receipt_id token_payment_id reservation_request_id stock_release_request_id stock_release_requested_at cancel_money cancel_prior_state cancel_refund_method cancel_refund_reference cancel_refund_on cancelled_by_membership_id cancelled_by_operator_person_id cancel_requested_at stock_release_prior_state stock_release_reservation_request_id stock_release_reopened_at stock_release_reopened_by_membership_id advance_required_paise advance_waived stock_state stock_requested_at stock_requested_by_membership_id -stock_shortfalls -stock_gap -version
 orders.payment_reminder_log = already a log or history table
-orders.payments: id tenant_id order_id kind method amount_paise external_reference notes received_at recorded_at recorded_by_membership_id cheque_id cheque_presentation customer_lead_id
+orders.payments: id tenant_id order_id kind method amount_paise external_reference notes received_at recorded_at recorded_by_membership_id cheque_id cheque_presentation customer_lead_id reverses_payment_id correction_round
 orders.policy_replica = copy or projection of recorded data, rebuilt by events
 orders.quotations: id tenant_id customer_lead_id state revisions approved_at approved_by_membership_id rejected_at rejected_by_membership_id rejection_reason created_at created_by_membership_id number_seq credit_terms_days grand_total_paise
 orders.receipt_effect_dismissals: tenant_id receipt_id dismissed_at created_by_membership_id operator_person_id reason
@@ -123,7 +124,7 @@ orders.schemes: id tenant_id name product_id sku product_name buy_quantity free_
 orders.target_plan_history = already a log or history table
 orders.target_plan_lines = task or sales-target planning, not a financial record (decision 1)
 orders.target_plans = task or sales-target planning, not a financial record (decision 1)
-orders.write_offs: id tenant_id order_id invoice_id number_seq amount_paise reason approval_request_id created_by_membership_id issued_at
+orders.write_offs: id tenant_id order_id invoice_id number_seq amount_paise reason approval_request_id created_by_membership_id issued_at reverses_id
 people.attendance_corrections = HR, not a financial record (decision 1)
 people.attendance_days = HR, not a financial record (decision 1)
 people.daily_reports = HR, not a financial record (decision 1)

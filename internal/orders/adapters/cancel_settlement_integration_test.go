@@ -574,7 +574,7 @@ func (b moneyBooks) payReference(reference string, amount int64) {
 // Ruling C2 on real books. The cancel reads the refund's reference before any lock: one another payment has already is
 // refused (payment_duplicate_reference) and nothing is cancelled. The race: an order never invoiced, paid 5,000 by a
 // cleared cheque, is cancelled with a refund whose reference is free; before its settlement runs, another payment takes
-// the reference. The settlement's refund payment meets uq_orders_payments_external_reference, its transaction rolls
+// the reference. The settlement's refund payment meets uq_orders_payments_reference_round, its transaction rolls
 // back, and the outcome is recorded failed (refund_duplicate_reference, zeros) in a fresh one, never a retry: the cheque
 // money stays on the order for the person to refund by hand. A redelivery records nothing more.
 func TestSettleOrderCancellation_ARefundReferenceTakenMeanwhileIsAFailedOutcome(t *testing.T) {

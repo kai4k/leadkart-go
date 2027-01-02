@@ -155,6 +155,37 @@ func (e ChequeSettledV1) OccurredAt() time.Time { return e.SettledOn }
 // TenantID satisfies [TenantScoped].
 func (e ChequeSettledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
+// ChequeSettlementUndoneV1 signals a settlement recorded by mistake was taken back: the bounce of Presentation is
+// unpaid again, and its Section 138 clock runs from MemoReceivedOn as before.
+type ChequeSettlementUndoneV1 struct {
+	ChequeID       string    `json:"cheque_id"`
+	TenantIDClaim  uuid.UUID `json:"tenant_id"`
+	CustomerLeadID string    `json:"customer_lead_id"`
+	Presentation   int       `json:"presentation"`
+	// Reason is why the bank returned the cheque.
+	Reason         string     `json:"reason"`
+	S138Eligible   bool       `json:"s138_eligible"`
+	MemoReceivedOn time.Time  `json:"memo_received_on"`
+	NoticeSentOn   *time.Time `json:"notice_sent_on"`
+	NoticeServedOn *time.Time `json:"notice_served_on"`
+	ComplaintFiled bool       `json:"complaint_filed"`
+	UndoneAtUTC    time.Time  `json:"undone_at_utc"`
+	// RecordedByMembershipID recorded the return memo: Tasks gives the follow-up to them.
+	RecordedByMembershipID string `json:"recorded_by_membership_id"`
+}
+
+// TopicChequeSettlementUndoneV1 is the canonical wire alias.
+const TopicChequeSettlementUndoneV1 = "orders.cheque_settlement_undone.v1"
+
+// Topic returns the canonical wire alias.
+func (ChequeSettlementUndoneV1) Topic() string { return TopicChequeSettlementUndoneV1 }
+
+// OccurredAt returns the domain timestamp.
+func (e ChequeSettlementUndoneV1) OccurredAt() time.Time { return e.UndoneAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e ChequeSettlementUndoneV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
 // ChequeRepresentedV1 signals a bounced cheque went back into hand to be presented again: the legal
 // follow-ups of BouncedPresentation end (a new bounce of Presentation starts its own).
 type ChequeRepresentedV1 struct {
@@ -205,6 +236,8 @@ func (e ChequeComplaintFiledV1) OccurredAt() time.Time { return e.FiledOn }
 func (e ChequeComplaintFiledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
+	_ TenantScoped = ChequeSettlementUndoneV1{}
+	_              = register(ChequeSettlementUndoneV1{})
 	_ TenantScoped = ChequeComplaintFiledV1{}
 	_              = register(ChequeComplaintFiledV1{})
 	_ TenantScoped = ChequeSettledV1{}

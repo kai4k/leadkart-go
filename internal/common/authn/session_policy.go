@@ -111,6 +111,7 @@ var impersonationRefusedRoutes = []string{
 	"POST /api/v1/orders/approvals/{approvalId}/cancel",
 	"POST /api/v1/orders/approvals/{approvalId}/reject",
 	"POST /api/v1/orders/orders/{orderId}/write-offs",
+	"POST /api/v1/orders/orders/{orderId}/write-offs/{writeOffId}/reversals",
 	"POST /api/v1/orders/quotations/{quotationId}/discount-approvals",
 	"POST /api/v1/permission-requests",
 	"POST /api/v1/permission-requests/{requestId}/approve",

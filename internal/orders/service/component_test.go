@@ -345,7 +345,7 @@ func (s *stack) token(membershipID string, rank int) string {
 		permission.IdentityPermissions.Reports.Sales.View, permission.IdentityPermissions.Reports.GST.View,
 	}
 	if rank == 0 {
-		perms = append(perms, p.Discounts.Approve)
+		perms = append(perms, p.Discounts.Approve, p.Cheques.Reconcile)
 	}
 	token := "token-" + membershipID
 	s.tokens[token] = tokenclaims.Claims{

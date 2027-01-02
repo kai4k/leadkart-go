@@ -39,6 +39,7 @@ const (
 	errCodeInvoiceConflict = "invoice_already_exists"
 	errCodePaymentConflict = settlement.CodePaymentDuplicateReference
 	errCodeReasonRequired  = "reason_required"
+	errCodePaymentNotFound = "payment_not_found"
 	// errCodeNotPending: the step asked to try again, or the notice asked to dismiss, is not waiting (409).
 	errCodeNotPending          = "not_pending"
 	errCodeValidation          = "validation_failed"
@@ -117,6 +118,10 @@ const (
 	errCodeReceivableOpening = "receivable_opening"
 	errCodeWriteOffOutlived  = "write_off_outlived" // 409: the balance was settled while the request waited; it is closed
 	errCodeWriteOffInvalid   = "write_off_invalid"
+	errCodeWriteOffNotFound  = "write_off_not_found" // 404
+	errCodeWriteOffReversed  = "already_reversed"    // 409: a write-off is reversed once
+	// errCodeWriteOffNotReversible: the row is itself a reversal (409).
+	errCodeWriteOffNotReversible = "reversal_not_reversible"
 	// errCodeWriteOffLimitReached: the invoice already carries writeoff.MaxPerInvoice write-offs (422).
 	errCodeWriteOffLimitReached = "write_off_limit_reached"
 )

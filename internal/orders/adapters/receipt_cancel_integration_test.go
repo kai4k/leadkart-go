@@ -434,9 +434,9 @@ func TestReceiptOrderEffectRepo_RoundTrip(t *testing.T) {
 //   - ListChequesInHandForOrder reads the order's allocations through idx_orders_cheque_allocations_order and each cheque
 //     by cheques_pkey;
 //   - the confirm's token check probes the receipt by its key (ReceiptTokenLivePaise), or the cheque line's payment by its
-//     key and the cheque_return of the same cheque, order and presentation through uq_orders_payments_cheque_order
+//     key and the cheque_return of the same cheque, order and presentation through uq_orders_payments_cheque_line_round
 //     (ChequeTokenLivePaise);
-//   - a cancel's refund reference probes uq_orders_payments_external_reference (IsPaymentReferenceTaken; a third of the
+//   - a cancel's refund reference probes uq_orders_payments_reference_round (IsPaymentReferenceTaken; a third of the
 //     payments carry a reference);
 //   - the cheque returns after a settlement read the order's payments through idx_orders_payments_tenant_order_received,
 //     and its transfer receipt the customer's receipts through idx_orders_receipts_from_order from the settlement's
@@ -501,11 +501,11 @@ func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T)
 	}
 	for mode, plan := range plans("ChequeTokenLivePaise", map[string]any{"tenant_id": tid, "payment_id": key("pay", 3)}) {
 		what := "ChequeTokenLivePaise " + mode
-		requireOnlyThroughIndexes(t, plan, what, "payments", map[string]string{"payments_pkey": "id", "uq_orders_payments_cheque_order": "cheque_id"})
+		requireOnlyThroughIndexes(t, plan, what, "payments", map[string]string{"payments_pkey": "id", "uq_orders_payments_cheque_line_round": "cheque_id"})
 	}
 	for mode, plan := range plans("IsPaymentReferenceTaken", map[string]any{"tenant_id": tid, "reference": "UTR-4"}) {
 		what := "IsPaymentReferenceTaken " + mode
-		requireOnlyThroughIndexes(t, plan, what, "payments", map[string]string{"uq_orders_payments_external_reference": "external_reference"})
+		requireOnlyThroughIndexes(t, plan, what, "payments", map[string]string{"uq_orders_payments_reference_round": "external_reference", "uq_orders_payments_reverses": "reverses_payment_id"})
 	}
 	for mode, plan := range plans("GetReturnsAfterSettlement", map[string]any{"tenant_id": tid, "order_id": key("ord", 5), "settled_at": time.Now().Add(-time.Hour)}) {
 		what := "GetReturnsAfterSettlement " + mode
