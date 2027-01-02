@@ -51,58 +51,77 @@ func localDue(t time.Time, offsetMinutes int) string {
 }
 
 // ReminderDueSubscriber tells the person a follow-up is due: the member the reminder reminds, or the stand-in while
-// they have left (crm.reminder_due.v1). A person who left, or an inactive member, is told nothing.
+// they have left (crm.reminder_due.v1). A reorder follow-up also tells their manager, and for a customer nobody
+// holds, the members who distribute leads. A person who left, or an inactive member, is told nothing.
 type ReminderDueSubscriber struct {
 	create  command.CreateNotificationHandler
 	members command.ActiveMemberChecker
+	reorder command.ReorderRecipientResolver
 	clock   command.CompanyOffsetReader
 	log     *slog.Logger
 }
 
-// NewReminderDueSubscriber wires the subscriber. members, clock and log are required.
-func NewReminderDueSubscriber(create command.CreateNotificationHandler, members command.ActiveMemberChecker, clock command.CompanyOffsetReader, log *slog.Logger) *ReminderDueSubscriber {
-	if members == nil || clock == nil || log == nil {
-		panic("subscribers: NewReminderDueSubscriber members, clock and log required")
+// NewReminderDueSubscriber wires the subscriber. members, reorder, clock and log are required.
+func NewReminderDueSubscriber(create command.CreateNotificationHandler, members command.ActiveMemberChecker, reorder command.ReorderRecipientResolver, clock command.CompanyOffsetReader, log *slog.Logger) *ReminderDueSubscriber {
+	if members == nil || reorder == nil || clock == nil || log == nil {
+		panic("subscribers: NewReminderDueSubscriber members, reorder, clock and log required")
 	}
-	return &ReminderDueSubscriber{create: create, members: members, clock: clock, log: log}
+	return &ReminderDueSubscriber{create: create, members: members, reorder: reorder, clock: clock, log: log}
 }
 
 // Handle is the typed cqrs handler for crm.reminder_due.v1. The source id opens with the lead (the notice opens
 // the lead's page) and ends with the reminder and its due time: one notice per reminder per due time.
 func (h *ReminderDueSubscriber) Handle(ctx context.Context, evt *crmevents.CrmReminderDueV1) error {
-	recipient := midString(evt.AssignedTo)
-	if evt.Responsible != uuid.Nil {
-		recipient = midString(evt.Responsible)
-	}
 	tid := tenancy.ID(evt.TenantIDClaim.String())
-	active, err := h.members.IsActive(ctx, tid, memberid.ID(recipient))
-	if err != nil {
-		return fmt.Errorf("notifications reminder-due: member: %w", err)
-	}
-	if !active {
-		h.log.DebugContext(ctx, "notifications: a due reminder is blocked, the recipient is inactive or left", "tenant_id", tid.String(), "reminder_id", evt.ReminderID.String())
-		return nil
-	}
 	lead := evt.LeadID.String()
-	offset, err := h.clock.OffsetMinutes(ctx, tid)
+	recipients, err := h.recipients(ctx, tid, lead, evt)
 	if err != nil {
-		return fmt.Errorf("notifications reminder-due: company time: %w", err)
+		return fmt.Errorf("notifications reminder-due: recipients: %w", err)
 	}
-	_, err = h.create.Handle(ctx, command.CreateNotificationCommand{
-		TenantID:              tid,
-		RecipientMembershipID: memberid.ID(recipient),
-		Category:              notification.CategoryReminder,
-		Title:                 "A follow-up is due",
-		Body:                  followUpLabel(evt.Type) + " due " + localDue(evt.DueAt, offset) + ".",
-		SourceModule:          "crm",
-		SourceEntityType:      SourceReminder,
-		SourceEntityID:        fmt.Sprintf("%s:%s:%d", lead, evt.ReminderID, evt.DueAt.Unix()),
-		DeepLink:              "/crm/leads/" + lead,
-	})
-	if err != nil {
-		return fmt.Errorf("notifications reminder-due: %w", err)
+	for _, recipient := range recipients {
+		active, err := h.members.IsActive(ctx, tid, recipient)
+		if err != nil {
+			return fmt.Errorf("notifications reminder-due: member: %w", err)
+		}
+		if !active {
+			h.log.DebugContext(ctx, "notifications: a due reminder is blocked, the recipient is inactive or left", "tenant_id", tid.String(), "reminder_id", evt.ReminderID.String())
+			continue
+		}
+		offset, err := h.clock.OffsetMinutes(ctx, tid)
+		if err != nil {
+			return fmt.Errorf("notifications reminder-due: company time: %w", err)
+		}
+		_, err = h.create.Handle(ctx, command.CreateNotificationCommand{
+			TenantID:              tid,
+			RecipientMembershipID: recipient,
+			Category:              notification.CategoryReminder,
+			Title:                 "A follow-up is due",
+			Body:                  followUpLabel(evt.Type) + " due " + localDue(evt.DueAt, offset) + ".",
+			SourceModule:          "crm",
+			SourceEntityType:      SourceReminder,
+			SourceEntityID:        fmt.Sprintf("%s:%s:%d", lead, evt.ReminderID, evt.DueAt.Unix()),
+			DeepLink:              "/crm/leads/" + lead,
+		})
+		if err != nil {
+			return fmt.Errorf("notifications reminder-due: %w", err)
+		}
 	}
 	return nil
+}
+
+func (h *ReminderDueSubscriber) recipients(ctx context.Context, tid tenancy.ID, lead string, evt *crmevents.CrmReminderDueV1) ([]memberid.ID, error) {
+	var standIn memberid.ID
+	if evt.Responsible != uuid.Nil {
+		standIn = memberid.ID(midString(evt.Responsible))
+	}
+	assignee := memberid.ID(midString(evt.AssignedTo))
+	if evt.Type == "mature_lead" {
+		return h.reorder.ReorderRecipients(ctx, tid, lead, assignee, standIn)
+	}
+	if standIn != "" {
+		return []memberid.ID{standIn}, nil
+	}
+	return []memberid.ID{assignee}, nil
 }
 
 // LeadConvertedSubscriber tells the lead's owner and the owner's manager that it converted (crm.lead_converted.v1).

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
@@ -96,7 +97,7 @@ func TestMatureLeadScanWorker_CreatesReminders(t *testing.T) {
 		{TenantID: tid, LeadID: leadA, AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour), MatureAfterDays: 90},
 		{TenantID: tid, LeadID: leadB, AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour), MatureAfterDays: 90},
 	}}
-	w := jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, silentLog(), pinnedNow)
+	w := jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, noRepeat(reminders), noAssigners, silentLog(), pinnedNow)
 	if err := w.Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}); err != nil {
 		t.Fatalf("Work: %v", err)
 	}
@@ -128,7 +129,7 @@ func TestMatureLeadScanWorker_OneRunReachesEveryCandidate(t *testing.T) {
 	create := command.NewCreateReminderHandler(leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedNow,
 		func() reminder.ID { return reminder.ID(ids.NewV7().String()) })
 
-	require.NoError(t, jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, silentLog(), pinnedNow).
+	require.NoError(t, jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, noRepeat(reminders), noAssigners, silentLog(), pinnedNow).
 		Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}))
 
 	require.Len(t, reminders.ByID, jobs.MatureLeadScanLimit+1)
@@ -148,7 +149,7 @@ func TestMatureLeadScanWorker_DuplicateIsIdempotent(t *testing.T) {
 	scanner := &stubScanner{candidates: []jobs.MatureLeadCandidate{
 		{TenantID: tid, LeadID: leadA, AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour), MatureAfterDays: 90},
 	}}
-	w := jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, silentLog(), pinnedNow)
+	w := jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, noRepeat(reminders), noAssigners, silentLog(), pinnedNow)
 	if err := w.Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}); err != nil {
 		t.Fatalf("first Work: %v", err)
 	}
@@ -170,7 +171,7 @@ func TestMatureLeadScanWorker_ScannerErrorPropagates(t *testing.T) {
 	create := command.NewCreateReminderHandler(leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedNow,
 		func() reminder.ID { return reminder.ID(ids.NewV7().String()) })
 	scanner := &stubScanner{err: errors.New("db down")}
-	w := jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, silentLog(), pinnedNow)
+	w := jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, noRepeat(reminders), noAssigners, silentLog(), pinnedNow)
 	err := w.Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{})
 	if err == nil {
 		t.Fatal("want scanner error to propagate to River")
@@ -192,7 +193,7 @@ func TestMatureLeadScanWorker_LeadDisappearedIsLoggedNotErrored(t *testing.T) {
 	scanner := &stubScanner{candidates: []jobs.MatureLeadCandidate{
 		{TenantID: tid, LeadID: crmlead.ID("01923400-0000-7000-8000-aaaaaaaa0099"), AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour), MatureAfterDays: 90},
 	}}
-	w := jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, silentLog(), pinnedNow)
+	w := jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, noRepeat(reminders), noAssigners, silentLog(), pinnedNow)
 	if err := w.Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}); err != nil {
 		t.Fatalf("Work: %v", err)
 	}
@@ -201,8 +202,8 @@ func TestMatureLeadScanWorker_LeadDisappearedIsLoggedNotErrored(t *testing.T) {
 	}
 }
 
-// The reminder is due one of the company's own periods from now.
-func TestMatureLeadScanWorker_DueFollowsTheCompanysDays(t *testing.T) {
+// A raised reminder is due at once, so the salesperson is told when it is raised.
+func TestMatureLeadScanWorker_ARaisedReminderIsDueAtOnce(t *testing.T) {
 	t.Parallel()
 	leads := crmleadtest.NewFakeRepository()
 	reminders := remindertest.NewFakeRepository()
@@ -215,7 +216,7 @@ func TestMatureLeadScanWorker_DueFollowsTheCompanysDays(t *testing.T) {
 		{TenantID: tid, LeadID: lead, AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().AddDate(0, 0, -31), MatureAfterDays: 30},
 	}}
 
-	if err := jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, silentLog(), pinnedNow).Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}); err != nil {
+	if err := jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, noRepeat(reminders), noAssigners, silentLog(), pinnedNow).Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}); err != nil {
 		t.Fatalf("Work: %v", err)
 	}
 
@@ -223,7 +224,7 @@ func TestMatureLeadScanWorker_DueFollowsTheCompanysDays(t *testing.T) {
 		t.Fatalf("reminders: %d (want 1)", len(reminders.ByID))
 	}
 	for _, r := range reminders.ByID {
-		if want := pinnedNow().AddDate(0, 0, 30); !r.DueAt().Equal(want) {
+		if want := pinnedNow(); !r.DueAt().Equal(want) {
 			t.Fatalf("due %v, want %v", r.DueAt(), want)
 		}
 	}
@@ -239,9 +240,11 @@ func TestMatureLeadScanWorker_ARaiseFollowsTheLastOrder(t *testing.T) {
 	}{
 		"never ordered":                        {wantNote: "converted 2025-04-28; no order yet"},
 		"never ordered, already raised":        {lastRaised: daysAgo(5)},
+		"never ordered, an interval later":     {lastRaised: daysAgo(90), wantNote: "converted 2025-04-28; no order yet"},
 		"ordered within the threshold":         {lastOrder: daysAgo(10)},
 		"ordered before the threshold":         {lastOrder: daysAgo(100), wantNote: "last order 2026-02-22; none since"},
 		"already raised for this quiet spell":  {lastOrder: daysAgo(100), lastRaised: daysAgo(5)},
+		"still quiet an interval later":        {lastOrder: daysAgo(300), lastRaised: daysAgo(91), wantNote: "last order 2025-08-06; none since"},
 		"quiet again after a newer order":      {lastOrder: daysAgo(100), lastRaised: daysAgo(200), wantNote: "last order 2026-02-22; none since"},
 		"ordered again since the last raising": {lastOrder: daysAgo(1), lastRaised: daysAgo(200)},
 	} {
@@ -263,7 +266,7 @@ func TestMatureLeadScanWorker_ARaiseFollowsTheLastOrder(t *testing.T) {
 				ConvertedAt: daysAgo(400), LastRaisedAt: tc.lastRaised, MatureAfterDays: 90,
 			}}}
 
-			require.NoError(t, jobs.NewMatureLeadScanWorker(scanner, orders, create, silentLog(), pinnedNow).
+			require.NoError(t, jobs.NewMatureLeadScanWorker(scanner, orders, create, noRepeat(reminders), noAssigners, silentLog(), pinnedNow).
 				Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}))
 
 			notes := []string{}
@@ -288,7 +291,7 @@ func TestMatureLeadScanWorker_OrderReadErrorPropagates(t *testing.T) {
 	}}}
 	down := errors.New("orders down")
 
-	err := jobs.NewMatureLeadScanWorker(scanner, stubOrders{err: down}, create, silentLog(), pinnedNow).
+	err := jobs.NewMatureLeadScanWorker(scanner, stubOrders{err: down}, create, noRepeat(remindertest.NewFakeRepository()), noAssigners, silentLog(), pinnedNow).
 		Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{})
 
 	require.ErrorIs(t, err, down)
@@ -318,10 +321,77 @@ func TestMatureLeadScanWorker_LastOrderIsJudgedByTheCompanysDays(t *testing.T) {
 			}}}
 			orders := stubOrders{last: map[string]time.Time{lead.String(): pinnedNow().AddDate(0, 0, -tc.lastOrderAgo)}}
 
-			require.NoError(t, jobs.NewMatureLeadScanWorker(scanner, orders, create, silentLog(), pinnedNow).
+			require.NoError(t, jobs.NewMatureLeadScanWorker(scanner, orders, create, noRepeat(reminders), noAssigners, silentLog(), pinnedNow).
 				Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}))
 
 			require.Len(t, reminders.ByID, tc.want)
 		})
+	}
+}
+
+func noRepeat(reminders reminder.Repository) command.RepeatReminderHandler {
+	return command.NewRepeatReminderHandler(reminders, pinnedNow)
+}
+
+// stubAssigners is the test-side [jobs.LeadAssignerReader].
+type stubAssigners []memberid.ID
+
+func (s stubAssigners) LeadAssigners(context.Context, tenancy.ID) ([]memberid.ID, error) {
+	return s, nil
+}
+
+var noAssigners = stubAssigners(nil)
+
+// A reminder nobody acted on is not doubled: it becomes due again, so its notice goes out again.
+func TestMatureLeadScanWorker_AStillPendingReminderIsRepeatedNotDoubled(t *testing.T) {
+	t.Parallel()
+	leads := crmleadtest.NewFakeRepository()
+	reminders := remindertest.NewFakeRepository()
+	tid := tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0001")
+	assignee := "01923400-0000-7000-8000-aaaaaaaa0010"
+	lead := seedConvertedLead(t, leads, tid, assignee)
+	raised := pinnedNow().AddDate(0, 0, -30)
+	id := reminder.ID(ids.NewV7().String())
+	old, err := reminder.NewMatureLeadReminder(id, tid, lead, assignee, raised, "old", raised)
+	require.NoError(t, err)
+	require.True(t, old.MarkDueNotified(raised))
+	require.NoError(t, reminders.Add(t.Context(), old))
+	create := command.NewCreateReminderHandler(leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedNow,
+		func() reminder.ID { return reminder.ID(ids.NewV7().String()) })
+	scanner := &stubScanner{candidates: []jobs.MatureLeadCandidate{{
+		TenantID: tid, LeadID: lead, AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().AddDate(0, 0, -400),
+		MatureAfterDays: 30, LastRaisedAt: raised, PendingReminderID: id,
+	}}}
+
+	require.NoError(t, jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, noRepeat(reminders), noAssigners, silentLog(), pinnedNow).
+		Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}))
+
+	require.Len(t, reminders.ByID, 1)
+	got, err := reminders.GetByID(t.Context(), tid, id)
+	require.NoError(t, err)
+	require.Equal(t, pinnedNow(), got.DueAt())
+	require.True(t, got.MarkDueNotified(pinnedNow()), "the notice is raised again")
+}
+
+// A customer nobody owns is put in the hands of whoever distributes leads, not dropped.
+func TestMatureLeadScanWorker_AnUnassignedCustomerGoesToALeadDistributor(t *testing.T) {
+	t.Parallel()
+	leads := crmleadtest.NewFakeRepository()
+	reminders := remindertest.NewFakeRepository()
+	tid := tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0001")
+	distributor := memberid.ID("01923400-0000-7000-8000-aaaaaaaa0020")
+	lead := seedConvertedLead(t, leads, tid, "01923400-0000-7000-8000-aaaaaaaa0010")
+	create := command.NewCreateReminderHandler(leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedNow,
+		func() reminder.ID { return reminder.ID(ids.NewV7().String()) })
+	scanner := &stubScanner{candidates: []jobs.MatureLeadCandidate{{
+		TenantID: tid, LeadID: lead, ConvertedAt: pinnedNow().AddDate(0, 0, -400), MatureAfterDays: 30,
+	}}}
+
+	require.NoError(t, jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, noRepeat(reminders), stubAssigners{distributor}, silentLog(), pinnedNow).
+		Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}))
+
+	require.Len(t, reminders.ByID, 1)
+	for _, r := range reminders.ByID {
+		require.Equal(t, distributor.String(), r.AssignedToMembershipID())
 	}
 }

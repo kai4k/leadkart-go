@@ -31,6 +31,7 @@ type Neighbours struct {
 	ActiveMembers        command.ActiveMemberChecker
 	CompanyClock         command.CompanyOffsetReader
 	LeadConverted        command.LeadConvertedRecipientResolver
+	ReorderRecipients    command.ReorderRecipientResolver
 	PeopleApprovers      command.PeopleApproverResolver
 	LeadAssigners        command.LeadAssignerResolver
 	CompanyAdmins        command.CompanyAdminResolver
@@ -90,7 +91,7 @@ func NewEventHandlers(application app.Application, n Neighbours, log *slog.Logge
 	// Follow-ups (Task 7): a due reminder tells the member who must act (the responsible, else the assignee) while
 	// they are Active; a conversion tells the lead's owner and their direct manager, never the converter.
 	handlers = append(handlers, notificationssubscribers.CrmFollowUpHandlers(
-		notificationssubscribers.NewReminderDueSubscriber(create, n.ActiveMembers, n.CompanyClock, log),
+		notificationssubscribers.NewReminderDueSubscriber(create, n.ActiveMembers, n.ReorderRecipients, n.CompanyClock, log),
 		notificationssubscribers.NewLeadConvertedSubscriber(create, n.LeadConverted, log))...)
 	// Staff two-step sign-in: a second-factor reset and a recovery code used tell the person.
 	handlers = append(handlers, notificationssubscribers.MfaNoticesHandlers(

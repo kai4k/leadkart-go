@@ -347,3 +347,18 @@ func TestMapping_PurchaseAttachedV1(t *testing.T) {
 		t.Fatalf("event: %T %+v", got, got)
 	}
 }
+
+// The system moves a repeating reminder, so no member is named.
+func TestFromDomainEvent_RescheduledBySystem(t *testing.T) {
+	t.Parallel()
+	id := "01923400-0000-7000-8000-000000000001"
+	got, err := integrationevents.FromDomainEvent(reminder.RescheduledEvent{
+		ReminderID: reminder.ID(id), TenantID: tenancy.ID(id), LeadID: crmlead.ID(id),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := got.(integrationevents.CrmReminderRescheduledV1); !ok || e.By != uuid.Nil {
+		t.Fatalf("mapped %#v", got)
+	}
+}

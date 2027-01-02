@@ -277,24 +277,25 @@ func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCom
 
 // moveReminders is ADR 0076 W7: the previous assignee's pending reminders on this lead follow
 // it to the new assignee, in the assignment's transaction. A lead with no previous assignee
-// has none to move.
+// has only a reorder reminder to move: the one a lead distributor was holding.
 func (h AssignLeadHandler) moveReminders(ctx context.Context, cmd AssignLeadCommand, from string, now time.Time) error {
 	tenantID, leadID, to := cmd.TenantID, cmd.LeadID, cmd.AssigneeMembershipID
+	filter := reminder.PendingFilter{LeadID: leadID, AssigneeMembershipID: from}
 	if from == "" {
-		return nil
+		filter.Type = reminder.TypeMatureLead
 	}
 	// Page with an ADVANCING keyset cursor, never from page one again: the loop ends after at
 	// most ceil(n / page) passes whatever the list can see of the moves made so far, and the list
 	// joins this transaction (the adapter reads on the ambient tx), so no second connection is held.
 	var cursor pagination.Cursor
 	for {
-		page, err := h.reminders.ListPagePending(ctx, tenantID, reminder.PendingFilter{LeadID: leadID, AssigneeMembershipID: from}, cursor, pagination.MaxPageSize)
+		page, err := h.reminders.ListPagePending(ctx, tenantID, filter, cursor, pagination.MaxPageSize)
 		if err != nil {
 			return fmt.Errorf("crm assign: list the previous assignee's reminders: %w", err)
 		}
 		for _, rem := range page.Items {
 			if err := h.reminders.UpdateByID(ctx, tenantID, rem.ID(), func(r *reminder.Reminder) (bool, error) {
-				if r.State().IsTerminal() || r.AssignedToMembershipID() != from {
+				if r.State().IsTerminal() || (from != "" && r.AssignedToMembershipID() != from) || r.AssignedToMembershipID() == to {
 					return false, nil // finished or moved since the list: nothing to move, never a failure
 				}
 				return true, r.ReassignAs(to, cmd.AssignedByMembershipID, cmd.ActOperatorID, cmd.Reason, cmd.BatchID, now)

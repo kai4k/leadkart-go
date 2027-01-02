@@ -523,7 +523,7 @@ func FromDomainEvent(d any) (Event, error) {
 		if err != nil {
 			return nil, err
 		}
-		by, err := parseUUID("by", e.By)
+		by, err := parseOptionalUUID("by", e.By)
 		if err != nil {
 			return nil, err
 		}

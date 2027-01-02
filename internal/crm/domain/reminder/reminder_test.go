@@ -171,6 +171,42 @@ func TestReminder_ResponsibleStandsInForALeaver(t *testing.T) {
 	}
 }
 
+// A reminder nobody acted on becomes due again, and its notice goes out again; a finished one stays.
+func TestReminder_RepeatMakesAPendingReminderDueAgain(t *testing.T) {
+	t.Parallel()
+	first := pinnedNow()
+	r, err := reminder.NewMatureLeadReminder(reminder.ID("01923400-0000-7000-8000-000000000001"), "01923400-0000-7000-8000-000000000002",
+		"01923400-0000-7000-8000-000000000003", testAssignee, first, "old", first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.MarkDueNotified(first) {
+		t.Fatal("first notice")
+	}
+	later := first.AddDate(0, 0, 30)
+	r.PullEvents()
+	if err := r.Repeat("still none", "", later); err != nil {
+		t.Fatal(err)
+	}
+	// The due time moved, so the lead's next follow-up has to hear of it; the system moved it, so By is empty.
+	events := r.PullEvents()
+	if len(events) != 1 {
+		t.Fatalf("events %v, want one RescheduledEvent", events)
+	}
+	if e, ok := events[0].(reminder.RescheduledEvent); !ok || !e.FromDueAt.Equal(first) || !e.ToDueAt.Equal(later) || e.By != "" {
+		t.Fatalf("event %#v", events[0])
+	}
+	if !r.DueAt().Equal(later) || r.Notes() != "still none" || !r.MarkDueNotified(later) {
+		t.Fatalf("due %v, notes %q: want due again and notified again", r.DueAt(), r.Notes())
+	}
+	if err := r.Cancel(testCreator, "done", later); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Repeat("x", "", later); !errors.Is(err, reminder.ErrConflict) {
+		t.Fatalf("a cancelled reminder: %v, want ErrConflict", err)
+	}
+}
+
 // ADR 0076 W7: a pending reminder follows its lead to the new assignee; a finished one stays as it was.
 func TestReminder_ReassignOnlyWhilePending(t *testing.T) {
 	t.Parallel()

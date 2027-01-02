@@ -57,7 +57,7 @@ func TestMatureLeadScan_ALeaversReminderIsWrittenToTheirManager(t *testing.T) {
 		{TenantID: tid, LeadID: activeLead, AssignedToMembershipID: activeID, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour)},
 	}}
 	dir := &fakeDirectory{left: []string{leaverID}, manager: map[string]string{leaverID: managerID}}
-	w := jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, silentLog(), pinnedNow).WithCustody(dir)
+	w := jobs.NewMatureLeadScanWorker(scanner, stubOrders{}, create, noRepeat(reminders), noAssigners, silentLog(), pinnedNow).WithCustody(dir)
 	if err := w.Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}); err != nil {
 		t.Fatal(err)
 	}
