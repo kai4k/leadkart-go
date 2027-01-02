@@ -78,13 +78,16 @@ func handleListInbox(log *slog.Logger, a app.Application) http.Handler {
 			}
 			filter.State = st
 		}
-		if s := strings.TrimSpace(params.Get("category")); s != "" {
+		for _, s := range params["category"] {
+			if s = strings.TrimSpace(s); s == "" {
+				continue
+			}
 			cat, perr := notification.ParseCategory(s)
 			if perr != nil {
 				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCategory, perr.Error())
 				return
 			}
-			filter.Category = cat
+			filter.Categories = append(filter.Categories, cat)
 		}
 		// INB-C1: the inbox lists the live notifications; `include=dismissed` adds the dismissed ones
 		switch s := strings.TrimSpace(params.Get("include")); s {

@@ -52,7 +52,7 @@ func TestInbox_TheLiveListWalksThePartialIndexUnderCustomAndGenericPlans(t *test
 
 	st := pgtest.ShippedStatement(t, "sql/notifications.sql", "ListLiveNotificationsForRecipientPage")
 	args := st.Args(t, []any{tid.String(), heavy.String()}, map[string]any{
-		"state_filter": "", "category_filter": "",
+		"state_filter": "", "category_filter": []string{},
 		"cursor_created_at": "9999-12-31T23:59:59Z", "cursor_id": "ffffffff-ffff-ffff-ffff-ffffffffffff", "limit": 21,
 	})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){

@@ -103,7 +103,7 @@ func (r *FakeRepository) ListPageForRecipient(
 		if filter.State != "" && n.State() != filter.State {
 			continue
 		}
-		if filter.Category != "" && n.Category() != filter.Category {
+		if len(filter.Categories) > 0 && !slices.Contains(filter.Categories, n.Category()) {
 			continue
 		}
 		if n.State() == notification.StateDismissed && !filter.ShowsDismissed() {

@@ -20,8 +20,9 @@ var ErrDuplicateNotice = errors.New("notification: duplicate notice")
 // ListFilter narrows a [Repository.ListPage] query. Empty fields are
 // no-filter; State filters on a single state when set.
 type ListFilter struct {
-	State    State
-	Category Category
+	State State
+	// Categories keeps the notifications of any of them; empty keeps every category.
+	Categories []Category
 	// IncludeDismissed keeps the dismissed notifications in a list with no State (INB-C1: an inbox lists
 	// the live ones by default). A State filter decides on its own: State dismissed lists only those.
 	IncludeDismissed bool

@@ -177,7 +177,7 @@ WHERE  tenant_id = $1
 AND    recipient_membership_id = $2
 AND    state <> 'dismissed'
 AND    ($3::text = '' OR state = $3)
-AND    ($4::text = '' OR category = $4)
+AND    (cardinality($4::text[]) = 0 OR category = ANY($4::text[]))
 AND    (created_at, id) < ($5::timestamptz, $6::uuid)
 ORDER  BY created_at DESC, id DESC
 LIMIT  $7
@@ -187,7 +187,7 @@ type ListLiveNotificationsForRecipientPageParams struct {
 	TenantID              pgtype.UUID
 	RecipientMembershipID pgtype.UUID
 	StateFilter           string
-	CategoryFilter        string
+	CategoryFilter        []string
 	CursorCreatedAt       pgtype.Timestamptz
 	CursorID              pgtype.UUID
 	Limit                 int32
@@ -198,7 +198,7 @@ type ListLiveNotificationsForRecipientPageParams struct {
 // generic plan as well as a custom one walks the partial index
 // idx_notifications_recipient_live_keyset, which holds no dismissed row: the cost of a page does not
 // grow with what the recipient has dismissed. state_filter (” | unread | read) and category_filter
-// (” = none) narrow the walk.
+// (empty, never NULL = none) narrow the walk.
 func (q *Queries) ListLiveNotificationsForRecipientPage(ctx context.Context, arg ListLiveNotificationsForRecipientPageParams) ([]NotificationsNotification, error) {
 	rows, err := q.db.Query(ctx, listLiveNotificationsForRecipientPage,
 		arg.TenantID,
@@ -283,7 +283,7 @@ FROM   notifications.notifications
 WHERE  tenant_id = $1
 AND    recipient_membership_id = $2
 AND    ($3::text = '' OR state = $3)
-AND    ($4::text = '' OR category = $4)
+AND    (cardinality($4::text[]) = 0 OR category = ANY($4::text[]))
 AND    (created_at, id) < ($5::timestamptz, $6::uuid)
 ORDER  BY created_at DESC, id DESC
 LIMIT  $7
@@ -293,7 +293,7 @@ type ListNotificationsForRecipientPageParams struct {
 	TenantID              pgtype.UUID
 	RecipientMembershipID pgtype.UUID
 	StateFilter           string
-	CategoryFilter        string
+	CategoryFilter        []string
 	CursorCreatedAt       pgtype.Timestamptz
 	CursorID              pgtype.UUID
 	Limit                 int32

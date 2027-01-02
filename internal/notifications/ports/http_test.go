@@ -9,6 +9,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/notifications/app"
+	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/query"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification/notificationtest"
@@ -109,4 +112,34 @@ func TestPreferences_MuteAndReadBack(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 	require.Contains(t, out.Items, PreferenceDto{Category: "new_lead", Muted: true, Mutable: true})
 	require.Contains(t, out.Items, PreferenceDto{Category: "account_security", Muted: false, Mutable: false})
+}
+
+// PBI-103: a filter chip that stands for several categories asks for them all at once, so the server
+// filters before it cuts the page.
+func TestHandleListInbox_FiltersOnSeveralCategories(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	a := app.Application{Queries: app.Queries{ListInbox: query.NewListInboxHandler(repo)}}
+	tid, mid := uuid.NewString(), uuid.NewString()
+	for _, c := range []notification.Category{notification.CategoryLeadAssigned, notification.CategoryOrderConfirmed, notification.CategoryReminder} {
+		n, err := notification.New(notification.NewInput{
+			ID: notification.ID(ids.NewV7().String()), TenantID: tenancy.ID(tid), RecipientMembershipID: memberid.ID(mid),
+			Category: c, Title: "t", Now: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC),
+		})
+		require.NoError(t, err)
+		require.NoError(t, repo.Add(t.Context(), n))
+	}
+	claims := &jwt.Claims{MembershipID: mid, TenantID: tid, TenantSlug: "acme"}
+	ctx := tenancy.WithID(authn.WithClaims(t.Context(), claims), tenancy.ID(tid))
+	rec := httptest.NewRecorder()
+	handleListInbox(slog.New(slog.NewTextHandler(io.Discard, nil)), a).ServeHTTP(rec,
+		httptest.NewRequestWithContext(ctx, http.MethodGet, "/?category=lead_assigned&category=order_confirmed", http.NoBody))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var out ListNotificationsResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	got := []string{}
+	for _, item := range out.Items {
+		got = append(got, item.Category)
+	}
+	require.ElementsMatch(t, []string{"lead_assigned", "order_confirmed"}, got)
 }
