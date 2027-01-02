@@ -244,6 +244,9 @@ type SearchResponse struct {
 	Persons    []SearchPersonHit `json:"persons"`
 	Tenants    []SearchTenantHit `json:"tenants"`
 	HasPartial bool              `json:"has_partial"`
+	// PersonsHasMore and TenantsHasMore: the category matched more than `limit`.
+	PersonsHasMore bool `json:"persons_has_more"`
+	TenantsHasMore bool `json:"tenants_has_more"`
 }
 
 // SearchPersonHit is one persons-category match.

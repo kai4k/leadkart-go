@@ -124,6 +124,9 @@ func handleSearch(log *slog.Logger, a app.Application) http.Handler {
 			Persons:    make([]SearchPersonHit, 0, len(view.Persons)),
 			Tenants:    make([]SearchTenantHit, 0, len(view.Tenants)),
 			HasPartial: view.HasPartial,
+
+			PersonsHasMore: view.PersonsHasMore,
+			TenantsHasMore: view.TenantsHasMore,
 		}
 		for _, p := range view.Persons {
 			resp.Persons = append(resp.Persons, SearchPersonHit{
