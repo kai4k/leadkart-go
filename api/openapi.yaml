@@ -14933,6 +14933,42 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/orders/{orderId}/write-offs/{writeOffId}/reversals:
+    post:
+      x-impersonation-refused: true
+      tags: [orders]
+      summary: Reverse a write-off posted by mistake
+      description: |
+        Adds a second voucher (its own WO number) that takes the write-off back: the invoice owes the amount again.
+        Neither row is edited, and a write-off is reversed once. Gate `orders.write_offs.approve`; the order's lead
+        scope first (404 `order_not_found`).
+      x-required-permissions: [orders.write_offs.approve]
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - { name: writeOffId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReverseWriteOffRequest' }
+      responses:
+        '201':
+          description: Reversed; `id` is the reversing voucher
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatedIdResponse' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`already_reversed`, `reversal_not_reversible`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`write_off_invalid` (a reason is 10 to 1000 characters)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/crm/leads/{leadId}/lose:
     post:
       tags: [crm]
@@ -28026,6 +28062,14 @@ components:
         reason:              { type: string }
         approval_request_id: { type: string, format: uuid, description: 'Absent when it was within the poster''s own limit.' }
         issued_at:           { type: string, format: date-time }
+        reverses_id:         { type: string, format: uuid, description: 'Set on a reversal: the write-off it takes back.' }
+        reversed_by_id:      { type: string, format: uuid, description: 'Set on a write-off that has been taken back.' }
+
+    ReverseWriteOffRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 10, maxLength: 1000 }
 
     ListWriteOffsResponse:
       type: object
@@ -29273,7 +29317,7 @@ components:
       required: [date, kind, document_kind, document_id, number, narration, debit_paise, credit_paise, balance_paise]
       properties:
         date: { type: string, format: date }
-        kind: { type: string, enum: [invoice, opening, credit_note, cancellation_note, cheque_payment, refund, cheque_return, bounce_charge, write_off, receipt, advance_refund, advance_refund_reversed, application, application_reversed] }
+        kind: { type: string, enum: [invoice, opening, credit_note, cancellation_note, cheque_payment, refund, cheque_return, bounce_charge, write_off, write_off_reversed, receipt, advance_refund, advance_refund_reversed, application, application_reversed] }
         document_kind: { type: string, enum: [invoice, opening, credit_note, receipt] }
         document_id: { type: string, format: uuid }
         number: { type: string, description: 'The line''s own number as people know it; maybe empty.' }

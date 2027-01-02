@@ -357,6 +357,7 @@ SELECT a.id, a.kind, a.created_at, a.customer_lead_id, a.order_id, i.number_disp
 FROM   orders.approval_requests a
 LEFT   JOIN orders.invoices i ON i.tenant_id = a.tenant_id AND i.id = a.invoice_id
 LEFT   JOIN orders.write_offs w ON w.tenant_id = a.tenant_id AND w.id = a.write_off_id
+       AND NOT EXISTS (SELECT 1 FROM orders.write_offs r WHERE r.tenant_id = w.tenant_id AND r.reverses_id = w.id)
 WHERE  a.tenant_id = $1
 AND    a.created_at >= $2::timestamptz AND a.created_at < $3::timestamptz
 AND    (NOT $4::boolean OR a.customer_lead_id = ANY($5::uuid[]))

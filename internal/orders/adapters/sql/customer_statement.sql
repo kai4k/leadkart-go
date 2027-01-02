@@ -53,7 +53,10 @@ WITH inv AS (
     LEFT   JOIN orders.cheques q ON q.tenant_id = p.tenant_id AND q.id = p.cheque_id
     UNION ALL
     SELECT ((w.issued_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('offset_minutes')::int))::date, w.issued_at,
-           'write_off', 'invoice', i.id, '', w.number_seq, i.number_display, 0, w.amount_paise, 0, w.id
+           CASE WHEN w.reverses_id IS NULL THEN 'write_off' ELSE 'write_off_reversed' END,
+           'invoice', i.id, '', w.number_seq, i.number_display,
+           CASE WHEN w.reverses_id IS NULL THEN 0 ELSE w.amount_paise END,
+           CASE WHEN w.reverses_id IS NULL THEN w.amount_paise ELSE 0 END, 0, w.id
     FROM   inv i
     JOIN   orders.write_offs w ON w.tenant_id = i.tenant_id AND w.order_id = i.order_id
     UNION ALL

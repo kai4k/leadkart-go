@@ -587,3 +587,33 @@ func TestBulkApprove_ResendFinishesTheRestAndDecidesNothingTwice(t *testing.T) {
 	require.Equal(t, first, res.Skipped[0].ID)
 	require.ErrorIs(t, res.Skipped[0].Reason, approval.ErrInvalidTransition)
 }
+
+// TestReverseWriteOff: a reversal adds a row, the invoice owes the amount again, and a write-off is reversed once.
+func TestReverseWriteOff(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	oid := w.order()
+	posted, err := w.writeOff(oid, 40000, caller(accManager, 20))
+	require.NoError(t, err)
+	reverse := func(order order.ID, id string) (writeoff.ID, error) {
+		return command.NewReverseWriteOffHandler(fakeUoW{}, w.money, w.orders, w.writeOffs, w.numbers, now,
+			func() writeoff.ID { return writeoff.ID(uuid.NewString()) }).
+			Handle(t.Context(), command.ReverseWriteOffCommand{
+				TenantID: w.tid, OrderID: order, WriteOffID: writeoff.ID(id),
+				Reason: "posted on the wrong bill", By: caller(accManager, 20),
+			})
+	}
+
+	_, err = reverse(w.order(), posted.ID)
+	require.ErrorIs(t, err, writeoff.ErrNotFound, "another order's write-off")
+
+	rev, err := reverse(oid, posted.ID)
+	require.NoError(t, err)
+	require.Len(t, w.writeOffs.Rows, 2, "the original stays")
+	require.Zero(t, w.writeOffs.TotalFor(oid.String()))
+
+	_, err = reverse(oid, posted.ID)
+	require.ErrorIs(t, err, writeoff.ErrAlreadyReversed)
+	_, err = reverse(oid, rev.String())
+	require.ErrorIs(t, err, writeoff.ErrNotReversible)
+}

@@ -231,6 +231,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			RequestDiscountApproval: orderscommand.NewRequestDiscountApprovalHandler(tx, quotations, approvals, policyReplica, now, newApprovalID),
 			PostWriteOff: orderscommand.NewPostWriteOffHandler(tx, customerAccounts, orders, writeOffs, approvals, balances, documentNumbers, policyReplica, now,
 				newWriteOffID, newApprovalID),
+			ReverseWriteOff:             orderscommand.NewReverseWriteOffHandler(tx, customerAccounts, orders, writeOffs, documentNumbers, now, newWriteOffID),
 			DecideApproval:              decideApproval,
 			BulkApprove:                 orderscommand.NewBulkApproveHandler(decideApproval),
 			ConfirmOrder:                orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, receipts, orderMoney, enqueuer, customerAccounts, customerAccounts, policyReplica, now, func() string { return ids.NewV7().String() }).WithLicenceGate(customerStanding, policyReplica, n.Prices),

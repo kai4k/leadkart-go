@@ -479,6 +479,8 @@ type WriteOffView struct {
 	ApprovalRequestID string
 	IssuedByID        string
 	IssuedAt          time.Time
+	ReversesID        string
+	ReversedByID      string
 }
 
 // ListWriteOffsByOrderHandler reads an order's write-offs under the order's lead scope.
@@ -523,6 +525,7 @@ func (h ListWriteOffsByOrderHandler) Handle(ctx context.Context, q ListWriteOffs
 			NumberDisplay: documentnumber.Format(documentnumber.KindWriteOff, w.NumberSeq()),
 			AmountPaise:   w.AmountPaise(), Reason: w.Reason(), ApprovalRequestID: w.ApprovalRequestID(),
 			IssuedByID: w.IssuedBy().String(), IssuedAt: w.IssuedAt(),
+			ReversesID: w.ReversesID().String(), ReversedByID: w.ReversedByID().String(),
 		})
 	}
 	return pagination.BuildPage(out, size, pagination.BindTenant(pagination.ListOrdersWriteOffs, q.TenantID), func(v WriteOffView) pagination.Cursor {

@@ -42,6 +42,12 @@ func TestCustomerStatement_ClosingBalanceEqualsTheDues(t *testing.T) {
 	require.NoError(t, underOrderMoneyLock(t, b.tx, b.tid, w.OrderID(), func(ctx context.Context) error {
 		return adapters.NewWriteOffRepository(b.pool, b.tx).Add(ctx, w)
 	}))
+	rev, err := writeoff.NewReversal(w, writeoff.ReversalInput{ID: writeoff.ID(uuid.NewString()), NumberSeq: 2,
+		Reason: "posted on the wrong bill", By: b.actor, At: nowUTC()})
+	require.NoError(t, err)
+	require.NoError(t, underOrderMoneyLock(t, b.tx, b.tid, w.OrderID(), func(ctx context.Context) error {
+		return adapters.NewWriteOffRepository(b.pool, b.tx).Add(ctx, rev)
+	}))
 	onAccount := b.recordOnAccount(lead, 2_000, time.Time{})
 	_, err = b.refundAdvance(b.tx).Handle(b.ctx, command.RefundAdvanceCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor},
 		ReceiptID: onAccount.ID(), AmountPaise: 500, Method: string(payment.MethodNEFT)})

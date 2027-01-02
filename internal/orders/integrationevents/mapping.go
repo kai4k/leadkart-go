@@ -110,6 +110,16 @@ func FromDomainEvent(d any) (Event, error) {
 			InvoiceID: e.InvoiceID, NumberSeq: e.NumberSeq, AmountPaise: e.AmountPaise,
 			ApprovalRequestID: e.ApprovalRequestID, IssuedBy: e.IssuedBy.String(), IssuedAtUTC: e.IssuedAt.UTC(),
 		}, nil
+	case writeoff.ReversedEvent:
+		tid, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, err
+		}
+		return WriteOffReversedV1{
+			WriteOffID: e.WriteOffID.String(), ReversalID: e.ReversalID.String(), TenantIDClaim: tid,
+			OrderID: e.OrderID, InvoiceID: e.InvoiceID, NumberSeq: e.NumberSeq, AmountPaise: e.AmountPaise,
+			ReversedBy: e.By.String(), ReversedAtUTC: e.At.UTC(),
+		}, nil
 
 	default:
 		if ev, known, err := fromChequeEvent(d); known {

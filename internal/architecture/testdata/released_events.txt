@@ -2111,6 +2111,16 @@ orders.write_off_posted.v1 number_seq integer required
 orders.write_off_posted.v1 order_id string required
 orders.write_off_posted.v1 tenant_id string required
 orders.write_off_posted.v1 write_off_id string required
+orders.write_off_reversed.v1 $ object required
+orders.write_off_reversed.v1 amount_paise integer required
+orders.write_off_reversed.v1 invoice_id string required
+orders.write_off_reversed.v1 number_seq integer required
+orders.write_off_reversed.v1 order_id string required
+orders.write_off_reversed.v1 reversal_id string required
+orders.write_off_reversed.v1 reversed_at_utc string required
+orders.write_off_reversed.v1 reversed_by_membership_id string required
+orders.write_off_reversed.v1 tenant_id string required
+orders.write_off_reversed.v1 write_off_id string required
 people.attendance_correction_approved.v1 $ object required
 people.attendance_correction_approved.v1 business_date string required
 people.attendance_correction_approved.v1 correction_id string required

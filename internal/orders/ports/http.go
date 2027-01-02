@@ -70,6 +70,7 @@ import (
 //	POST quotations/{quotationId}/discount-approvals ask for the tip's discount (quotations.manage)
 //	POST orders/{orderId}/write-offs         write off, or ask for it  (write_offs.manage)
 //	GET  orders/{orderId}/write-offs         an order's write-offs     (invoices.read)
+//	POST orders/{orderId}/write-offs/{writeOffId}/reversals  take one back (write_offs.approve)
 //	GET  approvals?box=to_decide|mine&kind=  a box of requests         (any approvals or Orders read permission; the rule filters)
 //	GET  approvals/{approvalId}              one request               (any approvals or Orders read permission; the rule decides)
 //	POST approvals/{approvalId}/approve|reject                         (any approvals permission; the rule decides)
@@ -175,6 +176,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/quotations/{quotationId}/discount-approvals", quoteManage(handleRequestDiscountApproval(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/write-offs", writeOffsManage(handlePostWriteOff(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/write-offs", invoiceRead(handleListWriteOffs(log, a)))
+	mux.Handle("POST /api/v1/orders/orders/{orderId}/write-offs/{writeOffId}/reversals",
+		authn.RequirePermission(verifier, stampValidator, p.WriteOffs.Approve)(handleReverseWriteOff(log, a)))
 	mux.Handle("GET /api/v1/orders/approvals", authn.RejectTenantScope(ownApprovals(handleListApprovals(log, a))))
 	mux.Handle("GET /api/v1/orders/approvals/{approvalId}", authn.RejectTenantScope(ownApprovals(handleGetApproval(log, a))))
 	mux.Handle("POST /api/v1/orders/approvals/bulk-approve", authn.RejectTenantScope(approvals(handleBulkApprove(log, a))))

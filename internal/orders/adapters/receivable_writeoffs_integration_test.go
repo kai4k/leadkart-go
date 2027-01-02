@@ -98,6 +98,27 @@ func TestReceivables_AWriteOffSettlesTheBalance(t *testing.T) {
 	require.Equal(t, charge, got.ChargesPaise, "the order's receivable names it as well")
 	require.Equal(t, got.OutstandingPaise, row.OutstandingPaise, "and owes the same figure")
 
+	// reversing it puts the amount back on the invoice; the voucher stays, and it is reversed once
+	repo := adapters.NewWriteOffRepository(pool, tx)
+	reverse := func(seq int64) (*writeoff.WriteOff, error) {
+		rev, err := writeoff.NewReversal(w, writeoff.ReversalInput{
+			ID: writeoff.ID(uuid.NewString()), NumberSeq: seq, Reason: "posted on the wrong bill", By: actor, At: nowUTC(),
+		})
+		require.NoError(t, err)
+		return rev, underOrderMoneyLock(t, tx, tid, orderID.String(), func(ctx context.Context) error { return repo.Add(ctx, rev) })
+	}
+	rev, err := reverse(2)
+	require.NoError(t, err)
+	after, err := balances.ReceivableOf(ctx, tid, invID.String())
+	require.NoError(t, err)
+	require.Zero(t, after.WrittenOffPaise)
+	require.Equal(t, got.OutstandingPaise+300, after.OutstandingPaise)
+	stored, err := repo.GetByID(ctx, tid, w.ID())
+	require.NoError(t, err)
+	require.Equal(t, rev.ID(), stored.ReversedByID())
+	_, err = reverse(3)
+	require.ErrorIs(t, err, writeoff.ErrAlreadyReversed, "the unique index keeps it once")
+
 	_, err = balances.ReceivableOf(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, invID.String())
 	require.ErrorIs(t, err, query.ErrOrderReceivableNotFound, "another company reads nothing")
 }

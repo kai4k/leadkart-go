@@ -77,6 +77,8 @@ type Commands struct {
 	RequestDiscountApproval command.RequestDiscountApprovalHandler
 	// PostWriteOff writes off an unpaid balance, or asks for it above the caller's limit.
 	PostWriteOff command.PostWriteOffHandler
+	// ReverseWriteOff takes back a write-off posted by mistake.
+	ReverseWriteOff command.ReverseWriteOffHandler
 	// DecideApproval approves, rejects or withdraws a discount or write-off request.
 	DecideApproval command.DecideApprovalHandler
 	// BulkApprove approves a selection of requests, one decision each.

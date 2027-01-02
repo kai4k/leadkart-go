@@ -225,6 +225,8 @@ func describeStatementLine(l StatementLine) (number, narration string) {
 		return l.Number, on("Bounce charge on", l.Reference)
 	case "write_off":
 		return documentnumber.Format(documentnumber.KindWriteOff, l.NumberSeq), on("Written off", l.Reference)
+	case "write_off_reversed":
+		return documentnumber.Format(documentnumber.KindWriteOff, l.NumberSeq), on("Write-off reversed", l.Reference)
 	case "receipt":
 		return receipt(), on("Payment received", l.Reference)
 	case "advance_refund":

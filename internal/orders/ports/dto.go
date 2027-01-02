@@ -1061,6 +1061,11 @@ type PostWriteOffResponse struct {
 	Status string `json:"status"`
 }
 
+// ReverseWriteOffRequest is the body for POST /orders/orders/{orderId}/write-offs/{writeOffId}/reversals.
+type ReverseWriteOffRequest struct {
+	Reason string `json:"reason"`
+}
+
 // WriteOffDto is one write-off of an order.
 type WriteOffDto struct {
 	ID                string    `json:"id"`
@@ -1071,6 +1076,9 @@ type WriteOffDto struct {
 	Reason            string    `json:"reason"`
 	ApprovalRequestID string    `json:"approval_request_id,omitzero"`
 	IssuedAt          time.Time `json:"issued_at"`
+	// ReversesID is set on a reversal; ReversedByID on a write-off that has been taken back.
+	ReversesID   string `json:"reverses_id,omitzero"`
+	ReversedByID string `json:"reversed_by_id,omitzero"`
 }
 
 // ListWriteOffsResponse is the keyset envelope of an order's write-offs, oldest first.

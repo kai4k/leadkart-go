@@ -1994,6 +1994,7 @@ type OrdersWriteOff struct {
 	ApprovalRequestID     pgtype.UUID
 	CreatedByMembershipID string
 	IssuedAt              pgtype.Timestamptz
+	ReversesID            pgtype.UUID
 }
 
 // no-author: the row names who asked and who decided

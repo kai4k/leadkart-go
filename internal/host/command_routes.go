@@ -53,6 +53,7 @@ var commandIDRoutes = []string{
 	"POST /api/v1/orders/orders/{orderId}/payments",
 	"POST /api/v1/orders/orders/{orderId}/credit-notes",
 	"POST /api/v1/orders/orders/{orderId}/write-offs",
+	"POST /api/v1/orders/orders/{orderId}/write-offs/{writeOffId}/reversals",
 	"POST /api/v1/purchase/bills",
 	"POST /api/v1/purchase/bills/{billId}/variance-acceptances",
 	"POST /api/v1/purchase/bills/{billId}/cancellations",

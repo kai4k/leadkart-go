@@ -123,7 +123,7 @@ orders.schemes: id tenant_id name product_id sku product_name buy_quantity free_
 orders.target_plan_history = already a log or history table
 orders.target_plan_lines = task or sales-target planning, not a financial record (decision 1)
 orders.target_plans = task or sales-target planning, not a financial record (decision 1)
-orders.write_offs: id tenant_id order_id invoice_id number_seq amount_paise reason approval_request_id created_by_membership_id issued_at
+orders.write_offs: id tenant_id order_id invoice_id number_seq amount_paise reason approval_request_id created_by_membership_id issued_at reverses_id
 people.attendance_corrections = HR, not a financial record (decision 1)
 people.attendance_days = HR, not a financial record (decision 1)
 people.daily_reports = HR, not a financial record (decision 1)
