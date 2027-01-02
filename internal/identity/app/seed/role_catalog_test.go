@@ -157,7 +157,7 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discounts, purchaseView, marketplaceRead, salesReports, activityTeam, performanceManager, dispatchReports, crmReports),
 		role.SystemRoles.Tenant.OfficeExecutive: tasksMember,
 		role.SystemRoles.Tenant.SalesManager:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discounts, marketplaceRead, salesReports, []string{p.Orders.Schemes.Manage, p.Orders.PriceLists.Write}, activityTeam, performanceManager, crmReports),
-		role.SystemRoles.Tenant.SalesExecutive:  slices.Concat(tasksMember, ordersExec, crmExec, salesView, activityOwn, crmView),
+		role.SystemRoles.Tenant.SalesExecutive:  slices.Concat(tasksMember, ordersExec, crmExec, salesView, activityOwn, crmView, []string{p.Inventory.Catalog.Read}),
 		role.SystemRoles.Tenant.AccountsManager: slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage},
 			[]string{p.Orders.WriteOffs.Manage, p.Orders.WriteOffs.Approve},
 			[]string{p.Orders.Credit.Manage, p.Orders.Credit.Override, p.Orders.Cheques.Reconcile}, purchaseAccounts, purchaseChecker, []string{p.Inventory.Stock.Approve, p.Inventory.Stock.Block, p.Inventory.Stock.Unblock}, accountsManagerReports, stockReports),
@@ -175,7 +175,7 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		role.SystemRoles.Tenant.DispatchExecutive: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Orders.Orders.Pack, p.Inventory.Catalog.Read}, purchaseGodown),
 		role.SystemRoles.Tenant.HrManager:         slices.Concat(tasksTeam, directory, approver, []string{p.Users.Update}),
 		role.SystemRoles.Tenant.HrExecutive:       slices.Concat(tasksMember, directory),
-		role.SystemRoles.Tenant.TeamLead:          slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope, targetsSet, discounts, salesView, activityTeam, []string{p.Reports.Leaderboard.View}, crmView),
+		role.SystemRoles.Tenant.TeamLead:          slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope, targetsSet, discounts, salesView, activityTeam, []string{p.Reports.Leaderboard.View, p.Inventory.Catalog.Read}, crmView),
 	}
 	// Every tenant role additionally carries the self-service notification
 	// inbox bundle, and every non-owner role may request elevation. The
