@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -42,16 +43,29 @@ var _ jobs.LeadScanner = (*MatureLeadScannerPG)(nil)
 // MatureLeads runs the cross-tenant scan under TxScopePlatform.
 // Returns the per-lead tenant_id so the worker can dispatch reminder
 // writes under the correct tenant scope.
-func (s *MatureLeadScannerPG) MatureLeads(ctx context.Context, cutoff time.Time, limit int) ([]jobs.MatureLeadCandidate, error) {
+func (s *MatureLeadScannerPG) MatureLeads(ctx context.Context, cutoff time.Time, after jobs.MatureLeadCandidate, limit int) ([]jobs.MatureLeadCandidate, error) {
 	if limit <= 0 {
 		limit = jobs.MatureLeadScanLimit
+	}
+	var afterTenant, afterLead uuid.UUID // both nil before the first batch
+	if after.LeadID != "" {
+		var err error
+		if afterTenant, err = uuid.Parse(after.TenantID.String()); err != nil {
+			return nil, fmt.Errorf("crm mature-lead scanner: after tenant: %w", err)
+		}
+		if afterLead, err = uuid.Parse(after.LeadID.String()); err != nil {
+			return nil, fmt.Errorf("crm mature-lead scanner: after lead: %w", err)
+		}
 	}
 	var out []jobs.MatureLeadCandidate
 	err := s.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		rows, err := q.ListConvertedLeadsForMatureScanAllTenants(ctx, db.ListConvertedLeadsForMatureScanAllTenantsParams{
-			ConvertedAt: pgconv.PgRequiredTimestamp(cutoff),
-			Limit:       int32(limit), //nolint:gosec // limit is caller-controlled + capped by jobs.MatureLeadScanLimit
+			Cutoff:           pgconv.PgRequiredTimestamp(cutoff),
+			AfterTenant:      pgconv.PgUUID(afterTenant),
+			AfterConvertedAt: pgconv.PgRequiredTimestamp(after.ConvertedAt),
+			AfterLead:        pgconv.PgUUID(afterLead),
+			Batch:            int32(limit), //nolint:gosec // limit is caller-controlled + capped by jobs.MatureLeadScanLimit
 		})
 		if err != nil {
 			return fmt.Errorf("crm mature-lead scanner: query: %w", err)
