@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/drugschedule"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
@@ -41,9 +42,10 @@ func scheduleResult(s *commercesettings.Settings, classID string) ScheduleClassR
 
 // AddScheduleClassCommand adds a class to the company's list.
 type AddScheduleClassCommand struct {
-	TenantID tenancy.ID
-	Label    string
-	Reason   string
+	TenantID             tenancy.ID
+	Label                string
+	PrescriptionSchedule drugschedule.Schedule
+	Reason               string
 
 	ActorMembershipID      memberid.ID
 	ImpersonatorOperatorID string
@@ -76,7 +78,7 @@ func (h AddScheduleClassHandler) Handle(ctx context.Context, cmd AddScheduleClas
 	var out ScheduleClassResult
 	err := h.settings.UpdateByID(ctx, cmd.TenantID, func(s *commercesettings.Settings) (bool, error) {
 		if err := s.AddScheduleClass(commercesettings.AddScheduleClassInput{
-			ID: id, Label: cmd.Label, Reason: cmd.Reason,
+			ID: id, Label: cmd.Label, PrescriptionSchedule: cmd.PrescriptionSchedule, Reason: cmd.Reason,
 			Actor: commercesettings.Actor{MembershipID: cmd.ActorMembershipID, ImpersonatorOperatorID: cmd.ImpersonatorOperatorID},
 			Now:   h.now(),
 		}); err != nil {
@@ -96,7 +98,9 @@ type RenameScheduleClassCommand struct {
 	TenantID tenancy.ID
 	ClassID  string
 	Label    string
-	Reason   string
+	// PrescriptionSchedule nil keeps the class's schedule; "" clears it.
+	PrescriptionSchedule *drugschedule.Schedule
+	Reason               string
 
 	ActorMembershipID      memberid.ID
 	ImpersonatorOperatorID string
@@ -128,7 +132,7 @@ func (h RenameScheduleClassHandler) Handle(ctx context.Context, cmd RenameSchedu
 	err := h.settings.UpdateByID(ctx, cmd.TenantID, func(s *commercesettings.Settings) (bool, error) {
 		before := s.Version()
 		if err := s.RenameScheduleClass(commercesettings.RenameScheduleClassInput{
-			ID: cmd.ClassID, Label: cmd.Label, Reason: cmd.Reason,
+			ID: cmd.ClassID, Label: cmd.Label, PrescriptionSchedule: cmd.PrescriptionSchedule, Reason: cmd.Reason,
 			Actor: commercesettings.Actor{MembershipID: cmd.ActorMembershipID, ImpersonatorOperatorID: cmd.ImpersonatorOperatorID},
 			Now:   h.now(),
 		}); err != nil {

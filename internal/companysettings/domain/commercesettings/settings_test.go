@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/drugschedule"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
@@ -518,4 +519,33 @@ func TestChange_ADocPrefixIsJudgedAgainstTheIssuedSeries(t *testing.T) {
 			t.Fatalf("err = %v prefix %q", err, s.Policy().Doc.InvoicePrefix)
 		}
 	})
+}
+
+// Changing only the schedule is a change (new version); an absent schedule keeps it; a schedule
+// outside H, H1 and X is refused.
+func TestScheduleClassPrescriptionSchedule_IsChosenAndChanged(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	id := uuid.NewString()
+	add := commercesettings.AddScheduleClassInput{ID: id, Label: "Sch. H1 drugs", PrescriptionSchedule: drugschedule.OTC, Reason: "r", Actor: actor, Now: t0}
+	if fe := commercepolicy.Fields(s.AddScheduleClass(add)); !slices.Contains(fe["prescription_schedule"], commercepolicy.CodeNotAnOption) {
+		t.Fatalf("otc: %v", fe)
+	}
+	add.PrescriptionSchedule = drugschedule.ScheduleH1
+	if err := s.AddScheduleClass(add); err != nil {
+		t.Fatal(err)
+	}
+	of := func() drugschedule.Schedule {
+		c, _ := s.Policy().DrugSchedule.ScheduleClassByID(id)
+		return c.PrescriptionSchedule
+	}
+	rename := commercesettings.RenameScheduleClassInput{ID: id, Label: "Renamed", Reason: "r", Actor: actor, Now: t0}
+	if err := s.RenameScheduleClass(rename); err != nil || of() != drugschedule.ScheduleH1 {
+		t.Fatalf("absent schedule: %v, %q", err, of())
+	}
+	before, none := s.Version(), drugschedule.Schedule("")
+	rename.PrescriptionSchedule = &none
+	if err := s.RenameScheduleClass(rename); err != nil || of() != "" || s.Version() == before {
+		t.Fatalf("clear: %v, %q, version %d", err, of(), s.Version())
+	}
 }

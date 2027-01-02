@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/drugschedule"
 	"time"
 
@@ -96,7 +95,7 @@ func (h ProductPricesHandler) Handle(ctx context.Context, q ProductPricesQuery) 
 	}
 	for _, p := range rows {
 		if c, ok := w.Policy.DrugSchedule.ScheduleClassByID(p.ScheduleClassID); ok {
-			p.Schedule = commercepolicy.PrescriptionSchedule(c)
+			p.Schedule = c.PrescriptionSchedule
 		}
 		out[p.ProductID] = p
 	}

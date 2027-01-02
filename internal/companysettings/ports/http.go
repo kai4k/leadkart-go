@@ -10,6 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/drugschedule"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -347,7 +348,7 @@ func handleCreateScheduleClass(log *slog.Logger, a app.Application) http.Handler
 			return
 		}
 		out, err := a.Commands.AddScheduleClass.Handle(r.Context(), command.AddScheduleClassCommand{
-			TenantID: tid, Label: req.Label, Reason: req.Reason, ActorMembershipID: actor, ImpersonatorOperatorID: op,
+			TenantID: tid, Label: req.Label, PrescriptionSchedule: drugschedule.Schedule(req.PrescriptionSchedule), Reason: req.Reason, ActorMembershipID: actor, ImpersonatorOperatorID: op,
 		})
 		if err != nil {
 			writeCommandError(w, r, log, "create drug schedule class", err)
@@ -373,7 +374,8 @@ func handlePatchScheduleClass(log *slog.Logger, a app.Application) http.Handler 
 		}
 		out, err := a.Commands.RenameScheduleClass.Handle(r.Context(), command.RenameScheduleClassCommand{
 			TenantID: tid, ClassID: classID.String(), Label: req.Label, Reason: req.Reason,
-			ActorMembershipID: actor, ImpersonatorOperatorID: op,
+			PrescriptionSchedule: (*drugschedule.Schedule)(req.PrescriptionSchedule),
+			ActorMembershipID:    actor, ImpersonatorOperatorID: op,
 		})
 		if err != nil {
 			writeCommandError(w, r, log, "patch drug schedule class", err)
@@ -478,7 +480,7 @@ func settingsViewToDto(v *query.SettingsView) SettingsDto {
 func classesToDto(in []commercepolicy.ScheduleClass) []ScheduleClassDto {
 	out := make([]ScheduleClassDto, 0, len(in))
 	for _, c := range in {
-		out = append(out, ScheduleClassDto{ID: c.ID, Label: c.Label, Active: c.Active})
+		out = append(out, ScheduleClassDto{ID: c.ID, Label: c.Label, Active: c.Active, PrescriptionSchedule: string(c.PrescriptionSchedule)})
 	}
 	return out
 }
@@ -486,7 +488,7 @@ func classesToDto(in []commercepolicy.ScheduleClass) []ScheduleClassDto {
 func scheduleChangedDto(r command.ScheduleClassResult) ScheduleClassesDto {
 	dto := ScheduleClassesDto{PolicyVersion: r.PolicyVersion, Items: classesToDto(r.Items)}
 	if r.Class.ID != "" {
-		c := ScheduleClassDto{ID: r.Class.ID, Label: r.Class.Label, Active: r.Class.Active}
+		c := classesToDto([]commercepolicy.ScheduleClass{r.Class})[0]
 		dto.Class = &c
 	}
 	return dto

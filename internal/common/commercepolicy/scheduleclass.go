@@ -31,16 +31,15 @@ type ScheduleClass struct {
 	ID     string `json:"id"`
 	Label  string `json:"label"`
 	Active bool   `json:"active"`
+	// PrescriptionSchedule is the prescription schedule the company chose for the class: H, H1, X or none ("").
+	PrescriptionSchedule drugschedule.Schedule `json:"prescription_schedule,omitzero"`
 }
 
 // defaults is the embedded data that is specific to the market LeadKart
 // launches in. It is data, not code: another market ships another file.
 type defaults struct {
-	BusinessDayUTCOffsetMinutes int `json:"business_day_utc_offset_minutes"`
-	DrugScheduleClasses         []struct {
-		ID    string `json:"id"`
-		Label string `json:"label"`
-	} `json:"drug_schedule_classes"`
+	BusinessDayUTCOffsetMinutes int             `json:"business_day_utc_offset_minutes"`
+	DrugScheduleClasses         []ScheduleClass `json:"drug_schedule_classes"`
 }
 
 //go:embed commerce_policy_defaults.json
@@ -58,9 +57,9 @@ func defaultData() defaults { return loadDefaults() }
 
 // scheduleClasses returns a fresh copy of the default class list.
 func (d defaults) scheduleClasses() []ScheduleClass {
-	out := make([]ScheduleClass, 0, len(d.DrugScheduleClasses))
-	for _, c := range d.DrugScheduleClasses {
-		out = append(out, ScheduleClass{ID: c.ID, Label: c.Label, Active: true})
+	out := slices.Clone(d.DrugScheduleClasses)
+	for i := range out {
+		out[i].Active = true
 	}
 	return out
 }
@@ -103,20 +102,13 @@ func (d DrugSchedule) ScheduleClassByID(id string) (ScheduleClass, bool) {
 	return ScheduleClass{}, false
 }
 
-// PrescriptionSchedule is the prescription schedule (H, H1 or X) a class stands for, or "" for any other. The
-// shipped classes are known by id, so a rename keeps them; a company's own class is known by its label.
-func PrescriptionSchedule(c ScheduleClass) drugschedule.Schedule {
-	for _, d := range defaultData().DrugScheduleClasses {
-		for _, s := range []struct {
-			label    string
-			schedule drugschedule.Schedule
-		}{{"Schedule H", drugschedule.ScheduleH}, {"Schedule H1", drugschedule.ScheduleH1}, {"Schedule X", drugschedule.ScheduleX}} {
-			if d.Label == s.label && (c.ID == d.ID || SameScheduleLabel(c.Label, s.label)) {
-				return s.schedule
-			}
-		}
+// IsPrescriptionSchedule reports whether s is a schedule a class may stand for ("" is none).
+func IsPrescriptionSchedule(s drugschedule.Schedule) bool {
+	switch s {
+	case "", drugschedule.ScheduleH, drugschedule.ScheduleH1, drugschedule.ScheduleX:
+		return true
 	}
-	return ""
+	return false
 }
 
 // validateScheduleClasses checks the list as stored: each entry valid, no
@@ -132,6 +124,9 @@ func validateScheduleClasses(classes []ScheduleClass) []string {
 		}
 		if len(CheckScheduleClassLabel(c.Label)) > 0 || utf8.RuneCountInString(strings.TrimSpace(c.Label)) == 0 {
 			codes = append(codes, CodeInvalidFormat)
+		}
+		if !IsPrescriptionSchedule(c.PrescriptionSchedule) {
+			codes = append(codes, CodeNotAnOption)
 		}
 		for _, o := range classes[i+1:] {
 			// A label is unique among ACTIVE classes only: a deleted (inactive) class frees it.

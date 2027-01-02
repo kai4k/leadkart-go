@@ -23293,6 +23293,7 @@ components:
         id: { type: string, format: uuid, description: 'What a product stores; stable across renames.' }
         label: { type: string, maxLength: 40 }
         active: { type: boolean, description: 'false: the class cannot be newly set on a product; a product that already carries it keeps it (ADR 0073).' }
+        prescription_schedule: { type: string, enum: [schedule_h, schedule_h1, schedule_x], description: 'The prescription schedule the class stands for. Absent: none.' }
 
     CompanyScheduleClassesDto:
       type: object
@@ -23311,9 +23312,10 @@ components:
       description: |
         Refusals: `errors.label` (`required`, `too_long`, `too_many`, `too_small`, `out_of_range`, `invalid_kind`, `invalid_id`, `invalid_pincode_prefix`, `invalid_district`, `invalid_state`, `territory_needs_an_area`, `duplicate`, `invalid_characters`,
         `duplicate`, `too_many`), `errors.reason` (`required`, `too_long`, `too_many`, `too_small`, `out_of_range`, `invalid_kind`, `invalid_id`, `invalid_pincode_prefix`, `invalid_district`, `invalid_state`, `territory_needs_an_area`, `duplicate`,
-        `invalid_characters`).
+        `invalid_characters`), `errors.prescription_schedule` (`not_an_option`).
       properties:
         label: { type: string, maxLength: 40 }
+        prescription_schedule: { type: string, enum: ['', schedule_h, schedule_h1, schedule_x], description: 'Absent or empty: none.' }
         reason: { type: string, maxLength: 500 }
 
     PatchCompanyScheduleClassRequest:
@@ -23321,6 +23323,7 @@ components:
       required: [label, reason]
       properties:
         label: { type: string, maxLength: 40 }
+        prescription_schedule: { type: string, enum: ['', schedule_h, schedule_h1, schedule_x], description: 'Absent keeps what the class has; empty clears it.' }
         reason: { type: string, maxLength: 500 }
 
     CompanyScheduleClassStatusRequest:
