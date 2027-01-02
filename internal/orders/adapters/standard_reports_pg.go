@@ -71,6 +71,7 @@ func (r *ReportReader) ReportInvoices(ctx context.Context, tid tenancy.ID, f que
 		return q.ListReportInvoices(ctx, db.ListReportInvoicesParams{
 			TenantID: b.tenant, PeriodStart: pgconv.PgRequiredTimestamp(f.Start), PeriodEnd: pgconv.PgRequiredTimestamp(f.End),
 			RestrictLeads: f.RestrictLeads, LeadIds: b.leads, CustomerLeadID: b.customer, SellerID: b.seller, RowLimit: b.limit,
+			ScheduledOnly: f.ScheduledOnly,
 		})
 	})
 	if err != nil {

@@ -600,8 +600,9 @@ AND    i.issued_at >= $2::timestamptz AND i.issued_at < $3::timestamptz
 AND    (NOT $4::boolean OR i.customer_lead_id = ANY($5::uuid[]))
 AND    ($6::uuid IS NULL OR i.customer_lead_id = $6::uuid)
 AND    ($7::uuid IS NULL OR o.seller_membership_id = $7::uuid)
+AND    (NOT $8::boolean OR jsonb_path_exists(i.line_items, '$[*].schedule'))
 ORDER  BY i.issued_at, i.id
-LIMIT  $8
+LIMIT  $9
 `
 
 type ListReportInvoicesParams struct {
@@ -612,6 +613,7 @@ type ListReportInvoicesParams struct {
 	LeadIds        []pgtype.UUID
 	CustomerLeadID pgtype.UUID
 	SellerID       pgtype.UUID
+	ScheduledOnly  bool
 	RowLimit       int32
 }
 
@@ -639,6 +641,7 @@ func (q *Queries) ListReportInvoices(ctx context.Context, arg ListReportInvoices
 		arg.LeadIds,
 		arg.CustomerLeadID,
 		arg.SellerID,
+		arg.ScheduledOnly,
 		arg.RowLimit,
 	)
 	if err != nil {
