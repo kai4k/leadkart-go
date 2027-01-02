@@ -34,6 +34,8 @@ type OpeningReturnLine struct {
 	ProductID        string
 	Return           creditnote.Return
 	UnitTaxablePaise int64
+	// GSTRateBps is the rate the goods were billed at: an old bill's rate may differ from the product's today.
+	GSTRateBps int32
 }
 
 // MintOpeningCreditNoteCommand issues a credit note for goods billed before the books began here.
@@ -165,7 +167,8 @@ func (h MintOpeningCreditNoteHandler) mint(ctx context.Context, cmd MintOpeningC
 	return result, err
 }
 
-// price reads each line's product and batch and taxes the note on the company's and the customer's states as recorded now.
+// price reads each line's product and batch and taxes the note at the line's rate on the company's and the customer's
+// states as recorded now.
 func (h MintOpeningCreditNoteHandler) price(ctx context.Context, cmd MintOpeningCreditNoteCommand, leadID string) (creditnote.Credit, error) {
 	ids := make([]string, len(cmd.Lines))
 	for i, l := range cmd.Lines {
@@ -178,8 +181,8 @@ func (h MintOpeningCreditNoteHandler) price(ctx context.Context, cmd MintOpening
 	asks := make([]creditnote.OpeningReturn, len(cmd.Lines))
 	for i, l := range cmd.Lines {
 		p, ok := products[l.ProductID]
-		if !ok || !p.GSTRateSet {
-			return creditnote.Credit{}, &creditnote.LineError{Index: i, Field: "product_id", Err: fmt.Errorf("%w: unknown product or no GST rate", creditnote.ErrInvalid)}
+		if !ok {
+			return creditnote.Credit{}, &creditnote.LineError{Index: i, Field: "product_id", Err: fmt.Errorf("%w: unknown product", creditnote.ErrInvalid)}
 		}
 		of, found, err := h.d.Batches.ProductOfBatch(ctx, cmd.TenantID, l.Return.BatchID)
 		if err != nil {
@@ -188,7 +191,7 @@ func (h MintOpeningCreditNoteHandler) price(ctx context.Context, cmd MintOpening
 		if !found || of != l.ProductID {
 			return creditnote.Credit{}, &creditnote.LineError{Index: i, Field: "batch_id", Err: fmt.Errorf("%w: no such batch of the product", creditnote.ErrBatchNotOnLine)}
 		}
-		asks[i] = creditnote.OpeningReturn{ProductID: l.ProductID, Description: p.Name, HSN: p.HSN, GSTRateBps: p.GstRateBps, Return: l.Return, UnitTaxablePaise: l.UnitTaxablePaise}
+		asks[i] = creditnote.OpeningReturn{ProductID: l.ProductID, Description: p.Name, HSN: p.HSN, GSTRateBps: l.GSTRateBps, Return: l.Return, UnitTaxablePaise: l.UnitTaxablePaise}
 	}
 	seller, err := h.d.SupplyStates.Seller(ctx, cmd.TenantID)
 	if err != nil {

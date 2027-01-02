@@ -77,7 +77,7 @@ import (
 //	GET  receivables                        what customers owe (payments.read)
 //	GET  receivables/{invoiceId}             one receivable + reminder log (payments.read)
 //	GET  opening-receivables/{openingReceivableId}           one opening receivable (payments.read)
-//	POST opening-receivables/{openingReceivableId}/credit-notes  a return against an opening bill (orders.manage)
+//	POST opening-receivables/{openingReceivableId}/credit-notes  a return against an opening bill (write_offs.approve)
 //	PATCH opening-receivables/{openingReceivableId}          fill a bill's missing number once (customers.import)
 //	POST opening-receivables/{openingReceivableId}/cancellations  cancel a wrong entry (customers.import)
 //	POST invoices/{invoiceId}/due-date-changes  move a due date (credit.manage)
@@ -189,12 +189,14 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/receivables", paymentRead(handleListReceivables(log, a)))
 	mux.Handle("GET /api/v1/orders/receivables/{invoiceId}", paymentRead(handleGetReceivable(log, a)))
 	// opening receivables (workbook importer): what a customer owed at the cut-over
+	// its value and rate are typed from the old books, so it takes the authority that approves forgiving money
+	writeOffsApprove := authn.RequirePermission(verifier, stampValidator, p.WriteOffs.Approve)
 	mux.Handle("GET /api/v1/orders/opening-receivables/{openingReceivableId}", paymentRead(handleGetOpeningReceivable(log, a)))
 	// a bill imported without its number is completed once, by who may import the customers' open bills
 	customersImport := authn.RequirePermission(verifier, stampValidator, p.Customers.Import)
 	mux.Handle("PATCH /api/v1/orders/opening-receivables/{openingReceivableId}", customersImport(handleFillOpeningReceivable(log, a)))
 	mux.Handle("POST /api/v1/orders/opening-receivables/{openingReceivableId}/cancellations", customersImport(handleCancelOpeningReceivable(log, a)))
-	mux.Handle("POST /api/v1/orders/opening-receivables/{openingReceivableId}/credit-notes", orderManage(handleMintOpeningCreditNote(log, a)))
+	mux.Handle("POST /api/v1/orders/opening-receivables/{openingReceivableId}/credit-notes", writeOffsApprove(handleMintOpeningCreditNote(log, a)))
 	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/due-date-changes", creditManage(handleChangeDueDate(log, a)))
 	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/reminders", paymentRecord(handleLogReminder(log, a)))
 	// customer accounts: credit terms, limit and hold of one customer; the credit gate reads them at confirm

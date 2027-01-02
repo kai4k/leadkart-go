@@ -73,6 +73,14 @@ func TestPriceOpening(t *testing.T) {
 	le, ok := creditnote.IsLineError(err)
 	require.True(t, ok)
 	require.Equal(t, "unit_taxable_paise", le.Field)
+
+	for _, notASlab := range []int32{-1, 1200} {
+		ask.UnitTaxablePaise, ask.GSTRateBps = 100, notASlab
+		_, err = creditnote.PriceOpening([]creditnote.OpeningReturn{ask}, basis, rule)
+		le, ok = creditnote.IsLineError(err)
+		require.True(t, ok, "rate %d", notASlab)
+		require.Equal(t, "gst_rate_bps", le.Field)
+	}
 }
 
 // The value of returned goods is the units' own: a typed value beside them is refused.
