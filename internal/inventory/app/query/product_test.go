@@ -554,5 +554,5 @@ func (r *fakeMovementRepo) ListByReference(context.Context, tenancy.ID, string) 
 }
 
 func (r *fakeMovementRepo) ListReversed(context.Context, tenancy.ID, []stockmovement.ID) (map[stockmovement.ID]bool, error) {
-	return nil, nil
+	return map[stockmovement.ID]bool{}, nil
 }

@@ -30,6 +30,8 @@ var ErrInvalidUUID = errors.New("dispatch integrationevents: invalid uuid")
 //
 // Panics on UNKNOWN domain event type — programmer error, fail-loud
 // (mirror of crm integrationevents.FromDomainEvent rationale).
+//
+//nolint:cyclop // Switch dispatcher — one case per recognised domain event.
 func FromDomainEvent(d any) (Event, error) {
 	switch e := d.(type) {
 

@@ -278,7 +278,7 @@ func (movementsReader) ListProductMovements(context.Context, tenancy.ID, product
 }
 
 func (movementsReader) UndoneMovements(context.Context, tenancy.ID, []string) (map[string]bool, error) {
-	return nil, nil
+	return map[string]bool{}, nil
 }
 
 // LF-SB-2: every list binds its cursors to its key and the caller's tenant, so one of another tenant or another list is 400 invalid_cursor.

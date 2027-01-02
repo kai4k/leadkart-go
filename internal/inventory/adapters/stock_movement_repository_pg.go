@@ -361,7 +361,7 @@ func (r *StockMovementRepository) ListByReference(ctx context.Context, tenantID 
 	return out, err
 }
 
-// Reversed satisfies [stockmovement.Repository]: which of ids the ledger already reverses.
+// ListReversed satisfies [stockmovement.Repository]: which of ids the ledger already reverses.
 func (r *StockMovementRepository) ListReversed(ctx context.Context, tenantID tenancy.ID, ids []stockmovement.ID) (map[stockmovement.ID]bool, error) {
 	texts := make([]string, len(ids))
 	for i, id := range ids {
