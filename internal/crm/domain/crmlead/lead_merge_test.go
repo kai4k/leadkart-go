@@ -41,11 +41,17 @@ func TestConversionUndo(t *testing.T) {
 		t.Fatalf("day 8: %v", err)
 	}
 	l := depthLead(crmlead.StageConverted, now.AddDate(0, 0, -7))
+	if got := l.ConversionUndoUntil(); got.Format(time.DateOnly) != "2026-12-20" {
+		t.Fatalf("until = %s", got)
+	}
 	if l.CompleteConversionUndo(by, now) {
 		t.Fatal("completed an undo nobody asked for")
 	}
 	if err := l.RequestConversionUndo(by, now); err != nil {
 		t.Fatalf("day 7: %v", err)
+	}
+	if !l.ConversionUndoUntil().IsZero() {
+		t.Fatal("a pending undo is still offered")
 	}
 	if err := l.RequestConversionUndo(by, now); !errors.Is(err, crmlead.ErrConversionUndoPending) {
 		t.Fatalf("twice: %v", err)

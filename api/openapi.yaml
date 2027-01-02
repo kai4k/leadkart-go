@@ -25437,7 +25437,7 @@ components:
     # ===== CRM (ADR 0060) ==============================================
     CrmLeadDto:
       type: object
-      required: [id, tenant_id, stage, temperature, contact_name, phone_e164, has_drug_licence, has_gst, gst_verified, source, created_at, missing_fields, incomplete]
+      required: [id, tenant_id, stage, temperature, contact_name, phone_e164, has_drug_licence, has_gst, gst_verified, source, created_at, missing_fields, incomplete, next_stages]
       description: |
         A customer (a lead at stage `converted`) a workbook import created (`source` `imported`) may be INCOMPLETE: `phone_e164` is then null, and `missing_fields` names each gap with the actions it blocks (no `phone` blocks calling, `POST /crm/leads/{leadId}/calls` answers 422 `missing_field`; no `pincode` or `address` blocks dispatch; no `state_code` blocks quoting and invoicing). A lead at ANY stage names the gaps its actions enforce, since calling, quoting, invoicing and dispatch refuse on them at any stage (an order's customer need not be converted); `GET /crm/leads?missing=` and the counts keep the customers (stage `converted`) only. The PATCH fills a gap; a lead that has a phone keeps one.
       properties:
@@ -25450,6 +25450,8 @@ components:
         merged_into_id:              { type: string, format: uuid, description: 'Of a merged lead.' }
         conversion_undo:             { type: string, enum: [pending], description: 'Present while an undo waits for Orders.' }
         conversion_undo_failed_reason: { type: string, description: 'Why the last undo was refused.' }
+        conversion_undo_until:       { type: string, format: date, description: 'Last company day the conversion can be undone; absent when it cannot.' }
+        next_stages:                 { type: array, items: { type: string, enum: [contacted, interested, negotiation] }, description: 'The stages the stage route takes for this lead now.' }
         temperature:                 { type: string, enum: [hot, warm, cold, dead] }
         contact_name:                { type: string }
         phone_e164:                  { type: [string, 'null'], description: 'BRD §5 — +91 followed by 10 digits. Null only for an imported customer without a phone.' }
