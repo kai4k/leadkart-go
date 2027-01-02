@@ -926,6 +926,9 @@ func (p Profile) trimmed() Profile {
 	p.Campaign = strings.TrimSpace(p.Campaign)
 	p.Extra.PanNumber = strings.ToUpper(strings.TrimSpace(p.Extra.PanNumber))
 	p.Extra.Email = strings.TrimSpace(p.Extra.Email)
+	// A recorded registration number is the registration: the list filters read these flags.
+	p.HasGst = p.HasGst || p.GSTIN != ""
+	p.HasDrugLicence = p.HasDrugLicence || p.DrugLicenceNumbers != ""
 	return p
 }
 
