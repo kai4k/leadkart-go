@@ -32,7 +32,8 @@ type ListExport[T, Q any] struct { // arch-test:bare-any-generic — T is a list
 	Note Note
 	// Request is the list's own parser; it writes the problem itself when it refuses.
 	Request func(http.ResponseWriter, *http.Request) (Q, bool)
-	// Count reads at most limit rows of the list; it refuses an over-cap list before a request is stored.
+	// Count reads at most limit rows of the list; it refuses an over-cap list before a request is stored. nil counts
+	// by walking the list's own pages.
 	Count func(ctx context.Context, q Q, limit int) (int, error)
 	// Refusal maps an error of Count to the [*Refusal] the list answers; nil keeps the error.
 	Refusal func(error) error
@@ -55,7 +56,13 @@ func (x ListExport[T, Q]) Handler(ex *Exporter, requests Requester) http.Handler
 			Route: x.Route, Name: x.Name, Formats: []Format{FormatCSV, FormatXLSX},
 			List: x.Spec, TextParams: x.TextParams, Note: x.Note,
 			Probe: func(ctx context.Context, limit int) (int, error) {
-				n, err := x.Count(ctx, list, limit)
+				var n int
+				var err error
+				if x.Count != nil {
+					n, err = x.Count(ctx, list, limit)
+				} else {
+					err = x.walk(r.URL.Query())(ctx, func(T) bool { n++; return n < limit })
+				}
 				if err != nil && x.Refusal != nil {
 					err = x.Refusal(err)
 				}
