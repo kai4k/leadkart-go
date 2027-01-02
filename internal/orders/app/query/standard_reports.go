@@ -192,6 +192,9 @@ func saleLines(d *ReportSaleDoc, offset int) ([]SaleRow, error) {
 		}
 		r := row(it)
 		r.ProductID, r.HSN = c.ProductID, c.HSN
+		if c.Description != "" {
+			r.Product = c.Description
+		}
 		for _, ret := range c.Returns {
 			r.Returned += ret.Qty
 		}

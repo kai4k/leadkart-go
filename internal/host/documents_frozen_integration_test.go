@@ -172,7 +172,7 @@ func TestHTTP_SalesReprintsKeepTheOpeningBillNote(t *testing.T) {
 
 	minted := f.AuthedJSON(t, http.MethodPost, "/api/v1/orders/opening-receivables/"+bill.ID+"/credit-notes", tok,
 		ordersports.MintOpeningCreditNoteRequest{Reason: "expired stock", Lines: []ordersports.MintOpeningCreditNoteLineRequest{{
-			ProductID: productID, BatchID: batchID, Qty: 2, Condition: "expired", UnitTaxablePaise: 5000}}})
+			ProductID: productID, BatchID: batchID, Qty: 2, Condition: "expired", UnitTaxablePaise: 5000, GSTRateBps: new(int32(500))}}})
 	f.WantStatus(t, "credit the opening bill", minted, http.StatusCreated)
 	noteID := hosttest.DecodeInto[ordersports.MintCreditNoteResponse](t, minted.Body).CreditNoteID
 

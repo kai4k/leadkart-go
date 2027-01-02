@@ -419,6 +419,8 @@ func (h ReceiveGoodsReceiptHandler) write(ctx context.Context, judged []judgedLi
 type BatchQuantity struct {
 	BatchID  batch.ID
 	Quantity int64
+	// CostPaise is what a cancelled receipt's units came in at in total; no other request carries it.
+	CostPaise int64
 }
 
 // ReturnDebitNoteGoodsCommand is Purchase's request to send a debit note's quarantined units back to the maker.
@@ -507,16 +509,17 @@ func perBatch(returns []BatchQuantity) ([]BatchQuantity, error) {
 	if len(returns) == 0 {
 		return nil, fmt.Errorf("%w: a debit note request names no batch", batch.ErrInvalid)
 	}
-	sum := map[batch.ID]int64{}
+	sum := map[batch.ID]BatchQuantity{}
 	for _, r := range returns {
 		if r.Quantity <= 0 {
 			return nil, fmt.Errorf("%w: quantity must be > 0 (got %d)", batch.ErrInvalid, r.Quantity)
 		}
-		sum[r.BatchID] += r.Quantity
+		s := sum[r.BatchID]
+		sum[r.BatchID] = BatchQuantity{BatchID: r.BatchID, Quantity: s.Quantity + r.Quantity, CostPaise: s.CostPaise + r.CostPaise}
 	}
 	out := make([]BatchQuantity, 0, len(sum))
-	for id, q := range sum {
-		out = append(out, BatchQuantity{BatchID: id, Quantity: q})
+	for _, s := range sum {
+		out = append(out, s)
 	}
 	slices.SortFunc(out, func(a, b BatchQuantity) int { return cmp.Compare(a.BatchID, b.BatchID) })
 	return out, nil

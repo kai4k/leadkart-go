@@ -155,6 +155,8 @@ func (h SalesRegisterHandler) complete(ctx context.Context, q SalesRegisterQuery
 	for i := range rows {
 		sellers[i] = rows[i].SellerID
 	}
+	// a note against an opening bill has no seller
+	sellers = slices.DeleteFunc(sellers, func(id string) bool { return id == "" })
 	slices.Sort(sellers)
 	names, err := h.names.MemberNames(ctx, q.TenantID, slices.Compact(sellers))
 	if err != nil {

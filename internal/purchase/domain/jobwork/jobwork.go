@@ -55,10 +55,11 @@ func (i ID) String() string { return string(i) }
 // State is whether goods are still with the job worker.
 type State string
 
-// The two states; they match the CHECK of purchase.jobwork_challans.state.
+// The states; they match the CHECK of purchase.jobwork_challans.state.
 const (
-	StateOpen   State = "open"
-	StateClosed State = "closed"
+	StateOpen      State = "open"
+	StateClosed    State = "closed"
+	StateCancelled State = "cancelled"
 )
 
 // GoodsType is the ITC-04 "type of goods" of a line: inputs or capital goods.
@@ -126,6 +127,9 @@ type Receipt struct {
 	FGQty           int64         `json:"fg_qty"`
 	GRNID           string        `json:"grn_id,omitempty"` // the goods receipt that took the finished goods in, if any
 	RecordedAt      time.Time     `json:"recorded_at"`
+	CancelledAt     *time.Time    `json:"cancelled_at,omitzero"` // set when the receipt is cancelled
+	CancelReason    string        `json:"cancel_reason,omitempty"`
+	CancelledBy     string        `json:"cancelled_by,omitempty"`
 }
 
 // ReceiptInput is the input of [Challan.ReceiveBack].
@@ -158,22 +162,23 @@ type NewInput struct {
 
 // Challan is the aggregate root.
 type Challan struct {
-	parties     company.Parties
-	id          ID
-	tenantID    tenancy.ID
-	numberSeq   int64
-	jobWorkerID string
-	challanDate time.Time
-	purpose     string
-	state       State
-	lines       []Line
-	receipts    []Receipt
-	totalValue  int64
-	version     int64
-	createdAt   time.Time
-	updatedAt   time.Time
-	createdBy   memberid.ID
-	events      []Event
+	cancellation Cancellation
+	parties      company.Parties
+	id           ID
+	tenantID     tenancy.ID
+	numberSeq    int64
+	jobWorkerID  string
+	challanDate  time.Time
+	purpose      string
+	state        State
+	lines        []Line
+	receipts     []Receipt
+	totalValue   int64
+	version      int64
+	createdAt    time.Time
+	updatedAt    time.Time
+	createdBy    memberid.ID
+	events       []Event
 }
 
 // New constructs an open challan.
@@ -258,6 +263,9 @@ func buildLines(in []LineInput) ([]Line, int64, error) {
 
 // ReceiveBack records a receipt: it takes returned and consumed quantities off the lines' balances.
 func (c *Challan) ReceiveBack(in ReceiptInput, now time.Time) error {
+	if c.state == StateCancelled {
+		return ErrCancelled
+	}
 	if c.state == StateClosed {
 		return ErrClosed
 	}
@@ -333,26 +341,27 @@ func applyReceiptLines(lines []Line, receipt []ReceiptLine) ([]Line, error) {
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
-	ID          ID
-	TenantID    tenancy.ID
-	NumberSeq   int64
-	JobWorkerID string
-	ChallanDate time.Time
-	Purpose     string
-	State       State
-	Lines       []Line
-	Receipts    []Receipt
-	TotalValue  int64
-	Version     int64
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	CreatedBy   memberid.ID
-	Parties     company.Parties
+	ID           ID
+	TenantID     tenancy.ID
+	NumberSeq    int64
+	JobWorkerID  string
+	ChallanDate  time.Time
+	Purpose      string
+	State        State
+	Lines        []Line
+	Receipts     []Receipt
+	TotalValue   int64
+	Version      int64
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	CreatedBy    memberid.ID
+	Parties      company.Parties
+	Cancellation Cancellation
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *Challan {
-	return &Challan{parties: s.Parties, id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, jobWorkerID: s.JobWorkerID, challanDate: s.ChallanDate,
+	return &Challan{cancellation: s.Cancellation, parties: s.Parties, id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, jobWorkerID: s.JobWorkerID, challanDate: s.ChallanDate,
 		purpose: s.Purpose, state: s.State, lines: s.Lines, receipts: s.Receipts, totalValue: s.TotalValue, version: s.Version,
 		createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, createdBy: s.CreatedBy}
 }

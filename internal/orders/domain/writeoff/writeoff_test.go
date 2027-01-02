@@ -52,3 +52,30 @@ func TestCheckWithinOutstanding(t *testing.T) {
 	require.ErrorIs(t, writeoff.CheckWithinOutstanding(0, 1), writeoff.ErrExceedsOutstanding)
 	require.ErrorIs(t, writeoff.CheckWithinOutstanding(100, 0), writeoff.ErrInvalid)
 }
+
+func TestNewReversal(t *testing.T) {
+	t.Parallel()
+	of, err := writeoff.New(input())
+	require.NoError(t, err)
+	at := of.IssuedAt().Add(time.Hour)
+	rev, err := writeoff.NewReversal(of, writeoff.ReversalInput{ID: "w-2", NumberSeq: 2, Reason: "  posted on the wrong bill ", By: "boss", At: at})
+	require.NoError(t, err)
+	require.Equal(t, of.ID(), rev.ReversesID())
+	require.Equal(t, of.AmountPaise(), rev.AmountPaise())
+	require.Equal(t, of.InvoiceID(), rev.InvoiceID())
+	require.Equal(t, "posted on the wrong bill", rev.Reason())
+	require.Equal(t, []writeoff.Event{writeoff.ReversedEvent{
+		WriteOffID: of.ID(), ReversalID: "w-2", TenantID: "t-1", OrderID: "o-1", InvoiceID: "i-1",
+		NumberSeq: 2, AmountPaise: 4500, Reason: "posted on the wrong bill", By: "boss", At: at,
+	}}, rev.PullEvents())
+
+	good := writeoff.ReversalInput{ID: "w-3", NumberSeq: 3, Reason: "posted on the wrong bill", By: "boss", At: at}
+	_, err = writeoff.NewReversal(rev, good)
+	require.ErrorIs(t, err, writeoff.ErrNotReversible)
+	_, err = writeoff.NewReversal(writeoff.UnmarshalFromDB(writeoff.Snapshot{ID: "w-1", ReversedByID: "w-2"}), good)
+	require.ErrorIs(t, err, writeoff.ErrAlreadyReversed)
+	short := good
+	short.Reason = "oops"
+	_, err = writeoff.NewReversal(of, short)
+	require.ErrorIs(t, err, writeoff.ErrInvalid)
+}

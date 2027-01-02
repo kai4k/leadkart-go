@@ -92,7 +92,7 @@ func (m *OrderMoney) ListChequesInHandForOrder(ctx context.Context, tid tenancy.
 }
 
 // PaymentReferenceTaken reports whether a payment of the company has the reference already, compared as stored (one
-// probe of uq_orders_payments_external_reference). An empty reference is never taken. Joins the caller's transaction when
+// probe of uq_orders_payments_reference_round). An empty reference is never taken. Joins the caller's transaction when
 // there is one; a cancel reads it before any lock, so it runs on its own.
 func (m *OrderMoney) PaymentReferenceTaken(ctx context.Context, tid tenancy.ID, reference string) (bool, error) {
 	if reference == "" {

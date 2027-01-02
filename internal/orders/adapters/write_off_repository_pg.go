@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -33,6 +34,9 @@ func NewWriteOffRepository(pool *pgxpool.Pool, tx *pg.Transactor) *WriteOffRepos
 }
 
 var _ writeoff.Repository = (*WriteOffRepository)(nil)
+
+// uqWriteOffReverses is the index that keeps a write-off reversed once.
+const uqWriteOffReverses = "uq_orders_write_offs_reverses"
 
 // Add inserts the write-off, refreshes the order's receivable and drains the event, in one tx: the
 // one on ctx when there is one.
@@ -67,8 +71,12 @@ func (r *WriteOffRepository) addOnTx(ctx context.Context, tx pgx.Tx, w *writeoff
 		ID: ip, TenantID: tp, OrderID: op, InvoiceID: inv, NumberSeq: w.NumberSeq(),
 		AmountPaise: w.AmountPaise(), Reason: w.Reason(),
 		ApprovalRequestID: pgUUIDFromStringOrNull(w.ApprovalRequestID()), CreatedByMembershipID: by,
-		IssuedAt: pgconv.PgRequiredTimestamp(w.IssuedAt()),
+		IssuedAt:   pgconv.PgRequiredTimestamp(w.IssuedAt()),
+		ReversesID: pgUUIDFromStringOrNull(w.ReversesID().String()),
 	}); err != nil {
+		if isUniqueViolation(err, uqWriteOffReverses) {
+			return fmt.Errorf("orders repo: insert write-off: %w: %w", writeoff.ErrAlreadyReversed, err)
+		}
 		return fmt.Errorf("orders repo: insert write-off: %w", err)
 	}
 	if err := refreshReceivable(ctx, tx, tp, op); err != nil {
@@ -107,16 +115,43 @@ func (r *WriteOffRepository) ListByOrder(ctx context.Context, tid tenancy.ID, or
 			return fmt.Errorf("orders repo: list write-offs: %w", qerr)
 		}
 		for _, row := range rows {
-			out = append(out, writeoff.UnmarshalFromDB(writeoff.Snapshot{
-				ID: writeoff.ID(stringFromPgUUID(row.ID)), TenantID: tid, OrderID: stringFromPgUUID(row.OrderID),
-				InvoiceID: stringFromPgUUID(row.InvoiceID), NumberSeq: row.NumberSeq, AmountPaise: row.AmountPaise,
-				Reason: row.Reason, ApprovalRequestID: stringFromPgUUID(row.ApprovalRequestID),
-				IssuedBy: memberid.ID(stringFromPgUUID(row.CreatedByMembershipID)), IssuedAt: pgconv.TimeFromPg(row.IssuedAt),
-			}))
+			out = append(out, writeOffFromRow(tid, db.GetWriteOffByIDRow(row)))
 		}
 		return nil
 	})
 	return out, err
+}
+
+// GetByID satisfies [writeoff.Repository].
+func (r *WriteOffRepository) GetByID(ctx context.Context, tid tenancy.ID, id writeoff.ID) (*writeoff.WriteOff, error) {
+	tp, ip, err := tenantAndID(tid, id.String())
+	if err != nil {
+		return nil, err
+	}
+	var out *writeoff.WriteOff
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tid), func(ctx context.Context, tx pgx.Tx) error {
+		row, qerr := r.q.WithTx(tx).GetWriteOffByID(ctx, db.GetWriteOffByIDParams{TenantID: tp, ID: ip})
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			return writeoff.ErrNotFound
+		}
+		if qerr != nil {
+			return fmt.Errorf("orders repo: get write-off: %w", qerr)
+		}
+		out = writeOffFromRow(tid, row)
+		return nil
+	})
+	return out, err
+}
+
+func writeOffFromRow(tid tenancy.ID, row db.GetWriteOffByIDRow) *writeoff.WriteOff {
+	return writeoff.UnmarshalFromDB(writeoff.Snapshot{
+		ID: writeoff.ID(stringFromPgUUID(row.ID)), TenantID: tid, OrderID: stringFromPgUUID(row.OrderID),
+		InvoiceID: stringFromPgUUID(row.InvoiceID), NumberSeq: row.NumberSeq, AmountPaise: row.AmountPaise,
+		Reason: row.Reason, ApprovalRequestID: stringFromPgUUID(row.ApprovalRequestID),
+		IssuedBy: memberid.ID(stringFromPgUUID(row.CreatedByMembershipID)), IssuedAt: pgconv.TimeFromPg(row.IssuedAt),
+		ReversesID:   writeoff.ID(stringFromPgUUID(row.ReversesID)),
+		ReversedByID: writeoff.ID(stringFromPgUUID(row.ReversedByID)),
+	})
 }
 
 // CountByOrder satisfies [writeoff.Repository]: how many write-offs the order has, through the

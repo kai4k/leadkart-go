@@ -16,7 +16,7 @@ import (
 // AddMany satisfies [supplier.Repository]: the suppliers of one workbook import chunk, all of tenantID,
 // in ONE multi-row INSERT ... SELECT FROM unnest (InsertSuppliers; ADR 0080: never COPY), joining the
 // chunk's transaction when ctx carries one, else its own tenant transaction. Their Registered events drain
-// as one batched integration event, in the same transaction. A second live supplier of a GSTIN is
+// as one batched integration event, in the same transaction. A second supplier of a GSTIN is
 // [supplier.ErrGSTINTaken], a key already on a supplier [supplier.ErrSourceKeyTaken].
 func (r *SupplierRepository) AddMany(ctx context.Context, tenantID tenancy.ID, ss []*supplier.Supplier) error {
 	if len(ss) == 0 {
@@ -28,7 +28,7 @@ func (r *SupplierRepository) AddMany(ctx context.Context, tenantID tenancy.ID, s
 	}
 	return runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		if err := r.q.WithTx(tx).InsertSuppliers(ctx, rows); err != nil {
-			if isUnique(err, uqLiveGSTIN) {
+			if isUnique(err, uqGSTIN) {
 				return supplier.ErrGSTINTaken
 			}
 			if isUnique(err, uqSourceKey) {
@@ -93,9 +93,9 @@ func insertSuppliersParams(tenantID tenancy.ID, ss []*supplier.Supplier) (db.Ins
 	return rows, nil
 }
 
-// ListLiveGSTINs satisfies [supplier.Repository]: the GSTINs among gstins a live supplier of tenantID
+// ListGSTINHolders satisfies [supplier.Repository]: the GSTINs among gstins a supplier of tenantID
 // holds, with its id; it joins the transaction on ctx.
-func (r *SupplierRepository) ListLiveGSTINs(ctx context.Context, tenantID tenancy.ID, gstins []string) (map[string]supplier.ID, error) {
+func (r *SupplierRepository) ListGSTINHolders(ctx context.Context, tenantID tenancy.ID, gstins []string) (map[string]supplier.ID, error) {
 	out := map[string]supplier.ID{}
 	if len(gstins) == 0 {
 		return out, nil
@@ -105,9 +105,9 @@ func (r *SupplierRepository) ListLiveGSTINs(ctx context.Context, tenantID tenanc
 		return nil, fmt.Errorf("supplier repo: %w", err)
 	}
 	err = runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := r.q.WithTx(tx).ListLiveSupplierGSTINs(ctx, db.ListLiveSupplierGSTINsParams{TenantID: tid, Gstins: gstins})
+		rows, err := r.q.WithTx(tx).ListSupplierGSTINs(ctx, db.ListSupplierGSTINsParams{TenantID: tid, Gstins: gstins})
 		if err != nil {
-			return fmt.Errorf("supplier repo: live gstins: %w", err)
+			return fmt.Errorf("supplier repo: gstins: %w", err)
 		}
 		for _, row := range rows {
 			out[row.Gstin] = supplier.ID(pgconv.UUIDFromPg(row.ID).String())

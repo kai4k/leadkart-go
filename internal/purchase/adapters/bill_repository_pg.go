@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
+	"slices"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -160,6 +162,36 @@ func (r *BillRepository) ListLiveByReceipts(ctx context.Context, tenantID tenanc
 	return out, err
 }
 
+// ListInvoices answers which of the suppliers' invoices with one of the keys have a live bill.
+func (r *BillRepository) ListInvoices(ctx context.Context, tenantID tenancy.ID, supplierIDs, invoiceKeys []string) ([]bill.Invoice, error) {
+	var out []bill.Invoice
+	if len(supplierIDs) == 0 || len(invoiceKeys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	sups, err := pgconv.ParseUUIDs("supplier id", supplierIDs)
+	if err != nil {
+		return nil, err
+	}
+	err = runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListBilledInvoices(ctx, db.ListBilledInvoicesParams{TenantID: tid, InvoiceKeys: invoiceKeys, SupplierIds: sups})
+		if qerr != nil {
+			return fmt.Errorf("bill repo: list invoices: %w", qerr)
+		}
+		for _, row := range rows {
+			out = append(out, bill.Invoice{SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), Key: row.InvoiceKey, FiscalYear: row.FiscalYear})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ExistsInvoice reports whether the supplier's invoice was already entered in the fiscal year.
 func (r *BillRepository) ExistsInvoice(ctx context.Context, tenantID tenancy.ID, supplierID, invoiceKey, fiscalYear string) (bool, error) {
 	var entered bool
@@ -228,6 +260,12 @@ func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id
 				}
 				cancelledBy = pgconv.PgUUID(parsed)
 			}
+			events := b.PullEvents()
+			if slices.ContainsFunc(events, func(e bill.Event) bool { _, revised := e.(bill.Revised); return revised }) {
+				if perr := r.revise(ctx, tx, uid, tid, b); perr != nil {
+					return perr
+				}
+			}
 			if perr := r.q.WithTx(tx).UpdateBillState(ctx, db.UpdateBillStateParams{
 				ID: pgconv.PgUUID(uid), TenantID: pgconv.PgUUID(tid), Review: string(b.Review()), PaidPaise: b.Paid(), DebitedPaise: b.Debited(),
 				OutstandingPaise: b.Outstanding(), Version: b.Version(), UpdatedAt: pgconv.PgRequiredTimestamp(b.UpdatedAt()),
@@ -237,7 +275,7 @@ func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id
 			}); perr != nil {
 				return fmt.Errorf("bill repo: update: %w", perr)
 			}
-			return drainEvents(ctx, tx, tenantID, toAny(b.PullEvents()))
+			return drainEvents(ctx, tx, tenantID, toAny(events))
 		})
 }
 
@@ -273,6 +311,10 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 	if err := json.Unmarshal(row.Supplier, &supplierParty); err != nil {
 		return nil, fmt.Errorf("bill repo: supplier: %w", err)
 	}
+	var revisedBy []memberid.ID
+	for _, id := range row.RevisedByMembershipIds {
+		revisedBy = append(revisedBy, optionalMembership(id))
+	}
 	return bill.UnmarshalFromDB(bill.Snapshot{Supplier: supplierParty,
 		ID: bill.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), InvoiceNo: row.InvoiceNo,
@@ -283,9 +325,50 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 		Taxable: row.TaxablePaise, RoundOff: row.RoundOffPaise, Charges: charges, Discount: row.DiscountPaise,
 		ChargesTaxable: row.ChargesTaxablePaise, ChargesExempt: row.ChargesExemptPaise, TCS: row.TcsPaise, Paid: row.PaidPaise, Debited: row.DebitedPaise, Outstanding: row.OutstandingPaise,
 		VarianceAcceptedBy: optionalMembership(row.VarianceAcceptedByMembershipID), VarianceAcceptedAt: pgconv.TimeFromPg(row.VarianceAcceptedAt),
-		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
+		RevisedBy: revisedBy,
+		Version:   row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		Status:    bill.Status(row.Status), Cancellation: bill.Cancellation{Reason: row.CancelReason,
 			By: optionalMembership(row.CancelledByMembershipID), At: pgconv.TimeFromPg(row.CancelledAt)},
 	}), nil
+}
+
+// revise writes what a held bill entered again changed.
+func (r *BillRepository) revise(ctx context.Context, tx pgx.Tx, id, tid uuid.UUID, b *bill.Bill) error {
+	by := []pgtype.UUID{} // not nil: the column is NOT NULL
+	for _, m := range b.RevisedBy() {
+		id, err := parseID("revised_by", m.String())
+		if err != nil {
+			return err
+		}
+		by = append(by, pgconv.PgUUID(id))
+	}
+	lines, err := marshalJSON(b.Lines())
+	if err != nil {
+		return err
+	}
+	charges, err := marshalJSON(append([]bill.Charge{}, b.Charges()...))
+	if err != nil {
+		return err
+	}
+	supplierParty, err := marshalJSON(b.Supplier())
+	if err != nil {
+		return err
+	}
+	tax := b.Tax()
+	err = r.q.WithTx(tx).ReviseBill(ctx, db.ReviseBillParams{
+		ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), InvoiceNo: b.InvoiceNo(), InvoiceKey: b.InvoiceKey(), FiscalYear: b.FiscalYear(),
+		BillDate: pgconv.PgDate(b.BillDate()), DueOn: pgconv.PgDate(b.DueOn()), ItcEligible: b.ITCEligible(),
+		SupplierState: b.SupplierState(), CompanyState: b.CompanyState(), Lines: lines, TaxablePaise: b.Taxable(),
+		CgstPaise: tax.CGST, SgstPaise: tax.SGST, IgstPaise: tax.IGST, RoundOffPaise: b.RoundOff(), TotalPaise: b.Total(),
+		Charges: charges, DiscountPaise: b.Discount(), ChargesTaxablePaise: b.ChargesTaxable(), ChargesExemptPaise: b.ChargesExempt(), TcsPaise: b.TCS(),
+		Supplier: supplierParty, RevisedByMembershipIds: by,
+	})
+	if isUnique(err, uqBillInvoice) {
+		return bill.ErrDuplicate
+	}
+	if err != nil {
+		return fmt.Errorf("bill repo: revise: %w", err)
+	}
+	return nil
 }

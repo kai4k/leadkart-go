@@ -242,9 +242,10 @@ func handleGetPermissionRequest(log *slog.Logger, a app.Application) http.Handle
 // the same visibility rule: the requester and anyone who may deny the request
 // see it; everyone else, and a missing id, get the same not-found.
 func readPermissionRequestDto(ctx context.Context, a app.Application, tid tenancy.ID, id permissionrequest.ID) (PermissionRequestDto, error) {
-	if err := a.Commands.AuthorizePermissionRequestView.Handle(ctx, command.AuthorizePermissionRequestViewCommand{
+	canApprove, err := a.Commands.AuthorizePermissionRequestView.Handle(ctx, command.AuthorizePermissionRequestViewCommand{
 		TenantID: tid, RequestID: id, Actor: query.AuthorityFrom(ctx),
-	}); err != nil {
+	})
+	if err != nil {
 		return PermissionRequestDto{}, err
 	}
 	view, err := a.Queries.GetPermissionRequest.Handle(ctx,
@@ -252,7 +253,9 @@ func readPermissionRequestDto(ctx context.Context, a app.Application, tid tenanc
 	if err != nil {
 		return PermissionRequestDto{}, err
 	}
-	return projectPermissionRequestViewToDto(view), nil
+	dto := projectPermissionRequestViewToDto(view)
+	dto.CanApprove = &canApprove
+	return dto, nil
 }
 
 // isPermissionRequestHidden reports the read's own "not yours or not there".

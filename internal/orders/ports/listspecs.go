@@ -5,6 +5,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"slices"
 )
 
 // ListSpecs are the orders module's lists in the one list-key namespace (ADR 0089, list sort and
@@ -15,7 +16,7 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its other lists join as they
 // adopt the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec, receivablesSpec, customersSpec, invoicesSpec, salesRegisterSpec,
+	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec, receivablesSpec, customersSpec, invoicesSpec, salesRegisterSpec, gstr1Spec, gstr3bSpec,
 		salesLinesSpec, salesBatchesSpec, scheduledDrugSalesSpec, collectionsSpec, ageingSpec, approvalsReportSpec, chequeBouncesSpec}
 }
 
@@ -247,6 +248,37 @@ var salesRegisterSpec = &listquery.ListSpec{
 		"group":   listquery.Enum("customer", "seller", "place_of_supply", "document"),
 		"compare": listquery.Enum(tablehttp.ComparePreviousPeriod, tablehttp.ComparePreviousYear),
 	},
+}
+
+// gstr1Spec and gstr3bSpec are the GST returns on screen: a column of any table sorts, the screen
+// refusing one its table does not have.
+var (
+	gstr1Spec = gstReturnSpec("gstr-1", "gstr-1-returns", []string{
+		string(query.SectionSummary), string(query.SectionB2B), string(query.SectionB2CL), string(query.SectionB2CS),
+		string(query.SectionCDNR), string(query.SectionCDNUR), string(query.SectionNil), string(query.SectionHSNB2B),
+		string(query.SectionHSNB2C), string(query.SectionDocs),
+	},
+		tablehttp.ReportSorts(summaryColumns()), tablehttp.ReportSorts(b2bColumns()), tablehttp.ReportSorts(b2clColumns()),
+		tablehttp.ReportSorts(b2csColumns()), tablehttp.ReportSorts(cdnrColumns()), tablehttp.ReportSorts(cdnurColumns()),
+		tablehttp.ReportSorts(nilColumns()), tablehttp.ReportSorts(hsnColumns()), tablehttp.ReportSorts(docColumns()))
+	gstr3bSpec = gstReturnSpec("gstr-3b", "gstr-3b-returns", []string{section31, section32},
+		tablehttp.ReportSorts(row31Columns()), tablehttp.ReportSorts(row32Columns()))
+)
+
+func gstReturnSpec(key, path string, sections []string, tables ...[]listquery.SortOption) *listquery.ListSpec {
+	var sorts []listquery.SortOption
+	for _, o := range slices.Concat(tables...) {
+		if !slices.ContainsFunc(sorts, func(have listquery.SortOption) bool { return have.Sort == o.Sort }) {
+			sorts = append(sorts, o)
+		}
+	}
+	return &listquery.ListSpec{
+		Key: "reports." + key, Route: "GET /api/v1/orders/reports/" + path, Sorts: sorts,
+		Filters: []string{"from", "to", "section"},
+		URLValues: map[string]listquery.Param{
+			"from": listquery.Date(), "to": listquery.Date(), "section": listquery.Enum(sections...),
+		},
+	}
 }
 
 // standardReportSpec is the spec of a PBI-34 report: every column sorts it; a saved view keeps its

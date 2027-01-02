@@ -56,8 +56,13 @@ func (r *PaymentRepository) addOnTx(ctx context.Context, tx pgx.Tx, p *payment.P
 	rows, err := q.InsertPayment(ctx, params)
 	if err != nil {
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_orders_payments_external_reference" {
-			return payment.ErrAlreadyExistsForExternalReference
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			switch pgErr.ConstraintName {
+			case "uq_orders_payments_reference_round":
+				return payment.ErrAlreadyExistsForExternalReference
+			case "uq_orders_payments_reverses":
+				return payment.ErrAlreadyReversed
+			}
 		}
 		return fmt.Errorf("orders repo: insert payment: %w", err)
 	}
@@ -75,7 +80,7 @@ func (r *PaymentRepository) GetByID(ctx context.Context, tenantID tenancy.ID, id
 		return nil, fmt.Errorf("orders repo: parse payment id %q: %w", id, err)
 	}
 	var out *payment.Payment
-	err = r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenancy.ID(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		row, gerr := r.q.WithTx(tx).GetPaymentByID(ctx, pgconv.PgUUID(lid))
 		if gerr != nil {
 			if errors.Is(gerr, pgx.ErrNoRows) {
@@ -152,12 +157,21 @@ func insertPaymentParams(p *payment.Payment) (db.InsertPaymentParams, error) {
 		}
 		chequeID = pgconv.PgUUID(cid)
 	}
+	var reverses pgtype.UUID
+	if of := p.ReversesPaymentID(); !of.IsZero() {
+		rid, perr := uuid.Parse(of.String())
+		if perr != nil {
+			return db.InsertPaymentParams{}, fmt.Errorf("orders repo: parse reversed payment id: %w", perr)
+		}
+		reverses = pgconv.PgUUID(rid)
+	}
 	var presentation *int32
 	if n := p.ChequePresentation(); n > 0 {
 		v := int32(n) //nolint:gosec // a presentation count is small
 		presentation = &v
 	}
 	return db.InsertPaymentParams{
+		ReversesPaymentID:      reverses,
 		ChequeID:               chequeID,
 		ChequePresentation:     presentation,
 		ID:                     pgconv.PgUUID(pid),
@@ -183,7 +197,12 @@ func paymentRowToAggregate(row db.OrdersPayment) (*payment.Payment, error) {
 	if row.ChequePresentation != nil {
 		presentation = int(*row.ChequePresentation)
 	}
+	reverses := payment.ID("")
+	if row.ReversesPaymentID.Valid {
+		reverses = payment.ID(pgconv.UUIDFromPg(row.ReversesPaymentID).String())
+	}
 	return payment.UnmarshalFromDB(payment.Snapshot{
+		ReversesPaymentID:    reverses,
 		ChequeID:             chequeID,
 		ChequePresentation:   presentation,
 		ID:                   payment.ID(pgconv.UUIDFromPg(row.ID).String()),

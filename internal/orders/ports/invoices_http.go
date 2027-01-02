@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
@@ -181,30 +182,64 @@ func handleGetInvoiceByID(log *slog.Logger, a app.Application) http.Handler {
 
 func handleGetCreditNoteByID(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, tid, ok := actorTenant(w, r)
-		if !ok {
-			return
-		}
-		id, ok := authn.CanonicalID(r.PathValue("creditNoteId"))
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCreditNoteID, "creditNoteId must be a UUID")
-			return
-		}
-		scope, err := orderScope(r.Context(), a)
-		if err != nil {
-			internal(w, log, r, "get credit note: scope", err)
-			return
-		}
-		v, err := a.Queries.GetCreditNote.Handle(r.Context(), query.GetCreditNoteQuery{TenantID: tid, CreditNoteID: creditnote.ID(id), Scope: scope})
-		switch {
-		case errors.Is(err, query.ErrCreditNoteNotFound):
-			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeCreditNoteNotFound, "")
-		case err != nil:
-			internal(w, log, r, "get credit note", err)
-		default:
-			httpanswer.WriteJSON(w, http.StatusOK, CreditNoteDetailDto{
-				CreditNoteDto: creditNoteToDto(v.CreditNoteView), Against: CreditNoteAgainstDto(v.Against),
-			})
+		_, _, v, ok := visibleCreditNote(w, log, r, a, "get credit note")
+		if ok {
+			httpanswer.WriteJSON(w, http.StatusOK, creditNoteDetailToDto(v))
 		}
 	})
+}
+
+// handleRetryRestock is POST /orders/credit-notes/{creditNoteId}/restocks/retry: a note whose goods Inventory has not
+// answered asks again; 200 the note as its GET. The scope is the GET's.
+func handleRetryRestock(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, id, _, ok := visibleCreditNote(w, log, r, a, "retry restock")
+		if !ok {
+			return
+		}
+		err := a.Commands.ResendRestock.Handle(r.Context(), command.ResendRestockCommand{TenantID: tid, CreditNoteID: id})
+		switch {
+		case errors.Is(err, command.ErrNothingPending):
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeNotPending, "the note is not waiting for its goods to be received")
+			return
+		case err != nil:
+			internal(w, log, r, "retry restock", err)
+			return
+		}
+		if _, _, v, ok := visibleCreditNote(w, log, r, a, "retry restock"); ok {
+			httpanswer.WriteJSON(w, http.StatusOK, creditNoteDetailToDto(v))
+		}
+	})
+}
+
+func creditNoteDetailToDto(v *query.CreditNoteDetailView) CreditNoteDetailDto {
+	return CreditNoteDetailDto{CreditNoteDto: creditNoteToDto(v.CreditNoteView), Against: CreditNoteAgainstDto(v.Against)}
+}
+
+// visibleCreditNote reads the note of the path inside the caller's lead scope; ok false means the answer is written.
+func visibleCreditNote(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, op string) (tenancy.ID, creditnote.ID, *query.CreditNoteDetailView, bool) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return "", "", nil, false
+	}
+	id, ok := authn.CanonicalID(r.PathValue("creditNoteId"))
+	if !ok {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCreditNoteID, "creditNoteId must be a UUID")
+		return "", "", nil, false
+	}
+	scope, err := orderScope(r.Context(), a)
+	if err != nil {
+		internal(w, log, r, op+": scope", err)
+		return "", "", nil, false
+	}
+	v, err := a.Queries.GetCreditNote.Handle(r.Context(), query.GetCreditNoteQuery{TenantID: tid, CreditNoteID: creditnote.ID(id), Scope: scope})
+	switch {
+	case errors.Is(err, query.ErrCreditNoteNotFound):
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeCreditNoteNotFound, "")
+	case err != nil:
+		internal(w, log, r, op, err)
+	default:
+		return tid, creditnote.ID(id), v, true
+	}
+	return "", "", nil, false
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -115,14 +116,31 @@ func (r *JobWorkRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID,
 			if perr != nil {
 				return perr
 			}
+			cancelled, cancelledBy, perr := cancellationColumns(c.Cancellation())
+			if perr != nil {
+				return perr
+			}
 			if perr := r.q.WithTx(tx).UpdateJobworkChallan(ctx, db.UpdateJobworkChallanParams{
 				ID: pgconv.PgUUID(uid), State: string(c.State()), Lines: lines, Receipts: receipts, Version: c.Version(),
-				UpdatedAt: pgconv.PgRequiredTimestamp(c.UpdatedAt()),
+				UpdatedAt:   pgconv.PgRequiredTimestamp(c.UpdatedAt()),
+				CancelledAt: cancelled, CancelReason: c.Cancellation().Reason, CancelledByMembershipID: cancelledBy,
 			}); perr != nil {
 				return fmt.Errorf("job work repo: update: %w", perr)
 			}
 			return drainEvents(ctx, tx, tenantID, toAny(c.PullEvents()))
 		})
+}
+
+// cancellationColumns is who cancelled the challan and when; both NULL while it stands.
+func cancellationColumns(c jobwork.Cancellation) (pgtype.Timestamptz, pgtype.UUID, error) {
+	if c.At.IsZero() {
+		return pgtype.Timestamptz{}, pgtype.UUID{}, nil
+	}
+	by, err := parseID("cancelled_by", c.By.String())
+	if err != nil {
+		return pgtype.Timestamptz{}, pgtype.UUID{}, err
+	}
+	return pgconv.PgRequiredTimestamp(c.At), pgconv.PgUUID(by), nil
 }
 
 func jobworkLookupErr(err error) error {
@@ -145,11 +163,17 @@ func rowToChallan(row db.PurchaseJobworkChallan) (*jobwork.Challan, error) {
 	if err != nil {
 		return nil, fmt.Errorf("job work repo: %w", err)
 	}
+	var cancellation jobwork.Cancellation
+	if row.CancelledAt.Valid {
+		cancellation = jobwork.Cancellation{At: pgconv.TimeFromPg(row.CancelledAt), Reason: row.CancelReason,
+			By: memberid.ID(pgconv.UUIDFromPg(row.CancelledByMembershipID).String())}
+	}
 	return jobwork.UnmarshalFromDB(jobwork.Snapshot{Parties: parties,
 		ID: jobwork.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, JobWorkerID: pgconv.UUIDFromPg(row.JobWorkerID).String(), ChallanDate: pgconv.TimeFromPgDate(row.ChallanDate),
 		Purpose: row.Purpose, State: jobwork.State(row.State), Lines: lines, Receipts: receipts, TotalValue: row.TotalValuePaise,
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedBy:    memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		Cancellation: cancellation,
 	}), nil
 }

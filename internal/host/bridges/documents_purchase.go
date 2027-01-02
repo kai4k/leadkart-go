@@ -72,8 +72,8 @@ func (b DocumentPurchases) DebitNote(ctx context.Context, tenantID tenancy.ID, i
 	note := v.Note
 	cgst, sgst, igst := note.Heads()
 	facts := documentsquery.DebitNoteFacts{
-		Number: purchasequery.DebitNoteNumber(note.NumberSeq()), Date: purchasequery.PrintDay(note.CreatedAt()),
-		Confirmed: note.Status() == debitnote.StatusIssued, Reason: reasonText(note.Reason()), Version: note.Version(),
+		Number: purchasequery.DebitNoteNumber(note.NumberSeq()), Date: note.NoteDate(),
+		Confirmed: note.Status() == debitnote.StatusIssued, Reason: debitNoteReason(note), Version: note.Version(),
 		Seller: purchaseSellerFacts(note.Parties().Seller), Supplier: documentsquery.SupplierFacts(note.Parties().Supplier),
 		TaxablePaise: note.Taxable(), CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst, AmountPaise: note.Amount(),
 	}
@@ -133,6 +133,14 @@ func (b DocumentPurchases) batchNumber(ctx context.Context, tenantID tenancy.ID,
 		return "", fmt.Errorf("batch of the line: %w", err)
 	}
 	return v.BatchNumber, nil
+}
+
+// debitNoteReason is the printed reason: the kind, then the note's own words if it has any.
+func debitNoteReason(n *debitnote.DebitNote) string {
+	if n.ReasonText() == "" {
+		return reasonText(n.Reason())
+	}
+	return reasonText(n.Reason()) + ": " + n.ReasonText()
 }
 
 // reasonText is a debit note's reason as words: "rate_difference" prints "Rate difference".

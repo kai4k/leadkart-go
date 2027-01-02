@@ -25,15 +25,16 @@ SELECT (SELECT count(*) FROM (
             LIMIT  $11) invoices)
      + (SELECT count(*) FROM (
             SELECT 1 FROM orders.credit_notes c
-            JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
-            JOIN   orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+            LEFT   JOIN orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+            LEFT   JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+            LEFT   JOIN orders.opening_receivables ob ON ob.tenant_id = c.tenant_id AND ob.id = c.opening_receivable_id
             WHERE  $12::boolean AND c.tenant_id = $2
             AND    c.issued_at >= $3::timestamptz AND c.issued_at < $4::timestamptz
-            AND    (NOT $5::boolean OR i.customer_lead_id = ANY($6::uuid[]))
-            AND    ($7::uuid IS NULL OR i.customer_lead_id = $7::uuid)
+            AND    (NOT $5::boolean OR coalesce(i.customer_lead_id, ob.customer_lead_id) = ANY($6::uuid[]))
+            AND    ($7::uuid IS NULL OR coalesce(i.customer_lead_id, ob.customer_lead_id) = $7::uuid)
             AND    ($8::uuid IS NULL OR o.seller_membership_id = $8::uuid)
-            AND    ($9::text IS NULL OR i.place_of_supply = $9::text)
-            AND    ($10::boolean IS NULL OR (i.buyer_gstin <> '') = $10::boolean)
+            AND    ($9::text IS NULL OR coalesce(i.place_of_supply, c.buyer->>'state_code')::text = $9::text)
+            AND    ($10::boolean IS NULL OR (coalesce(i.buyer_gstin, c.buyer->>'gstin')::text <> '') = $10::boolean)
             LIMIT  $11) notes) AS row_count
 `
 
@@ -218,13 +219,19 @@ func (q *Queries) ListGSTInvoiceLines(ctx context.Context, arg ListGSTInvoiceLin
 
 const listGSTNoteLines = `-- name: ListGSTNoteLines :many
 SELECT c.id, c.number_display, c.issued_at, c.amount_paise,
-       i.number_display AS original_number, i.issued_at AS invoice_issued_at, i.grand_total_paise,
-       i.buyer_gstin, i.buyer_name, i.place_of_supply, i.company_state_code,
+       -- an opening bill's date is a day: noon keeps it that day in any business zone
+       coalesce(i.number_display, ob.number)::text AS original_number,
+       coalesce(i.issued_at, (ob.bill_date + time '12:00') AT TIME ZONE 'UTC')::timestamptz AS invoice_issued_at,
+       coalesce(i.grand_total_paise, ob.bill_amount_paise, ob.open_paise)::bigint AS grand_total_paise,
+       coalesce(i.buyer_gstin, c.buyer->>'gstin')::text AS buyer_gstin, coalesce(i.buyer_name, c.buyer->>'name')::text AS buyer_name,
+       coalesce(i.place_of_supply, c.buyer->>'state_code')::text AS place_of_supply, coalesce(i.company_state_code, left(c.seller->>'gstin', 2))::text AS company_state_code,
        (l.line->>'hsn_code')::text AS hsn, (l.line->>'gst_rate_bps')::bigint AS rate_bps,
        (l.line->>'taxable_value_paise')::bigint AS taxable_paise, (l.line->>'cgst_paise')::bigint AS cgst_paise,
-       (l.line->>'sgst_paise')::bigint AS sgst_paise, (l.line->>'igst_paise')::bigint AS igst_paise
+       (l.line->>'sgst_paise')::bigint AS sgst_paise, (l.line->>'igst_paise')::bigint AS igst_paise,
+       coalesce((l.line->>'units')::bigint, 0)::bigint AS units
 FROM   orders.credit_notes c
-JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+LEFT   JOIN orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+LEFT   JOIN orders.opening_receivables ob ON ob.tenant_id = c.tenant_id AND ob.id = c.opening_receivable_id
 CROSS  JOIN LATERAL jsonb_array_elements(c.lines) AS l(line)
 WHERE  c.tenant_id = $1
 AND    c.issued_at >= $2::timestamptz AND c.issued_at < $3::timestamptz
@@ -257,6 +264,7 @@ type ListGSTNoteLinesRow struct {
 	CgstPaise        int64
 	SgstPaise        int64
 	IgstPaise        int64
+	Units            int64
 }
 
 func (q *Queries) ListGSTNoteLines(ctx context.Context, arg ListGSTNoteLinesParams) ([]ListGSTNoteLinesRow, error) {
@@ -291,6 +299,7 @@ func (q *Queries) ListGSTNoteLines(ctx context.Context, arg ListGSTNoteLinesPara
 			&i.CgstPaise,
 			&i.SgstPaise,
 			&i.IgstPaise,
+			&i.Units,
 		); err != nil {
 			return nil, err
 		}
@@ -303,11 +312,16 @@ func (q *Queries) ListGSTNoteLines(ctx context.Context, arg ListGSTNoteLinesPara
 }
 
 const listGSTSellerGSTINs = `-- name: ListGSTSellerGSTINs :many
-SELECT DISTINCT i.seller_gstin
+SELECT i.seller_gstin::text AS seller_gstin
 FROM   orders.invoices i
 WHERE  i.tenant_id = $1
 AND    i.issued_at >= $2::timestamptz AND i.issued_at < $3::timestamptz
-ORDER  BY i.seller_gstin
+UNION
+SELECT (c.seller->>'gstin')::text
+FROM   orders.credit_notes c
+WHERE  c.tenant_id = $1 AND c.opening_receivable_id IS NOT NULL
+AND    c.issued_at >= $2::timestamptz AND c.issued_at < $3::timestamptz
+ORDER  BY seller_gstin
 `
 
 type ListGSTSellerGSTINsParams struct {
@@ -343,6 +357,7 @@ SELECT a.id, a.kind, a.created_at, a.customer_lead_id, a.order_id, i.number_disp
 FROM   orders.approval_requests a
 LEFT   JOIN orders.invoices i ON i.tenant_id = a.tenant_id AND i.id = a.invoice_id
 LEFT   JOIN orders.write_offs w ON w.tenant_id = a.tenant_id AND w.id = a.write_off_id
+       AND NOT EXISTS (SELECT 1 FROM orders.write_offs r WHERE r.tenant_id = w.tenant_id AND r.reverses_id = w.id)
 WHERE  a.tenant_id = $1
 AND    a.created_at >= $2::timestamptz AND a.created_at < $3::timestamptz
 AND    (NOT $4::boolean OR a.customer_lead_id = ANY($5::uuid[]))
@@ -658,15 +673,18 @@ func (q *Queries) ListReportInvoices(ctx context.Context, arg ListReportInvoices
 }
 
 const listReportNotes = `-- name: ListReportNotes :many
-SELECT c.id, i.order_id, c.number_kind, c.number_display, c.issued_at, c.lines, i.customer_lead_id, i.buyer_name,
-       i.buyer, i.company_state_code, i.place_of_supply, i.line_items, o.seller_membership_id
+SELECT c.id, i.order_id, c.number_kind, c.number_display, c.issued_at, c.lines, coalesce(i.customer_lead_id, ob.customer_lead_id)::uuid AS customer_lead_id,
+       coalesce(i.buyer_name, c.buyer->>'name')::text AS buyer_name, coalesce(i.buyer, c.buyer)::jsonb AS buyer,
+       coalesce(i.company_state_code, left(c.seller->>'gstin', 2))::text AS company_state_code, coalesce(i.place_of_supply, c.buyer->>'state_code')::text AS place_of_supply,
+       coalesce(i.line_items, '[]')::jsonb AS line_items, o.seller_membership_id
 FROM   orders.credit_notes c
-JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
-JOIN   orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+LEFT   JOIN orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+LEFT   JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+LEFT   JOIN orders.opening_receivables ob ON ob.tenant_id = c.tenant_id AND ob.id = c.opening_receivable_id
 WHERE  c.tenant_id = $1
 AND    c.issued_at >= $2::timestamptz AND c.issued_at < $3::timestamptz
-AND    (NOT $4::boolean OR i.customer_lead_id = ANY($5::uuid[]))
-AND    ($6::uuid IS NULL OR i.customer_lead_id = $6::uuid)
+AND    (NOT $4::boolean OR coalesce(i.customer_lead_id, ob.customer_lead_id) = ANY($5::uuid[]))
+AND    ($6::uuid IS NULL OR coalesce(i.customer_lead_id, ob.customer_lead_id) = $6::uuid)
 AND    ($7::uuid IS NULL OR o.seller_membership_id = $7::uuid)
 ORDER  BY c.issued_at, c.id
 LIMIT  $8
@@ -880,20 +898,22 @@ func (q *Queries) ListSalesRegisterInvoices(ctx context.Context, arg ListSalesRe
 }
 
 const listSalesRegisterNotes = `-- name: ListSalesRegisterNotes :many
-SELECT c.id, i.order_id, c.number_kind, c.number_display, c.issued_at, i.customer_lead_id, i.buyer_name, i.buyer_gstin,
-       i.place_of_supply, o.seller_membership_id, c.taxable_value_paise, c.cgst_paise, c.sgst_paise, c.igst_paise,
+SELECT c.id, i.order_id, c.number_kind, c.number_display, c.issued_at, coalesce(i.customer_lead_id, ob.customer_lead_id)::uuid AS customer_lead_id,
+       coalesce(i.buyer_name, c.buyer->>'name')::text AS buyer_name, coalesce(i.buyer_gstin, c.buyer->>'gstin')::text AS buyer_gstin,
+       coalesce(i.place_of_supply, c.buyer->>'state_code')::text AS place_of_supply, o.seller_membership_id, c.taxable_value_paise, c.cgst_paise, c.sgst_paise, c.igst_paise,
        c.round_off_paise, c.amount_paise
 FROM   orders.credit_notes c
-JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
-JOIN   orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+LEFT   JOIN orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+LEFT   JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+LEFT   JOIN orders.opening_receivables ob ON ob.tenant_id = c.tenant_id AND ob.id = c.opening_receivable_id
 WHERE  c.tenant_id = $1
 AND    c.issued_at >= $2::timestamptz AND c.issued_at < $3::timestamptz
 AND    (c.issued_at, c.id) > ($4::timestamptz, $5::uuid)
-AND    (NOT $6::boolean OR i.customer_lead_id = ANY($7::uuid[]))
-AND    ($8::uuid IS NULL OR i.customer_lead_id = $8::uuid)
+AND    (NOT $6::boolean OR coalesce(i.customer_lead_id, ob.customer_lead_id) = ANY($7::uuid[]))
+AND    ($8::uuid IS NULL OR coalesce(i.customer_lead_id, ob.customer_lead_id) = $8::uuid)
 AND    ($9::uuid IS NULL OR o.seller_membership_id = $9::uuid)
-AND    ($10::text IS NULL OR i.place_of_supply = $10::text)
-AND    ($11::boolean IS NULL OR (i.buyer_gstin <> '') = $11::boolean)
+AND    ($10::text IS NULL OR coalesce(i.place_of_supply, c.buyer->>'state_code')::text = $10::text)
+AND    ($11::boolean IS NULL OR (coalesce(i.buyer_gstin, c.buyer->>'gstin')::text <> '') = $11::boolean)
 ORDER  BY c.issued_at, c.id
 LIMIT  $12
 `

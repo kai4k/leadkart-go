@@ -72,6 +72,17 @@ func (r *FakeRepository) ExistsInvoice(_ context.Context, tenantID tenancy.ID, s
 	return false, nil
 }
 
+// ListInvoices returns the invoices billed by a live bill of one of the suppliers under one of the keys.
+func (r *FakeRepository) ListInvoices(_ context.Context, tenantID tenancy.ID, supplierIDs, invoiceKeys []string) ([]bill.Invoice, error) {
+	var out []bill.Invoice
+	for _, o := range r.Bills {
+		if o.TenantID() == tenantID && o.Status() != bill.StatusCancelled && slices.Contains(supplierIDs, o.SupplierID()) && slices.Contains(invoiceKeys, o.InvoiceKey()) {
+			out = append(out, bill.Invoice{SupplierID: o.SupplierID(), Key: o.InvoiceKey(), FiscalYear: o.FiscalYear()})
+		}
+	}
+	return out, nil
+}
+
 // UpdateByID runs the mutator on the stored bill and drains its events.
 func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id bill.ID, mutator func(*bill.Bill) (bool, error)) error {
 	b, err := r.GetByID(ctx, tenantID, id)

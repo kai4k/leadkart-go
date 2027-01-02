@@ -72,6 +72,10 @@ type Repository interface {
 	// absent). It joins the transaction on ctx when there is one.
 	ListIDsByKey(ctx context.Context, tenantID tenancy.ID, keys []Key) (map[Key]ID, error)
 
+	// ListBillKeys answers the keys of the suppliers' live, numbered opening bills: the invoices the books took
+	// over, which are not entered again as a purchase bill. It joins the transaction on ctx when there is one.
+	ListBillKeys(ctx context.Context, tenantID tenancy.ID, supplierIDs []string) ([]Key, error)
+
 	// UpdateByID row-locks the entry, runs mutator and persists its settlement when it returns
 	// (true, nil); (false, nil) is a no-op; an error rolls back. Joins a surrounding transaction.
 	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, mutator func(*OpeningPayable) (bool, error)) error

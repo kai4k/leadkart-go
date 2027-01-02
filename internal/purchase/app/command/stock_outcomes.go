@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -307,4 +308,52 @@ func (h ResendStockRequestHandler) Handle(ctx context.Context, cmd ResendStockRe
 		})
 	}
 	return errors.New("resend stock request: name a receipt or a debit note")
+}
+
+// ----- abandon ---------------------------------------------------------------------
+
+// AbandonStockRequestCommand names the document whose member stopped waiting for Inventory: exactly one of Receipt
+// and Note.
+type AbandonStockRequestCommand struct {
+	TenantID tenancy.ID
+	Receipt  goodsreceipt.ID
+	Note     debitnote.ID
+	Actor    memberid.ID
+}
+
+// AbandonStockRequestHandler asks Inventory to settle a request that has no answer. Inventory refuses it if it never
+// decided it and repeats its answer if it did, so the document moves only on Inventory's word and stock is never
+// counted both ways. A document that is not waiting is [goodsreceipt.ErrNotPending] or [debitnote.ErrNotPending].
+type AbandonStockRequestHandler struct {
+	receipts goodsreceipt.Repository
+	notes    debitnote.Repository
+	now      func() time.Time
+}
+
+// NewAbandonStockRequestHandler wires the handler; every dependency is required.
+func NewAbandonStockRequestHandler(receipts goodsreceipt.Repository, notes debitnote.Repository, now func() time.Time) AbandonStockRequestHandler {
+	if receipts == nil || notes == nil || now == nil {
+		panic("command: NewAbandonStockRequestHandler requires every dependency")
+	}
+	return AbandonStockRequestHandler{receipts: receipts, notes: notes, now: now}
+}
+
+// Handle abandons the request of the receipt or the note the command names.
+func (h AbandonStockRequestHandler) Handle(ctx context.Context, cmd AbandonStockRequestCommand) error {
+	if err := requireTenant("abandon stock request", cmd.TenantID); err != nil {
+		return err
+	}
+	switch {
+	case cmd.Receipt != "" && cmd.Note == "":
+		return h.receipts.UpdateByID(ctx, cmd.TenantID, cmd.Receipt, func(g *goodsreceipt.GoodsReceipt) (bool, error) {
+			err := g.Abandon(cmd.Actor, h.now().UTC())
+			return err == nil, err
+		})
+	case cmd.Note != "" && cmd.Receipt == "":
+		return h.notes.UpdateByID(ctx, cmd.TenantID, cmd.Note, func(d *debitnote.DebitNote) (bool, error) {
+			err := d.Abandon(cmd.Actor, h.now().UTC())
+			return err == nil, err
+		})
+	}
+	return errors.New("abandon stock request: name a receipt or a debit note")
 }

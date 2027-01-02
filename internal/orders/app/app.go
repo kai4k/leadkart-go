@@ -42,12 +42,16 @@ type Commands struct {
 	ResendOrderCancellation command.ResendOrderCancellationHandler
 	// ResendStockRelease is "Try again" of a stock release Inventory has not answered (a return to quotation).
 	ResendStockRelease command.ResendStockReleaseHandler
+	// ResendRestock is "Try again" of returned goods Inventory has not answered.
+	ResendRestock command.ResendRestockHandler
 	// RetryReservation asks Inventory again for the stock of an order it answered short.
 	RetryReservation     command.RetryReservationHandler
 	ResendTokenReceipt   command.ResendTokenReceiptHandler
 	ResendReceiptCancel  command.ResendReceiptCancelHandler
 	DismissReceiptEffect command.DismissReceiptEffectHandler
 	RecordPayment        command.RecordPaymentHandler
+	// ReverseRefund takes back a refund recorded by mistake.
+	ReverseRefund command.ReverseRefundHandler
 	// RecordReceipt records customer money received, with or without bills (the rest an advance on account);
 	// ApplyCredit sets a customer's credit (a receipt on account, an opening credit, an overpaid invoice) against the
 	// customer's open bills. Both are money writes under the customer's money lock.
@@ -75,6 +79,8 @@ type Commands struct {
 	RequestDiscountApproval command.RequestDiscountApprovalHandler
 	// PostWriteOff writes off an unpaid balance, or asks for it above the caller's limit.
 	PostWriteOff command.PostWriteOffHandler
+	// ReverseWriteOff takes back a write-off posted by mistake.
+	ReverseWriteOff command.ReverseWriteOffHandler
 	// DecideApproval approves, rejects or withdraws a discount or write-off request.
 	DecideApproval command.DecideApprovalHandler
 	// BulkApprove approves a selection of requests, one decision each.
@@ -99,6 +105,10 @@ type Commands struct {
 	ChequeNotice         command.ChequeNoticeHandler
 	FileChequeComplaint  command.FileChequeComplaintHandler
 	SettleCheque         command.SettleChequeHandler
+	// UndoChequeDeposit, UndoChequeClearance and UndoChequeSettlement take back a step recorded by mistake (PBI-87a).
+	UndoChequeDeposit    command.UndoChequeDepositHandler
+	UndoChequeClearance  command.UndoChequeClearanceHandler
+	UndoChequeSettlement command.UndoChequeSettlementHandler
 	// Deposit slips batch in-hand cheques for one company bank account: made, changed while draft,
 	// deposited (every cheque on it goes to the bank) and cleared (every cheque but the excepted).
 	CreateDepositSlip     command.CreateDepositSlipHandler

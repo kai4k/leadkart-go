@@ -14,7 +14,7 @@ import (
 const getPaymentByID = `-- name: GetPaymentByID :one
 SELECT id, tenant_id, order_id, kind, method, amount_paise,
        external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id, cheque_presentation,
-       customer_lead_id
+       customer_lead_id, reverses_payment_id, correction_round
 FROM   orders.payments
 WHERE  id = $1
 `
@@ -37,6 +37,8 @@ func (q *Queries) GetPaymentByID(ctx context.Context, id pgtype.UUID) (OrdersPay
 		&i.ChequeID,
 		&i.ChequePresentation,
 		&i.CustomerLeadID,
+		&i.ReversesPaymentID,
+		&i.CorrectionRound,
 	)
 	return i, err
 }
@@ -46,13 +48,25 @@ const insertPayment = `-- name: InsertPayment :execrows
 INSERT INTO orders.payments (
     id, tenant_id, order_id, kind, method, amount_paise,
     external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id, cheque_presentation,
-    customer_lead_id
+    customer_lead_id, reverses_payment_id, correction_round
 )
 SELECT $1, o.tenant_id, o.id, $2, $3, $4,
        $5, $6, $7, $8, $9, $10, $11,
-       o.customer_lead_id
+       o.customer_lead_id, $12,
+       -- the reversals already made of this cheque line, else of this bank reference (0 for the reference-less)
+       CASE
+         WHEN $10::uuid IS NOT NULL THEN
+           (SELECT count(*) FROM orders.payments v
+            WHERE  v.tenant_id = o.tenant_id AND v.cheque_id = $10 AND v.order_id = o.id
+            AND    v.cheque_presentation = $11 AND v.reverses_payment_id IS NOT NULL)
+         WHEN $5 <> '' THEN
+           (SELECT count(*) FROM orders.payments x
+            WHERE  x.tenant_id = o.tenant_id AND x.external_reference = $5 AND x.external_reference <> ''
+            AND    EXISTS (SELECT 1 FROM orders.payments v WHERE v.tenant_id = x.tenant_id AND v.reverses_payment_id = x.id))
+         ELSE 0
+       END::int
 FROM   orders.orders o
-WHERE  o.tenant_id = $12 AND o.id = $13
+WHERE  o.tenant_id = $13 AND o.id = $14
 `
 
 type InsertPaymentParams struct {
@@ -67,6 +81,7 @@ type InsertPaymentParams struct {
 	RecordedByMembershipID pgtype.UUID
 	ChequeID               pgtype.UUID
 	ChequePresentation     *int32
+	ReversesPaymentID      pgtype.UUID
 	TenantID               pgtype.UUID
 	OrderID                pgtype.UUID
 }
@@ -89,6 +104,7 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (i
 		arg.RecordedByMembershipID,
 		arg.ChequeID,
 		arg.ChequePresentation,
+		arg.ReversesPaymentID,
 		arg.TenantID,
 		arg.OrderID,
 	)
@@ -101,7 +117,7 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (i
 const listPaymentsByOrder = `-- name: ListPaymentsByOrder :many
 SELECT id, tenant_id, order_id, kind, method, amount_paise,
        external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id, cheque_presentation,
-       customer_lead_id
+       customer_lead_id, reverses_payment_id, correction_round
 FROM   orders.payments
 WHERE  order_id = $1
 ORDER  BY received_at, id
@@ -131,6 +147,8 @@ func (q *Queries) ListPaymentsByOrder(ctx context.Context, orderID pgtype.UUID) 
 			&i.ChequeID,
 			&i.ChequePresentation,
 			&i.CustomerLeadID,
+			&i.ReversesPaymentID,
+			&i.CorrectionRound,
 		); err != nil {
 			return nil, err
 		}

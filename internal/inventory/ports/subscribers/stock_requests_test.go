@@ -7,6 +7,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
 	"github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	purchaseevents "github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
@@ -102,6 +103,25 @@ func TestDebitNoteRecorded_MapsTheEventToTheReturnCommand(t *testing.T) {
 	}, got.Returns)
 }
 
+func TestStockRequestAbandoned_MapsTheEventToTheAbandonCommand(t *testing.T) {
+	t.Parallel()
+	rec := &recorder[command.AbandonStockRequestCommand]{}
+	sub := subscribers.NewStockRequestAbandonedSubscriber(rec)
+	evt := &purchaseevents.StockRequestAbandonedV1{
+		RequestID: uuid.New(), Kind: purchaseevents.AbandonedMakerReturn, SourceID: uuid.New(), AbandonedByMembership: uuid.New(), TenantIDClaim: uuid.New(),
+	}
+
+	require.NoError(t, sub.Handle(t.Context(), evt))
+
+	require.Len(t, rec.got, 1)
+	got := rec.got[0]
+	require.Equal(t, evt.TenantIDClaim.String(), got.TenantID.String())
+	require.Equal(t, evt.RequestID, got.RequestID)
+	require.Equal(t, stockrequest.KindMakerReturn, got.Kind)
+	require.Equal(t, evt.SourceID.String(), got.SourceID)
+	require.Equal(t, evt.AbandonedByMembership.String(), got.Actor.String())
+}
+
 func TestStockRequestSubscribers_AFaultIsReturnedForRetry(t *testing.T) {
 	t.Parallel()
 	boom := context.DeadlineExceeded
@@ -128,6 +148,8 @@ func TestStockRequestSubscribers_AMalformedRequestIsNotRetried(t *testing.T) {
 			&purchaseevents.GoodsReceiptRecordedV1{RecordedByMembership: who, TenantIDClaim: tid}),
 		"note without a member": subscribers.NewDebitNoteRecordedSubscriber(ret).Handle(t.Context(),
 			&purchaseevents.DebitNoteRecordedV1{NoteID: uuid.New(), TenantIDClaim: tid}),
+		"abandonment without a member": subscribers.NewStockRequestAbandonedSubscriber(&recorder[command.AbandonStockRequestCommand]{}).Handle(t.Context(),
+			&purchaseevents.StockRequestAbandonedV1{RequestID: uuid.New(), TenantIDClaim: tid}),
 		"note without a company": subscribers.NewDebitNoteRecordedSubscriber(ret).Handle(t.Context(),
 			&purchaseevents.DebitNoteRecordedV1{NoteID: uuid.New(), RecordedByMembership: who}),
 	} {
@@ -150,12 +172,13 @@ func TestHandlers_OnlyThePolicyReplicaTheReleasesTheReleasedRowsAndTheSagaReques
 	t.Parallel()
 	handlers := subscribers.Handlers(
 		&subscribers.ReserveStockSubscriber{}, &subscribers.ReleaseStockSubscriber{}, &subscribers.PolicyChangedSubscriber{}, &subscribers.HeldRowsReleasedSubscriber{},
-		&subscribers.OrderDispatchStartedSubscriber{}, &subscribers.GoodsReceiptRecordedSubscriber{}, &subscribers.DebitNoteRecordedSubscriber{}, &subscribers.GoodsReceiptCancelRequestedSubscriber{}, &subscribers.SalesReturnRequestedSubscriber{})
+		&subscribers.OrderDispatchStartedSubscriber{}, &subscribers.GoodsReceiptRecordedSubscriber{}, &subscribers.DebitNoteRecordedSubscriber{}, &subscribers.DebitNoteCancelledSubscriber{}, &subscribers.GoodsReceiptCancelRequestedSubscriber{}, &subscribers.SalesReturnRequestedSubscriber{}, &subscribers.StockRequestAbandonedSubscriber{})
 
 	require.ElementsMatch(t,
 		[]string{subscribers.HandlerPolicyChanged, subscribers.HandlerPolicyRepublished, subscribers.HandlerReleaseStock, subscribers.HandlerReleaseOnOrderReopened,
 			subscribers.HandlerHeldRowsReleased, subscribers.HandlerOrderDispatchStarted, subscribers.HandlerGoodsReceiptRecorded, subscribers.HandlerDebitNoteRecorded,
-			subscribers.HandlerGoodsReceiptCancelRequested, subscribers.HandlerSalesReturnRequested},
+			subscribers.HandlerDebitNoteCancelled,
+			subscribers.HandlerGoodsReceiptCancelRequested, subscribers.HandlerSalesReturnRequested, subscribers.HandlerStockRequestAbandoned},
 		messaging.ReplaySafeHandlerNames(handlers))
 	require.Equal(t, "inventory.subscribers.ReleaseOnOrderReopened", subscribers.HandlerReleaseOnOrderReopened)
 }

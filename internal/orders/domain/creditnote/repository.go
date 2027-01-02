@@ -38,3 +38,10 @@ type Repository interface {
 	// ListByOpeningReceivable is [Repository.ListByInvoice] for the notes on one opening bill.
 	ListByOpeningReceivable(ctx context.Context, tenantID tenancy.ID, openingID openingreceivable.ID) ([]*CreditNote, error)
 }
+
+// RestockRepository moves the wait of a note's returned goods; the note itself never changes.
+type RestockRepository interface {
+	// UpdateByID locks the note's restock, applies fn and stores it when fn reports a change. A note that is not there,
+	// or takes nothing back, is [ErrNotFound].
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, fn func(*Restock) (bool, error)) error
+}

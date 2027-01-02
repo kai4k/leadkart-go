@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	purchaseevents "github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
@@ -26,10 +27,13 @@ const (
 	HandlerOrderDispatchStarted = "inventory.subscribers.OrderDispatchStarted"
 	HandlerGoodsReceiptRecorded = "inventory.subscribers.GoodsReceiptRecorded"
 	HandlerDebitNoteRecorded    = "inventory.subscribers.DebitNoteRecorded"
+	HandlerDebitNoteCancelled   = "inventory.subscribers.DebitNoteCancelled"
 	// HandlerGoodsReceiptCancelRequested takes a cancelled receipt's units back out.
 	HandlerGoodsReceiptCancelRequested = "inventory.subscribers.GoodsReceiptCancelRequested"
 	// HandlerSalesReturnRequested takes a credit note's returned goods back into stock.
 	HandlerSalesReturnRequested = "inventory.subscribers.SalesReturnRequested"
+	// HandlerStockRequestAbandoned settles a Purchase request nobody wants to wait for any more.
+	HandlerStockRequestAbandoned = "inventory.subscribers.StockRequestAbandoned"
 )
 
 // wellFormed refuses what no retry can mend: a request without its id, its company or the member it ran for
@@ -164,6 +168,46 @@ func (s *DebitNoteRecordedSubscriber) Handle(ctx context.Context, evt *purchasee
 	return nil
 }
 
+// returnRestorer is the handler of a cancelled debit note.
+type returnRestorer interface {
+	Handle(ctx context.Context, cmd command.RestoreMakerReturnCommand) error
+}
+
+// DebitNoteCancelledSubscriber takes back the units a cancelled debit note had returned to the maker
+// (purchase.debit_note_cancelled.v1). A note with no goods moves nothing. The actor is who cancelled it.
+//
+// Idempotent by dedup-ledger: decided once per note in inventory.stock_requests with the movements.
+type DebitNoteCancelledSubscriber struct{ restore returnRestorer }
+
+// NewDebitNoteCancelledSubscriber wires the subscriber.
+func NewDebitNoteCancelledSubscriber(restore returnRestorer) *DebitNoteCancelledSubscriber {
+	if restore == nil {
+		panic("subscribers: NewDebitNoteCancelledSubscriber handler required")
+	}
+	return &DebitNoteCancelledSubscriber{restore: restore}
+}
+
+// Handle is the typed cqrs handler for purchase.debit_note_cancelled.v1.
+func (s *DebitNoteCancelledSubscriber) Handle(ctx context.Context, evt *purchaseevents.DebitNoteCancelledV1) error {
+	if len(evt.Returns) == 0 {
+		return nil
+	}
+	if err := wellFormed("inventory restore-maker-return", evt.NoteID, evt.TenantIDClaim, evt.CancelledByMembership); err != nil {
+		return err
+	}
+	returns := make([]command.BatchQuantity, 0, len(evt.Returns))
+	for _, r := range evt.Returns {
+		returns = append(returns, command.BatchQuantity{BatchID: batch.ID(r.BatchID.String()), Quantity: r.Quantity})
+	}
+	if err := s.restore.Handle(ctx, command.RestoreMakerReturnCommand{
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), NoteID: evt.NoteID, Reference: evt.Number,
+		Actor: memberid.ID(evt.CancelledByMembership.String()), Returns: returns,
+	}); err != nil {
+		return fmt.Errorf("inventory restore-maker-return: %w", err)
+	}
+	return nil
+}
+
 // receiptReverser is the handler of the goods receipt cancellation request.
 type receiptReverser interface {
 	Handle(ctx context.Context, cmd command.ReverseGoodsReceiptCommand) error
@@ -191,7 +235,7 @@ func (s *GoodsReceiptCancelRequestedSubscriber) Handle(ctx context.Context, evt 
 	}
 	batches := make([]command.BatchQuantity, 0, len(evt.Batches))
 	for _, b := range evt.Batches {
-		batches = append(batches, command.BatchQuantity{BatchID: batch.ID(b.BatchID.String()), Quantity: b.Quantity})
+		batches = append(batches, command.BatchQuantity{BatchID: batch.ID(b.BatchID.String()), Quantity: b.Quantity, CostPaise: b.CostPaise})
 	}
 	if err := s.reverse.Handle(ctx, command.ReverseGoodsReceiptCommand{
 		TenantID: tenancy.ID(evt.TenantIDClaim.String()), RequestID: evt.RequestID, ReceiptID: evt.ReceiptID, Number: evt.Number,
@@ -246,4 +290,34 @@ func (s *SalesReturnRequestedSubscriber) Handle(ctx context.Context, evt *orders
 		return fmt.Errorf("inventory customer-return: %w", err)
 	}
 	return nil
+}
+
+// requestAbandoner is the handler of an abandoned request.
+type requestAbandoner interface {
+	Handle(ctx context.Context, cmd command.AbandonStockRequestCommand) error
+}
+
+// StockRequestAbandonedSubscriber settles a request Purchase stopped waiting for
+// (purchase.stock_request_abandoned.v1): undecided it is refused, decided it is answered again.
+//
+// Idempotent by dedup-ledger: the request id is decided once in inventory.stock_requests.
+type StockRequestAbandonedSubscriber struct{ abandon requestAbandoner }
+
+// NewStockRequestAbandonedSubscriber wires the subscriber.
+func NewStockRequestAbandonedSubscriber(abandon requestAbandoner) *StockRequestAbandonedSubscriber {
+	if abandon == nil {
+		panic("subscribers: NewStockRequestAbandonedSubscriber handler required")
+	}
+	return &StockRequestAbandonedSubscriber{abandon: abandon}
+}
+
+// Handle decides or replays the abandoned request; the command refuses a kind it does not know.
+func (s *StockRequestAbandonedSubscriber) Handle(ctx context.Context, evt *purchaseevents.StockRequestAbandonedV1) error {
+	if err := wellFormed("abandon stock request", evt.RequestID, evt.TenantIDClaim, evt.AbandonedByMembership); err != nil {
+		return err
+	}
+	return s.abandon.Handle(ctx, command.AbandonStockRequestCommand{
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), RequestID: evt.RequestID, Kind: stockrequest.Kind(evt.Kind),
+		SourceID: evt.SourceID.String(), Actor: memberid.ID(evt.AbandonedByMembership.String()),
+	})
 }

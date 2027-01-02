@@ -99,7 +99,7 @@ WHERE  id = ANY(sqlc.arg('ids')::uuid[]);
 -- multi-row statement for a chunk of ONE tenant. INSERT ... SELECT FROM unnest, never COPY: COPY FROM is
 -- refused on a table with row-level security (ADR 0080). An imported supplier carries no events. A
 -- missing GSTIN or PAN travels as '' and is stored NULL; a missing author as a NULL uuid.
--- uq_purchase_suppliers_live_gstin refuses a second live supplier of a GSTIN.
+-- uq_purchase_suppliers_gstin refuses a second supplier of a GSTIN.
 INSERT INTO purchase.suppliers (
     id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
     payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
@@ -129,13 +129,12 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(import_ids)::uuid[]) AS import_id,
                unnest(sqlc.arg(source_keys)::text[]) AS source_key) AS u;
 
--- name: ListLiveSupplierGSTINs :many
--- The live (active) suppliers of the company holding one of the GSTINs: an import's clash check (rule
--- 4). Served by uq_purchase_suppliers_live_gstin (tenant_id, gstin) WHERE gstin IS NOT NULL AND is_active.
+-- name: ListSupplierGSTINs :many
+-- The suppliers of the company holding one of the GSTINs, active or not: the clash check. Served by
+-- uq_purchase_suppliers_gstin (tenant_id, gstin) WHERE gstin IS NOT NULL.
 SELECT gstin::text AS gstin, id
 FROM   purchase.suppliers
 WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    is_active
 AND    gstin IS NOT NULL
 AND    gstin = ANY(sqlc.arg('gstins')::text[]);
 

@@ -162,6 +162,9 @@ func TestCancellationCredit_CreditsWhatIsLeftLessTheWriteOff(t *testing.T) {
 	require.NoError(t, err)
 	want, err := creditnote.Price(inter, nil, rest, rule)
 	require.NoError(t, err)
+	for i, it := range inter.LineItems() {
+		want.Lines[i].Units, want.Lines[i].BilledUnits = it.Units(), int64(it.Quantity)
+	}
 	require.Equal(t, want, whole, "nothing written off: the whole remainder")
 
 	for _, tc := range []struct {
@@ -196,6 +199,10 @@ func TestCancellationCredit_CreditsWhatIsLeftLessTheWriteOff(t *testing.T) {
 				Reason: "order cancelled", Credit: got, IssuedAt: fixedNow(), IssuedByMembership: memberid.ID(ids.NewV7().String())})
 			require.NoError(t, err, "a note the aggregate takes: heads within the lines, a round-off of a rupee at most")
 			for _, l := range got.Lines {
+				if l.TaxablePaise == 0 {
+					require.Positive(t, l.Units, "a line without money is there for its units")
+					continue
+				}
 				left, err := creditnote.Price(tc.inv, existing, []creditnote.LineRequest{{Line: l.Line, TaxablePaise: l.TaxablePaise}}, rule)
 				require.NoError(t, err, "each line within what it still stands for")
 				require.Equal(t, left.Lines[0].Tax, l.Tax, "each line's heads by the rule")
@@ -207,7 +214,11 @@ func TestCancellationCredit_CreditsWhatIsLeftLessTheWriteOff(t *testing.T) {
 	none, err := creditnote.CancellationCredit(inter, nil, inter.GrandTotalPaise(), rule)
 	require.NoError(t, err)
 	require.Zero(t, none.AmountPaise, "all of it written off: nothing to credit")
-	require.Empty(t, none.Lines)
+	require.Len(t, none.Lines, 2, "the goods still come back")
+	for _, l := range none.Lines {
+		require.Zero(t, l.TaxablePaise)
+		require.Positive(t, l.Units)
+	}
 	_, err = creditnote.CancellationCredit(inter, nil, -1, rule)
 	require.ErrorIs(t, err, creditnote.ErrInvalid)
 }

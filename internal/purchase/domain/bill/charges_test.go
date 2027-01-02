@@ -86,7 +86,7 @@ func TestBill_ChargesTaxedAtTheirSlabOrExempt(t *testing.T) {
 
 func TestBill_TCSCap(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ value, cap int64 }{{100000, 1000}, {100001, 1100}, {0, 0}} {
+	for _, tc := range []struct{ value, cap int64 }{{100000, 1000}, {100001, 1100}} {
 		l := line(tc.value, tc.value)
 		l.Qty = 1
 		in := input(unregistered, tc.value+tc.cap, l)

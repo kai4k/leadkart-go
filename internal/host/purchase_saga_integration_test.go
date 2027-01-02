@@ -201,7 +201,7 @@ func TestHTTP_DebitNoteSaga_RefusalFailsTheNoteAndRestoresTheBill(t *testing.T) 
 		t.Fatalf("the bill is not restored: %v", bill)
 	}
 	// a failed note takes no credit-note number
-	if st, out = r.Post(t, "/debit-notes/"+note+"/credit-notes", purchaseports.CreditNoteRequest{SupplierCreditRef: "CN/1"}); st != http.StatusConflict || hosttest.CodeOf(out) != "debit_note_failed" {
+	if st, out = r.Post(t, "/debit-notes/"+note+"/credit-notes", purchaseports.CreditNoteRequest{SupplierCreditRef: "CN/1", CreditNoteDate: time.Now().Format(time.DateOnly), AmountPaise: 100}); st != http.StatusConflict || hosttest.CodeOf(out) != "debit_note_failed" {
 		t.Fatalf("credit note on a failed note: %d %v, want 409 debit_note_failed", st, out)
 	}
 	// and the statement counts neither the note nor its effect
@@ -236,6 +236,10 @@ func TestHTTP_PurchaseSaga_AStalledDocumentIsSentAgain(t *testing.T) {
 	if st != http.StatusOK || out["stalled"] != false {
 		t.Fatalf("retry: %d %v, want 200 with the clock restarted", st, out)
 	}
+	// giving up waiting only asks Inventory to settle it: its answer to the first send wins, and stock moves once
+	if st, out = r.Post(t, "/goods-receipts/"+grn+"/abandonments", nil); st != http.StatusOK || out["status"] != "pending" {
+		t.Fatalf("abandon: %d %v, want 200 pending", st, out)
+	}
 	stack.Resume()
 	r.WaitStatus(t, "/goods-receipts/"+grn, "received")
 	if _, onHand, _ := r.BatchOf(t, grn); onHand != 66 {
@@ -258,6 +262,9 @@ func TestHTTP_PurchaseSaga_AStalledDocumentIsSentAgain(t *testing.T) {
 	}
 	if st, out = r.Post(t, "/debit-notes/"+note+"/retry", nil); st != http.StatusOK || out["stalled"] != false {
 		t.Fatalf("note retry: %d %v", st, out)
+	}
+	if st, out = r.Post(t, "/debit-notes/"+note+"/abandonments", nil); st != http.StatusOK || out["status"] != "pending" {
+		t.Fatalf("note abandon: %d %v, want 200 pending", st, out)
 	}
 	stack.Resume()
 	r.WaitStatus(t, "/debit-notes/"+note, "issued")

@@ -164,6 +164,14 @@ module answers from its ledger and nothing moves twice.
   AND s.order_id = o.id);`
 - **If it stays stuck:** check the worker and the dead letters of Orders' cancel-compensation handler.
 
+#### `orders.restock`
+
+- **The person sees:** a credit note whose returned goods Inventory has not received past 5 minutes, with **Try again**.
+- **Action:** **Try again** (`POST /v1/orders/credit-notes/{creditNoteId}/restocks/retry`).
+- **Check:** `SELECT credit_note_id, tenant_id, requested_at FROM orders.credit_note_restocks WHERE restocked_at IS NULL
+  AND requested_at < now() - interval '5 minutes';`
+- **If it stays stuck:** Inventory is not answering: check the worker and the dead letters of its credit-note handler.
+
 #### `orders.stock_release`
 
 - **The person sees:** an order whose stock release Inventory has not answered past 5 minutes, with **Try again**.
@@ -608,6 +616,14 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Check:** `SELECT id, source_entity_type, state, due_at FROM tasks.work_items WHERE tenant_id = '<tenant>' AND source_module = 'orders' AND starts_with(source_entity_id, '<cheque_id>:') AND state IN ('pending', 'in_progress', 'overdue');`
 - **Remedy:** the assignee completes them in Tasks.
 - **Tell:** nobody.
+
+### tasks.subscribers.ChequeSettlementUndone
+
+- **Does:** on `orders.cheque_settlement_undone.v1`, opens again the follow-up the unpaid bounce calls for (notice task, or payment-due and complaint-window task).
+- **Missed:** a statutory deadline of a cheque that is unpaid again is not tracked.
+- **Check:** `SELECT id, source_entity_type, state, due_at FROM tasks.work_items WHERE tenant_id = '<tenant>' AND source_module = 'orders' AND starts_with(source_entity_id, '<cheque_id>:');`
+- **Remedy:** the person who undid the settlement adds the task with the deadline the cheque shows. Do this the same day.
+- **Tell:** the company's accounts.
 
 ### tasks.subscribers.LeadAssigned
 

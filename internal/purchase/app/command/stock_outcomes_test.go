@@ -167,6 +167,24 @@ func TestResendStockRequest_OnlyWhilePending(t *testing.T) {
 	require.ErrorIs(t, h.Handle(t.Context(), command.ResendStockRequestCommand{TenantID: n.tenantID, Note: nid}), debitnote.ErrNotPending)
 }
 
+func TestAbandonStockRequest_LeavesTheDocumentWaitingForInventory(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	rid, _ := w.pendingReceipt()
+	n := newWorld(t)
+	nid, _ := n.returnedNote()
+	h := command.NewAbandonStockRequestHandler(w.receipts, n.notes, clock)
+
+	require.NoError(t, h.Handle(t.Context(), command.AbandonStockRequestCommand{TenantID: w.tenantID, Receipt: rid, Actor: w.actor}))
+	require.NoError(t, h.Handle(t.Context(), command.AbandonStockRequestCommand{TenantID: n.tenantID, Note: nid, Actor: w.actor}))
+	require.Equal(t, goodsreceipt.StatusPending, w.receipts.Receipts[rid].Status(), "Inventory's answer decides it")
+	require.Equal(t, debitnote.StatusPending, n.notes.Notes[nid].Status())
+	require.Error(t, h.Handle(t.Context(), command.AbandonStockRequestCommand{TenantID: w.tenantID, Actor: w.actor}), "name a document")
+
+	w.confirm(rid)
+	require.ErrorIs(t, h.Handle(t.Context(), command.AbandonStockRequestCommand{TenantID: w.tenantID, Receipt: rid, Actor: w.actor}), goodsreceipt.ErrNotPending)
+}
+
 // A failed receipt releases the delivery it booked: the person fixes the cause and posts the same delivery again
 // (design §10, call 3), instead of being told it is a duplicate of the failed receipt.
 func TestFailReceipt_ReleasesTheBookingSoTheSameDeliveryCanBePostedAgain(t *testing.T) {
