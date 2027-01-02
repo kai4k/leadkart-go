@@ -46,7 +46,7 @@ WHERE  id = $1;
 -- generic plan as well as a custom one walks the partial index
 -- idx_notifications_recipient_live_keyset, which holds no dismissed row: the cost of a page does not
 -- grow with what the recipient has dismissed. state_filter ('' | unread | read) and category_filter
--- ('' = none) narrow the walk.
+-- (empty, never NULL = none) narrow the walk.
 SELECT id, tenant_id, recipient_membership_id, category, title, body, state,
        source_module, source_entity_type, source_entity_id, deep_link,
        created_by_membership_id, created_at, read_at, dismissed_at, source_event_id
@@ -55,7 +55,7 @@ WHERE  tenant_id = $1
 AND    recipient_membership_id = $2
 AND    state <> 'dismissed'
 AND    (sqlc.arg('state_filter')::text = '' OR state = sqlc.arg('state_filter'))
-AND    (sqlc.arg('category_filter')::text = '' OR category = sqlc.arg('category_filter'))
+AND    (cardinality(sqlc.arg('category_filter')::text[]) = 0 OR category = ANY(sqlc.arg('category_filter')::text[]))
 AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg('limit');
@@ -71,7 +71,7 @@ FROM   notifications.notifications
 WHERE  tenant_id = $1
 AND    recipient_membership_id = $2
 AND    (sqlc.arg('state_filter')::text = '' OR state = sqlc.arg('state_filter'))
-AND    (sqlc.arg('category_filter')::text = '' OR category = sqlc.arg('category_filter'))
+AND    (cardinality(sqlc.arg('category_filter')::text[]) = 0 OR category = ANY(sqlc.arg('category_filter')::text[]))
 AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg('limit');

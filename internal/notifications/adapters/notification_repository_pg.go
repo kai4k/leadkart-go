@@ -184,6 +184,12 @@ func (r *NotificationRepository) ListPageForRecipient(ctx context.Context, tenan
 		cursorID = pgconv.PgUUID(cid)
 	}
 
+	// Never nil: a NULL array would match nothing.
+	categories := make([]string, 0, len(filter.Categories))
+	for _, c := range filter.Categories {
+		categories = append(categories, c.String())
+	}
+
 	var out []*notification.Notification
 	//nolint:gosec // pageSize clamped to MaxPageSize by the caller
 	limit := int32(pageSize + 1)
@@ -197,14 +203,14 @@ func (r *NotificationRepository) ListPageForRecipient(ctx context.Context, tenan
 			// the history view: every notification, dismissed ones included
 			rows, qerr = q.ListNotificationsForRecipientPage(ctx, db.ListNotificationsForRecipientPageParams{
 				TenantID: pgconv.PgUUID(tid), RecipientMembershipID: pgconv.PgUUID(rid),
-				StateFilter: filter.State.String(), CategoryFilter: filter.Category.String(),
+				StateFilter: filter.State.String(), CategoryFilter: categories,
 				CursorCreatedAt: cursorCreatedAt, CursorID: cursorID, Limit: limit,
 			})
 		} else {
 			// the default inbox: the live ones, off the partial index that holds no dismissed row (GOR-I5)
 			rows, qerr = q.ListLiveNotificationsForRecipientPage(ctx, db.ListLiveNotificationsForRecipientPageParams{
 				TenantID: pgconv.PgUUID(tid), RecipientMembershipID: pgconv.PgUUID(rid),
-				StateFilter: filter.State.String(), CategoryFilter: filter.Category.String(),
+				StateFilter: filter.State.String(), CategoryFilter: categories,
 				CursorCreatedAt: cursorCreatedAt, CursorID: cursorID, Limit: limit,
 			})
 		}
