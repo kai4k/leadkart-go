@@ -265,9 +265,9 @@ func TestMapping_GoodsReceiptCancelEvents(t *testing.T) {
 		},
 		{
 			goodsreceipt.CancelRequested{ReceiptID: goodsreceipt.ID(rid), TenantID: tenancy.ID(tid), NumberSeq: 7, AttemptID: attempt,
-				Batches: []goodsreceipt.ReversedBatch{{BatchID: batch, Quantity: 5}}, RequestedBy: memberid.ID(member), At: at},
+				Batches: []goodsreceipt.ReversedBatch{{BatchID: batch, Quantity: 5, CostPaise: 900}}, RequestedBy: memberid.ID(member), At: at},
 			integrationevents.GoodsReceiptCancelRequestedV1{RequestID: uuid.MustParse(attempt), ReceiptID: uuid.MustParse(rid), Number: "GRN-0007",
-				Batches:               []integrationevents.ReversedBatch{{BatchID: uuid.MustParse(batch), Quantity: 5}},
+				Batches:               []integrationevents.ReversedBatch{{BatchID: uuid.MustParse(batch), Quantity: 5, CostPaise: 900}},
 				RequestedByMembership: uuid.MustParse(member), TenantIDClaim: uuid.MustParse(tid), OccurredAtUTC: at},
 		},
 		{

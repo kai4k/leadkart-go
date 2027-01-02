@@ -2576,6 +2576,7 @@ purchase.goods_receipt_cancel_requested.v1 $ object required
 purchase.goods_receipt_cancel_requested.v1 batches array required
 purchase.goods_receipt_cancel_requested.v1 batches[] object required
 purchase.goods_receipt_cancel_requested.v1 batches[].batch_id string required
+purchase.goods_receipt_cancel_requested.v1 batches[].cost_paise integer optional
 purchase.goods_receipt_cancel_requested.v1 batches[].quantity integer required
 purchase.goods_receipt_cancel_requested.v1 number string required
 purchase.goods_receipt_cancel_requested.v1 occurred_at_utc string required

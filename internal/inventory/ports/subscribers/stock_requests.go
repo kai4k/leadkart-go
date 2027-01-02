@@ -191,7 +191,7 @@ func (s *GoodsReceiptCancelRequestedSubscriber) Handle(ctx context.Context, evt 
 	}
 	batches := make([]command.BatchQuantity, 0, len(evt.Batches))
 	for _, b := range evt.Batches {
-		batches = append(batches, command.BatchQuantity{BatchID: batch.ID(b.BatchID.String()), Quantity: b.Quantity})
+		batches = append(batches, command.BatchQuantity{BatchID: batch.ID(b.BatchID.String()), Quantity: b.Quantity, CostPaise: b.CostPaise})
 	}
 	if err := s.reverse.Handle(ctx, command.ReverseGoodsReceiptCommand{
 		TenantID: tenancy.ID(evt.TenantIDClaim.String()), RequestID: evt.RequestID, ReceiptID: evt.ReceiptID, Number: evt.Number,

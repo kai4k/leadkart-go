@@ -66,7 +66,7 @@ func TestGoodsReceipt_RequestCancel_ProductsOnlyGoesStraightToStock(t *testing.T
 	require.NoError(t, g.RequestCancel("wrong supplier", canceller(), ids.NewV7().String(), now))
 	require.Equal(t, goodsreceipt.CancelStepStock, g.Cancellation().Step)
 	ev := oneEvent[goodsreceipt.CancelRequested](t, g)
-	require.Equal(t, []goodsreceipt.ReversedBatch{{BatchID: "batch-1", Quantity: 125}}, ev.Batches)
+	require.Equal(t, []goodsreceipt.ReversedBatch{{BatchID: "batch-1", Quantity: 125, CostPaise: 500000}}, ev.Batches)
 }
 
 func TestGoodsReceipt_MaterialsWithdrawn_MaterialsOnlyIsCancelled(t *testing.T) {

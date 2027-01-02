@@ -104,8 +104,7 @@ func (h ReverseGoodsReceiptHandler) reverse(ctx context.Context, cmd ReverseGood
 	var loaded *batch.Batch
 	err := h.batches.UpdateByID(ctx, cmd.TenantID, q.BatchID, func(b *batch.Batch) (bool, error) {
 		loaded = b
-		// The sale window plays no part: a reversal is allowed past the printed expiry.
-		return true, b.ApplyMovement(batch.MovementPurchaseReversal, q.Quantity, now, now)
+		return true, b.ReversePurchase(q.Quantity, q.CostPaise, now)
 	})
 	if err != nil {
 		return fmt.Errorf("reverse goods receipt: %w", err)

@@ -68,6 +68,8 @@ type Cancellation struct {
 type ReversedBatch struct {
 	BatchID  string
 	Quantity int64
+	// CostPaise is the units' total landed cost: what Inventory costed them in at.
+	CostPaise int64
 }
 
 // MaterialQty is a quantity of one packing material.
@@ -90,7 +92,13 @@ func (g *GoodsReceipt) Cancellation() Cancellation { return g.cancel }
 func (g *GoodsReceipt) ReversedBatches() []ReversedBatch {
 	var out []ReversedBatch
 	for _, id := range sumByKey(g.lines, LineProduct, func(l Line) string { return l.BatchID }) {
-		out = append(out, ReversedBatch{BatchID: id.key, Quantity: id.qty})
+		var cost int64
+		for _, l := range g.lines {
+			if l.Kind == LineProduct && l.BatchID == id.key {
+				cost += l.LandedRatePaise() * (l.ReceivedQty + l.FreeQty)
+			}
+		}
+		out = append(out, ReversedBatch{BatchID: id.key, Quantity: id.qty, CostPaise: cost})
 	}
 	return out
 }

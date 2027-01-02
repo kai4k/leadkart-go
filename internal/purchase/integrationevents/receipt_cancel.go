@@ -16,6 +16,8 @@ import (
 type ReversedBatch struct {
 	BatchID  uuid.UUID `json:"batch_id"`
 	Quantity int64     `json:"quantity"`
+	// CostPaise is what those units came in at in total.
+	CostPaise int64 `json:"cost_paise,omitempty"`
 }
 
 // ReceiptMaterial is the quantity of one packing material a cancelled receipt had brought in.
@@ -245,7 +247,7 @@ func receiptCancelRequested(e goodsreceipt.CancelRequested) (Event, error) {
 		if berr != nil {
 			return nil, berr
 		}
-		batches = append(batches, ReversedBatch{BatchID: id, Quantity: b.Quantity})
+		batches = append(batches, ReversedBatch{BatchID: id, Quantity: b.Quantity, CostPaise: b.CostPaise})
 	}
 	return GoodsReceiptCancelRequestedV1{RequestID: a, ReceiptID: r, Number: docnumber.Format(docnumber.KindGoodsReceipt, e.NumberSeq),
 		Batches: batches, RequestedByMembership: m, TenantIDClaim: t, OccurredAtUTC: e.At.UTC()}, nil
