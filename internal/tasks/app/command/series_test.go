@@ -59,6 +59,32 @@ func TestSeries_OnlyCreatorOrAnotherManagerWrites(t *testing.T) {
 	}
 }
 
+func TestSeries_CreatorWithoutReassignKeepsTheAssignee(t *testing.T) {
+	t.Parallel()
+	tenantID := tenancy.ID(uuid.NewString())
+	creator, assignee := uuid.NewString(), uuid.NewString()
+	s, err := taskseries.New(taskseries.NewParams{
+		ID: taskseries.ID(uuid.NewString()), TenantID: tenantID, CreatedBy: creator, BusinessDay: fixedNow, Now: fixedNow,
+		Definition: taskseries.Definition{
+			Title: "Count stock", Type: workitem.TypeManual, Priority: workitem.PriorityMedium, AssigneeID: assignee,
+			Recurrence: taskseries.Recurrence{Kind: taskseries.Daily}, DueMinute: 600, StartsOn: fixedNow,
+		},
+	})
+	require.NoError(t, err)
+	repo := taskseriestest.NewFakeRepository()
+	require.NoError(t, repo.Add(t.Context(), s))
+	change := command.NewChangeSeriesHandler(command.SeriesDeps{
+		Repo: repo, Members: newFakeMemberships(creator, assignee), Offsets: zeroOffset{}, Now: func() time.Time { return fixedNow },
+	})
+
+	err = change.Handle(t.Context(), command.ChangeSeriesCommand{
+		TenantID: tenantID, SeriesID: s.ID(), Writer: command.SeriesWriter{Actor: creator},
+		Edit: func(d taskseries.Definition) taskseries.Definition { d.AssigneeID = creator; return d },
+	})
+
+	require.ErrorIs(t, err, command.ErrNotSeriesManager)
+}
+
 // editedAfterRead stores another person's edit right after the handler's unlocked read.
 type editedAfterRead struct {
 	*taskseriestest.FakeRepository
