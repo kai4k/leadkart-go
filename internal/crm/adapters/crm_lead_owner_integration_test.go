@@ -95,13 +95,16 @@ func TestOwnerWaits_LandWaitAndClaim(t *testing.T) {
 	require.ElementsMatch(t, []string{"By Mobile", "By Email", "Both"}, missingOwner())
 
 	keys := crmlead.OwnerKeySet{Mobiles: []string{"+919829000101", "+919829000103"}, Emails: []string{"rep@owner.test"}}
-	waiting, err := repo.ListIDsByPendingOwners(ctx, tid, keys, 10)
+	waiting, err := repo.ListIDsByPendingOwners(ctx, tid, keys, "", 10)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []crmlead.ID{byMobile.ID(), byEmail.ID(), both.ID()}, waiting)
-	limited, err := repo.ListIDsByPendingOwners(ctx, tid, keys, 2)
+	limited, err := repo.ListIDsByPendingOwners(ctx, tid, keys, "", 2)
 	require.NoError(t, err)
 	require.Len(t, limited, 2, "the batch is bounded")
-	other, err := repo.ListIDsByPendingOwners(ctx, tenancy.ID(ids.NewV7().String()), keys, 10)
+	rest, err := repo.ListIDsByPendingOwners(ctx, tid, keys, limited[1], 10)
+	require.NoError(t, err)
+	require.ElementsMatch(t, waiting, append(limited, rest...), "the walk goes on after the last id")
+	other, err := repo.ListIDsByPendingOwners(ctx, tenancy.ID(ids.NewV7().String()), keys, "", 10)
 	require.NoError(t, err)
 	require.Empty(t, other, "another company's keys are its own")
 

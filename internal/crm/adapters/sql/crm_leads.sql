@@ -397,13 +397,14 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
   AND  stage <> 'merged';
 
 -- name: ListCrmLeadIDsByPendingOwners :many
--- The owner relink (lane OW): the company's customers waiting on one of the member keys, oldest first, at
--- most row_limit of them (the relink works in bounded batches). Served by the two partial indexes.
+-- The owner relink (lane OW): the company's customers waiting on one of the member keys, in id order after
+-- after_id, at most row_limit of them (the relink works in bounded batches). Served by the two partial indexes.
 SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
   AND  (pending_owner_mobile = ANY(sqlc.arg(mobiles)::text[]) OR pending_owner_email = ANY(sqlc.arg(emails)::text[]))
-ORDER  BY created_at, id
+  AND  id > sqlc.arg(after_id)::uuid
+ORDER  BY id
 LIMIT  sqlc.arg(row_limit)::int;
 
 -- name: ListPendingOwnersOfCrmLeads :many
