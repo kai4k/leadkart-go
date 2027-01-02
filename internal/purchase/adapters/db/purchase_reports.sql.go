@@ -85,14 +85,14 @@ SELECT (SELECT count(*) FROM (
             LEFT   JOIN purchase.bills b ON b.tenant_id = d.tenant_id AND b.id = d.bill_id
             CROSS  JOIN LATERAL (
                    SELECT (l.e->>'gst_rate_bps')::int AS rate
-                   FROM   jsonb_array_elements(d.lines) AS l(e)
+                   FROM   jsonb_array_elements(d.supplier_credit_tax) AS l(e)
                    WHERE  ($1::int IS NULL OR (l.e->>'gst_rate_bps')::int = $1::int)
                    AND    ($7::boolean IS NULL OR
                            (coalesce(b.itc_eligible, true) AND NOT coalesce((l.e->>'itc_ineligible')::boolean, false)) = $7::boolean)
                    GROUP  BY 1
             ) r
-            WHERE  $11::boolean AND d.tenant_id = $3 AND d.status IN ('issued', 'cancelled')
-            AND    d.note_date >= $4::date AND d.note_date <= $5::date
+            WHERE  $11::boolean AND d.tenant_id = $3 AND d.status IN ('issued', 'cancelled') AND d.supplier_credit_date IS NOT NULL
+            AND    d.supplier_credit_date >= $4::date AND d.supplier_credit_date <= $5::date
             AND    ($6::uuid IS NULL OR d.supplier_id = $6::uuid)
             LIMIT  $8) notes)
      + (SELECT count(*) FROM (
@@ -100,13 +100,13 @@ SELECT (SELECT count(*) FROM (
             LEFT   JOIN purchase.bills b ON b.tenant_id = d.tenant_id AND b.id = d.bill_id
             CROSS  JOIN LATERAL (
                    SELECT (l.e->>'gst_rate_bps')::int AS rate
-                   FROM   jsonb_array_elements(d.lines) AS l(e)
+                   FROM   jsonb_array_elements(d.supplier_credit_tax) AS l(e)
                    WHERE  ($1::int IS NULL OR (l.e->>'gst_rate_bps')::int = $1::int)
                    AND    ($7::boolean IS NULL OR
                            (coalesce(b.itc_eligible, true) AND NOT coalesce((l.e->>'itc_ineligible')::boolean, false)) = $7::boolean)
                    GROUP  BY 1
             ) r
-            WHERE  $11::boolean AND d.tenant_id = $3 AND d.status = 'cancelled'
+            WHERE  $11::boolean AND d.tenant_id = $3 AND d.status = 'cancelled' AND d.supplier_credit_date IS NOT NULL
             AND    d.cancelled_at >= $9::timestamptz AND d.cancelled_at < $10::timestamptz
             AND    ($6::uuid IS NULL OR d.supplier_id = $6::uuid)
             LIMIT  $8) note_cancellations) AS total
@@ -584,7 +584,7 @@ CROSS  JOIN LATERAL (
               coalesce(sum((l.e->>'sgst_paise')::bigint) FILTER (WHERE x.eligible), 0)::bigint AS itc_sgst_paise,
               coalesce(sum((l.e->>'igst_paise')::bigint) FILTER (WHERE x.eligible), 0)::bigint AS itc_igst_paise,
               bool_or(x.eligible)::boolean AS itc_eligible
-       FROM   jsonb_array_elements(d.lines) AS l(e)
+       FROM   jsonb_array_elements(d.supplier_credit_tax) AS l(e)
        CROSS  JOIN LATERAL (
               SELECT coalesce(b.itc_eligible, true) AND NOT coalesce((l.e->>'itc_ineligible')::boolean, false) AS eligible
        ) x
@@ -592,7 +592,7 @@ CROSS  JOIN LATERAL (
        AND    ($2::boolean IS NULL OR x.eligible = $2::boolean)
        GROUP  BY 1
 ) r
-WHERE  d.tenant_id = $3 AND d.status = 'cancelled'
+WHERE  d.tenant_id = $3 AND d.status = 'cancelled' AND d.supplier_credit_date IS NOT NULL
 AND    d.cancelled_at < $4::timestamptz
 AND    (d.cancelled_at, d.id) >= ($5::timestamptz, $6::uuid)
 AND    (d.cancelled_at > $5::timestamptz OR d.id <> $6::uuid OR r.rate_bps > $7::int)
@@ -685,7 +685,7 @@ func (q *Queries) ListPurchaseRegisterNoteCancellations(ctx context.Context, arg
 const listPurchaseRegisterNotes = `-- name: ListPurchaseRegisterNotes :many
 SELECT d.id, d.number_seq, d.supplier_id, coalesce(d.supplier->>'name', '')::text AS supplier_name, coalesce(d.supplier->>'gstin', '')::text AS supplier_gstin,
        coalesce(b.supplier_state, d.supplier->>'state_code', '')::text AS supplier_state, coalesce(b.invoice_no, '')::text AS invoice_no,
-       d.note_date, r.itc_eligible,
+       d.supplier_credit_date AS credit_date, r.itc_eligible,
        r.rate_bps, r.taxable_paise, r.cgst_paise, r.sgst_paise, r.igst_paise, r.itc_cgst_paise, r.itc_sgst_paise, r.itc_igst_paise
 FROM   purchase.debit_notes d
 LEFT   JOIN purchase.bills b ON b.tenant_id = d.tenant_id AND b.id = d.bill_id
@@ -697,7 +697,7 @@ CROSS  JOIN LATERAL (
               coalesce(sum((l.e->>'sgst_paise')::bigint) FILTER (WHERE x.eligible), 0)::bigint AS itc_sgst_paise,
               coalesce(sum((l.e->>'igst_paise')::bigint) FILTER (WHERE x.eligible), 0)::bigint AS itc_igst_paise,
               bool_or(x.eligible)::boolean AS itc_eligible
-       FROM   jsonb_array_elements(d.lines) AS l(e)
+       FROM   jsonb_array_elements(d.supplier_credit_tax) AS l(e)
        CROSS  JOIN LATERAL (
               SELECT coalesce(b.itc_eligible, true) AND NOT coalesce((l.e->>'itc_ineligible')::boolean, false) AS eligible
        ) x
@@ -705,12 +705,12 @@ CROSS  JOIN LATERAL (
        AND    ($2::boolean IS NULL OR x.eligible = $2::boolean)
        GROUP  BY 1
 ) r
-WHERE  d.tenant_id = $3 AND d.status IN ('issued', 'cancelled')
-AND    d.note_date <= $4::date
-AND    (d.note_date, d.id) >= ($5::date, $6::uuid)
-AND    (d.note_date > $5::date OR d.id <> $6::uuid OR r.rate_bps > $7::int)
+WHERE  d.tenant_id = $3 AND d.status IN ('issued', 'cancelled') AND d.supplier_credit_date IS NOT NULL
+AND    d.supplier_credit_date <= $4::date
+AND    (d.supplier_credit_date, d.id) >= ($5::date, $6::uuid)
+AND    (d.supplier_credit_date > $5::date OR d.id <> $6::uuid OR r.rate_bps > $7::int)
 AND    ($8::uuid IS NULL OR d.supplier_id = $8::uuid)
-ORDER  BY d.note_date, d.id, r.rate_bps
+ORDER  BY d.supplier_credit_date, d.id, r.rate_bps
 LIMIT  $9
 `
 
@@ -734,7 +734,7 @@ type ListPurchaseRegisterNotesRow struct {
 	SupplierGstin string
 	SupplierState string
 	InvoiceNo     string
-	NoteDate      pgtype.Date
+	CreditDate    pgtype.Date
 	ItcEligible   bool
 	RateBps       int32
 	TaxablePaise  int64
@@ -746,7 +746,8 @@ type ListPurchaseRegisterNotesRow struct {
 	ItcIgstPaise  int64
 }
 
-// A note takes its bill's supplier state. A line reverses credit only if its bill, and the bill it drew from, claimed any.
+// A note reverses credit on the date and by the tax of the supplier's credit note (GSTR-2B), so it is listed only
+// once that is recorded. It takes its bill's supplier state. A line reverses credit only if its bill, and the bill it drew from, claimed any.
 func (q *Queries) ListPurchaseRegisterNotes(ctx context.Context, arg ListPurchaseRegisterNotesParams) ([]ListPurchaseRegisterNotesRow, error) {
 	rows, err := q.db.Query(ctx, listPurchaseRegisterNotes,
 		arg.RateBps,
@@ -774,7 +775,7 @@ func (q *Queries) ListPurchaseRegisterNotes(ctx context.Context, arg ListPurchas
 			&i.SupplierGstin,
 			&i.SupplierState,
 			&i.InvoiceNo,
-			&i.NoteDate,
+			&i.CreditDate,
 			&i.ItcEligible,
 			&i.RateBps,
 			&i.TaxablePaise,

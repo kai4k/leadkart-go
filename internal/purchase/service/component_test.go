@@ -128,23 +128,29 @@ func TestComponent_AnOrderIsReceivedBilledPaidAndReturned(t *testing.T) {
 	if led, _ := s.get(t, "/suppliers/"+supplier+"/ledger-entries")["items"].([]any); len(led) != 3 {
 		t.Fatalf("statement rows %v, want the bill, the payment and the debit note", led)
 	}
-	// The issued note is netted off the register.
+	// The note reverses nothing in the register until the supplier's credit note comes.
 	rows := s.rows(t, "/reports/purchase-registers")
-	if len(rows) != 2 {
-		t.Fatalf("register %v, want the bill and the note", rows)
+	if len(rows) != 1 {
+		t.Fatalf("register %v, want the bill alone", rows)
 	}
-	wantCells(t, rows[1], map[string]any{"document": "Debit note", "taxable": -50000.0, "tax": -2500.0, "itc": -2500.0})
 
 	// The supplier's credit note is recorded and then corrected; their short amount moves no balance.
 	path := "/debit-notes/" + note + "/credit-notes"
-	s.call(t, http.MethodPost, path, purchaseports.CreditNoteRequest{SupplierCreditRef: "CN/1", CreditNoteDate: today(), AmountPaise: 52500}, http.StatusOK, nil)
-	s.call(t, http.MethodPost, path, purchaseports.CreditNoteRequest{SupplierCreditRef: "CN/2", CreditNoteDate: today(), AmountPaise: 50000}, http.StatusOK, nil)
+	s.call(t, http.MethodPost, path, purchaseports.CreditNoteRequest{SupplierCreditRef: "CN/1", CreditNoteDate: today(), AmountPaise: 52500,
+		Tax: []purchaseports.CreditNoteTaxRequest{{GSTRateBps: 500, TaxablePaise: 50000, IGSTPaise: 2500}}}, http.StatusOK, nil)
+	s.call(t, http.MethodPost, path, purchaseports.CreditNoteRequest{SupplierCreditRef: "CN/2", CreditNoteDate: today(), AmountPaise: 50000,
+		Tax: []purchaseports.CreditNoteTaxRequest{{GSTRateBps: 500, TaxablePaise: 47619, IGSTPaise: 2381}}}, http.StatusOK, nil)
 	got := s.get(t, "/debit-notes/"+note)
 	wantCells(t, got, map[string]any{"supplier_credit_ref": "CN/2", "supplier_credit_date": today(), "supplier_credit_paise": 50000.0,
 		"note_date": today(), "reason_text": "Seals broken"})
 	if got := s.get(t, "/bills/"+bill)["outstanding_paise"]; got != 57500.0 {
 		t.Fatalf("outstanding after the supplier's credit note %v, want 57500", got)
 	}
+	rows = s.rows(t, "/reports/purchase-registers")
+	if len(rows) != 2 {
+		t.Fatalf("register %v, want the bill and the note", rows)
+	}
+	wantCells(t, rows[1], map[string]any{"document": "Debit note", "taxable": -47619.0, "tax": -2381.0, "itc": -2381.0})
 
 	// Cancelling the note owes the bill again and adds a reversal row; the note's own row stays.
 	s.call(t, http.MethodPost, "/debit-notes/"+note+"/cancellations", purchaseports.ReasonRequest{Reason: "wrong batch"}, http.StatusOK, nil)
@@ -155,7 +161,7 @@ func TestComponent_AnOrderIsReceivedBilledPaidAndReturned(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("register %v, want the bill, the note and its cancellation", rows)
 	}
-	wantCells(t, rows[2], map[string]any{"document": "Debit note cancellation", "taxable": 50000.0, "tax": 2500.0, "itc": 2500.0})
+	wantCells(t, rows[2], map[string]any{"document": "Debit note cancellation", "taxable": 47619.0, "tax": 2381.0, "itc": 2381.0})
 }
 
 // The purchase register holds one row per rate, a purchase line carries its receipt's batch, and the pages of

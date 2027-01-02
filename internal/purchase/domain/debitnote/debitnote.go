@@ -448,6 +448,7 @@ type Snapshot struct {
 	SupplierCreditRef   string
 	SupplierCreditDate  time.Time
 	SupplierCreditPaise int64
+	SupplierCreditTax   []CreditNoteTax
 	NoteDate            time.Time
 	ReasonText          string
 	Status              Status
@@ -469,7 +470,7 @@ type Snapshot struct {
 func UnmarshalFromDB(s Snapshot) *DebitNote {
 	return &DebitNote{parties: s.Parties, id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, billID: s.BillID,
 		reason: s.Reason, noteDate: s.NoteDate, reasonText: s.ReasonText,
-		creditNote: CreditNote{Ref: s.SupplierCreditRef, Date: s.SupplierCreditDate, AmountPaise: s.SupplierCreditPaise}, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, roundOff: s.RoundOffPaise, unapplied: s.UnappliedPaise, overBill: s.OverBillPaise, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, cancellation: s.Cancellation}
+		creditNote: CreditNote{Ref: s.SupplierCreditRef, Date: s.SupplierCreditDate, AmountPaise: s.SupplierCreditPaise, Tax: s.SupplierCreditTax}, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, roundOff: s.RoundOffPaise, unapplied: s.UnappliedPaise, overBill: s.OverBillPaise, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, cancellation: s.Cancellation}
 }
 
 // Parties are the company and supplier the note was issued with.

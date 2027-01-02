@@ -120,8 +120,12 @@ func (s server) recordCreditNote(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	tax := make([]debitnote.CreditNoteTax, 0, len(req.Tax))
+	for _, t := range req.Tax {
+		tax = append(tax, debitnote.CreditNoteTax{GSTRateBps: t.GSTRateBps, TaxablePaise: t.TaxablePaise, CGSTPaise: t.CGSTPaise, SGSTPaise: t.SGSTPaise, IGSTPaise: t.IGSTPaise})
+	}
 	_, err := s.a.Commands.RecordCreditNote.Handle(r.Context(), command.RecordCreditNoteCommand{TenantID: tid, NoteID: debitnote.ID(id),
-		CreditNote: debitnote.CreditNote{Ref: req.SupplierCreditRef, Date: date, AmountPaise: req.AmountPaise}})
+		CreditNote: debitnote.CreditNote{Ref: req.SupplierCreditRef, Date: date, AmountPaise: req.AmountPaise, Tax: tax}})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Bills.Read, "record credit note", err, func(ctx context.Context) (DebitNoteDto, error) {
 		return s.readDebitNote(ctx, tid, id)
 	})

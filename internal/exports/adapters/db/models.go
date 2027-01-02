@@ -2512,6 +2512,7 @@ type PurchaseDebitNote struct {
 	ReasonText              string
 	SupplierCreditDate      pgtype.Date
 	SupplierCreditPaise     *int64
+	SupplierCreditTax       []byte
 }
 
 type PurchaseDocumentCounter struct {

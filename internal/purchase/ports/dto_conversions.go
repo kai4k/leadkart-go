@@ -282,6 +282,14 @@ func creditNumber(kind creditapplication.SourceKind, seq int64, ref string) stri
 	return ref
 }
 
+func creditNoteTaxDtos(rows []debitnote.CreditNoteTax) []CreditNoteTaxDto {
+	var out []CreditNoteTaxDto
+	for _, r := range rows {
+		out = append(out, CreditNoteTaxDto(r))
+	}
+	return out
+}
+
 func debitNoteDto(v query.DebitNoteView, now time.Time) DebitNoteDto {
 	d := v.Note
 	lines := make([]DebitNoteLineDto, 0, len(d.Lines()))
@@ -292,7 +300,7 @@ func debitNoteDto(v query.DebitNoteView, now time.Time) DebitNoteDto {
 	}
 	cgst, sgst, igst := d.Heads()
 	return DebitNoteDto{CancelledAt: instantPtr(d.Cancellation().At), CancelReason: d.Cancellation().Reason, ID: d.ID().String(), Number: number(docnumber.KindDebitNote, d.NumberSeq()), SupplierID: d.SupplierID(), SupplierName: v.SupplierName,
-		BillID: d.BillID(), Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), SupplierCreditDate: dayZeroNil(d.SupplierCreditDate()), SupplierCreditPaise: d.SupplierCreditPaise(),
+		BillID: d.BillID(), Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), SupplierCreditDate: dayZeroNil(d.SupplierCreditDate()), SupplierCreditPaise: d.SupplierCreditPaise(), SupplierCreditTax: creditNoteTaxDtos(d.SupplierCreditTax()),
 		NoteDate: day(d.NoteDate()), ReasonText: d.ReasonText(), Lines: lines, TaxablePaise: d.Taxable(),
 		CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst, RoundOffPaise: d.RoundOff(), AmountPaise: d.Amount(), UnappliedPaise: d.UnappliedPaise(), Version: d.Version(), CreatedAt: d.CreatedAt(),
 		Status: string(d.Status()), Stalled: messaging.SagaStalled(d.Status() == debitnote.StatusPending, d.RequestedAt(), now), Failure: debitNoteFailure(d.Status(), d.Failure(), d.FailedAt())}
