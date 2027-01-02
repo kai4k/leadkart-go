@@ -9,20 +9,15 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/jobs"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
-	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	exportsadapters "github.com/leadkart/leadkart-go/internal/exports/adapters"
 	exportsjobs "github.com/leadkart/leadkart-go/internal/exports/app/jobs"
 	exportsbuilders "github.com/leadkart/leadkart-go/internal/exports/ports/builders"
 	exportsservice "github.com/leadkart/leadkart-go/internal/exports/service"
+	"github.com/leadkart/leadkart-go/internal/host"
 	"github.com/leadkart/leadkart-go/internal/host/bridges"
 	"github.com/leadkart/leadkart-go/internal/host/listregistry"
-	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
-	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
-	peopleports "github.com/leadkart/leadkart-go/internal/people/ports"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
-	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
-	"github.com/leadkart/leadkart-go/internal/purchase/ports/exportfiles"
 )
 
 func wireExports(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
@@ -62,18 +57,11 @@ func exportBuilders(deps hostDeps) ([]tablehttp.Builder, error) {
 	if err := listregistry.Seal(); err != nil {
 		return nil, fmt.Errorf("seal list specs: %w", err)
 	}
-	lists := bridges.NewOrdersLists(deps.Tx, deps.Now, deps.Tree)
-	reports := tablehttp.NewExporter(deps.Log, deps.Now)
-	files := append([]tablehttp.Builder{exportfiles.ITC04(returns)},
-		ordersports.ExportBuilders(reports, lists, deps.Log)...)
-	files = append(files, ordersports.ReturnBuilders(tablehttp.NewExporter(deps.Log, deps.Now), lists)...)
-	files = append(files, crmports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
-		bridges.NewCrmLists(deps.Tx, deps.Now, deps.Tree), bridges.NewMemberNames(deps.Tx), deps.Log)...)
-	files = append(files, inventoryports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
-		bridges.NewInventoryLists(deps.Tx, deps.Now), deps.Log)...)
-	files = append(files, purchaseports.ExportBuilders(reports,
-		bridges.NewPurchaseLists(deps.Tx, deps.Now), deps.Log)...)
-	files = append(files, peopleports.ExportBuilders(tablehttp.NewExporter(deps.Log, deps.Now),
-		workerPeople(deps), deps.Log)...)
-	return files, nil
+	api := host.Deps{Pool: deps.Pool, Tx: deps.Tx, Now: deps.Now, Log: deps.Log}
+	return host.ExportBuilders(deps.Log, deps.Now, host.ExportSources{
+		ITC04: returns, Orders: bridges.NewOrdersLists(deps.Tx, deps.Now, deps.Tree),
+		Crm: bridges.NewCrmLists(deps.Tx, deps.Now, deps.Tree), CrmNames: bridges.NewMemberNames(deps.Tx),
+		Inventory: bridges.NewInventoryLists(deps.Tx, deps.Now), Purchase: bridges.NewPurchaseLists(deps.Tx, deps.Now),
+		Dispatch: host.WireDispatch(api), Analytics: host.WireAnalytics(api), People: workerPeople(deps),
+	}), nil
 }

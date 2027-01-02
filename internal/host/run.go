@@ -32,13 +32,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	analyticsports "github.com/leadkart/leadkart-go/internal/analytics/ports"
-	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
-	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
-	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
 	"github.com/leadkart/leadkart-go/internal/host/bridges"
-	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
-	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	"log/slog"
 	"net/http"
 	"os"
@@ -65,8 +59,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	documentsports "github.com/leadkart/leadkart-go/internal/documents/ports"
 	exportsbuilders "github.com/leadkart/leadkart-go/internal/exports/ports/builders"
-	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
-	"github.com/leadkart/leadkart-go/internal/purchase/ports/exportfiles"
 )
 
 // HTTP server timeouts — public listener tuning per OWASP API Security
@@ -252,14 +244,12 @@ func Run(ctx context.Context, stdout *os.File, _ []string) error {
 	// ADR 0087: the audit trail over the live route table; the writes the chain refuses before routing
 	// are audited too (decision 5), over the same writer.
 	auditWriter, routes := audit.NewWriter(pool, logger, time.Now), &RouteIndex{}
-	files := append([]tablehttp.Builder{exportfiles.ITC04(importing.Purchase.Queries.Itc04)},
-		ordersports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Orders, logger)...)
-	files = append(files, ordersports.ReturnBuilders(tablehttp.NewExporter(logger, time.Now), importing.Orders)...)
-	files = append(files, crmports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), WireCrm(deps), bridges.NewMemberNames(deps.Tx), logger)...)
-	files = append(files, inventoryports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Inventory, logger)...)
-	files = append(files, purchaseports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), importing.Purchase, logger)...)
-	files = append(files, dispatchports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), WireDispatch(deps), logger)...)
-	files = append(files, analyticsports.ExportBuilders(tablehttp.NewExporter(logger, time.Now), WireAnalytics(deps), logger)...)
+	files := ExportBuilders(logger, time.Now, ExportSources{
+		ITC04: importing.Purchase.Queries.Itc04, Orders: importing.Orders,
+		Crm: WireCrm(deps), CrmNames: bridges.NewMemberNames(deps.Tx),
+		Inventory: importing.Inventory, Purchase: importing.Purchase,
+		Dispatch: WireDispatch(deps), Analytics: WireAnalytics(deps), People: WirePeople(deps),
+	})
 	documents, employeeDocuments, exports := wireStoredFiles(deps, exportsbuilders.From(files...))
 	mwChain, err := BuildPublicChain(cfg, logger, idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now,
 		NewRefusalAudit(auditWriter, logger, otel.GetMeterProvider().Meter("leadkart/api"), wiring.Issuer, wiring.StampValidator, routes, time.Now))
