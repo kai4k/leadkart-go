@@ -3,23 +3,69 @@ package creditnote
 import (
 	"errors"
 	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 )
 
 // ErrNoRestockPending refuses a retry of a restock that has its answer.
 var ErrNoRestockPending = errors.New("creditnote: no restock is pending")
 
+// ErrRestockPending refuses the reversal of a note whose goods Inventory has not yet received.
+var ErrRestockPending = errors.New("creditnote: the returned goods are not yet received")
+
+// ErrReversalPending refuses a second request while Inventory has not answered the first.
+var ErrReversalPending = errors.New("creditnote: a reversal of this note is already waiting")
+
+// Reversal is the request to take a note's goods out of stock again so the note can be reversed. Refusal is
+// Inventory's answer when the stock has moved on; zero when never asked.
+type Reversal struct {
+	// RequestID names the attempt, so an answer to an earlier one changes nothing.
+	RequestID   string
+	RequestedBy memberid.ID
+	// OperatorPersonID is LeadKart's operator person when staff asked, else "".
+	OperatorPersonID string
+	Reason           string
+	RequestedAt      time.Time
+	Refusal          string
+}
+
 // Restock tracks the goods a note takes back until inventory answers.
 type Restock struct {
 	requestedAt time.Time
 	restockedAt time.Time
+	reversal    Reversal
 }
 
 // NewRestock is a wait begun at the given time.
 func NewRestock(at time.Time) *Restock { return &Restock{requestedAt: at} }
 
 // RestockFromDB rebuilds a stored restock; a zero restockedAt is still pending.
-func RestockFromDB(requestedAt, restockedAt time.Time) *Restock {
-	return &Restock{requestedAt: requestedAt, restockedAt: restockedAt}
+func RestockFromDB(requestedAt, restockedAt time.Time, reversal Reversal) *Restock {
+	return &Restock{requestedAt: requestedAt, restockedAt: restockedAt, reversal: reversal}
+}
+
+// Reversal is the latest request to take the goods out again.
+func (r *Restock) Reversal() Reversal { return r.reversal }
+
+// RequestReversal asks Inventory for the goods back. A refused request may be asked again.
+func (r *Restock) RequestReversal(ask Reversal) error {
+	switch {
+	case !r.Done():
+		return ErrRestockPending
+	case !r.reversal.RequestedAt.IsZero() && r.reversal.Refusal == "":
+		return ErrReversalPending
+	}
+	r.reversal = ask
+	return nil
+}
+
+// RefuseReversal records that Inventory kept the goods; false means no request was waiting.
+func (r *Restock) RefuseReversal(requestID, refusal string) bool {
+	if r.reversal.RequestID != requestID || r.reversal.RequestedAt.IsZero() || r.reversal.Refusal != "" {
+		return false
+	}
+	r.reversal.Refusal = refusal
+	return true
 }
 
 // RequestedAt is when the goods were last asked of Inventory.
@@ -47,4 +93,13 @@ func (r *Restock) Resend(at time.Time) error {
 	}
 	r.requestedAt = at
 	return nil
+}
+
+// FinishReversal ends the waiting request once the goods are out; false means requestID is not the one waiting.
+func (r *Restock) FinishReversal(requestID string) bool {
+	if r.reversal.RequestID != requestID || r.reversal.RequestedAt.IsZero() || r.reversal.Refusal != "" {
+		return false
+	}
+	r.reversal = Reversal{}
+	return true
 }

@@ -11820,7 +11820,7 @@ paths:
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: customer_id, in: query, required: false, schema: { type: string, format: uuid }, description: The customer's lead id }
         - { name: seller_id, in: query, required: false, schema: { type: string, format: uuid }, description: A member among the sellers the caller can see }
-        - { name: kind, in: query, required: false, schema: { type: string, enum: [invoice, credit_note] }, description: '`credit_note` includes cancellation notes' }
+        - { name: kind, in: query, required: false, schema: { type: string, enum: [invoice, credit_note] }, description: '`credit_note` includes cancellation notes and customer debit notes' }
         - { name: place_of_supply, in: query, required: false, schema: { type: string }, description: GST state code }
         - { name: registered, in: query, required: false, schema: { type: boolean }, description: Whether the customer has a GSTIN }
         - name: sort
@@ -11864,7 +11864,7 @@ paths:
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: customer_id, in: query, required: false, schema: { type: string, format: uuid }, description: The customer's lead id }
         - { name: seller_id, in: query, required: false, schema: { type: string, format: uuid }, description: A member among the sellers the caller can see }
-        - { name: kind, in: query, required: false, schema: { type: string, enum: [invoice, credit_note] }, description: '`credit_note` includes cancellation notes' }
+        - { name: kind, in: query, required: false, schema: { type: string, enum: [invoice, credit_note] }, description: '`credit_note` includes cancellation notes and customer debit notes' }
         - { name: place_of_supply, in: query, required: false, schema: { type: string }, description: GST state code }
         - { name: registered, in: query, required: false, schema: { type: boolean }, description: Whether the customer has a GSTIN }
         - { name: group, in: query, required: false, schema: { type: string, enum: [customer, seller, place_of_supply, document] }, description: 'One row per group with the summed columns (`400 invalid_group`)' }
@@ -14916,6 +14916,45 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/credit-notes/{creditNoteId}/reversals:
+    post:
+      tags: [orders]
+      summary: Reverse a wrong credit note with a customer debit note
+      description: |
+        The note and its history stay; a debit note of the same figures, numbered in its own series, takes its money
+        effect back. A note on an opening bill was priced from typed figures, so only a SuperAdmin reverses it (then
+        enters a corrected one). A note that took goods back first asks Inventory to take them out again: 202 while
+        that is waiting, and the note reads the refusal if the goods are no longer there. 404 `credit_note_not_found`.
+      x-required-permissions: [orders.write_offs.approve]
+      parameters:
+        - { name: creditNoteId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReverseCreditNoteRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: The customer debit note
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReverseCreditNoteResponse' }
+        '202':
+          description: The returned goods are still to leave stock
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReverseCreditNoteResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`super_admin_required`, or the permission is missing", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`credit_note_not_reversible`, `credit_note_already_reversed`, `credit_note_goods_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/orders/{orderId}/complete:
@@ -29916,7 +29955,7 @@ components:
       required: [date, kind, document_kind, document_id, number, narration, debit_paise, credit_paise, balance_paise]
       properties:
         date: { type: string, format: date }
-        kind: { type: string, enum: [invoice, opening, credit_note, cancellation_note, cheque_payment, refund, refund_reversal, cheque_return, cheque_clearing_undone, bounce_charge, write_off, write_off_reversed, receipt, advance_refund, advance_refund_reversed, application, application_reversed] }
+        kind: { type: string, enum: [invoice, opening, credit_note, cancellation_note, debit_note, cheque_payment, refund, refund_reversal, cheque_return, cheque_clearing_undone, bounce_charge, write_off, write_off_reversed, receipt, advance_refund, advance_refund_reversed, application, application_reversed] }
         document_kind: { type: string, enum: [invoice, opening, credit_note, receipt] }
         document_id: { type: string, format: uuid }
         number: { type: string, description: 'The line''s own number as people know it; maybe empty.' }
@@ -30219,6 +30258,20 @@ components:
       properties:
         credit_note_id: { type: string, format: uuid }
         number_display: { type: string }
+
+    ReverseCreditNoteRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, maxLength: 1000 }
+
+    ReverseCreditNoteResponse:
+      type: object
+      required: [waiting]
+      properties:
+        debit_note_id: { type: string, format: uuid }
+        number_display: { type: string }
+        waiting: { type: boolean }
 
     PaymentDto:
       type: object
@@ -30807,17 +30860,20 @@ components:
         within one), for GSTR-1 table 9B. `amount_paise` = taxable + heads + round-off; `round_off_paise`
         is non-zero only on the note that credits the last of the invoice (it takes what is left of the
         invoice's round-off, so the notes add up to the invoice to the paisa).
+        A `debit_note` reverses a credit note: its amounts are that note's, negated.
       properties:
         id:                  { type: string, format: uuid }
         order_id:            { type: string, format: uuid, description: 'absent for a note against an opening bill' }
         invoice_id:          { type: string, format: uuid, description: 'absent for a note against an opening bill' }
         number_display:      { type: string, description: 'gapless, e.g. CDN/26-27/00001 (the company prefix, the short financial year, at most 16 characters)' }
-        kind:                { type: string, enum: [credit_note, cancellation_note] }
+        kind:                { type: string, enum: [credit_note, cancellation_note, debit_note] }
+        reverses_credit_note_id: { type: string, format: uuid, description: 'on a debit note: the credit note it reverses' }
+        reversed:            { type: boolean, description: 'a debit note has taken this credit note back' }
         reason:              { type: string }
-        taxable_value_paise: { type: integer, format: int64, minimum: 0 }
-        cgst_paise:          { type: integer, format: int64, minimum: 0 }
-        sgst_paise:          { type: integer, format: int64, minimum: 0 }
-        igst_paise:          { type: integer, format: int64, minimum: 0 }
+        taxable_value_paise: { type: integer, format: int64 }
+        cgst_paise:          { type: integer, format: int64 }
+        sgst_paise:          { type: integer, format: int64 }
+        igst_paise:          { type: integer, format: int64 }
         round_off_paise:     { type: integer, format: int64, minimum: -50, maximum: 50 }
         amount_paise:        { type: integer, format: int64 }
         lines:               { type: array, minItems: 1, items: { $ref: '#/components/schemas/CreditNoteLineDto' } }
@@ -30832,6 +30888,8 @@ components:
         requested_at: { type: string, format: date-time }
         restocked_at: { type: string, format: date-time, description: 'absent until Inventory has received the goods' }
         stalled:      { type: boolean, description: 'waited past the stall time: POST /orders/credit-notes/{creditNoteId}/restocks/retry' }
+        reversal_requested_at: { type: string, format: date-time, description: 'present while a reversal waits for the goods to leave stock' }
+        reversal_refusal: { type: string, description: 'why Inventory would not take the goods out again; the reversal can be asked for once more' }
 
     CreditNoteDetailDto:
       allOf:
@@ -30856,11 +30914,11 @@ components:
         line:                { type: integer, minimum: 0, description: 'the invoice line credited (0-based position in `InvoiceDto.items`)' }
         product_id:          { type: string, format: uuid }
         hsn_code:            { type: string, minLength: 4 }
-        gst_rate_bps:        { type: integer, enum: [0, 500, 1800, 4000] }
-        taxable_value_paise: { type: integer, format: int64, minimum: 0 }
-        cgst_paise:          { type: integer, format: int64, minimum: 0 }
-        sgst_paise:          { type: integer, format: int64, minimum: 0 }
-        igst_paise:          { type: integer, format: int64, minimum: 0 }
+        gst_rate_bps:        { type: integer, enum: [0, 500, 1200, 1800, 2800, 4000], description: '1200 and 2800 only on a note against an older opening bill' }
+        taxable_value_paise: { type: integer, format: int64 }
+        cgst_paise:          { type: integer, format: int64 }
+        sgst_paise:          { type: integer, format: int64 }
+        igst_paise:          { type: integer, format: int64 }
         returns:             { type: array, items: { $ref: '#/components/schemas/CreditNoteReturnDto' }, description: 'units taken back; empty for a price correction' }
 
     ListCreditNotesResponse:

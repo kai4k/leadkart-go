@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 )
 
 // ReportReader reads the register and return sources (sql/orders_reports.sql).
@@ -211,12 +212,16 @@ func (r *ReportReader) Gstr1Source(ctx context.Context, tid tenancy.ID, start, e
 			BuyerName: v.BuyerName, PlaceOfSupply: v.PlaceOfSupply, CompanyState: v.CompanyStateCode,
 			NoteValuePaise: v.AmountPaise, HSN: v.Hsn, UQC: invoice.UQCPacks, Quantity: v.Units, RateBps: int(v.RateBps),
 			TaxablePaise: v.TaxablePaise, CGSTPaise: v.CgstPaise, SGSTPaise: v.SgstPaise, IGSTPaise: v.IgstPaise,
+			Debit: v.Debit,
 		}
 	}
 	for i, v := range series {
 		nature := "Credit Note"
-		if v.NumberKind == query.RegisterInvoice {
+		switch v.NumberKind {
+		case query.RegisterInvoice:
 			nature = "Invoices for outward supply"
+		case invoicenumber.KindDebitNote.String():
+			nature = "Debit Note"
 		}
 		out.Series[i] = query.DocSeries{Nature: nature, FY: v.NumberFinancialYear, From: v.FirstNumber, To: v.LastNumber, Total: v.Total}
 	}

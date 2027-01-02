@@ -72,7 +72,7 @@ var ErrTooManyCreditNotes = errors.New("creditnote: the invoice already carries 
 // [MaxCreditNotesPerInvoice] credit notes.
 func CheckCreditNoteCount(existing []*CreditNote) error {
 	n := 0
-	for _, c := range existing {
+	for _, c := range standing(existing) {
 		if c.Kind() == invoicenumber.KindCreditNote {
 			n++
 		}
@@ -119,6 +119,7 @@ type CreditNote struct {
 	tenantID           tenancy.ID
 	invoiceID          invoice.ID
 	openingID          openingreceivable.ID
+	reversesID         ID // set on a debit note only
 	number             invoicenumber.Number
 	kind               invoicenumber.Kind // credit_note OR cancellation_note
 	reason             string
@@ -136,6 +137,7 @@ type NewInput struct {
 	// InvoiceID and OpeningReceivableID: exactly one is set; an opening bill takes a credit note only.
 	InvoiceID           invoice.ID
 	OpeningReceivableID openingreceivable.ID
+	ReversesID          ID
 	Number              invoicenumber.Number
 	Kind                invoicenumber.Kind // KindCreditNote or KindCancellationNote
 	Reason              string
@@ -229,6 +231,7 @@ type Snapshot struct {
 	TenantID            tenancy.ID
 	InvoiceID           invoice.ID
 	OpeningReceivableID openingreceivable.ID
+	ReversesID          ID
 	Number              invoicenumber.Number
 	Kind                invoicenumber.Kind
 	Reason              string
@@ -246,6 +249,7 @@ func UnmarshalFromDB(s Snapshot) *CreditNote {
 		tenantID:           s.TenantID,
 		invoiceID:          s.InvoiceID,
 		openingID:          s.OpeningReceivableID,
+		reversesID:         s.ReversesID,
 		number:             s.Number,
 		kind:               s.Kind,
 		reason:             s.Reason,
@@ -270,6 +274,9 @@ func (c *CreditNote) InvoiceID() invoice.ID { return c.invoiceID }
 
 // OpeningReceivableID returns the source opening bill, "" for a note against an invoice.
 func (c *CreditNote) OpeningReceivableID() openingreceivable.ID { return c.openingID }
+
+// ReversesID is the credit note a debit note takes back, "" on any other note.
+func (c *CreditNote) ReversesID() ID { return c.reversesID }
 
 // Number returns the gapless display number.
 func (c *CreditNote) Number() invoicenumber.Number { return c.number }

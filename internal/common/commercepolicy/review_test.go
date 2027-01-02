@@ -182,3 +182,15 @@ func TestApply_ADocumentPrefixMayNotBeTheCancellationNotePrefix(t *testing.T) {
 		}
 	}
 }
+
+// The customer debit-note series prints DBN and counts on its own, like the cancellation-note one.
+func TestApply_ADocumentPrefixMayNotBeTheDebitNotePrefix(t *testing.T) {
+	t.Parallel()
+	p := commercepolicy.Default()
+	for _, key := range []string{"doc.invoice_prefix", "doc.credit_note_prefix"} {
+		_, errs := applyAt(p, changes(t, map[string]any{key: commercepolicy.DebitNotePrefix}))
+		if got := codesOf(t, errs, key); !slices.Contains(got, commercepolicy.CodeDuplicate) {
+			t.Errorf("%s = DBN: codes %v, want duplicate", key, got)
+		}
+	}
+}

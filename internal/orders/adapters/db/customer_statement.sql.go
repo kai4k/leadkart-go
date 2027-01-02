@@ -38,12 +38,14 @@ WITH inv AS (
     WHERE  o.cancelled_at IS NULL
     UNION ALL
     SELECT ((c.issued_at AT TIME ZONE 'UTC') + make_interval(mins => $3::int))::date, c.issued_at,
-           c.number_kind::text, 'credit_note', c.id, c.number_display, 0, i.number_display, 0, c.amount_paise, 0, c.id
+           c.number_kind::text, 'credit_note', c.id, c.number_display, 0, i.number_display,
+           GREATEST(-c.amount_paise, 0), GREATEST(c.amount_paise, 0), 0, c.id
     FROM   inv i
     JOIN   orders.credit_notes c ON c.tenant_id = i.tenant_id AND c.invoice_id = i.id
     UNION ALL
     SELECT ((c.issued_at AT TIME ZONE 'UTC') + make_interval(mins => $3::int))::date, c.issued_at,
-           c.number_kind::text, 'credit_note', c.id, c.number_display, 0, o.number, 0, c.amount_paise, 0, c.id
+           c.number_kind::text, 'credit_note', c.id, c.number_display, 0, o.number,
+           GREATEST(-c.amount_paise, 0), GREATEST(c.amount_paise, 0), 0, c.id
     FROM   opening o
     JOIN   orders.credit_notes c ON c.tenant_id = $1 AND c.opening_receivable_id = o.id
     UNION ALL

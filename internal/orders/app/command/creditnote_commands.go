@@ -218,12 +218,7 @@ func issueNoteInTx(ctx context.Context, d MintCreditNoteDeps, cmd MintCreditNote
 
 // enqueueSalesReturn asks the stock module for the goods cn returns; a note without returns asks nothing.
 func enqueueSalesReturn(ctx context.Context, events OutboxEnqueuer, cn *creditnote.CreditNote, orderID string) error {
-	var lines []integrationevents.SalesReturnLine
-	for _, l := range cn.Lines() {
-		for _, r := range l.Returns {
-			lines = append(lines, integrationevents.SalesReturnLine{ProductID: l.ProductID, BatchID: r.BatchID, Qty: r.Qty, Condition: string(r.Condition)})
-		}
-	}
+	lines := salesReturnLines(cn)
 	if len(lines) == 0 {
 		return nil
 	}
@@ -239,6 +234,17 @@ func enqueueSalesReturn(ctx context.Context, events OutboxEnqueuer, cn *creditno
 		return fmt.Errorf("enqueue sales return requested: %w", err)
 	}
 	return nil
+}
+
+// salesReturnLines are the batches cn's goods came back into.
+func salesReturnLines(cn *creditnote.CreditNote) []integrationevents.SalesReturnLine {
+	var lines []integrationevents.SalesReturnLine
+	for _, l := range cn.Lines() {
+		for _, r := range l.Returns {
+			lines = append(lines, integrationevents.SalesReturnLine{ProductID: l.ProductID, BatchID: r.BatchID, Qty: r.Qty, Condition: string(r.Condition)})
+		}
+	}
+	return lines
 }
 
 // creditNoteIssued is the event of a note just issued; a note on an opening bill has no invoice and no order.

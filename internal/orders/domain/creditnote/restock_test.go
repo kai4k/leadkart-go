@@ -35,7 +35,7 @@ func TestCreditNote_Restock_OnlyWhenItReturnsGoods(t *testing.T) {
 
 func TestRestock_DoneOnceAndResendOnlyWhilePending(t *testing.T) {
 	t.Parallel()
-	r := creditnote.RestockFromDB(fixedNow(), time.Time{})
+	r := creditnote.RestockFromDB(fixedNow(), time.Time{}, creditnote.Reversal{})
 	later := fixedNow().Add(time.Hour)
 
 	require.NoError(t, r.Resend(later))

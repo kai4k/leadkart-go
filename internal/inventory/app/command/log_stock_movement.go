@@ -194,7 +194,7 @@ func appliedQuantity(cmd LogStockMovementCommand, magnitude int64) int64 {
 // RebatchOut negate,
 // everything else keeps the quantity it is given (an adjustment arrives already signed by its direction).
 func signedQuantityForType(mt batch.MovementType, magnitude int64) int64 {
-	if mt == batch.MovementOutbound || mt == batch.MovementWriteOff || mt == batch.MovementReturnToMaker || mt == batch.MovementPurchaseReversal || mt == batch.MovementRebatchOut {
+	if mt == batch.MovementOutbound || mt == batch.MovementWriteOff || mt == batch.MovementReturnToMaker || mt == batch.MovementPurchaseReversal || mt == batch.MovementCustomerReturnReversal || mt == batch.MovementCustomerReturnQuarantineReversal || mt == batch.MovementRebatchOut {
 		return -magnitude
 	}
 	return magnitude

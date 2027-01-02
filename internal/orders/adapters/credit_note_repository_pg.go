@@ -67,8 +67,13 @@ func (r *CreditNoteRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *credit
 	}
 	if err := q.InsertCreditNote(ctx, params); err != nil {
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_orders_credit_notes_cancellation" {
-			return creditnote.ErrCancellationAlreadyExists
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			switch pgErr.ConstraintName {
+			case "uq_orders_credit_notes_cancellation":
+				return creditnote.ErrCancellationAlreadyExists
+			case "uq_orders_credit_notes_reverses":
+				return creditnote.ErrAlreadyReversed
+			}
 		}
 		return fmt.Errorf("orders repo: insert credit note: %w", err)
 	}
@@ -103,7 +108,9 @@ func (r *CreditNoteRepository) GetByID(ctx context.Context, tenantID tenancy.ID,
 			}
 			return fmt.Errorf("orders repo: get credit note: %w", gerr)
 		}
-		hydrated, herr := creditNoteRowToAggregate(row.OrdersCreditNote, row.RequestedAt, row.RestockedAt)
+		hydrated, herr := creditNoteRowToAggregate(row.OrdersCreditNote, restockColumns{
+			row.RequestedAt, row.RestockedAt, row.ReversalRequestID, row.ReversalRequestedAt, row.ReversalRequestedBy, row.ReversalReason, row.ReversalRefusal, row.ReversalOperatorPersonID,
+		})
 		if herr != nil {
 			return herr
 		}
@@ -134,7 +141,9 @@ func (r *CreditNoteRepository) ListByInvoice(ctx context.Context, tenantID tenan
 		}
 		out = make([]*creditnote.CreditNote, 0, len(rows))
 		for _, row := range rows {
-			hydrated, herr := creditNoteRowToAggregate(row.OrdersCreditNote, row.RequestedAt, row.RestockedAt)
+			hydrated, herr := creditNoteRowToAggregate(row.OrdersCreditNote, restockColumns{
+				row.RequestedAt, row.RestockedAt, row.ReversalRequestID, row.ReversalRequestedAt, row.ReversalRequestedBy, row.ReversalReason, row.ReversalRefusal, row.ReversalOperatorPersonID,
+			})
 			if herr != nil {
 				return herr
 			}
@@ -173,7 +182,9 @@ func (r *CreditNoteRepository) ListByOpeningReceivable(ctx context.Context, tena
 		}
 		out = make([]*creditnote.CreditNote, 0, len(rows))
 		for _, row := range rows {
-			hydrated, herr := creditNoteRowToAggregate(row.OrdersCreditNote, row.RequestedAt, row.RestockedAt)
+			hydrated, herr := creditNoteRowToAggregate(row.OrdersCreditNote, restockColumns{
+				row.RequestedAt, row.RestockedAt, row.ReversalRequestID, row.ReversalRequestedAt, row.ReversalRequestedBy, row.ReversalReason, row.ReversalRefusal, row.ReversalOperatorPersonID,
+			})
 			if herr != nil {
 				return herr
 			}
@@ -206,13 +217,20 @@ func (r *CreditNoteRepository) UpdateByID(ctx context.Context, tenantID tenancy.
 		if err != nil {
 			return fmt.Errorf("orders repo: lock credit note restock: %w", err)
 		}
-		rs := creditnote.RestockFromDB(pgconv.TimeFromPg(row.RequestedAt), pgconv.TimeFromPg(row.RestockedAt))
+		rs := restockColumns(row).restock()
 		changed, err := fn(rs)
 		if err != nil || !changed {
 			return err
 		}
+		rv, err := reversalParams(rs.Reversal())
+		if err != nil {
+			return err
+		}
 		if err := q.UpdateCreditNoteRestock(ctx, db.UpdateCreditNoteRestockParams{
-			TenantID: pgconv.PgUUID(tid), CreditNoteID: pgconv.PgUUID(nid),
+			ReversalRequestID: rv.ReversalRequestID, ReversalRequestedAt: rv.ReversalRequestedAt,
+			ReversalRequestedBy: rv.ReversalRequestedBy, ReversalReason: rv.ReversalReason, ReversalRefusal: rv.ReversalRefusal,
+			ReversalOperatorPersonID: rv.ReversalOperatorPersonID,
+			TenantID:                 pgconv.PgUUID(tid), CreditNoteID: pgconv.PgUUID(nid),
 			RequestedAt: pgconv.PgRequiredTimestamp(rs.RequestedAt()), RestockedAt: pgconv.PgTimestamp(rs.RestockedAt()),
 		}); err != nil {
 			return fmt.Errorf("orders repo: update credit note restock: %w", err)
@@ -266,8 +284,17 @@ func insertCreditNoteParams(c *creditnote.CreditNote) (db.InsertCreditNoteParams
 			return db.InsertCreditNoteParams{}, err
 		}
 	}
+	var reversesID pgtype.UUID
+	if s := c.ReversesID().String(); s != "" {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			return db.InsertCreditNoteParams{}, fmt.Errorf("orders repo: parse reversed credit note id: %w", err)
+		}
+		reversesID = pgconv.PgUUID(id)
+	}
 	n := c.Number()
 	return db.InsertCreditNoteParams{
+		ReversesCreditNoteID: reversesID,
 		Seller:               seller,
 		Buyer:                buyer,
 		TaxableValuePaise:    c.TaxablePaise(),
@@ -291,7 +318,52 @@ func insertCreditNoteParams(c *creditnote.CreditNote) (db.InsertCreditNoteParams
 	}, nil
 }
 
-func creditNoteRowToAggregate(row db.OrdersCreditNote, requestedAt, restockedAt pgtype.Timestamptz) (*creditnote.CreditNote, error) {
+// restockColumns are a note's restock row, null throughout for a note that took no goods back.
+type restockColumns db.GetCreditNoteRestockForUpdateRow
+
+func (c restockColumns) restock() *creditnote.Restock {
+	rv := creditnote.Reversal{RequestedAt: pgconv.TimeFromPg(c.ReversalRequestedAt)}
+	if c.ReversalRequestID.Valid {
+		rv.RequestID = pgconv.UUIDFromPg(c.ReversalRequestID).String()
+		rv.RequestedBy = memberid.ID(pgconv.UUIDFromPg(c.ReversalRequestedBy).String())
+		rv.Reason = *c.ReversalReason
+	}
+	if c.ReversalOperatorPersonID.Valid {
+		rv.OperatorPersonID = pgconv.UUIDFromPg(c.ReversalOperatorPersonID).String()
+	}
+	if c.ReversalRefusal != nil {
+		rv.Refusal = *c.ReversalRefusal
+	}
+	return creditnote.RestockFromDB(pgconv.TimeFromPg(c.RequestedAt), pgconv.TimeFromPg(c.RestockedAt), rv)
+}
+
+func reversalParams(rv creditnote.Reversal) (db.UpdateCreditNoteRestockParams, error) {
+	var p db.UpdateCreditNoteRestockParams
+	if rv.RequestedAt.IsZero() {
+		return p, nil
+	}
+	requestID, err := uuid.Parse(rv.RequestID)
+	if err != nil {
+		return p, fmt.Errorf("orders repo: parse reversal request id: %w", err)
+	}
+	by, err := uuid.Parse(rv.RequestedBy.String())
+	if err != nil {
+		return p, fmt.Errorf("orders repo: parse reversal requested_by: %w", err)
+	}
+	p.ReversalRequestID = pgconv.PgUUID(requestID)
+	p.ReversalRequestedAt = pgconv.PgRequiredTimestamp(rv.RequestedAt)
+	p.ReversalRequestedBy = pgconv.PgUUID(by)
+	p.ReversalReason = &rv.Reason
+	if p.ReversalOperatorPersonID, err = optionalUUID("reversal operator person id", rv.OperatorPersonID); err != nil {
+		return p, err
+	}
+	if rv.Refusal != "" {
+		p.ReversalRefusal = &rv.Refusal
+	}
+	return p, nil
+}
+
+func creditNoteRowToAggregate(row db.OrdersCreditNote, rc restockColumns) (*creditnote.CreditNote, error) {
 	// the number as it was printed: the legal record, never re-derived from today's prefix
 	num := invoicenumber.Restore(invoicenumber.Kind(row.NumberKind), invoicenumber.FinancialYear(row.NumberFinancialYear), row.NumberSeq, row.NumberDisplay)
 	lines, err := unmarshalCreditLines(row.Lines)
@@ -314,15 +386,20 @@ func creditNoteRowToAggregate(row db.OrdersCreditNote, requestedAt, restockedAt 
 		}
 	}
 	var restock *creditnote.Restock
-	if requestedAt.Valid {
-		restock = creditnote.RestockFromDB(pgconv.TimeFromPg(requestedAt), pgconv.TimeFromPg(restockedAt))
+	if rc.RequestedAt.Valid {
+		restock = rc.restock()
+	}
+	var reversesID creditnote.ID
+	if row.ReversesCreditNoteID.Valid {
+		reversesID = creditnote.ID(pgconv.UUIDFromPg(row.ReversesCreditNoteID).String())
 	}
 	return creditnote.UnmarshalFromDB(creditnote.Snapshot{
-		Restock:   restock,
-		Parties:   parties,
-		ID:        creditnote.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:  tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
-		InvoiceID: invoiceID, OpeningReceivableID: openingID,
+		Restock:    restock,
+		ReversesID: reversesID,
+		Parties:    parties,
+		ID:         creditnote.ID(pgconv.UUIDFromPg(row.ID).String()),
+		TenantID:   tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		InvoiceID:  invoiceID, OpeningReceivableID: openingID,
 		Number: num,
 		Kind:   invoicenumber.Kind(row.NumberKind),
 		Reason: row.Reason,

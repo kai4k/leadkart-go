@@ -40,7 +40,8 @@ const (
 	portalDateLayout  = "02-01-2006"
 	offlineDateLayout = "02-Jan-2006"
 
-	natureInvoices = "Invoices for outward supply"
+	natureInvoices   = "Invoices for outward supply"
+	natureDebitNotes = "Debit Note"
 )
 
 var gstr1Formats = []tablehttp.Format{tablehttp.FormatJSON, tablehttp.FormatCSV, tablehttp.FormatXLSX}
@@ -500,14 +501,14 @@ func addNotes(out *gstr1JSON, g query.Gstr1) {
 	for _, r := range g.CDNR {
 		party := keyed(parties, &out.CDNR, r.GSTIN, func() *gstCDNRJSON { return &gstCDNRJSON{GSTIN: r.GSTIN} })
 		note := keyed(notes, &party.Notes, r.NoteID, func() *gstNoteJSON {
-			return &gstNoteJSON{NoteType: "C", Number: r.Number, Date: r.Day.Format(portalDateLayout), Value: gstAmount(r.NoteValuePaise),
+			return &gstNoteJSON{NoteType: noteType(r.Debit), Number: r.Number, Date: r.Day.Format(portalDateLayout), Value: gstAmount(r.NoteValuePaise),
 				PlaceOfSupply: r.PlaceOfSupply, ReverseCharge: "N", InvoiceType: "R"}
 		})
 		addItem(&note.Items, r.RateBps, r.Gstr1Tax)
 	}
 	for _, r := range g.CDNUR {
 		note := keyed(notes, &out.CDNUR, r.NoteID, func() *gstNoteJSON {
-			return &gstNoteJSON{Type: "B2CL", NoteType: "C", Number: r.Number, Date: r.Day.Format(portalDateLayout),
+			return &gstNoteJSON{Type: "B2CL", NoteType: noteType(r.Debit), Number: r.Number, Date: r.Day.Format(portalDateLayout),
 				Value: gstAmount(r.NoteValuePaise), PlaceOfSupply: r.PlaceOfSupply}
 		})
 		addItem(&note.Items, r.RateBps, r.Gstr1Tax)
@@ -522,7 +523,15 @@ func gstHSN(rows []query.HSNRow) []gstHSNJSON {
 	return out
 }
 
-// gstDocs groups the series by table 13's nature: 1 is invoices for outward supply, 5 credit notes.
+// noteType is table 9B's note type: C a credit note, D a debit note.
+func noteType(debit bool) string {
+	if debit {
+		return "D"
+	}
+	return "C"
+}
+
+// gstDocs groups the series by table 13's nature: 1 is invoices for outward supply, 4 debit notes, 5 credit notes.
 func gstDocs(rows []query.DocRow) *gstDocSectionJSON {
 	if len(rows) == 0 {
 		return nil
@@ -531,8 +540,11 @@ func gstDocs(rows []query.DocRow) *gstDocSectionJSON {
 	for _, r := range rows {
 		detail := keyed(natures, &out.Details, r.Nature, func() *gstDocDetailJSON {
 			num := 5
-			if strings.EqualFold(r.Nature, natureInvoices) {
+			switch {
+			case strings.EqualFold(r.Nature, natureInvoices):
 				num = 1
+			case strings.EqualFold(r.Nature, natureDebitNotes):
+				num = 4
 			}
 			return &gstDocDetailJSON{Num: num, Type: r.Nature}
 		})

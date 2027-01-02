@@ -54,7 +54,7 @@ func checkReturns(index int, item quotation.LineItem, line int, existing []*Cred
 	}
 	returned := map[string]int64{}
 	var freeBefore int64
-	for _, c := range existing {
+	for _, c := range standing(existing) {
 		for _, l := range c.Lines() {
 			if l.Line != line {
 				continue

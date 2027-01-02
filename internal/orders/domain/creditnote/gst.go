@@ -97,7 +97,7 @@ func remaining(inv *invoice.Invoice, existing []*CreditNote, rule quotation.TaxR
 		left[i] = lineLeft{item: it, full: taxable, taxable: taxable, tax: tax}
 	}
 	roundOff := inv.Totals().RoundOffPaise
-	for _, c := range existing {
+	for _, c := range standing(existing) {
 		for _, l := range c.Lines() {
 			if l.Line < 0 || l.Line >= len(left) {
 				return nil, 0, fmt.Errorf("%w: credit note %s credits line %d of an invoice of %d", ErrInvalid, c.ID(), l.Line, len(left))

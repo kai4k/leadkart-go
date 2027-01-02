@@ -16,9 +16,11 @@ import (
 // ErrCreditNoteNotFound is a credit note that does not exist, or one outside the caller's scope.
 var ErrCreditNoteNotFound = errors.New("query: credit note not found")
 
-// CreditNoteFinder loads one credit note.
+// CreditNoteFinder loads one credit note, and the notes on the same document.
 type CreditNoteFinder interface {
 	GetByID(ctx context.Context, tenantID tenancy.ID, id creditnote.ID) (*creditnote.CreditNote, error)
+	ListByInvoice(ctx context.Context, tenantID tenancy.ID, invoiceID invoice.ID) ([]*creditnote.CreditNote, error)
+	ListByOpeningReceivable(ctx context.Context, tenantID tenancy.ID, openingID openingreceivable.ID) ([]*creditnote.CreditNote, error)
 }
 
 // OpeningBillFinder loads one bill from before the books began here.
@@ -91,8 +93,12 @@ func (h GetCreditNoteHandler) Handle(ctx context.Context, q GetCreditNoteQuery) 
 		}
 		return nil, fmt.Errorf("orders get_credit_note: %w", err)
 	}
+	notes, err := h.notes.ListByInvoice(ctx, q.TenantID, inv.ID())
+	if err != nil {
+		return nil, fmt.Errorf("orders get_credit_note: %w", err)
+	}
 	return &CreditNoteDetailView{
-		CreditNoteView: creditNoteView(inv.OrderID(), cn, h.now()),
+		CreditNoteView: creditNoteView(inv.OrderID(), cn, notes, h.now()),
 		Against:        CreditNoteAgainstView{Kind: "invoice", ID: inv.ID().String(), Number: inv.Number().String(), Date: inv.IssuedAt()},
 	}, nil
 }
@@ -109,8 +115,12 @@ func (h GetCreditNoteHandler) ofOpeningBill(ctx context.Context, q GetCreditNote
 	if !visible {
 		return nil, ErrCreditNoteNotFound
 	}
+	notes, err := h.notes.ListByOpeningReceivable(ctx, q.TenantID, cn.OpeningReceivableID())
+	if err != nil {
+		return nil, fmt.Errorf("orders get_credit_note: %w", err)
+	}
 	return &CreditNoteDetailView{
-		CreditNoteView: creditNoteView("", cn, h.now()),
+		CreditNoteView: creditNoteView("", cn, notes, h.now()),
 		Against:        CreditNoteAgainstView{Kind: "opening_bill", ID: string(bill.ID()), Number: bill.Number(), Date: bill.BillDate()},
 		Parties:        cn.Parties(),
 	}, nil

@@ -30,6 +30,9 @@ type CreditNoteView struct {
 	AmountPaise       int64
 	Lines             []CreditNoteLineView
 	IssuedAt          time.Time
+	// ReversesCreditNoteID is set on a debit note; Reversed on the credit note a debit note took back.
+	ReversesCreditNoteID string
+	Reversed             bool
 	// Restock is set on a note that takes goods back.
 	Restock *CreditNoteRestockView
 }
@@ -40,6 +43,9 @@ type CreditNoteRestockView struct {
 	RequestedAt time.Time
 	RestockedAt time.Time
 	Stalled     bool
+	// ReversalRequestedAt is set while Inventory is asked for the goods back, and kept with ReversalRefusal if it says no.
+	ReversalRequestedAt time.Time
+	ReversalRefusal     string
 }
 
 // CreditNoteLineView is one credited invoice line.
@@ -65,8 +71,8 @@ type CreditNoteReturnView struct {
 	Free      bool
 }
 
-// creditNoteView projects a credit note of orderID.
-func creditNoteView(orderID order.ID, n *creditnote.CreditNote, now time.Time) CreditNoteView {
+// creditNoteView projects a credit note of orderID; siblings are the notes on the same document.
+func creditNoteView(orderID order.ID, n *creditnote.CreditNote, siblings []*creditnote.CreditNote, now time.Time) CreditNoteView {
 	lines := make([]CreditNoteLineView, 0, len(n.Lines()))
 	for _, l := range n.Lines() {
 		returns := make([]CreditNoteReturnView, 0, len(l.Returns))
@@ -81,11 +87,12 @@ func creditNoteView(orderID order.ID, n *creditnote.CreditNote, now time.Time) C
 	}
 	var restock *CreditNoteRestockView
 	if r := n.Restock(); r != nil {
-		restock = &CreditNoteRestockView{RequestedAt: r.RequestedAt(), RestockedAt: r.RestockedAt(), Stalled: stalled(StallRestock, !r.Done(), r.RequestedAt(), now)}
+		restock = &CreditNoteRestockView{RequestedAt: r.RequestedAt(), RestockedAt: r.RestockedAt(), Stalled: stalled(StallRestock, !r.Done(), r.RequestedAt(), now),
+			ReversalRequestedAt: r.Reversal().RequestedAt, ReversalRefusal: r.Reversal().Refusal}
 	}
 	return CreditNoteView{
-		Restock: restock,
-		ID:      n.ID().String(), OrderID: orderID.String(), InvoiceID: n.InvoiceID().String(),
+		Restock: restock, ReversesCreditNoteID: n.ReversesID().String(), Reversed: creditnote.IsReversed(siblings, n.ID()),
+		ID: n.ID().String(), OrderID: orderID.String(), InvoiceID: n.InvoiceID().String(),
 		NumberDisplay: n.Number().String(), Kind: n.Kind().String(), Reason: n.Reason(),
 		TaxableValuePaise: n.TaxablePaise(), CGSTPaise: n.Tax().CGST, SGSTPaise: n.Tax().SGST, IGSTPaise: n.Tax().IGST,
 		RoundOffPaise: n.RoundOffPaise(), AmountPaise: n.AmountPaise(), Lines: lines, IssuedAt: n.IssuedAt(),
@@ -136,7 +143,7 @@ func (h ListCreditNotesByOrderHandler) Handle(ctx context.Context, q ListCreditN
 	}
 	out := make([]CreditNoteView, 0, len(notes))
 	for _, n := range notes {
-		out = append(out, creditNoteView(q.OrderID, n, h.now()))
+		out = append(out, creditNoteView(q.OrderID, n, notes, h.now()))
 	}
 	return out, nil
 }

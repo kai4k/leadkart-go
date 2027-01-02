@@ -124,6 +124,17 @@ func (r *ReportReader) ReportNotes(ctx context.Context, tid tenancy.ID, f query.
 		if d.Credits, err = unmarshalCreditLines(v.Lines); err != nil {
 			return nil, err
 		}
+		// a debit note puts back out what the note it reverses took in; its lines are that note's, in order
+		reversed, err := unmarshalCreditLines(v.ReversedLines)
+		if err != nil {
+			return nil, err
+		}
+		for li, l := range reversed {
+			for _, r := range l.Returns {
+				r.Qty = -r.Qty
+				d.Credits[li].Returns = append(d.Credits[li].Returns, r)
+			}
+		}
 		out[i] = d
 	}
 	return out, nil

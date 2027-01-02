@@ -176,3 +176,36 @@ func TestGstr3b_InterStateUnregisteredByState(t *testing.T) {
 		t.Errorf("(-want +got):\n%s", diff)
 	}
 }
+
+// A debit note is its own table 9B debit row with positive amounts, and the section totals net it off.
+func TestBuildGstr1_DebitNote(t *testing.T) {
+	t.Parallel()
+	credit := query.GSTNoteLine{
+		NoteID: "c", Number: "CDN/1", BuyerGSTIN: "27AAAAA0000A1Z5", PlaceOfSupply: "27", CompanyState: "27",
+		NoteValuePaise: 11800, HSN: "3004", UQC: "PAC", Quantity: 2, RateBps: 1800, TaxablePaise: 10000, CGSTPaise: 900, SGSTPaise: 900,
+	}
+	debit := credit
+	debit.NoteID, debit.Number, debit.Debit = "d", "DBN/1", true
+	debit.NoteValuePaise, debit.Quantity, debit.TaxablePaise, debit.CGSTPaise, debit.SGSTPaise = -11800, -2, -10000, -900, -900
+
+	g := query.BuildGstr1(nil, []query.GSTNoteLine{credit, debit}, nil)
+
+	if len(g.CDNR) != 2 {
+		t.Fatalf("CDNR rows = %d", len(g.CDNR))
+	}
+	d := g.CDNR[1]
+	if !d.Debit || d.NoteValuePaise != 11800 || d.TaxablePaise != 10000 || d.CGSTPaise != 900 {
+		t.Errorf("debit row = %+v", d)
+	}
+	if g.CDNR[0].Debit {
+		t.Errorf("credit row = %+v", g.CDNR[0])
+	}
+	for _, s := range g.Summary {
+		if s.Section == query.SectionCDNR && (s.TaxablePaise != 0 || s.Documents != 2) {
+			t.Errorf("CDNR summary = %+v", s)
+		}
+	}
+	if len(g.HSNB2B) != 1 || g.HSNB2B[0].Quantity != 0 || g.HSNB2B[0].TaxablePaise != 0 {
+		t.Errorf("HSN = %+v", g.HSNB2B)
+	}
+}

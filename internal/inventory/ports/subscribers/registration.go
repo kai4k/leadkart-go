@@ -34,6 +34,7 @@ func Handlers(
 	noteCancelled *DebitNoteCancelledSubscriber,
 	cancelRequested *GoodsReceiptCancelRequestedSubscriber,
 	salesReturn *SalesReturnRequestedSubscriber,
+	returnReversal *SalesReturnReversalRequestedSubscriber,
 	abandoned *StockRequestAbandonedSubscriber,
 ) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
@@ -90,6 +91,9 @@ func Handlers(
 	if salesReturn != nil {
 		// A lost one leaves returned goods out of stock for good; the ledger keeps a late one from counting twice.
 		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerSalesReturnRequested, salesReturn.Handle)))
+	}
+	if returnReversal != nil {
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerSalesReturnReversalRequested, returnReversal.Handle)))
 	}
 	return handlers
 }

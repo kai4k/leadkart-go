@@ -59,6 +59,12 @@ const (
 	// errCodeCreditNoteExceedsInvoice: the notes would add up to more than the invoice (422).
 	errCodeCreditNoteExceedsInvoice = "credit_note_exceeds_invoice" //nolint:gosec // G101: error code, not a credential
 	errCodeCreditNoteLimitReached   = "credit_note_limit_reached"   // creditnote.MaxCreditNotesPerInvoice (RG2-M11)
+	// Credit note reversal: only a SuperAdmin takes back an opening bill's note (403); a debit note is not reversed,
+	// a note is reversed once, and not while its goods are on their way in or out (409).
+	errCodeSuperAdminRequired        = "super_admin_required"
+	errCodeCreditNoteNotReversible   = "credit_note_not_reversible"   //nolint:gosec // G101: error code, not a credential
+	errCodeCreditNoteAlreadyReversed = "credit_note_already_reversed" //nolint:gosec // G101: error code, not a credential
+	errCodeCreditNoteGoodsPending    = "credit_note_goods_pending"    //nolint:gosec // G101: error code, not a credential
 	// Returns (422, per field): more units than the invoice shipped from the batch, or a batch it did not ship from.
 	errCodeReturnExceedsShipped = "return_exceeds_shipped"
 	errCodeBatchNotOnLine       = "batch_not_on_line"

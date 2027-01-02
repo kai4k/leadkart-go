@@ -215,6 +215,8 @@ func describeStatementLine(l StatementLine) (number, narration string) {
 		return l.Number, on("Credit note on", l.Reference)
 	case "cancellation_note":
 		return l.Number, on("Cancellation note on", l.Reference)
+	case "debit_note":
+		return l.Number, on("Debit note on", l.Reference)
 	case "cheque_payment":
 		return l.Number, on("Cheque received for", l.Reference)
 	case "refund":
