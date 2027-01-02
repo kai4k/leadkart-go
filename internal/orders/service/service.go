@@ -72,7 +72,6 @@ type Customers interface {
 type Neighbours struct {
 	Team         Team                            // Identity: the reporting tree
 	MemberNames  ordersquery.MemberNameReader    // Identity: the member directory
-	ProductFacts ordersquery.ProductFactsReader  // Inventory: manufacturer and drug schedule, for the reports
 	TargetPeople targetplan.MemberLister         // Identity: who can carry a sales target
 	Leads        Leads                           // CRM: who a lead is assigned to
 	Customers    Customers                       // CRM: a lead's contact
@@ -126,7 +125,7 @@ func NewLists(p Platform, n Neighbours) ordersapp.Application {
 			SalesRegister: ordersquery.NewSalesRegisterHandler(ordersadapters.NewReportReader(pool, tx), n.Leads, n.MemberNames),
 			Gstr1:         ordersquery.NewGstr1Handler(ordersadapters.NewReportReader(pool, tx), n.CompanyGSTIN),
 			StandardReports: ordersquery.NewStandardReports(ordersadapters.NewReportReader(pool, tx), n.Leads, n.MemberNames,
-				n.Customers, n.ProductFacts),
+				n.Customers),
 		},
 	}
 }

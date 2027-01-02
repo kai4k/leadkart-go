@@ -41,6 +41,7 @@ type TxRig struct {
 	Tok   string
 	Stack *fulfilmentStack
 	Bus   *BusRecorder
+	Lead  string // the customer of the rig's orders; "" makes a new one per order
 }
 
 func NewTxRig(t *testing.T, name string) TxRig {
@@ -125,7 +126,11 @@ func (r TxRig) ReadyOrder(t *testing.T, items []ordersports.QuotationLineRequest
 // orderWithNote is [readyOrder]; invoiced false stops before the invoice (the note is made by hand).
 func (r TxRig) OrderWithNote(t *testing.T, items []ordersports.QuotationLineRequest, batches []string, invoiced bool) ReadyOrder {
 	t.Helper()
-	q := r.F.AuthedJSON(t, http.MethodPost, "/api/v1/orders/quotations", r.Tok, ordersports.CreateQuotationRequest{CustomerLeadID: r.F.LeadFor(t, r.Tok), Items: items})
+	lead := r.Lead
+	if lead == "" {
+		lead = r.F.LeadFor(t, r.Tok)
+	}
+	q := r.F.AuthedJSON(t, http.MethodPost, "/api/v1/orders/quotations", r.Tok, ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: items})
 	if q.Status != http.StatusCreated {
 		t.Fatalf("create quotation: %d %s", q.Status, q.Body)
 	}
