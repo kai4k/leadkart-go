@@ -3,12 +3,15 @@
 package ports
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/reportperiod"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
@@ -77,8 +80,7 @@ func handleGstr1(log *slog.Logger, a app.Application, exporter *tablehttp.Export
 			writeGstError(w, log, r, err)
 			return
 		}
-		meta := tablehttp.ReportMeta{Key: "gstr-1", Title: "GSTR-1: " + gstr1SectionTitles[section], Period: q.Period.Period, GeneratedAt: exporter.Now().UTC()}
-		writeGstr1Section(w, meta, section, view.Return)
+		gstr1Screen(log, exporter, section, view.Return).ServeHTTP(w, r)
 	})
 }
 
@@ -88,29 +90,43 @@ var gstr1SectionTitles = map[query.Gstr1Section]string{
 	query.SectionHSNB2B: "HSN summary (B2B)", query.SectionHSNB2C: "HSN summary (B2C)", query.SectionDocs: "Documents issued",
 }
 
-func writeGstr1Section(w http.ResponseWriter, meta tablehttp.ReportMeta, section query.Gstr1Section, g query.Gstr1) {
+func gstr1Screen(log *slog.Logger, exporter *tablehttp.Exporter, section query.Gstr1Section, g query.Gstr1) http.Handler {
+	title := "GSTR-1: " + gstr1SectionTitles[section]
 	switch section {
 	case query.SectionB2B:
-		tablehttp.WriteReport(w, meta, b2bColumns(), g.B2B, nil)
+		return returnScreen(log, exporter, gstr1Spec, title, b2bColumns(), g.B2B)
 	case query.SectionB2CL:
-		tablehttp.WriteReport(w, meta, b2clColumns(), g.B2CL, nil)
+		return returnScreen(log, exporter, gstr1Spec, title, b2clColumns(), g.B2CL)
 	case query.SectionB2CS:
-		tablehttp.WriteReport(w, meta, b2csColumns(), g.B2CS, nil)
+		return returnScreen(log, exporter, gstr1Spec, title, b2csColumns(), g.B2CS)
 	case query.SectionCDNR:
-		tablehttp.WriteReport(w, meta, cdnrColumns(), g.CDNR, nil)
+		return returnScreen(log, exporter, gstr1Spec, title, cdnrColumns(), g.CDNR)
 	case query.SectionCDNUR:
-		tablehttp.WriteReport(w, meta, cdnurColumns(), g.CDNUR, nil)
+		return returnScreen(log, exporter, gstr1Spec, title, cdnurColumns(), g.CDNUR)
 	case query.SectionNil:
-		tablehttp.WriteReport(w, meta, nilColumns(), g.Nil, nil)
+		return returnScreen(log, exporter, gstr1Spec, title, nilColumns(), g.Nil)
 	case query.SectionHSNB2B:
-		tablehttp.WriteReport(w, meta, hsnColumns(), g.HSNB2B, nil)
+		return returnScreen(log, exporter, gstr1Spec, title, hsnColumns(), g.HSNB2B)
 	case query.SectionHSNB2C:
-		tablehttp.WriteReport(w, meta, hsnColumns(), g.HSNB2C, nil)
+		return returnScreen(log, exporter, gstr1Spec, title, hsnColumns(), g.HSNB2C)
 	case query.SectionDocs:
-		tablehttp.WriteReport(w, meta, docColumns(), g.Docs, nil)
+		return returnScreen(log, exporter, gstr1Spec, title, docColumns(), g.Docs)
 	case query.SectionSummary:
-		tablehttp.WriteReport(w, meta, summaryColumns(), g.Summary, nil)
 	}
+	return returnScreen(log, exporter, gstr1Spec, title, summaryColumns(), g.Summary)
+}
+
+// returnScreen answers one table of a return, already read, on the report contract v1.
+func returnScreen[T any](log *slog.Logger, exporter *tablehttp.Exporter, spec *listquery.ListSpec, title string, cols []tablehttp.Column[T], rows []T) http.Handler { // arch-test:bare-any-generic — T is a section's row; it is only handed to the columns.
+	return tablehttp.Report[T, struct{}]{
+		ListExport: tablehttp.ListExport[T, struct{}]{
+			Stem: strings.TrimPrefix(spec.Key, "reports."), Name: title, Spec: spec,
+			Columns: func(int) []tablehttp.Column[T] { return cols },
+			Request: func(http.ResponseWriter, *http.Request) (struct{}, bool) { return struct{}{}, true },
+		},
+		Rows: func(context.Context, struct{}) ([]T, error) { return rows, nil },
+		Fail: func(w http.ResponseWriter, r *http.Request, err error) { internal(w, log, r, "gst return", err) },
+	}.Screen(exporter)
 }
 
 func textColumn[T any](key, label string, priority int, value func(T) string) tablehttp.Column[T] { // arch-test:bare-any-generic — T is a section's row; it is only handed to value.

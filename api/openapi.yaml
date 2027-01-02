@@ -5972,7 +5972,7 @@ paths:
       summary: Export Stock summary
       x-required-permissions: [reports.stock.view, reports.stock.export, inventory.stock.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -6044,7 +6044,7 @@ paths:
       summary: Export Stock on a day
       x-required-permissions: [reports.stock.view, reports.stock.export, inventory.stock.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -6115,7 +6115,7 @@ paths:
       summary: Export Near expiry stock
       x-required-permissions: [reports.stock.view, reports.stock.export, inventory.stock.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -7736,7 +7736,7 @@ paths:
       summary: Export Lead funnel
       x-required-permissions: [reports.crm.view, reports.crm.export, crm.leads.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -7800,7 +7800,7 @@ paths:
       summary: Export Lost reasons
       x-required-permissions: [reports.crm.view, reports.crm.export, crm.leads.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -7867,7 +7867,7 @@ paths:
       summary: Export Lead ageing
       x-required-permissions: [reports.crm.view, reports.crm.export, crm.leads.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -7932,7 +7932,7 @@ paths:
       summary: Export Calls by hour
       x-required-permissions: [reports.crm.view, reports.crm.export, crm.leads.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -9672,7 +9672,7 @@ paths:
       summary: Export Dispatch register
       x-required-permissions: [reports.dispatch.view, reports.dispatch.export, dispatch.consignment_notes.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -11376,6 +11376,7 @@ paths:
 
   /api/v1/orders/reports/gstr-1-returns:
     get:
+      x-list-key: reports.gstr-1
       tags: [orders]
       summary: GSTR-1, one section
       x-required-permissions: [reports.gst.view]
@@ -11388,13 +11389,22 @@ paths:
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: section, in: query, required: false, schema: { $ref: '#/components/schemas/Gstr1Section' }, description: '`summary` when absent' }
+        - name: sort
+          in: query
+          required: false
+          description: 'A column of the table `section` names (`400 invalid_sort`). The export ignores it.'
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['section:asc', 'section:desc', 'documents:asc', 'documents:desc', 'taxable:asc', 'taxable:desc', 'igst:asc', 'igst:desc', 'cgst:asc', 'cgst:desc', 'sgst:asc', 'sgst:desc', 'gstin:asc', 'gstin:desc', 'name:asc', 'name:desc', 'number:asc', 'number:desc', 'date:asc', 'date:desc', 'invoice_value:asc', 'invoice_value:desc', 'place_of_supply:asc', 'place_of_supply:desc', 'reverse_charge:asc', 'reverse_charge:desc', 'applicable_rate:asc', 'applicable_rate:desc', 'invoice_type:asc', 'invoice_type:desc', 'ecommerce_gstin:asc', 'ecommerce_gstin:desc', 'rate:asc', 'rate:desc', 'cess:asc', 'cess:desc', 'type:asc', 'type:desc', 'note_type:asc', 'note_type:desc', 'supply_type:asc', 'supply_type:desc', 'note_value:asc', 'note_value:desc', 'ur_type:asc', 'ur_type:desc', 'description:asc', 'description:desc', 'nil_rated:asc', 'nil_rated:desc', 'exempted:asc', 'exempted:desc', 'non_gst:asc', 'non_gst:desc', 'hsn:asc', 'hsn:desc', 'uqc:asc', 'uqc:desc', 'quantity:asc', 'quantity:desc', 'value:asc', 'value:desc', 'nature:asc', 'nature:desc', 'from:asc', 'from:desc', 'to:asc', 'to:desc', 'total:asc', 'total:desc', 'cancelled:asc', 'cancelled:desc', 'net:asc', 'net:desc'] }
+            default: 'section:asc'
       responses:
         '200':
           description: The section
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Report' }
-        '400': { description: "`invalid_period` or `invalid_filter`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "`gstin_mismatch` (the period's invoices name more than one GSTIN) or `company_not_gst_registered`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -11433,6 +11443,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/reports/gstr-3b-returns:
     get:
+      x-list-key: reports.gstr-3b
       tags: [orders]
       summary: GSTR-3B outward, table 3.1 or 3.2
       x-required-permissions: [reports.gst.view]
@@ -11445,13 +11456,22 @@ paths:
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
         - { name: section, in: query, required: false, schema: { type: string, enum: ['3.1', '3.2'] }, description: '`3.1` when absent' }
+        - name: sort
+          in: query
+          required: false
+          description: 'A column of the table `section` names (`400 invalid_sort`). The export ignores it.'
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['supply:asc', 'supply:desc', 'taxable:asc', 'taxable:desc', 'igst:asc', 'igst:desc', 'cgst:asc', 'cgst:desc', 'sgst:asc', 'sgst:desc', 'cess:asc', 'cess:desc', 'place_of_supply:asc', 'place_of_supply:desc'] }
+            default: 'supply:asc'
       responses:
         '200':
           description: The table
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Report' }
-        '400': { description: "`invalid_period` or `invalid_filter`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "`gstin_mismatch` or `company_not_gst_registered`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -11535,9 +11555,9 @@ paths:
       summary: Export the sales register
       x-required-permissions: [reports.sales.view, reports.sales.export]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094), with a totals row. Takes the report's
-        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A PDF, and a sorted or grouped file, is capped at
-        5,000 rows (PDF 2,000). Never an impersonation session. Every call leaves one `api.export` audit row.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094), with a totals row. Takes the report's
+        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A sorted or grouped file is capped at
+        5,000 rows. Never an impersonation session. Every call leaves one `api.export` audit row.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -11608,7 +11628,7 @@ paths:
       summary: Export Sales lines
       x-required-permissions: [reports.sales.view, reports.sales.export, orders.invoices.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -11676,7 +11696,7 @@ paths:
       summary: Export Sales by batch
       x-required-permissions: [reports.sales.view, reports.sales.export, orders.invoices.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -11744,7 +11764,7 @@ paths:
       summary: Export Scheduled drug sales (Rule 65)
       x-required-permissions: [reports.sales.view, reports.sales.export, orders.invoices.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -11812,7 +11832,7 @@ paths:
       summary: Export Collections
       x-required-permissions: [reports.sales.view, reports.sales.export, orders.payments.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -11880,7 +11900,7 @@ paths:
       summary: Export Outstanding ageing
       x-required-permissions: [reports.sales.view, reports.sales.export, orders.payments.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -11948,7 +11968,7 @@ paths:
       summary: Export Discounts and write-offs
       x-required-permissions: [reports.sales.view, reports.sales.export, orders.payments.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -12016,7 +12036,7 @@ paths:
       summary: Export Cheque bounces
       x-required-permissions: [reports.sales.view, reports.sales.export, orders.payments.read]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -19648,9 +19668,9 @@ paths:
       summary: Export the purchase register
       x-required-permissions: [reports.purchase.view, reports.purchase.export]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094), with a totals row. Takes the report's
-        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A PDF, and a sorted or grouped file, is capped at
-        5,000 rows (PDF 2,000). Never an impersonation session. Every call leaves one `api.export` audit row.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094), with a totals row. Takes the report's
+        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A sorted or grouped file is capped at
+        5,000 rows. Never an impersonation session. Every call leaves one `api.export` audit row.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -19720,9 +19740,9 @@ paths:
       summary: Export the purchase lines
       x-required-permissions: [reports.purchase.view, reports.purchase.export]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094), with a totals row. Takes the report's
-        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A PDF, and a sorted or grouped file, is capped at
-        5,000 rows (PDF 2,000). Never an impersonation session. Every call leaves one `api.export` audit row.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094), with a totals row. Takes the report's
+        query (`group`, `compare` and the screen's `sort=<key>:<dir>` included) and `format`. A sorted or grouped file is capped at
+        5,000 rows. Never an impersonation session. Every call leaves one `api.export` audit row.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -19788,7 +19808,7 @@ paths:
       summary: Export MSME outstanding (43B(h))
       x-required-permissions: [reports.purchase.view, reports.purchase.export]
       description: |
-        The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`.
+        The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, xlsx] } }
@@ -19813,6 +19833,7 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/reports/itc-summaries:
     get:
+      x-list-key: reports.itc-summary
       tags: [purchase]
       summary: ITC summary by month
       x-required-permissions: [reports.gst.view]
@@ -19823,13 +19844,22 @@ paths:
       parameters:
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - name: sort
+          in: query
+          required: false
+          description: One of the report's columns (`400 invalid_sort`).
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/ListSort' }
+              - { enum: ['month:asc', 'month:desc', 'taxable:asc', 'taxable:desc', 'eligible_cgst:asc', 'eligible_cgst:desc', 'eligible_sgst:asc', 'eligible_sgst:desc', 'eligible_igst:asc', 'eligible_igst:desc', 'reversed_cgst:asc', 'reversed_cgst:desc', 'reversed_sgst:asc', 'reversed_sgst:desc', 'reversed_igst:asc', 'reversed_igst:desc', 'net_itc:asc', 'net_itc:desc', 'held_itc:asc', 'held_itc:desc'] }
+            default: 'month:asc'
       responses:
         '200':
           description: The report
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Report' }
-        '400': { description: "`invalid_period` or `invalid_filter`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { description: "`period_too_long` (over 366 days) or `report_too_large` (with `max_rows`, 5,000)", content: { application/json: { schema: { $ref: '#/components/schemas/RowCapProblem' } } } }
@@ -21036,7 +21066,7 @@ paths:
       tags: ["analytics"]
       summary: "Export Follow-up compliance"
       x-required-permissions: ["reports.performance.export"]
-      description: "The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`."
+      description: "The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`."
       parameters:
         - {"$ref": "#/components/parameters/XCommandId"}
         - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx"]}}
@@ -21084,7 +21114,7 @@ paths:
       tags: ["analytics"]
       summary: "Export Rep activity"
       x-required-permissions: ["reports.performance.export"]
-      description: "The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`."
+      description: "The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`."
       parameters:
         - {"$ref": "#/components/parameters/XCommandId"}
         - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx"]}}
@@ -21131,7 +21161,7 @@ paths:
       tags: ["analytics"]
       summary: "Export Lead source ROI"
       x-required-permissions: ["reports.performance.view_team", "reports.performance.export"]
-      description: "The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`."
+      description: "The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`."
       parameters:
         - {"$ref": "#/components/parameters/XCommandId"}
         - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx"]}}
@@ -21178,7 +21208,7 @@ paths:
       tags: ["analytics"]
       summary: "Export Marketplace ROI"
       x-required-permissions: ["reports.marketplace.view", "reports.marketplace.export"]
-      description: "The report's rows as a CSV, XLSX or PDF file built by a job (ADR 0094). Takes the report's query and `format`."
+      description: "The report's rows as a CSV or XLSX file built by a job (ADR 0094). Takes the report's query and `format`."
       parameters:
         - {"$ref": "#/components/parameters/XCommandId"}
         - {"name": "format", "in": "query", "required": true, "schema": {"type": "string", "enum": ["csv", "xlsx"]}}

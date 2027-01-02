@@ -1,7 +1,9 @@
 package tablehttp_test
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -29,12 +31,6 @@ var reportColumns = []tablehttp.Column[row]{
 	},
 }
 
-var reportMeta = tablehttp.ReportMeta{
-	Key: "sales-register", Title: "Sales register",
-	Period:      reportperiod.Period{From: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)},
-	GeneratedAt: time.Date(2026, 12, 1, 4, 30, 0, 0, time.UTC),
-}
-
 func orderRef(r row) *tablehttp.Ref {
 	if r.name == "" {
 		return nil
@@ -42,16 +38,21 @@ func orderRef(r row) *tablehttp.Ref {
 	return &tablehttp.Ref{Kind: "order", ID: "0190f3a1-0000-7000-8000-000000000001"}
 }
 
+// report answers the screen of an ungrouped report of rows.
 func report(t *testing.T, rows []row) (int, map[string]any) {
 	t.Helper()
+	x := definedReport(t)
+	x.Rows = func(context.Context, string) ([]row, error) { return rows, nil }
+	x.Ref, x.Dimensions = orderRef, nil
+	ex := tablehttp.NewExporter(slog.New(slog.DiscardHandler), func() time.Time { return time.Date(2026, 12, 1, 4, 30, 0, 0, time.UTC) })
 	w := httptest.NewRecorder()
-	tablehttp.WriteReport(w, reportMeta, reportColumns, rows, orderRef)
+	x.Screen(ex).ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/r?from=2026-11-01&to=2026-11-30", nil))
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 	return w.Code, body
 }
 
-func TestWriteReport_EnvelopeAndTotals(t *testing.T) {
+func TestReportScreen_EnvelopeAndTotals(t *testing.T) {
 	t.Parallel()
 	status, body := report(t, []row{{name: "Asha Traders", paise: 100}, {paise: 250}})
 	require.Equal(t, http.StatusOK, status)
@@ -60,8 +61,8 @@ func TestWriteReport_EnvelopeAndTotals(t *testing.T) {
 	assert.Equal(t, map[string]any{"from": "2026-11-01", "to": "2026-11-30"}, body["period"])
 	assert.Equal(t, "2026-12-01T04:30:00Z", body["generated_at"])
 	assert.Equal(t, []any{
-		map[string]any{"key": "customer", "label": "Customer", "kind": "text", "total": false, "priority": 1.0},
-		map[string]any{"key": "taxable_paise", "label": "Taxable value", "kind": "money", "total": true, "priority": 2.0},
+		map[string]any{"key": "customer", "label": "Customer", "kind": "text", "total": false, "priority": 1.0, "sortable": true},
+		map[string]any{"key": "taxable_paise", "label": "Taxable value", "kind": "money", "total": true, "priority": 2.0, "sortable": true},
 	}, body["columns"])
 	assert.Equal(t, []any{
 		map[string]any{"customer": "Asha Traders", "taxable_paise": 100.0, "ref": map[string]any{"kind": "order", "id": "0190f3a1-0000-7000-8000-000000000001"}},
@@ -72,7 +73,7 @@ func TestWriteReport_EnvelopeAndTotals(t *testing.T) {
 	assert.Equal(t, false, body["has_more"])
 }
 
-func TestWriteReport_NoRowsIsAnEmptyListAndZeroTotals(t *testing.T) {
+func TestReportScreen_NoRowsIsAnEmptyListAndZeroTotals(t *testing.T) {
 	t.Parallel()
 	status, body := report(t, nil)
 	require.Equal(t, http.StatusOK, status)
@@ -80,7 +81,7 @@ func TestWriteReport_NoRowsIsAnEmptyListAndZeroTotals(t *testing.T) {
 	assert.Equal(t, map[string]any{"taxable_paise": 0.0}, body["totals"])
 }
 
-func TestWriteReport_OverTheCapRefuses(t *testing.T) {
+func TestReportScreen_OverTheCapRefuses(t *testing.T) {
 	t.Parallel()
 	status, body := report(t, make([]row, reportperiod.MaxReportRows+1))
 	assert.Equal(t, http.StatusUnprocessableEntity, status)

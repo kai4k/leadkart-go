@@ -176,7 +176,11 @@ func TestComponent_ABillIsReadInTheRegistersAndITC(t *testing.T) {
 	if lines[0]["expiry"] == "" || lines[0]["supplier"] == "" {
 		t.Errorf("line lacks its expiry or supplier: %v", lines[0])
 	}
-	s.get(t, "/reports/itc-summaries?from="+today()+"&to="+today())
+	summary := s.get(t, "/reports/itc-summaries?from="+today()+"&to="+today()+"&sort=net_itc:desc")
+	if sort, _ := summary["sort"].(map[string]any); sort["key"] != "net_itc" {
+		t.Errorf("ITC summary sorted by net_itc answers sort %v", summary["sort"])
+	}
+	s.call(t, http.MethodGet, "/reports/itc-summaries?from="+today()+"&to="+today()+"&sort=supplier:asc", nil, http.StatusBadRequest, nil)
 
 	q := purchasequery.PurchaseLinesQuery{TenantID: tenancy.ID(s.tenant.String()),
 		Period: reportperiod.Period{From: day(), To: day()}, Limit: 500}
