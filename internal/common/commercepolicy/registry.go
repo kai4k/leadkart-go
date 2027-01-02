@@ -314,13 +314,15 @@ func Validate(p Policy) FieldErrors {
 		errs.add("doc.invoice_prefix", CodeDuplicate)
 		errs.add("doc.credit_note_prefix", CodeDuplicate)
 	}
-	// The cancellation-note series prints CN and counts on its own: a company prefix of
-	// CN would print one number twice in a financial year.
-	if c.Doc.InvoicePrefix == CancellationNotePrefix {
-		errs.add("doc.invoice_prefix", CodeDuplicate)
-	}
-	if c.Doc.CreditNotePrefix == CancellationNotePrefix {
-		errs.add("doc.credit_note_prefix", CodeDuplicate)
+	// The cancellation-note and debit-note series print CN and DBN and count on their
+	// own: a company prefix equal to one would print one number twice in a financial year.
+	for _, fixed := range []string{CancellationNotePrefix, DebitNotePrefix} {
+		if c.Doc.InvoicePrefix == fixed {
+			errs.add("doc.invoice_prefix", CodeDuplicate)
+		}
+		if c.Doc.CreditNotePrefix == fixed {
+			errs.add("doc.credit_note_prefix", CodeDuplicate)
+		}
 	}
 	validateTierOrder(errs, "approvals.discount_limit_bps", c.Approvals.DiscountLimitBps)
 	validateTierOrder(errs, "approvals.write_off_limit_paise", c.Approvals.WriteOffLimitPaise)

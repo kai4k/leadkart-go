@@ -97,7 +97,7 @@ orders.cheque_returns: id tenant_id cheque_id presentation reason s138_eligible 
 orders.cheques: id tenant_id customer_lead_id cheque_number drawee_bank drawee_key drawee_ifsc drawee_micr drawer_name amount_paise cheque_date received_on state presentations deposited_on cleared_on bounced_on returned_on returned_reason notes created_by_membership_id recorded_at updated_at
 orders.credit_applications: id tenant_id party_id source_kind source_id target_kind target_id amount_paise reverses_id reason applied_on created_at created_by_membership_id operator_person_id
 orders.credit_note_restocks = workflow step between modules; the business rows it changes are recorded
-orders.credit_notes: id tenant_id invoice_id number_kind number_financial_year number_seq number_display reason amount_paise issued_at issued_by_membership_id taxable_value_paise cgst_paise sgst_paise igst_paise round_off_paise lines opening_receivable_id seller buyer
+orders.credit_notes: id tenant_id invoice_id number_kind number_financial_year number_seq number_display reason amount_paise issued_at issued_by_membership_id taxable_value_paise cgst_paise sgst_paise igst_paise round_off_paise lines opening_receivable_id seller buyer reverses_credit_note_id
 orders.customer_account_history = already a log or history table
 orders.customer_accounts: tenant_id customer_lead_id terms_days limit_paise hold hold_reason version created_by_membership_id updated_by_membership_id updated_at operator_person_id import_id source_key price_tier
 orders.customer_closures = copy or projection of recorded data, rebuilt by events

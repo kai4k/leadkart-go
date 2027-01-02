@@ -172,13 +172,13 @@ func TestHandlers_OnlyThePolicyReplicaTheReleasesTheReleasedRowsAndTheSagaReques
 	t.Parallel()
 	handlers := subscribers.Handlers(
 		&subscribers.ReserveStockSubscriber{}, &subscribers.ReleaseStockSubscriber{}, &subscribers.PolicyChangedSubscriber{}, &subscribers.HeldRowsReleasedSubscriber{},
-		&subscribers.OrderDispatchStartedSubscriber{}, &subscribers.GoodsReceiptRecordedSubscriber{}, &subscribers.DebitNoteRecordedSubscriber{}, &subscribers.DebitNoteCancelledSubscriber{}, &subscribers.GoodsReceiptCancelRequestedSubscriber{}, &subscribers.SalesReturnRequestedSubscriber{}, &subscribers.StockRequestAbandonedSubscriber{})
+		&subscribers.OrderDispatchStartedSubscriber{}, &subscribers.GoodsReceiptRecordedSubscriber{}, &subscribers.DebitNoteRecordedSubscriber{}, &subscribers.DebitNoteCancelledSubscriber{}, &subscribers.GoodsReceiptCancelRequestedSubscriber{}, &subscribers.SalesReturnRequestedSubscriber{}, &subscribers.SalesReturnReversalRequestedSubscriber{}, &subscribers.StockRequestAbandonedSubscriber{})
 
 	require.ElementsMatch(t,
 		[]string{subscribers.HandlerPolicyChanged, subscribers.HandlerPolicyRepublished, subscribers.HandlerReleaseStock, subscribers.HandlerReleaseOnOrderReopened,
 			subscribers.HandlerHeldRowsReleased, subscribers.HandlerOrderDispatchStarted, subscribers.HandlerGoodsReceiptRecorded, subscribers.HandlerDebitNoteRecorded,
 			subscribers.HandlerDebitNoteCancelled,
-			subscribers.HandlerGoodsReceiptCancelRequested, subscribers.HandlerSalesReturnRequested, subscribers.HandlerStockRequestAbandoned},
+			subscribers.HandlerGoodsReceiptCancelRequested, subscribers.HandlerSalesReturnRequested, subscribers.HandlerSalesReturnReversalRequested, subscribers.HandlerStockRequestAbandoned},
 		messaging.ReplaySafeHandlerNames(handlers))
 	require.Equal(t, "inventory.subscribers.ReleaseOnOrderReopened", subscribers.HandlerReleaseOnOrderReopened)
 }

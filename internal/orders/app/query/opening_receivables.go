@@ -127,7 +127,7 @@ func (h GetOpeningReceivableHandler) Handle(ctx context.Context, q GetOpeningRec
 	}
 	noteViews := make([]CreditNoteView, 0, len(notes))
 	for _, n := range notes {
-		noteViews = append(noteViews, creditNoteView("", n, h.now()))
+		noteViews = append(noteViews, creditNoteView("", n, notes, h.now()))
 	}
 	owed := f.OutstandingPaise
 	v := OpeningReceivableView{

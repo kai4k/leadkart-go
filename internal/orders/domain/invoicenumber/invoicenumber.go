@@ -46,6 +46,8 @@ const (
 	// KindCancellationNote is the CN/... cancellation pre-delivery
 	// (order cancelled after invoice but before dispatch).
 	KindCancellationNote Kind = "cancellation_note"
+	// KindDebitNote is the DBN/... customer debit note that reverses a credit note.
+	KindDebitNote Kind = "debit_note"
 )
 
 // String returns the wire form.
@@ -54,7 +56,7 @@ func (k Kind) String() string { return string(k) }
 // IsValid reports whether k is a known catalogue entry.
 func (k Kind) IsValid() bool {
 	switch k {
-	case KindInvoice, KindCreditNote, KindCancellationNote:
+	case KindInvoice, KindCreditNote, KindCancellationNote, KindDebitNote:
 		return true
 	}
 	return false
@@ -128,7 +130,7 @@ type Series struct {
 
 // PrefixFor is the prefix a document of kind prints under the company's
 // commerce policy p: doc.invoice_prefix, doc.credit_note_prefix, and
-// [commercepolicy.CancellationNotePrefix] for a cancellation note.
+// [commercepolicy.CancellationNotePrefix] and [commercepolicy.DebitNotePrefix] for the others.
 func PrefixFor(p commercepolicy.Policy, kind Kind) string {
 	// policy-reads: doc.invoice_prefix doc.credit_note_prefix
 	switch kind {
@@ -136,6 +138,8 @@ func PrefixFor(p commercepolicy.Policy, kind Kind) string {
 		return p.Doc.InvoicePrefix
 	case KindCreditNote:
 		return p.Doc.CreditNotePrefix
+	case KindDebitNote:
+		return commercepolicy.DebitNotePrefix
 	}
 	return commercepolicy.CancellationNotePrefix
 }

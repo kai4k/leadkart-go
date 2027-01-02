@@ -1506,18 +1506,25 @@ type OrdersCreditNote struct {
 	IgstPaise            int64
 	RoundOffPaise        int64
 	// The invoice lines credited: [{line, product_id, hsn_code, gst_rate_bps, taxable_value_paise, cgst_paise, sgst_paise, igst_paise}], each worked out on the invoice's place of supply (GOR-I6).
-	Lines               []byte
-	OpeningReceivableID *uuid.UUID
-	Seller              []byte
-	Buyer               []byte
+	Lines                []byte
+	OpeningReceivableID  *uuid.UUID
+	Seller               []byte
+	Buyer                []byte
+	ReversesCreditNoteID *uuid.UUID
 }
 
 // no-author: written with its credit note, which carries the author, then moved only by Inventory's answer. Tenant-scoped, FORCE RLS: the goods are asked of Inventory at requested_at and received at restocked_at.
 type OrdersCreditNoteRestock struct {
-	TenantID     uuid.UUID
-	CreditNoteID uuid.UUID
-	RequestedAt  pgtype.Timestamptz
-	RestockedAt  pgtype.Timestamptz
+	TenantID                 uuid.UUID
+	CreditNoteID             uuid.UUID
+	RequestedAt              pgtype.Timestamptz
+	RestockedAt              pgtype.Timestamptz
+	ReversalRequestID        *uuid.UUID
+	ReversalRequestedAt      pgtype.Timestamptz
+	ReversalRequestedBy      *uuid.UUID
+	ReversalOperatorPersonID *uuid.UUID
+	ReversalReason           *string
+	ReversalRefusal          *string
 }
 
 // Credit terms, limit and hold per customer lead. NULL = the company default; no row = all defaults.

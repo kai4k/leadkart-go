@@ -12,16 +12,23 @@ import (
 )
 
 const getCreditNoteByID = `-- name: GetCreditNoteByID :one
-SELECT n.id, n.tenant_id, n.invoice_id, n.number_kind, n.number_financial_year, n.number_seq, n.number_display, n.reason, n.amount_paise, n.issued_at, n.issued_by_membership_id, n.taxable_value_paise, n.cgst_paise, n.sgst_paise, n.igst_paise, n.round_off_paise, n.lines, n.opening_receivable_id, n.seller, n.buyer, r.requested_at, r.restocked_at
+SELECT n.id, n.tenant_id, n.invoice_id, n.number_kind, n.number_financial_year, n.number_seq, n.number_display, n.reason, n.amount_paise, n.issued_at, n.issued_by_membership_id, n.taxable_value_paise, n.cgst_paise, n.sgst_paise, n.igst_paise, n.round_off_paise, n.lines, n.opening_receivable_id, n.seller, n.buyer, n.reverses_credit_note_id, r.requested_at, r.restocked_at,
+       r.reversal_request_id, r.reversal_requested_at, r.reversal_requested_by, r.reversal_operator_person_id, r.reversal_reason, r.reversal_refusal
 FROM   orders.credit_notes n
 LEFT   JOIN orders.credit_note_restocks r ON r.tenant_id = n.tenant_id AND r.credit_note_id = n.id
 WHERE  n.id = $1
 `
 
 type GetCreditNoteByIDRow struct {
-	OrdersCreditNote OrdersCreditNote
-	RequestedAt      pgtype.Timestamptz
-	RestockedAt      pgtype.Timestamptz
+	OrdersCreditNote         OrdersCreditNote
+	RequestedAt              pgtype.Timestamptz
+	RestockedAt              pgtype.Timestamptz
+	ReversalRequestID        pgtype.UUID
+	ReversalRequestedAt      pgtype.Timestamptz
+	ReversalRequestedBy      pgtype.UUID
+	ReversalOperatorPersonID pgtype.UUID
+	ReversalReason           *string
+	ReversalRefusal          *string
 }
 
 func (q *Queries) GetCreditNoteByID(ctx context.Context, id pgtype.UUID) (GetCreditNoteByIDRow, error) {
@@ -48,14 +55,22 @@ func (q *Queries) GetCreditNoteByID(ctx context.Context, id pgtype.UUID) (GetCre
 		&i.OrdersCreditNote.OpeningReceivableID,
 		&i.OrdersCreditNote.Seller,
 		&i.OrdersCreditNote.Buyer,
+		&i.OrdersCreditNote.ReversesCreditNoteID,
 		&i.RequestedAt,
 		&i.RestockedAt,
+		&i.ReversalRequestID,
+		&i.ReversalRequestedAt,
+		&i.ReversalRequestedBy,
+		&i.ReversalOperatorPersonID,
+		&i.ReversalReason,
+		&i.ReversalRefusal,
 	)
 	return i, err
 }
 
 const getCreditNoteRestockForUpdate = `-- name: GetCreditNoteRestockForUpdate :one
-SELECT requested_at, restocked_at
+SELECT requested_at, restocked_at, reversal_request_id, reversal_requested_at, reversal_requested_by, reversal_reason,
+       reversal_refusal, reversal_operator_person_id
 FROM   orders.credit_note_restocks
 WHERE  tenant_id = $1 AND credit_note_id = $2
 FOR    UPDATE
@@ -67,14 +82,29 @@ type GetCreditNoteRestockForUpdateParams struct {
 }
 
 type GetCreditNoteRestockForUpdateRow struct {
-	RequestedAt pgtype.Timestamptz
-	RestockedAt pgtype.Timestamptz
+	RequestedAt              pgtype.Timestamptz
+	RestockedAt              pgtype.Timestamptz
+	ReversalRequestID        pgtype.UUID
+	ReversalRequestedAt      pgtype.Timestamptz
+	ReversalRequestedBy      pgtype.UUID
+	ReversalReason           *string
+	ReversalRefusal          *string
+	ReversalOperatorPersonID pgtype.UUID
 }
 
 func (q *Queries) GetCreditNoteRestockForUpdate(ctx context.Context, arg GetCreditNoteRestockForUpdateParams) (GetCreditNoteRestockForUpdateRow, error) {
 	row := q.db.QueryRow(ctx, getCreditNoteRestockForUpdate, arg.TenantID, arg.CreditNoteID)
 	var i GetCreditNoteRestockForUpdateRow
-	err := row.Scan(&i.RequestedAt, &i.RestockedAt)
+	err := row.Scan(
+		&i.RequestedAt,
+		&i.RestockedAt,
+		&i.ReversalRequestID,
+		&i.ReversalRequestedAt,
+		&i.ReversalRequestedBy,
+		&i.ReversalReason,
+		&i.ReversalRefusal,
+		&i.ReversalOperatorPersonID,
+	)
 	return i, err
 }
 
@@ -86,14 +116,14 @@ INSERT INTO orders.credit_notes (
     reason, amount_paise,
     issued_at, issued_by_membership_id,
     taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
-    opening_receivable_id, seller, buyer
+    opening_receivable_id, seller, buyer, reverses_credit_note_id
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6, $7,
     $8, $9,
     $10, $11,
     $12, $13, $14, $15, $16, $17,
-    $18, $19, $20
+    $18, $19, $20, $21
 )
 `
 
@@ -118,6 +148,7 @@ type InsertCreditNoteParams struct {
 	OpeningReceivableID  pgtype.UUID
 	Seller               []byte
 	Buyer                []byte
+	ReversesCreditNoteID pgtype.UUID
 }
 
 // Orders module — CreditNote queries (BRD §A-014). Append-only. Tenant
@@ -144,6 +175,7 @@ func (q *Queries) InsertCreditNote(ctx context.Context, arg InsertCreditNotePara
 		arg.OpeningReceivableID,
 		arg.Seller,
 		arg.Buyer,
+		arg.ReversesCreditNoteID,
 	)
 	return err
 }
@@ -165,7 +197,8 @@ func (q *Queries) InsertCreditNoteRestock(ctx context.Context, arg InsertCreditN
 }
 
 const listCreditNotesByInvoice = `-- name: ListCreditNotesByInvoice :many
-SELECT n.id, n.tenant_id, n.invoice_id, n.number_kind, n.number_financial_year, n.number_seq, n.number_display, n.reason, n.amount_paise, n.issued_at, n.issued_by_membership_id, n.taxable_value_paise, n.cgst_paise, n.sgst_paise, n.igst_paise, n.round_off_paise, n.lines, n.opening_receivable_id, n.seller, n.buyer, r.requested_at, r.restocked_at
+SELECT n.id, n.tenant_id, n.invoice_id, n.number_kind, n.number_financial_year, n.number_seq, n.number_display, n.reason, n.amount_paise, n.issued_at, n.issued_by_membership_id, n.taxable_value_paise, n.cgst_paise, n.sgst_paise, n.igst_paise, n.round_off_paise, n.lines, n.opening_receivable_id, n.seller, n.buyer, n.reverses_credit_note_id, r.requested_at, r.restocked_at,
+       r.reversal_request_id, r.reversal_requested_at, r.reversal_requested_by, r.reversal_operator_person_id, r.reversal_reason, r.reversal_refusal
 FROM   orders.credit_notes n
 LEFT   JOIN orders.credit_note_restocks r ON r.tenant_id = n.tenant_id AND r.credit_note_id = n.id
 WHERE  n.tenant_id = $1
@@ -179,9 +212,15 @@ type ListCreditNotesByInvoiceParams struct {
 }
 
 type ListCreditNotesByInvoiceRow struct {
-	OrdersCreditNote OrdersCreditNote
-	RequestedAt      pgtype.Timestamptz
-	RestockedAt      pgtype.Timestamptz
+	OrdersCreditNote         OrdersCreditNote
+	RequestedAt              pgtype.Timestamptz
+	RestockedAt              pgtype.Timestamptz
+	ReversalRequestID        pgtype.UUID
+	ReversalRequestedAt      pgtype.Timestamptz
+	ReversalRequestedBy      pgtype.UUID
+	ReversalOperatorPersonID pgtype.UUID
+	ReversalReason           *string
+	ReversalRefusal          *string
 }
 
 // The notes of one invoice, oldest first (LB-9 and the mint's cap check): at most
@@ -217,8 +256,15 @@ func (q *Queries) ListCreditNotesByInvoice(ctx context.Context, arg ListCreditNo
 			&i.OrdersCreditNote.OpeningReceivableID,
 			&i.OrdersCreditNote.Seller,
 			&i.OrdersCreditNote.Buyer,
+			&i.OrdersCreditNote.ReversesCreditNoteID,
 			&i.RequestedAt,
 			&i.RestockedAt,
+			&i.ReversalRequestID,
+			&i.ReversalRequestedAt,
+			&i.ReversalRequestedBy,
+			&i.ReversalOperatorPersonID,
+			&i.ReversalReason,
+			&i.ReversalRefusal,
 		); err != nil {
 			return nil, err
 		}
@@ -231,7 +277,8 @@ func (q *Queries) ListCreditNotesByInvoice(ctx context.Context, arg ListCreditNo
 }
 
 const listCreditNotesByOpening = `-- name: ListCreditNotesByOpening :many
-SELECT n.id, n.tenant_id, n.invoice_id, n.number_kind, n.number_financial_year, n.number_seq, n.number_display, n.reason, n.amount_paise, n.issued_at, n.issued_by_membership_id, n.taxable_value_paise, n.cgst_paise, n.sgst_paise, n.igst_paise, n.round_off_paise, n.lines, n.opening_receivable_id, n.seller, n.buyer, r.requested_at, r.restocked_at
+SELECT n.id, n.tenant_id, n.invoice_id, n.number_kind, n.number_financial_year, n.number_seq, n.number_display, n.reason, n.amount_paise, n.issued_at, n.issued_by_membership_id, n.taxable_value_paise, n.cgst_paise, n.sgst_paise, n.igst_paise, n.round_off_paise, n.lines, n.opening_receivable_id, n.seller, n.buyer, n.reverses_credit_note_id, r.requested_at, r.restocked_at,
+       r.reversal_request_id, r.reversal_requested_at, r.reversal_requested_by, r.reversal_operator_person_id, r.reversal_reason, r.reversal_refusal
 FROM   orders.credit_notes n
 LEFT   JOIN orders.credit_note_restocks r ON r.tenant_id = n.tenant_id AND r.credit_note_id = n.id
 WHERE  n.tenant_id = $1
@@ -245,9 +292,15 @@ type ListCreditNotesByOpeningParams struct {
 }
 
 type ListCreditNotesByOpeningRow struct {
-	OrdersCreditNote OrdersCreditNote
-	RequestedAt      pgtype.Timestamptz
-	RestockedAt      pgtype.Timestamptz
+	OrdersCreditNote         OrdersCreditNote
+	RequestedAt              pgtype.Timestamptz
+	RestockedAt              pgtype.Timestamptz
+	ReversalRequestID        pgtype.UUID
+	ReversalRequestedAt      pgtype.Timestamptz
+	ReversalRequestedBy      pgtype.UUID
+	ReversalOperatorPersonID pgtype.UUID
+	ReversalReason           *string
+	ReversalRefusal          *string
 }
 
 // The notes of one opening bill, oldest first, served by idx_orders_credit_notes_tenant_opening.
@@ -281,8 +334,15 @@ func (q *Queries) ListCreditNotesByOpening(ctx context.Context, arg ListCreditNo
 			&i.OrdersCreditNote.OpeningReceivableID,
 			&i.OrdersCreditNote.Seller,
 			&i.OrdersCreditNote.Buyer,
+			&i.OrdersCreditNote.ReversesCreditNoteID,
 			&i.RequestedAt,
 			&i.RestockedAt,
+			&i.ReversalRequestID,
+			&i.ReversalRequestedAt,
+			&i.ReversalRequestedBy,
+			&i.ReversalOperatorPersonID,
+			&i.ReversalReason,
+			&i.ReversalRefusal,
 		); err != nil {
 			return nil, err
 		}
@@ -296,21 +356,37 @@ func (q *Queries) ListCreditNotesByOpening(ctx context.Context, arg ListCreditNo
 
 const updateCreditNoteRestock = `-- name: UpdateCreditNoteRestock :exec
 UPDATE orders.credit_note_restocks
-SET    requested_at = $1, restocked_at = $2
-WHERE  tenant_id = $3 AND credit_note_id = $4
+SET    requested_at = $1, restocked_at = $2,
+       reversal_request_id = $3, reversal_requested_at = $4,
+       reversal_requested_by = $5, reversal_reason = $6,
+       reversal_refusal = $7,
+       reversal_operator_person_id = $8
+WHERE  tenant_id = $9 AND credit_note_id = $10
 `
 
 type UpdateCreditNoteRestockParams struct {
-	RequestedAt  pgtype.Timestamptz
-	RestockedAt  pgtype.Timestamptz
-	TenantID     pgtype.UUID
-	CreditNoteID pgtype.UUID
+	RequestedAt              pgtype.Timestamptz
+	RestockedAt              pgtype.Timestamptz
+	ReversalRequestID        pgtype.UUID
+	ReversalRequestedAt      pgtype.Timestamptz
+	ReversalRequestedBy      pgtype.UUID
+	ReversalReason           *string
+	ReversalRefusal          *string
+	ReversalOperatorPersonID pgtype.UUID
+	TenantID                 pgtype.UUID
+	CreditNoteID             pgtype.UUID
 }
 
 func (q *Queries) UpdateCreditNoteRestock(ctx context.Context, arg UpdateCreditNoteRestockParams) error {
 	_, err := q.db.Exec(ctx, updateCreditNoteRestock,
 		arg.RequestedAt,
 		arg.RestockedAt,
+		arg.ReversalRequestID,
+		arg.ReversalRequestedAt,
+		arg.ReversalRequestedBy,
+		arg.ReversalReason,
+		arg.ReversalRefusal,
+		arg.ReversalOperatorPersonID,
 		arg.TenantID,
 		arg.CreditNoteID,
 	)

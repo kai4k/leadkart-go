@@ -63,6 +63,8 @@ func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours, resca
 		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, inventoryOutbox, now, newStockMovementID))
 	inventorySalesReturnSub := subscribers.NewSalesReturnRequestedSubscriber(command.NewReceiveCustomerReturnHandler(
 		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, inventoryOutbox, now, newStockMovementID))
+	inventoryReturnReversalSub := subscribers.NewSalesReturnReversalRequestedSubscriber(command.NewReverseCustomerReturnHandler(
+		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, inventoryOutbox, now, newStockMovementID))
 	inventoryAbandonedSub := subscribers.NewStockRequestAbandonedSubscriber(command.NewAbandonStockRequestHandler(
 		tx, inventoryRequests, inventoryOutbox, now))
 	inventoryReserveSub := subscribers.NewReserveStockSubscriber(inventoryReserve, logger)
@@ -90,7 +92,7 @@ func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours, resca
 	inventoryStockFactsSub := subscribers.NewStockFactsSubscriber(
 		command.NewRecomputeStockFactsHandler(adapters.NewStockFacts(pool, tx)))
 
-	return slices.Concat(subscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub, inventoryDispatchStartedSub, inventoryReceiptRecordedSub, inventoryNoteRecordedSub, inventoryNoteCancelledSub, inventoryCancelRequestedSub, inventorySalesReturnSub, inventoryAbandonedSub),
+	return slices.Concat(subscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub, inventoryDispatchStartedSub, inventoryReceiptRecordedSub, inventoryNoteRecordedSub, inventoryNoteCancelledSub, inventoryCancelRequestedSub, inventorySalesReturnSub, inventoryReturnReversalSub, inventoryAbandonedSub),
 		subscribers.MakerRelinkHandlers(inventoryMakerRelinkSub),
 		subscribers.StockFactsHandlers(inventoryStockFactsSub))
 }

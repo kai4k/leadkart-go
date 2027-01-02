@@ -32,6 +32,8 @@ const (
 	HandlerGoodsReceiptCancelRequested = "inventory.subscribers.GoodsReceiptCancelRequested"
 	// HandlerSalesReturnRequested takes a credit note's returned goods back into stock.
 	HandlerSalesReturnRequested = "inventory.subscribers.SalesReturnRequested"
+	// HandlerSalesReturnReversalRequested takes those goods out again when the credit note is reversed.
+	HandlerSalesReturnReversalRequested = "inventory.subscribers.SalesReturnReversalRequested"
 	// HandlerStockRequestAbandoned settles a Purchase request nobody wants to wait for any more.
 	HandlerStockRequestAbandoned = "inventory.subscribers.StockRequestAbandoned"
 )
@@ -288,6 +290,52 @@ func (s *SalesReturnRequestedSubscriber) Handle(ctx context.Context, evt *orders
 		Actor: memberid.ID(evt.RequestedByMembershipID), Lines: lines,
 	}); err != nil {
 		return fmt.Errorf("inventory customer-return: %w", err)
+	}
+	return nil
+}
+
+// customerReturnReverser is the handler of the sales return reversal request.
+type customerReturnReverser interface {
+	Handle(ctx context.Context, cmd command.ReverseCustomerReturnCommand) error
+}
+
+// SalesReturnReversalRequestedSubscriber takes a reversed credit note's goods out of their batches
+// (orders.sales_return_reversal_requested.v1). The actor is the member who asked for the reversal.
+//
+// Idempotent by dedup-ledger: the attempt id is the request id, decided once in
+// inventory.stock_requests together with the movements and the reply; a redelivery is answered again.
+type SalesReturnReversalRequestedSubscriber struct{ reverse customerReturnReverser }
+
+// NewSalesReturnReversalRequestedSubscriber wires the subscriber.
+func NewSalesReturnReversalRequestedSubscriber(reverse customerReturnReverser) *SalesReturnReversalRequestedSubscriber {
+	if reverse == nil {
+		panic("subscribers: NewSalesReturnReversalRequestedSubscriber handler required")
+	}
+	return &SalesReturnReversalRequestedSubscriber{reverse: reverse}
+}
+
+// Handle is the typed cqrs handler for orders.sales_return_reversal_requested.v1.
+func (s *SalesReturnReversalRequestedSubscriber) Handle(ctx context.Context, evt *ordersevents.SalesReturnReversalRequestedV1) error {
+	var ids [3]uuid.UUID
+	for i, v := range []string{evt.RequestID, evt.CreditNoteID, evt.RequestedByMembershipID} {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			return messaging.NonRetryable(fmt.Errorf("inventory reverse-customer-return: id: %w", err))
+		}
+		ids[i] = id
+	}
+	if err := wellFormed("inventory reverse-customer-return", ids[0], evt.TenantIDClaim, ids[2]); err != nil {
+		return err
+	}
+	lines := make([]command.CustomerReturnLine, 0, len(evt.Lines))
+	for _, l := range evt.Lines {
+		lines = append(lines, command.CustomerReturnLine{BatchID: batch.ID(l.BatchID), Quantity: l.Qty, Condition: l.Condition})
+	}
+	if err := s.reverse.Handle(ctx, command.ReverseCustomerReturnCommand{
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), RequestID: ids[0], CreditNoteID: ids[1], Number: evt.Number,
+		Actor: memberid.ID(evt.RequestedByMembershipID), Lines: lines,
+	}); err != nil {
+		return fmt.Errorf("inventory reverse-customer-return: %w", err)
 	}
 	return nil
 }

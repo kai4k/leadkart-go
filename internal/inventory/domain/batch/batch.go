@@ -101,6 +101,10 @@ const (
 	MovementMakerReturnReversal MovementType = "maker_return_reversal"
 	// MovementReversal is the opposite row of a movement made in error ([Batch.ReverseMovement]).
 	MovementReversal MovementType = "reversal"
+	// MovementCustomerReturnReversal and MovementCustomerReturnQuarantineReversal take a reversed credit note's
+	// returned units back out: free ones from free stock, set-apart ones from quarantine.
+	MovementCustomerReturnReversal           MovementType = "customer_return_reversal"
+	MovementCustomerReturnQuarantineReversal MovementType = "customer_return_quarantine_reversal"
 )
 
 // IsValid reports whether m is in the closed catalogue.
@@ -110,7 +114,9 @@ func (m MovementType) IsValid() bool {
 		MovementReservation, MovementRelease,
 		MovementQuarantine, MovementReleaseQuarantine, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal,
 		MovementRebatchOut, MovementRebatchIn,
-		MovementCustomerReturn, MovementCustomerReturnQuarantine, MovementMakerReturnReversal, MovementReversal:
+		MovementCustomerReturn, MovementCustomerReturnQuarantine, MovementMakerReturnReversal,
+		MovementCustomerReturnReversal, MovementCustomerReturnQuarantineReversal,
+		MovementReversal:
 		return true
 	default:
 		return false
@@ -126,7 +132,9 @@ func (m MovementType) IsMutating() bool {
 	switch m {
 	case MovementInbound, MovementOutbound, MovementAdjustment, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal,
 		MovementRebatchOut, MovementRebatchIn,
-		MovementCustomerReturn, MovementCustomerReturnQuarantine, MovementMakerReturnReversal, MovementReversal:
+		MovementCustomerReturn, MovementCustomerReturnQuarantine, MovementMakerReturnReversal,
+		MovementCustomerReturnReversal, MovementCustomerReturnQuarantineReversal,
+		MovementReversal:
 		return true
 	default:
 		return false
@@ -841,13 +849,13 @@ func (l stockLevels) afterQuarantine(movement MovementType, quantity int64, past
 			return l, expired
 		}
 		l.quarantined -= quantity
-	case MovementWriteOff, MovementReturnToMaker:
+	case MovementWriteOff, MovementReturnToMaker, MovementCustomerReturnQuarantineReversal:
 		if quantity > l.quarantined {
 			return l, fmt.Errorf("%w: requested %d, quarantined %d", ErrInsufficientQuarantined, quantity, l.quarantined)
 		}
 		l.quarantined -= quantity
 		l.onHand -= quantity
-	case MovementPurchaseReversal:
+	case MovementPurchaseReversal, MovementCustomerReturnReversal:
 		// Only free units: reserved and quarantined ones were already used.
 		if quantity > l.available() {
 			return l, fmt.Errorf("%w: requested %d, available %d", ErrInsufficientStock, quantity, l.available())

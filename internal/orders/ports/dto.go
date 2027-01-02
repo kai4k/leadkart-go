@@ -979,6 +979,9 @@ type CreditNoteDto struct {
 	AmountPaise       int64               `json:"amount_paise"`
 	Lines             []CreditNoteLineDto `json:"lines"`
 	IssuedAt          time.Time           `json:"issued_at"`
+	// ReversesCreditNoteID is set on a debit note; Reversed on the credit note a debit note took back.
+	ReversesCreditNoteID string `json:"reverses_credit_note_id,omitzero"`
+	Reversed             bool   `json:"reversed,omitzero"`
 	// Restock is set on a note that takes goods back.
 	Restock *CreditNoteRestockDto `json:"restock,omitzero"`
 }
@@ -988,6 +991,9 @@ type CreditNoteRestockDto struct {
 	RequestedAt time.Time `json:"requested_at"`
 	RestockedAt time.Time `json:"restocked_at,omitzero"`
 	Stalled     bool      `json:"stalled"`
+	// ReversalRequestedAt is set while Inventory is asked for the goods back, and kept with ReversalRefusal if it says no.
+	ReversalRequestedAt time.Time `json:"reversal_requested_at,omitzero"`
+	ReversalRefusal     string    `json:"reversal_refusal,omitzero"`
 }
 
 // CreditNoteDetailDto is one credit note read by id, with the document it is against.
@@ -1161,6 +1167,18 @@ type RejectApprovalRequest struct {
 type MintCreditNoteResponse struct {
 	CreditNoteID  string `json:"credit_note_id"`
 	NumberDisplay string `json:"number_display"`
+}
+
+// ReverseCreditNoteRequest takes a wrong credit note back.
+type ReverseCreditNoteRequest struct {
+	Reason string `json:"reason"`
+}
+
+// ReverseCreditNoteResponse is the customer debit note; Waiting means the returned goods are still to leave stock.
+type ReverseCreditNoteResponse struct {
+	DebitNoteID   string `json:"debit_note_id,omitempty"`
+	NumberDisplay string `json:"number_display,omitempty"`
+	Waiting       bool   `json:"waiting"`
 }
 
 // ----- Receipts, credit applications, advance refunds (apply credit plan 2 Task 13) -----

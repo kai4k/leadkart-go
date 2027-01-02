@@ -140,3 +140,61 @@ func TestGetCreditNote(t *testing.T) {
 	_, err = h.Handle(t.Context(), q)
 	require.ErrorIs(t, err, query.ErrCreditNoteNotFound, "unknown")
 }
+
+// A reversed note and its debit note point at each other, read singly or as the order's list.
+func TestCreditNoteReads_SayWhichNotesAreReversed(t *testing.T) {
+	t.Parallel()
+	orders, orderID := newScopedOrder(t, cnLead)
+	leads := &leadsFake{assignee: map[string]string{cnLead: scopeReport}}
+	invoices, notes := invoiceWithNotes(t, orderID, 1000)
+	var original *creditnote.CreditNote
+	for _, n := range notes.Store {
+		original = n
+	}
+	debit, err := creditnote.NewReversal(original, creditnote.ReversalInput{
+		ID: "0190a000-0000-7000-8000-00000000d001", Number: invoicenumbertest.Number(invoicenumber.KindDebitNote, "2026-27", 1),
+		Reason: "wrong bill", IssuedAt: original.IssuedAt().Add(time.Hour), IssuedByMembership: scopeMe,
+	})
+	require.NoError(t, err)
+	require.NoError(t, notes.Add(t.Context(), debit))
+	scope := scopeOf(t, leadscope.Input{MembershipID: scopeReport})
+
+	got, err := query.NewGetCreditNoteHandler(orders, invoices, notes, openingreceivabletest.NewFakeRepository(), leads).
+		Handle(t.Context(), query.GetCreditNoteQuery{TenantID: scopeTenant, Scope: scope, CreditNoteID: original.ID()})
+	require.NoError(t, err)
+	require.True(t, got.Reversed)
+	require.Empty(t, got.ReversesCreditNoteID)
+
+	list, err := query.NewListCreditNotesByOrderHandler(orders, invoices, notes, leads).
+		Handle(t.Context(), query.ListCreditNotesByOrderQuery{TenantID: scopeTenant, OrderID: orderID, Scope: scope})
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	require.True(t, list[0].Reversed)
+	require.False(t, list[1].Reversed)
+	require.Equal(t, original.ID().String(), list[1].ReversesCreditNoteID)
+}
+
+// The wait for Inventory to give a note's goods back, and its refusal, are part of the note.
+func TestGetCreditNote_SaysWhatInventoryAnsweredToAReversal(t *testing.T) {
+	t.Parallel()
+	orders, orderID := newScopedOrder(t, cnLead)
+	leads := &leadsFake{assignee: map[string]string{cnLead: scopeReport}}
+	invoices, notes := invoiceWithNotes(t, orderID, 1000)
+	var id creditnote.ID
+	for k := range notes.Store {
+		id = k
+	}
+	asked := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
+	note := notes.Store[id]
+	notes.Store[id] = creditnote.UnmarshalFromDB(creditnote.Snapshot{
+		ID: note.ID(), TenantID: note.TenantID(), InvoiceID: note.InvoiceID(), Number: note.Number(), Kind: note.Kind(), Reason: note.Reason(), IssuedAt: note.IssuedAt(),
+		Restock: creditnote.RestockFromDB(asked, asked, creditnote.Reversal{RequestID: "r1", RequestedAt: asked.Add(time.Hour), Refusal: "sold since"}),
+	})
+
+	got, err := query.NewGetCreditNoteHandler(orders, invoices, notes, openingreceivabletest.NewFakeRepository(), leads).
+		Handle(t.Context(), query.GetCreditNoteQuery{TenantID: scopeTenant, Scope: scopeOf(t, leadscope.Input{MembershipID: scopeReport}), CreditNoteID: id})
+
+	require.NoError(t, err)
+	require.Equal(t, asked.Add(time.Hour), got.Restock.ReversalRequestedAt)
+	require.Equal(t, "sold since", got.Restock.ReversalRefusal)
+}

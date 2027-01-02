@@ -520,7 +520,7 @@ func invoiceWithNotes(ctx context.Context, notes CreditNoteLoader, tid tenancy.I
 	v.AmountInWords = words
 	v.CreditNotes = make([]CreditNoteView, 0, len(found))
 	for _, n := range found {
-		v.CreditNotes = append(v.CreditNotes, creditNoteView(inv.OrderID(), n, now))
+		v.CreditNotes = append(v.CreditNotes, creditNoteView(inv.OrderID(), n, found, now))
 	}
 	return &v, nil
 }

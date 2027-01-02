@@ -123,6 +123,9 @@ const (
 	// CancellationNotePrefix is the fixed prefix of the cancellation-note series,
 	// which neither company prefix may take.
 	CancellationNotePrefix = "CN"
+	// DebitNotePrefix is the fixed prefix of the customer debit-note series,
+	// which neither company prefix may take.
+	DebitNotePrefix = "DBN"
 )
 
 // EInvoice is the e-invoice dispatch gate.

@@ -103,3 +103,41 @@ func TestGstr1JSON_MoneyIsExactDecimal(t *testing.T) {
 		require.Equal(t, want, file.B2CS[0].Taxable.String())
 	}
 }
+
+func TestGstr1Files_StateADebitNoteAsADebit(t *testing.T) {
+	t.Parallel()
+	view := gstr1Return()
+	view.Return.CDNR[0].Debit = true
+	view.Return.CDNUR[0].Debit = true
+	view.Return.Docs = []query.DocRow{{Nature: "Debit Note", From: "DBN-1", To: "DBN-1", Total: 1, Net: 1}}
+	var out bytes.Buffer
+
+	_, err := ordersports.WriteGstr1JSON(&out, view)
+
+	require.NoError(t, err)
+	var file struct {
+		CDNR []struct {
+			Notes []struct {
+				Type string `json:"ntty"`
+			} `json:"nt"`
+		} `json:"cdnr"`
+		CDNUR []struct {
+			Type string `json:"ntty"`
+		} `json:"cdnur"`
+		Docs struct {
+			Details []struct {
+				Num int `json:"doc_num"`
+			} `json:"doc_det"`
+		} `json:"doc_issue"`
+	}
+	require.NoError(t, json.Unmarshal(out.Bytes(), &file))
+	require.Equal(t, "D", file.CDNR[0].Notes[0].Type)
+	require.Equal(t, "D", file.CDNUR[0].Type)
+	require.Equal(t, 4, file.Docs.Details[0].Num)
+	for _, section := range []query.Gstr1Section{query.SectionCDNR, query.SectionCDNUR} {
+		out.Reset()
+		_, err = ordersports.WriteGstr1CSV(&out, section, view.Return)
+		require.NoError(t, err)
+		require.Contains(t, out.String(), ",D,", section)
+	}
+}

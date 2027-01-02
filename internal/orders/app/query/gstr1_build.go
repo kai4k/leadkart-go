@@ -34,6 +34,7 @@ type GSTNoteLine struct {
 	HSN, UQC                                           string
 	RateBps                                            int
 	TaxablePaise, CGSTPaise, SGSTPaise, IGSTPaise      int64
+	Debit                                              bool // a debit note: its amounts arrive negative
 }
 
 // DocSeries is one document series issued in the period.
@@ -82,6 +83,7 @@ type B2CSRow struct {
 
 // CreditNoteRow is one rate of a note to a registered buyer. A note's amounts are positive.
 type CreditNoteRow struct {
+	Debit                                                      bool
 	GSTIN, Name, NoteID, Number, OriginalNumber, PlaceOfSupply string
 	Day, InvoiceDay                                            time.Time
 	NoteValuePaise                                             int64
@@ -91,6 +93,7 @@ type CreditNoteRow struct {
 
 // UnregisteredNoteRow is one rate of a note against a B2CL invoice.
 type UnregisteredNoteRow struct {
+	Debit                                         bool
 	NoteID, Number, OriginalNumber, PlaceOfSupply string
 	Day, InvoiceDay                               time.Time
 	NoteValuePaise                                int64
@@ -216,21 +219,27 @@ func (b *gstr1Builder) note(l GSTNoteLine) {
 	registered, inter := l.BuyerGSTIN != "", l.PlaceOfSupply != l.CompanyState
 	b.addHSN(registered, hsnKey{l.HSN, l.UQC, l.RateBps}, l.NoteID, l.Quantity, tax, -1)
 	k := docRate{l.NoteID, l.RateBps}
+	// table 9B states a debit note's amounts positive, under its own note type
+	row := tax
+	if l.Debit {
+		row = Gstr1Tax{-tax.TaxablePaise, -tax.CGSTPaise, -tax.SGSTPaise, -tax.IGSTPaise}
+		l.NoteValuePaise = -l.NoteValuePaise
+	}
 	switch {
 	case l.RateBps == 0:
 		b.addNil(nilKey{inter, registered}, l.NoteID, -tax.TaxablePaise)
 	case registered:
 		at(b.cdnr, k, CreditNoteRow{
-			GSTIN: l.BuyerGSTIN, Name: l.BuyerName, NoteID: l.NoteID, Number: l.Number, OriginalNumber: l.OriginalNumber,
+			Debit: l.Debit, GSTIN: l.BuyerGSTIN, Name: l.BuyerName, NoteID: l.NoteID, Number: l.Number, OriginalNumber: l.OriginalNumber,
 			PlaceOfSupply: l.PlaceOfSupply, Day: l.Day, InvoiceDay: l.InvoiceDay,
 			NoteValuePaise: l.NoteValuePaise, RateBps: l.RateBps,
-		}).add(tax, 1)
+		}).add(row, 1)
 		b.count(SectionCDNR, l.NoteID)
 	case inter && l.InvoiceValuePaise > B2CLThresholdPaise:
 		at(b.cdnur, k, UnregisteredNoteRow{
-			NoteID: l.NoteID, Number: l.Number, OriginalNumber: l.OriginalNumber, PlaceOfSupply: l.PlaceOfSupply,
+			Debit: l.Debit, NoteID: l.NoteID, Number: l.Number, OriginalNumber: l.OriginalNumber, PlaceOfSupply: l.PlaceOfSupply,
 			Day: l.Day, InvoiceDay: l.InvoiceDay, NoteValuePaise: l.NoteValuePaise, RateBps: l.RateBps,
-		}).add(tax, 1)
+		}).add(row, 1)
 		b.count(SectionCDNUR, l.NoteID)
 	default:
 		b.addB2CS(l.PlaceOfSupply, inter, l.RateBps, l.NoteID, tax, -1)
@@ -298,7 +307,8 @@ func (b *gstr1Builder) rows() Gstr1 {
 func (b *gstr1Builder) summary(g Gstr1) []SummaryRow {
 	totals := map[Gstr1Section]Gstr1Tax{
 		SectionB2B: totalOf(g.B2B), SectionB2CL: totalOf(g.B2CL), SectionB2CS: totalOf(g.B2CS),
-		SectionCDNR: totalOf(g.CDNR), SectionCDNUR: totalOf(g.CDNUR),
+		SectionCDNR:   netOfDebits(g.CDNR, func(r CreditNoteRow) bool { return r.Debit }),
+		SectionCDNUR:  netOfDebits(g.CDNUR, func(r UnregisteredNoteRow) bool { return r.Debit }),
 		SectionHSNB2B: totalOf(g.HSNB2B), SectionHSNB2C: totalOf(g.HSNB2C),
 	}
 	for _, r := range g.Nil {
@@ -323,6 +333,19 @@ func totalOf[R interface{ tax() Gstr1Tax }](rows []R) Gstr1Tax {
 	var t Gstr1Tax
 	for _, r := range rows {
 		t.add(r.tax(), 1)
+	}
+	return t
+}
+
+// netOfDebits is table 9B's total: credit notes less debit notes.
+func netOfDebits[R interface{ tax() Gstr1Tax }](rows []R, debit func(R) bool) Gstr1Tax {
+	var t Gstr1Tax
+	for _, r := range rows {
+		sign := int64(1)
+		if debit(r) {
+			sign = -1
+		}
+		t.add(r.tax(), sign)
 	}
 	return t
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
+	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
@@ -130,6 +131,14 @@ func NewSubscribers(p Platform, n Neighbours) []cqrs.EventHandler {
 	// A credit note that takes goods back waits until Inventory says it received them.
 	handlers = append(handlers, orderssubscribers.CustomerReturnReceivedHandlers(orderssubscribers.NewCustomerReturnReceivedSubscriber(
 		orderscommand.NewMarkRestockedHandler(ordersadapters.NewCreditNoteRepository(pool, tx), now)))...)
+	// A reversed return gets its debit note once Inventory has taken the goods out again.
+	reversal := orderscommand.ReverseCreditNoteDeps{NewRequestID: uuid.NewString,
+		UOW: tx, Money: ordersAccounts, Restocks: ordersCreditNoteRepo, Openings: ordersadapters.NewOpeningReceivableRepository(pool, tx), Orders: ordersOrderRepo,
+		Notes: orderscommand.MintCreditNoteDeps{Events: ordersadapters.NewOutboxEnqueuer(), CreditNotes: ordersCreditNoteRepo, Invoices: ordersInvoiceRepo,
+			Allocator: ordersAllocator, Now: now, NewCreditNoteID: newOrdersCreditNoteID},
+	}
+	handlers = append(handlers, orderssubscribers.CreditNoteReversalHandlers(orderssubscribers.NewCreditNoteReversalSubscriber(
+		orderscommand.NewFinishCreditNoteReversalHandler(reversal), orderscommand.NewRefuseCreditNoteReversalHandler(ordersCreditNoteRepo)))...)
 	// A confirmed order learns from Inventory whether its stock is held or short (W1 sales rules).
 	handlers = append(handlers, orderssubscribers.StockAnswersHandlers(orderssubscribers.NewStockAnswersSubscriber(
 		orderscommand.NewStockReservedHandler(tx, ordersOrderRepo, ordersadapters.NewBatchAllocations(pool, tx), now),

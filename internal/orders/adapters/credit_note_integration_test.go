@@ -21,6 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
@@ -238,4 +239,59 @@ func lockInvoiceCustomer(ctx context.Context, pool *pgxpool.Pool, tx *pg.Transac
 		return err
 	}
 	return adapters.NewCustomerAccountRepository(pool, tx).LockMoney(ctx, tid, o.CustomerLeadID().String())
+}
+
+// Goods a reversed note took back are out with the customer again.
+func TestLeadOfOrderReader_AReversedReturnIsNoLongerGoodsReturned(t *testing.T) {
+	t.Parallel()
+	tx := pg.NewTransactor(ordersPool(t))
+	repo := adapters.NewCreditNoteRepository(ordersPool(t), tx)
+	reader := adapters.NewOrderLeadReader(ordersPool(t), tx)
+	tid := tenancy.ID(uuid.NewString())
+	invID := seedInvoiceGraph(t, tx, tid, memberid.ID(uuid.NewString()))
+	credit := creditOf(5000)
+	credit.Lines[0].Returns = []creditnote.Return{{BatchID: uuid.NewString(), Qty: 1, Condition: creditnote.ConditionSaleable}}
+	require.NoError(t, mintCredit(t, tx, repo, tid, invID, invoicenumber.KindCreditNote, credit))
+	notes, err := repo.ListByInvoice(t.Context(), tid, invID)
+	require.NoError(t, err)
+	inv, err := adapters.NewInvoiceRepository(ordersPool(t), tx).GetByID(t.Context(), tid, invID)
+	require.NoError(t, err)
+	returned := func() bool {
+		got, err := reader.LeadOfOrder(t.Context(), tid, inv.OrderID().String())
+		require.NoError(t, err)
+		return got.GoodsReturned
+	}
+	require.True(t, returned())
+
+	require.NoError(t, tx.WithinTx(tenancy.WithID(t.Context(), tid), pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := lockInvoiceCustomer(ctx, ordersPool(t), tx, tid, invID); err != nil {
+			return err
+		}
+		num, err := adapters.NewInvoiceNumberAllocator(ordersPool(t)).Allocate(ctx, tid, nowUTC(), invoicenumber.KindDebitNote)
+		if err != nil {
+			return err
+		}
+		debit, err := creditnote.NewReversal(notes[0], creditnote.ReversalInput{
+			ID: creditnote.ID(uuid.NewString()), Number: num, Reason: "entered wrongly", IssuedAt: nowUTC(), IssuedByMembership: memberid.ID(uuid.NewString())})
+		if err != nil {
+			return err
+		}
+		return repo.Add(ctx, debit)
+	}))
+	require.False(t, returned())
+
+	// the returns reports net the reversed units out
+	docs, err := adapters.NewReportReader(ordersPool(t), tx).ReportNotes(t.Context(), tid, query.StandardReportFilter{
+		Start: nowUTC().Add(-time.Hour), End: nowUTC().Add(time.Hour), Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, docs, 2)
+	var units int64
+	for _, d := range docs {
+		for _, l := range d.Credits {
+			for _, r := range l.Returns {
+				units += r.Qty
+			}
+		}
+	}
+	require.Zero(t, units)
 }

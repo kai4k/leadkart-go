@@ -1069,7 +1069,9 @@ SELECT o.customer_lead_id, o.state,
                FROM   orders.invoices i
                JOIN   orders.credit_notes c ON c.tenant_id = i.tenant_id AND c.invoice_id = i.id
                WHERE  i.tenant_id = o.tenant_id AND i.order_id = o.id
-               AND    jsonb_path_exists(c.lines, '$[*].returns[*]')) AS goods_returned
+               AND    jsonb_path_exists(c.lines, '$[*].returns[*]')
+               AND    NOT EXISTS (SELECT 1 FROM orders.credit_notes d
+                                  WHERE d.tenant_id = c.tenant_id AND d.reverses_credit_note_id = c.id)) AS goods_returned
 FROM   orders.orders o
 WHERE  o.tenant_id = $1
 AND    o.id        = $2

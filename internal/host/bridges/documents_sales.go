@@ -132,13 +132,21 @@ func (b DocumentSales) CreditNote(ctx context.Context, q documentsquery.SalesQue
 			RoundOffPaise: n.RoundOffPaise, GrandTotalPaise: n.AmountPaise,
 		},
 	}
-	if string(n.Kind) == string(invoicenumber.KindCancellationNote) {
+	// a debit note is stored as a negative credit and prints as a positive charge
+	sign := int64(1)
+	switch string(n.Kind) {
+	case string(invoicenumber.KindCancellationNote):
 		facts.Title = "Cancellation note"
+	case string(invoicenumber.KindDebitNote):
+		facts.Title, sign = "Debit note", -1
+		t := &facts.Totals
+		t.SubtotalPaise, t.CGSTPaise, t.SGSTPaise = -t.SubtotalPaise, -t.CGSTPaise, -t.SGSTPaise
+		t.IGSTPaise, t.RoundOffPaise, t.GrandTotalPaise = -t.IGSTPaise, -t.RoundOffPaise, -t.GrandTotalPaise
 	}
 	for _, l := range n.Lines {
 		line := documentsquery.CreditLineFacts{
-			No: l.Line + 1, Description: l.Description, HSN: l.HSNCode, GSTRateBps: l.GSTRateBps, TaxablePaise: l.TaxableValuePaise,
-			CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise,
+			No: l.Line + 1, Description: l.Description, HSN: l.HSNCode, GSTRateBps: l.GSTRateBps, TaxablePaise: sign * l.TaxableValuePaise,
+			CGSTPaise: sign * l.CGSTPaise, SGSTPaise: sign * l.SGSTPaise, IGSTPaise: sign * l.IGSTPaise,
 		}
 		if l.Line >= 0 && l.Line < len(items) {
 			line.Description = items[l.Line].Description

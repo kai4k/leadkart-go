@@ -101,6 +101,7 @@ var impersonationReads = map[string]pinnedReads{
 	"(github.com/leadkart/leadkart-go/internal/home/app/query.Caller).DecidesOrders":                           {1, "an empty order queue"},
 	"github.com/leadkart/leadkart-go/internal/host/bridges.approvalCaller":                                     {2, "carries the fact into the orders caller"},
 	"github.com/leadkart/leadkart-go/internal/orders/ports.CallerOf":                                           {2, "carries the fact into the orders caller"},
+	"github.com/leadkart/leadkart-go/internal/orders/ports.handleReverseCreditNote":                            {2, "widens: an operator SuperAdmin keeps the authority its session acts with"},
 	"github.com/leadkart/leadkart-go/internal/orders/ports.setTargetsCommand":                                  {2, "records the operator"},
 	"(github.com/leadkart/leadkart-go/internal/orders/domain/approval.DecisionFacts).Decider":                  {2, "carries the fact into the decision, which refuses"},
 	"(github.com/leadkart/leadkart-go/internal/orders/domain/approval.DecisionFacts).DecideBox":                {1, "an empty decide box"},

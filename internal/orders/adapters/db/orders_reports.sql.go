@@ -228,7 +228,7 @@ SELECT c.id, c.number_display, c.issued_at, c.amount_paise,
        (l.line->>'hsn_code')::text AS hsn, (l.line->>'gst_rate_bps')::bigint AS rate_bps,
        (l.line->>'taxable_value_paise')::bigint AS taxable_paise, (l.line->>'cgst_paise')::bigint AS cgst_paise,
        (l.line->>'sgst_paise')::bigint AS sgst_paise, (l.line->>'igst_paise')::bigint AS igst_paise,
-       coalesce((l.line->>'units')::bigint, 0)::bigint AS units
+       coalesce((l.line->>'units')::bigint, 0)::bigint AS units, (c.reverses_credit_note_id IS NOT NULL)::boolean AS debit
 FROM   orders.credit_notes c
 LEFT   JOIN orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
 LEFT   JOIN orders.opening_receivables ob ON ob.tenant_id = c.tenant_id AND ob.id = c.opening_receivable_id
@@ -265,6 +265,7 @@ type ListGSTNoteLinesRow struct {
 	SgstPaise        int64
 	IgstPaise        int64
 	Units            int64
+	Debit            bool
 }
 
 func (q *Queries) ListGSTNoteLines(ctx context.Context, arg ListGSTNoteLinesParams) ([]ListGSTNoteLinesRow, error) {
@@ -300,6 +301,7 @@ func (q *Queries) ListGSTNoteLines(ctx context.Context, arg ListGSTNoteLinesPara
 			&i.SgstPaise,
 			&i.IgstPaise,
 			&i.Units,
+			&i.Debit,
 		); err != nil {
 			return nil, err
 		}
@@ -679,8 +681,10 @@ const listReportNotes = `-- name: ListReportNotes :many
 SELECT c.id, i.order_id, c.number_kind, c.number_display, c.issued_at, c.lines, coalesce(i.customer_lead_id, ob.customer_lead_id)::uuid AS customer_lead_id,
        coalesce(i.buyer_name, c.buyer->>'name')::text AS buyer_name, coalesce(i.buyer, c.buyer)::jsonb AS buyer,
        coalesce(i.company_state_code, left(c.seller->>'gstin', 2))::text AS company_state_code, coalesce(i.place_of_supply, c.buyer->>'state_code')::text AS place_of_supply,
-       coalesce(i.line_items, '[]')::jsonb AS line_items, o.seller_membership_id
+       coalesce(i.line_items, '[]')::jsonb AS line_items, o.seller_membership_id,
+       coalesce(r.lines, '[]')::jsonb AS reversed_lines
 FROM   orders.credit_notes c
+LEFT   JOIN orders.credit_notes r ON r.tenant_id = c.tenant_id AND r.id = c.reverses_credit_note_id
 LEFT   JOIN orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
 LEFT   JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 LEFT   JOIN orders.opening_receivables ob ON ob.tenant_id = c.tenant_id AND ob.id = c.opening_receivable_id
@@ -718,6 +722,7 @@ type ListReportNotesRow struct {
 	PlaceOfSupply      string
 	LineItems          []byte
 	SellerMembershipID pgtype.UUID
+	ReversedLines      []byte
 }
 
 func (q *Queries) ListReportNotes(ctx context.Context, arg ListReportNotesParams) ([]ListReportNotesRow, error) {
@@ -752,6 +757,7 @@ func (q *Queries) ListReportNotes(ctx context.Context, arg ListReportNotesParams
 			&i.PlaceOfSupply,
 			&i.LineItems,
 			&i.SellerMembershipID,
+			&i.ReversedLines,
 		); err != nil {
 			return nil, err
 		}

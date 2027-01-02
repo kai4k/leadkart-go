@@ -67,6 +67,7 @@ import (
 //	POST orders/{orderId}/payments           record payment (payments.record)
 //	POST orders/{orderId}/payments/{paymentId}/reversals  take a refund back (payments.record)
 //	POST credit-notes/{creditNoteId}/restocks/retry  asks Inventory again to receive a note's goods (orders.manage)
+//	POST credit-notes/{creditNoteId}/reversals    debit note undoing a wrong credit note (write_offs.approve)
 //	POST orders/{orderId}/credit-notes       operator credit note / return (orders.manage)
 //	POST quotations/{quotationId}/discount-approvals ask for the tip's discount (quotations.manage)
 //	POST orders/{orderId}/write-offs         write off, or ask for it  (write_offs.manage)
@@ -207,6 +208,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/invoices", invoiceRead(handleListInvoices(log, a)))
 	mux.Handle("GET /api/v1/orders/invoices/{invoiceId}", invoiceRead(handleGetInvoiceByID(log, a)))
 	mux.Handle("GET /api/v1/orders/credit-notes/{creditNoteId}", invoiceRead(handleGetCreditNoteByID(log, a)))
+	mux.Handle("POST /api/v1/orders/credit-notes/{creditNoteId}/reversals",
+		authn.RequirePermission(verifier, stampValidator, p.WriteOffs.Approve)(handleReverseCreditNote(log, a)))
 	mux.Handle("GET /api/v1/orders/receivables", paymentRead(handleListReceivables(log, a)))
 	mux.Handle("GET /api/v1/orders/receivables/{invoiceId}", paymentRead(handleGetReceivable(log, a)))
 	// opening receivables (workbook importer): what a customer owed at the cut-over
