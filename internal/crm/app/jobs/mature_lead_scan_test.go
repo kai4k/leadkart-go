@@ -5,10 +5,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/riverqueue/river"
+	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -36,11 +38,12 @@ type stubScanner struct {
 	err        error
 }
 
-func (s *stubScanner) MatureLeads(_ context.Context, _ time.Time, _ int) ([]jobs.MatureLeadCandidate, error) {
+func (s *stubScanner) MatureLeads(_ context.Context, _ time.Time, after jobs.MatureLeadCandidate, limit int) ([]jobs.MatureLeadCandidate, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
-	return s.candidates, nil
+	from := slices.IndexFunc(s.candidates, func(c jobs.MatureLeadCandidate) bool { return c.LeadID == after.LeadID }) + 1
+	return s.candidates[from:min(from+limit, len(s.candidates))], nil
 }
 
 // seedConvertedLead inserts a CrmLead in the supplied tenant + drives
@@ -98,6 +101,27 @@ func TestMatureLeadScanWorker_CreatesReminders(t *testing.T) {
 			t.Fatalf("assignee: %q", r.AssignedToMembershipID())
 		}
 	}
+}
+
+func TestMatureLeadScanWorker_OneRunReachesEveryCandidate(t *testing.T) {
+	t.Parallel()
+	leads := crmleadtest.NewFakeRepository()
+	reminders := remindertest.NewFakeRepository()
+	tid := tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0001")
+	assignee := "01923400-0000-7000-8000-aaaaaaaa0010"
+	scanner := &stubScanner{}
+	for range jobs.MatureLeadScanLimit + 1 {
+		scanner.candidates = append(scanner.candidates, jobs.MatureLeadCandidate{
+			TenantID: tid, LeadID: seedConvertedLead(t, leads, tid, assignee), AssignedToMembershipID: assignee,
+		})
+	}
+	create := command.NewCreateReminderHandler(leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedNow,
+		func() reminder.ID { return reminder.ID(ids.NewV7().String()) })
+
+	require.NoError(t, jobs.NewMatureLeadScanWorker(scanner, create, silentLog(), pinnedNow).
+		Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}))
+
+	require.Len(t, reminders.ByID, jobs.MatureLeadScanLimit+1)
 }
 
 func TestMatureLeadScanWorker_DuplicateIsIdempotent(t *testing.T) {

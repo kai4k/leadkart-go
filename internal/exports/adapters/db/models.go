@@ -478,7 +478,7 @@ type CrmReminderAssignmentHistory struct {
 	ActOperatorID pgtype.UUID
 }
 
-// What was sent through a company's public enquiry form, with the consent it required. Append-only. Tenant-scoped FORCE RLS.
+// no-author: sent by a stranger through the public form. What was sent through a company's public enquiry form, with the consent it required. Append-only. Tenant-scoped FORCE RLS.
 type CrmWebEnquiry struct {
 	ID           pgtype.UUID
 	TenantID     pgtype.UUID
@@ -1432,6 +1432,19 @@ type OrdersChequeAllocation struct {
 	CreatedByMembershipID pgtype.UUID
 }
 
+// Append-only. Tenant-scoped, FORCE RLS: one row per cheque step taken back, with the date the step had, why, and who.
+type OrdersChequeCorrection struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	ChequeID              pgtype.UUID
+	Step                  string
+	Presentation          int32
+	UndoneDate            pgtype.Date
+	Reason                string
+	CreatedByMembershipID pgtype.UUID
+	RecordedAt            pgtype.Timestamptz
+}
+
 type OrdersChequeReturn struct {
 	ID                    pgtype.UUID
 	TenantID              pgtype.UUID
@@ -1492,6 +1505,14 @@ type OrdersCreditNote struct {
 	OpeningReceivableID pgtype.UUID
 	Seller              []byte
 	Buyer               []byte
+}
+
+// no-author: written with its credit note, which carries the author, then moved only by Inventory's answer. Tenant-scoped, FORCE RLS: the goods are asked of Inventory at requested_at and received at restocked_at.
+type OrdersCreditNoteRestock struct {
+	TenantID     pgtype.UUID
+	CreditNoteID pgtype.UUID
+	RequestedAt  pgtype.Timestamptz
+	RestockedAt  pgtype.Timestamptz
 }
 
 // Credit terms, limit and hold per customer lead. NULL = the company default; no row = all defaults.
@@ -1798,6 +1819,8 @@ type OrdersPayment struct {
 	ChequeID               pgtype.UUID
 	ChequePresentation     *int32
 	CustomerLeadID         pgtype.UUID
+	ReversesPaymentID      pgtype.UUID
+	CorrectionRound        int32
 }
 
 type OrdersPaymentReminderLog struct {
@@ -2031,6 +2054,7 @@ type OrdersWriteOff struct {
 	ApprovalRequestID     pgtype.UUID
 	CreatedByMembershipID pgtype.UUID
 	IssuedAt              pgtype.Timestamptz
+	ReversesID            pgtype.UUID
 }
 
 // no-author: the row names who asked and who decided
@@ -2465,6 +2489,7 @@ type PurchaseBill struct {
 	ChargesExemptPaise             int64
 	TcsPaise                       int64
 	Supplier                       []byte
+	RevisedByMembershipIds         []pgtype.UUID
 }
 
 // The receipts each bill covers, written with the bill (never changed). Serves a receipt's bills by primary key. Tenant-scoped, FORCE RLS.
@@ -2512,16 +2537,23 @@ type PurchaseDebitNote struct {
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 	// pending (Inventory has not answered) | issued | failed; saga of design X4E §4.
-	Status         string
-	FailureCode    string
-	FailureBatchID string
-	FailedAt       pgtype.Timestamptz
-	RequestedAt    pgtype.Timestamptz
-	UnappliedPaise int64
-	RoundOffPaise  int64
-	OverBillPaise  int64
-	Seller         []byte
-	Supplier       []byte
+	Status                  string
+	FailureCode             string
+	FailureBatchID          string
+	FailedAt                pgtype.Timestamptz
+	RequestedAt             pgtype.Timestamptz
+	UnappliedPaise          int64
+	RoundOffPaise           int64
+	OverBillPaise           int64
+	Seller                  []byte
+	Supplier                []byte
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            string
+	CancelledByMembershipID pgtype.UUID
+	NoteDate                pgtype.Date
+	ReasonText              string
+	SupplierCreditDate      pgtype.Date
+	SupplierCreditPaise     *int64
 }
 
 type PurchaseDocumentCounter struct {
@@ -2593,22 +2625,25 @@ type PurchaseItemLastPurchase struct {
 }
 
 type PurchaseJobworkChallan struct {
-	ID                    pgtype.UUID
-	TenantID              pgtype.UUID
-	NumberSeq             int64
-	JobWorkerID           pgtype.UUID
-	ChallanDate           pgtype.Date
-	Purpose               string
-	State                 string
-	Lines                 []byte
-	Receipts              []byte
-	TotalValuePaise       int64
-	Version               int64
-	CreatedAt             pgtype.Timestamptz
-	UpdatedAt             pgtype.Timestamptz
-	CreatedByMembershipID pgtype.UUID
-	Seller                []byte
-	JobWorker             []byte
+	ID                      pgtype.UUID
+	TenantID                pgtype.UUID
+	NumberSeq               int64
+	JobWorkerID             pgtype.UUID
+	ChallanDate             pgtype.Date
+	Purpose                 string
+	State                   string
+	Lines                   []byte
+	Receipts                []byte
+	TotalValuePaise         int64
+	Version                 int64
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+	CreatedByMembershipID   pgtype.UUID
+	Seller                  []byte
+	JobWorker               []byte
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            string
+	CancelledByMembershipID pgtype.UUID
 }
 
 type PurchaseMaterial struct {

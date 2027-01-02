@@ -21,6 +21,8 @@ type InboxLister interface {
 // UnreadCounter counts a recipient's unread notifications.
 type UnreadCounter interface {
 	CountUnreadForRecipient(ctx context.Context, tenantID tenancy.ID, recipient memberid.ID) (int64, error)
+	// LatestIDForRecipient is the id of the recipient's newest notification, "" when they have none.
+	LatestIDForRecipient(ctx context.Context, tenantID tenancy.ID, recipient memberid.ID) (string, error)
 }
 
 // MutedCategoryLister reads the categories a member switched off.

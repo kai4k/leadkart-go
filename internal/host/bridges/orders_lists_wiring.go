@@ -26,7 +26,6 @@ func NewOrdersNeighbours(tx *pg.Transactor, now func() time.Time, team ordersser
 	return ordersservice.Neighbours{
 		Team:           team,
 		MemberNames:    NewMemberNames(tx),
-		ProductFacts:   ProductFacts{Query: inventoryquery.NewGetProductHandler(inventoryadapters.NewProductReader(pool, tx), inventoryPolicy, now)},
 		TargetPeople:   NewTargetPeople(tx),
 		Leads:          NewLeadAssignments(tx),
 		Customers:      crmadapters.NewLeadDirectory(pool, tx),

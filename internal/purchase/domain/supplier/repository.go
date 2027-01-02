@@ -12,8 +12,8 @@ import (
 // ErrNotFound — no supplier for the (tenant, id) pair (404).
 var ErrNotFound = errors.New("supplier: not found")
 
-// ErrGSTINTaken — the company already has a live supplier with this GSTIN (409).
-var ErrGSTINTaken = errors.New("supplier: a live supplier already has this GSTIN")
+// ErrGSTINTaken — the company already has a supplier with this GSTIN (409).
+var ErrGSTINTaken = errors.New("supplier: a supplier already has this GSTIN")
 
 // ErrSourceKeyTaken — another supplier of the company already carries the source key an import row came
 // under (a second commit of the key raced this one; the import answers it as its 409 conflict).
@@ -34,9 +34,9 @@ type Repository interface {
 	// landed them under (design 2026-12-12 §4.2.1: the record is its own claim), each with its id.
 	ListIDsBySourceKeys(ctx context.Context, tenantID tenancy.ID, keys []string) (map[string]Keyed, error)
 
-	// ListLiveGSTINs answers, among gstins, those a live (active) supplier of tenantID holds, each with
+	// ListGSTINHolders answers, among gstins, those a live (active) supplier of tenantID holds, each with
 	// that supplier's id.
-	ListLiveGSTINs(ctx context.Context, tenantID tenancy.ID, gstins []string) (map[string]ID, error)
+	ListGSTINHolders(ctx context.Context, tenantID tenancy.ID, gstins []string) (map[string]ID, error)
 
 	// ListPaymentTermsByIDs answers the payment terms of the suppliers of tenantID among ids (an id of no
 	// supplier of the company is absent): what an import works a missing due date out from.

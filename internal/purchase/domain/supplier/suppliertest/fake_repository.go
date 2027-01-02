@@ -30,14 +30,14 @@ func NewFakeRepository() *FakeRepository {
 
 var _ supplier.Repository = (*FakeRepository)(nil)
 
-// Add stores the supplier; supplier.ErrGSTINTaken when another live supplier of the company has its GSTIN.
+// Add stores the supplier; supplier.ErrGSTINTaken when another supplier of the company has its GSTIN.
 func (r *FakeRepository) Add(_ context.Context, s *supplier.Supplier) error {
 	if r.AddErr != nil {
 		return r.AddErr
 	}
-	if g := s.Details().GSTIN; g != "" && s.IsActive() {
+	if g := s.Details().GSTIN; g != "" {
 		for _, o := range r.Suppliers {
-			if o.TenantID() == s.TenantID() && o.IsActive() && o.Details().GSTIN == g {
+			if o.TenantID() == s.TenantID() && o.Details().GSTIN == g {
 				return supplier.ErrGSTINTaken
 			}
 		}
@@ -48,7 +48,7 @@ func (r *FakeRepository) Add(_ context.Context, s *supplier.Supplier) error {
 }
 
 // AddMany stores the chunk's suppliers, all or none, as the one statement does: a supplier of another
-// tenant is refused, supplier.ErrGSTINTaken when one would be a second live supplier of its GSTIN
+// tenant is refused, supplier.ErrGSTINTaken when one would be a second supplier of its GSTIN
 // (the store's, or an earlier one of the chunk) and supplier.ErrSourceKeyTaken when a key is taken.
 func (r *FakeRepository) AddMany(_ context.Context, tenantID tenancy.ID, ss []*supplier.Supplier) error {
 	if r.AddErr != nil {
@@ -59,7 +59,7 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenancy.ID, ss []*s
 		if o.TenantID() == tenantID && o.Origin() != nil {
 			keys[o.Origin().SourceKey] = true
 		}
-		if o.TenantID() == tenantID && o.IsActive() && o.Details().GSTIN != "" {
+		if o.TenantID() == tenantID && o.Details().GSTIN != "" {
 			live[o.Details().GSTIN] = true
 		}
 	}
@@ -67,7 +67,7 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenancy.ID, ss []*s
 		if s.TenantID() != tenantID {
 			return fmt.Errorf("suppliertest: AddMany: a supplier of %s in the chunk of %s", s.TenantID(), tenantID)
 		}
-		if g := s.Details().GSTIN; g != "" && s.IsActive() {
+		if g := s.Details().GSTIN; g != "" {
 			if live[g] {
 				return supplier.ErrGSTINTaken
 			}
@@ -99,11 +99,11 @@ func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenancy
 	return out, nil
 }
 
-// ListLiveGSTINs answers the GSTINs among gstins a live supplier of the tenant holds, with its id.
-func (r *FakeRepository) ListLiveGSTINs(_ context.Context, tenantID tenancy.ID, gstins []string) (map[string]supplier.ID, error) {
+// ListGSTINHolders answers the GSTINs among gstins a supplier of the tenant holds, with its id.
+func (r *FakeRepository) ListGSTINHolders(_ context.Context, tenantID tenancy.ID, gstins []string) (map[string]supplier.ID, error) {
 	out := map[string]supplier.ID{}
 	for _, o := range r.Suppliers {
-		if g := o.Details().GSTIN; o.TenantID() == tenantID && o.IsActive() && slices.Contains(gstins, g) {
+		if g := o.Details().GSTIN; o.TenantID() == tenantID && slices.Contains(gstins, g) {
 			out[g] = o.ID()
 		}
 	}

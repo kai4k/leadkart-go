@@ -27,10 +27,7 @@ import (
 // cadence without noising operator dashboards.
 const MatureLeadScanInterval = 24 * time.Hour
 
-// MatureLeadScanLimit caps the number of leads pulled per scan run so
-// large tenants don't pin worker time. Subsequent runs pick up the
-// rest (the partial unique index makes re-runs idempotent against
-// already-minted reminders).
+// MatureLeadScanLimit is the batch size of the scan; one run reads batches until none is left.
 const MatureLeadScanLimit = 1000
 
 // MatureLeadCandidate is the per-lead payload the [LeadScanner]
@@ -49,13 +46,13 @@ type MatureLeadCandidate struct {
 // depends on. The composition root wires a concrete pg-backed
 // implementation from internal/crm/adapters/ at boot.
 type LeadScanner interface {
-	// MatureLeads returns up to `limit` converted leads that at `now` are older
-	// than their company's mature-lead days. Runs cross-tenant under
+	// MatureLeads returns up to `limit` converted leads, never raised before, that at `now` are older
+	// than their company's mature-lead days and which sort after `after` (the zero value starts from the beginning). Runs cross-tenant under
 	// TxScopePlatform so the scanner doesn't have to know the tenant
 	// list up-front. The returned slice carries the per-lead
 	// tenant_id; the worker dispatches the CreateReminderCommand
 	// per-row under the correct scope.
-	MatureLeads(ctx context.Context, now time.Time, limit int) ([]MatureLeadCandidate, error)
+	MatureLeads(ctx context.Context, now time.Time, after MatureLeadCandidate, limit int) ([]MatureLeadCandidate, error)
 }
 
 // MatureLeadScanJob is the [river.JobArgs] payload. Empty by design —
@@ -117,10 +114,7 @@ func NewMatureLeadScanWorker(scanner LeadScanner, create command.CreateReminderH
 // scan query itself.
 func (w *MatureLeadScanWorker) Work(ctx context.Context, _ *river.Job[MatureLeadScanJob]) error {
 	now := w.now()
-	candidates, err := w.scanner.MatureLeads(ctx, now, MatureLeadScanLimit)
-	if err != nil {
-		return fmt.Errorf("crm mature-lead scan: %w", err)
-	}
+	scanned := 0
 	created := 0
 	duplicates := 0
 	failures := 0
@@ -128,45 +122,57 @@ func (w *MatureLeadScanWorker) Work(ctx context.Context, _ *river.Job[MatureLead
 	if w.dir != nil {
 		cust = newCustodian(w.dir)
 	}
-	for _, c := range candidates {
-		var responsible string
-		if cust != nil { // ADR 0076 L4: a leaver's reminder is written to their manager, on the row
-			if responsible, err = cust.responsible(ctx, c.TenantID, c.AssignedToMembershipID); err != nil {
-				w.log.ErrorContext(ctx, "crm mature-lead scan: custody lookup",
-					"lead_id", c.LeadID.String(), "tenant_id", c.TenantID.String(), "err", err)
+	var after MatureLeadCandidate
+	for {
+		candidates, err := w.scanner.MatureLeads(ctx, now, after, MatureLeadScanLimit)
+		if err != nil {
+			return fmt.Errorf("crm mature-lead scan: %w", err)
+		}
+		scanned += len(candidates)
+		for _, c := range candidates {
+			var responsible string
+			if cust != nil { // ADR 0076 L4: a leaver's reminder is written to their manager, on the row
+				if responsible, err = cust.responsible(ctx, c.TenantID, c.AssignedToMembershipID); err != nil {
+					w.log.ErrorContext(ctx, "crm mature-lead scan: custody lookup",
+						"lead_id", c.LeadID.String(), "tenant_id", c.TenantID.String(), "err", err)
+					failures++
+					continue
+				}
+			}
+			out, err := w.create.Handle(ctx, command.CreateReminderCommand{
+				TenantID:                c.TenantID,
+				LeadID:                  c.LeadID,
+				AssignedToMembershipID:  c.AssignedToMembershipID,
+				ResponsibleMembershipID: responsible,
+				Type:                    reminder.TypeMatureLead,
+				DueAt:                   now.AddDate(0, 0, c.MatureAfterDays), // one more period to act
+				Notes:                   matureLeadNotes(c, now.AddDate(0, 0, -c.MatureAfterDays)),
+			})
+			switch {
+			case err == nil && out.AlreadyExisted:
+				duplicates++
+			case err == nil:
+				created++
+			case errors.Is(err, command.ErrLeadNotFound):
+				// Lead disappeared between scan + reminder write. Benign —
+				// the row was deleted or moved tenant. Log + skip.
+				w.log.WarnContext(ctx, "crm mature-lead scan: lead disappeared mid-run",
+					"lead_id", c.LeadID.String(), "tenant_id", c.TenantID.String())
 				failures++
-				continue
+			default:
+				w.log.ErrorContext(ctx, "crm mature-lead scan: create reminder",
+					"lead_id", c.LeadID.String(), "tenant_id", c.TenantID.String(),
+					"err", err)
+				failures++
 			}
 		}
-		out, err := w.create.Handle(ctx, command.CreateReminderCommand{
-			TenantID:                c.TenantID,
-			LeadID:                  c.LeadID,
-			AssignedToMembershipID:  c.AssignedToMembershipID,
-			ResponsibleMembershipID: responsible,
-			Type:                    reminder.TypeMatureLead,
-			DueAt:                   now.AddDate(0, 0, c.MatureAfterDays), // one more period to act
-			Notes:                   matureLeadNotes(c, now.AddDate(0, 0, -c.MatureAfterDays)),
-		})
-		switch {
-		case err == nil && out.AlreadyExisted:
-			duplicates++
-		case err == nil:
-			created++
-		case errors.Is(err, command.ErrLeadNotFound):
-			// Lead disappeared between scan + reminder write. Benign —
-			// the row was deleted or moved tenant. Log + skip.
-			w.log.WarnContext(ctx, "crm mature-lead scan: lead disappeared mid-run",
-				"lead_id", c.LeadID.String(), "tenant_id", c.TenantID.String())
-			failures++
-		default:
-			w.log.ErrorContext(ctx, "crm mature-lead scan: create reminder",
-				"lead_id", c.LeadID.String(), "tenant_id", c.TenantID.String(),
-				"err", err)
-			failures++
+		if len(candidates) < MatureLeadScanLimit {
+			break
 		}
+		after = candidates[len(candidates)-1]
 	}
 	w.log.InfoContext(ctx, "crm mature-lead scan complete",
-		"scanned", len(candidates),
+		"scanned", scanned,
 		"created", created,
 		"duplicates", duplicates,
 		"failures", failures,

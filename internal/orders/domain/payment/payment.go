@@ -3,7 +3,8 @@
 // receipt applied to it (apply credit), never a payment.
 //
 // Kinds (see [Kind]): "full" (a cleared cheque line, written by the clearance), "cheque_return" (that line taken back
-// by the bank), "refund" (money paid back on the order) and "transfer_out" (the cancel settlement's). Money received by
+// by the bank, or a clearance recorded by mistake), "refund" (money paid back on the order), "refund_reversal" (a refund
+// recorded by mistake) and "transfer_out" (the cancel settlement's). Money received by
 // hand is a receipt (orders.receipts), never a payment (apply credit plan 2 Task 13).
 //
 // Invariants:
@@ -66,6 +67,8 @@ const (
 	// KindTransferOut — an order's money moved to the customer's account when the order is cancelled (ruling Q3): method
 	// order_transfer, never on a cheque. Counts negative; built only by [NewTransferOut].
 	KindTransferOut Kind = "transfer_out"
+	// KindRefundReversal — a refund recorded by mistake, taken back: built only by [NewReversal]. Counts positive.
+	KindRefundReversal Kind = "refund_reversal"
 )
 
 // String returns the wire form.
@@ -74,7 +77,7 @@ func (k Kind) String() string { return string(k) }
 // IsValid reports whether k is a known catalogue entry.
 func (k Kind) IsValid() bool {
 	switch k {
-	case KindFull, KindRefund, KindChequeReturn, KindTransferOut:
+	case KindFull, KindRefund, KindChequeReturn, KindTransferOut, KindRefundReversal:
 		return true
 	}
 	return false
@@ -144,6 +147,7 @@ type Payment struct {
 	recordedByMembership memberid.ID
 	chequeID             string
 	chequePresentation   int
+	reversesPaymentID    ID
 }
 
 // NewInput is the ctor input.
@@ -167,10 +171,13 @@ type NewInput struct {
 }
 
 // New constructs a Payment. A transfer out and the method order_transfer are the cancel settlement's alone
-// ([NewTransferOut]): New refuses both.
+// ([NewTransferOut]), a refund reversal [NewReversal]'s: New refuses all three.
 func New(in NewInput) (*Payment, error) {
 	if in.Kind == KindTransferOut || in.Method == MethodOrderTransfer {
 		return nil, fmt.Errorf("%w: a transfer out is built by NewTransferOut only", ErrInvalid)
+	}
+	if in.Kind == KindRefundReversal {
+		return nil, fmt.Errorf("%w: a refund reversal is built by Reverse only", ErrInvalid)
 	}
 	return build(in)
 }
@@ -200,7 +207,7 @@ func build(in NewInput) (*Payment, error) {
 	if !in.Method.IsValid() {
 		return nil, fmt.Errorf("%w: method %q not in catalogue", ErrInvalid, in.Method)
 	}
-	if in.Method == MethodCheque && in.ChequeID == "" && !in.Kind.IsNegative() {
+	if in.Method == MethodCheque && in.ChequeID == "" && !in.Kind.IsNegative() && in.Kind != KindRefundReversal {
 		return nil, ErrChequeUseRegister
 	}
 	if (in.Kind == KindFull || in.Kind == KindChequeReturn) && in.ChequeID == "" {
@@ -264,6 +271,7 @@ type Snapshot struct {
 	RecordedByMembership memberid.ID
 	ChequeID             string
 	ChequePresentation   int
+	ReversesPaymentID    ID
 }
 
 // UnmarshalFromDB rehydrates the aggregate.
@@ -282,6 +290,7 @@ func UnmarshalFromDB(s Snapshot) *Payment {
 		recordedByMembership: s.RecordedByMembership,
 		chequeID:             s.ChequeID,
 		chequePresentation:   s.ChequePresentation,
+		reversesPaymentID:    s.ReversesPaymentID,
 	}
 }
 

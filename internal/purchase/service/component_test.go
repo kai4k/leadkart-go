@@ -119,7 +119,7 @@ func TestComponent_AnOrderIsReceivedBilledPaidAndReturned(t *testing.T) {
 	// 10 quarantined units go back: 10 x 50.00 + 5% = 525.00 off the bill, once Inventory says they left.
 	s.quarantine[batch.String()] = 10
 	note := s.create(t, "/debit-notes", purchaseports.DebitNoteRequest{SupplierID: supplier, BillID: bill, Reason: "expired",
-		Lines: []purchaseports.DebitNoteLineRequest{{ProductID: s.product, BatchID: batch.String(), Qty: 10}}})
+		NoteDate: today(), ReasonText: "Seals broken", Lines: []purchaseports.DebitNoteLineRequest{{ProductID: s.product, BatchID: batch.String(), Qty: 10}}})
 	s.answer(t, inventoryevents.StockReturnedToMakerV1{NoteID: uuid.MustParse(note), TenantIDClaim: s.tenant, OccurredAtUTC: time.Now().UTC()})
 	s.waitStatus(t, "/debit-notes/"+note, "issued")
 	if got := s.get(t, "/bills/"+bill)["outstanding_paise"]; got != 57500.0 {
@@ -134,6 +134,28 @@ func TestComponent_AnOrderIsReceivedBilledPaidAndReturned(t *testing.T) {
 		t.Fatalf("register %v, want the bill and the note", rows)
 	}
 	wantCells(t, rows[1], map[string]any{"document": "Debit note", "taxable": -50000.0, "tax": -2500.0, "itc": -2500.0})
+
+	// The supplier's credit note is recorded and then corrected; their short amount moves no balance.
+	path := "/debit-notes/" + note + "/credit-notes"
+	s.call(t, http.MethodPost, path, purchaseports.CreditNoteRequest{SupplierCreditRef: "CN/1", CreditNoteDate: today(), AmountPaise: 52500}, http.StatusOK, nil)
+	s.call(t, http.MethodPost, path, purchaseports.CreditNoteRequest{SupplierCreditRef: "CN/2", CreditNoteDate: today(), AmountPaise: 50000}, http.StatusOK, nil)
+	got := s.get(t, "/debit-notes/"+note)
+	wantCells(t, got, map[string]any{"supplier_credit_ref": "CN/2", "supplier_credit_date": today(), "supplier_credit_paise": 50000.0,
+		"note_date": today(), "reason_text": "Seals broken"})
+	if got := s.get(t, "/bills/"+bill)["outstanding_paise"]; got != 57500.0 {
+		t.Fatalf("outstanding after the supplier's credit note %v, want 57500", got)
+	}
+
+	// Cancelling the note owes the bill again and adds a reversal row; the note's own row stays.
+	s.call(t, http.MethodPost, "/debit-notes/"+note+"/cancellations", purchaseports.ReasonRequest{Reason: "wrong batch"}, http.StatusOK, nil)
+	if got := s.get(t, "/bills/"+bill)["outstanding_paise"]; got != 110000.0 {
+		t.Fatalf("outstanding after the cancel %v, want 110000", got)
+	}
+	rows = s.rows(t, "/reports/purchase-registers")
+	if len(rows) != 3 {
+		t.Fatalf("register %v, want the bill, the note and its cancellation", rows)
+	}
+	wantCells(t, rows[2], map[string]any{"document": "Debit note cancellation", "taxable": 50000.0, "tax": 2500.0, "itc": 2500.0})
 }
 
 // The purchase register holds one row per rate, a purchase line carries its receipt's batch, and the pages of
@@ -176,7 +198,11 @@ func TestComponent_ABillIsReadInTheRegistersAndITC(t *testing.T) {
 	if lines[0]["expiry"] == "" || lines[0]["supplier"] == "" {
 		t.Errorf("line lacks its expiry or supplier: %v", lines[0])
 	}
-	s.get(t, "/reports/itc-summaries?from="+today()+"&to="+today())
+	summary := s.get(t, "/reports/itc-summaries?from="+today()+"&to="+today()+"&sort=net_itc:desc")
+	if sort, _ := summary["sort"].(map[string]any); sort["key"] != "net_itc" {
+		t.Errorf("ITC summary sorted by net_itc answers sort %v", summary["sort"])
+	}
+	s.call(t, http.MethodGet, "/reports/itc-summaries?from="+today()+"&to="+today()+"&sort=supplier:asc", nil, http.StatusBadRequest, nil)
 
 	q := purchasequery.PurchaseLinesQuery{TenantID: tenancy.ID(s.tenant.String()),
 		Period: reportperiod.Period{From: day(), To: day()}, Limit: 500}
@@ -194,8 +220,27 @@ func TestComponent_ABillIsReadInTheRegistersAndITC(t *testing.T) {
 	}
 
 	s.call(t, http.MethodPost, "/bills/"+bill+"/cancellations", purchaseports.ReasonRequest{Reason: "wrong invoice"}, http.StatusOK, nil)
-	if rows = s.rows(t, "/reports/purchase-registers"); len(rows) != 0 {
-		t.Errorf("register %v, want none after the cancel", rows)
+	// the bill stays in its period and the cancellation reverses it, rate by rate
+	rows = s.rows(t, "/reports/purchase-registers")
+	if len(rows) != 6 {
+		t.Fatalf("register %v, want the bill and its reversal", rows)
+	}
+	wantCells(t, rows[4], map[string]any{"document": "Bill cancellation", "rate": "5%", "taxable": -180000.0, "igst": -9000.0, "itc": -9000.0, "tcs": 0.0})
+	wantCells(t, rows[3], map[string]any{"document": "Bill cancellation", "rate": "0%", "tcs": -200.0})
+
+	// the ledger keeps the cancelled bill and payment and reverses each, so it still sums to the balance
+	paid := s.create(t, "/payments", purchaseports.PaymentRequest{SupplierID: supplier, AmountPaise: 5000, Method: "neft", Reference: "UTR9", PaidOn: today()})
+	s.call(t, http.MethodPost, "/payments/"+paid+"/cancellations", purchaseports.ReasonRequest{Reason: "entered twice"}, http.StatusOK, nil)
+	var kinds []string
+	var net float64
+	items, _ := s.get(t, "/suppliers/"+supplier+"/ledger-entries")["items"].([]any)
+	for _, it := range items {
+		row := it.(map[string]any)
+		kinds = append(kinds, row["kind"].(string))
+		net += row["credit_paise"].(float64) - row["debit_paise"].(float64)
+	}
+	if want := []string{"payment_cancellation", "payment", "bill_cancellation", "bill"}; !slices.Equal(kinds, want) || net != 0 {
+		t.Fatalf("ledger %v net %v, want %v net 0", kinds, net, want)
 	}
 
 	viewer, err := s.tokens.Verify(s.token)
@@ -206,6 +251,43 @@ func TestComponent_ABillIsReadInTheRegistersAndITC(t *testing.T) {
 	noGST.Permissions = []string{permission.IdentityPermissions.Reports.Purchase.View}
 	s.tokens["buyer"], s.token = noGST, "buyer"
 	s.call(t, http.MethodGet, "/reports/itc-summaries?from="+today()+"&to="+today(), nil, http.StatusForbidden, nil)
+}
+
+// A held bill is edited in place: same number, its receipt lines and quantities, and the corrected rate
+// releases it.
+func TestComponent_AHeldBillIsEdited(t *testing.T) {
+	t.Parallel()
+	s := newStack(t, 1)
+	supplier := s.supplier(t)
+	grn := s.create(t, "/goods-receipts", purchaseports.GoodsReceiptRequest{SupplierID: supplier, SupplierRef: "CH-1",
+		ReceivedOn: today(), Lines: []purchaseports.ReceiptLineRequest{{Kind: "product", ItemID: s.product, BatchNumber: "LOT-1",
+			MfgDate: "2026-01-15", ExpiryDate: expiry.MonthEnd(day().Year()+2, 1).Format(time.DateOnly),
+			MRPPaise: 12000, RatePaise: 5000, ReceivedQty: 40}}})
+	s.answer(t, inventoryevents.PurchasedStockReceivedV1{ReceiptID: uuid.MustParse(grn), TenantIDClaim: s.tenant,
+		OccurredAtUTC: time.Now().UTC(), Lines: []inventoryevents.ReceivedLine{{LineNo: 1, BatchID: uuid.New(), Created: true}}})
+	s.waitStatus(t, "/goods-receipts/"+grn, "received")
+
+	dear, total := int64(6000), int64(252000)
+	req := purchaseports.BillRequest{SupplierID: supplier, InvoiceNo: "INV/9", BillDate: today(), InvoiceTotalPaise: &total,
+		Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 40, RatePaise: &dear}}}
+	bill := s.create(t, "/bills", req)
+	number := s.get(t, "/bills/"+bill)["number"]
+	version := int64(s.get(t, "/bills/"+bill)["version"].(float64))
+	put := func() purchaseports.ReviseBillRequest {
+		return purchaseports.ReviseBillRequest{BillRequest: req, BillVersionRequest: purchaseports.BillVersionRequest{Version: &version}}
+	}
+
+	agreed := int64(5000)
+	total = 210000
+	req.InvoiceNo, req.Lines[0].RatePaise = "INV/10", nil
+	s.call(t, http.MethodPut, "/bills/"+bill, put(), http.StatusUnprocessableEntity, nil) // an edit states its rates
+	req.Lines[0].RatePaise = &agreed
+	s.call(t, http.MethodPut, "/bills/"+bill, put(), http.StatusOK, nil)
+	b := s.get(t, "/bills/"+bill)
+	if b["review"] != "ok" || b["invoice_no"] != "INV/10" || b["total_paise"] != 210000.0 || b["outstanding_paise"] != 210000.0 || b["number"] != number {
+		t.Fatalf("edited bill: %v", b)
+	}
+	s.call(t, http.MethodPut, "/bills/"+bill, put(), http.StatusConflict, nil)
 }
 
 // Packing material sent for job work comes back or is consumed, and the period's ITC-04 file says so.
@@ -231,6 +313,21 @@ func TestComponent_PackingMaterialGoesToJobWorkAndIntoITC04(t *testing.T) {
 	back, _ := itc["received"].([]any)
 	if len(sent) != 1 || len(back) != 1 || sent[0].(map[string]any)["uqc"] != "NOS" || sent[0].(map[string]any)["igst_rate_bps"] != 1800.0 {
 		t.Fatalf("ITC-04: %v", itc)
+	}
+
+	// entered wrongly: the receipt is cancelled, then the challan, and the material is all back
+	challanPath := "/job-work-challans/" + challan
+	s.call(t, http.MethodPost, challanPath+"/cancellations", purchaseports.ReasonRequest{Reason: "wrong job worker"}, http.StatusConflict, nil)
+	s.call(t, http.MethodPost, challanPath+"/receipts/1/cancellations", purchaseports.ReasonRequest{Reason: "wrong quantities"}, http.StatusOK, nil)
+	s.call(t, http.MethodPost, challanPath+"/cancellations", purchaseports.ReasonRequest{Reason: "wrong job worker"}, http.StatusOK, nil)
+	got := s.get(t, challanPath)
+	receipt := got["receipts"].([]any)[0].(map[string]any)
+	if got["state"] != "cancelled" || got["cancel_reason"] != "wrong job worker" || got["cancelled_at"] == nil ||
+		receipt["cancel_reason"] != "wrong quantities" || receipt["cancelled_at"] == nil {
+		t.Fatalf("cancelled challan: %v", got)
+	}
+	if onHand := s.get(t, "/materials/"+mat)["quantity_on_hand"]; onHand != 1000.0 {
+		t.Fatalf("material on hand %v, want 1000", onHand)
 	}
 }
 

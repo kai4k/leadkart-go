@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -251,19 +252,21 @@ func (h ReceiveJobWorkHandler) Handle(ctx context.Context, cmd ReceiveJobWorkCom
 	return ReceiveJobWorkResult{}, err
 }
 
-// restock puts the returned material back into stock, materials in id order.
 func (h ReceiveJobWorkHandler) restock(ctx context.Context, cmd ReceiveJobWorkCommand, back map[string]int64, ref string) error {
-	ids := make([]string, 0, len(back))
-	for id, q := range back {
-		if q > 0 {
-			ids = append(ids, id)
+	return moveMaterialQuantities(ctx, h.materials, cmd.TenantID, back, func(m *material.Material, qty int64) error {
+		return m.Apply(material.MovementJobWorkIn, qty, ref, cmd.Actor, h.newMoveID(), h.now())
+	})
+}
+
+// moveMaterialQuantities applies move to each material with a positive quantity, in id order.
+func moveMaterialQuantities(ctx context.Context, materials material.Repository, tenantID tenancy.ID, qty map[string]int64, move func(*material.Material, int64) error) error {
+	for _, id := range slices.Sorted(maps.Keys(qty)) {
+		if qty[id] == 0 {
+			continue
 		}
-	}
-	slices.Sort(ids)
-	for _, id := range ids {
-		err := h.materials.UpdateByID(ctx, cmd.TenantID, material.ID(id), func(m *material.Material) (bool, error) {
-			merr := m.Apply(material.MovementJobWorkIn, back[id], ref, cmd.Actor, h.newMoveID(), h.now())
-			return merr == nil, merr
+		err := materials.UpdateByID(ctx, tenantID, material.ID(id), func(m *material.Material) (bool, error) {
+			err := move(m, qty[id])
+			return err == nil, err
 		})
 		if err != nil {
 			return err

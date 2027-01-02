@@ -30,6 +30,16 @@ type CreditNoteView struct {
 	AmountPaise       int64
 	Lines             []CreditNoteLineView
 	IssuedAt          time.Time
+	// Restock is set on a note that takes goods back.
+	Restock *CreditNoteRestockView
+}
+
+// CreditNoteRestockView is the wait for Inventory to receive a note's returned goods: RestockedAt is zero until it does;
+// Stalled once the wait is past [messaging.SagaStallAfter].
+type CreditNoteRestockView struct {
+	RequestedAt time.Time
+	RestockedAt time.Time
+	Stalled     bool
 }
 
 // CreditNoteLineView is one credited invoice line.
@@ -52,15 +62,16 @@ type CreditNoteReturnView struct {
 	BatchID   string
 	Qty       int64
 	Condition string
+	Free      bool
 }
 
 // creditNoteView projects a credit note of orderID.
-func creditNoteView(orderID order.ID, n *creditnote.CreditNote) CreditNoteView {
+func creditNoteView(orderID order.ID, n *creditnote.CreditNote, now time.Time) CreditNoteView {
 	lines := make([]CreditNoteLineView, 0, len(n.Lines()))
 	for _, l := range n.Lines() {
 		returns := make([]CreditNoteReturnView, 0, len(l.Returns))
 		for _, r := range l.Returns {
-			returns = append(returns, CreditNoteReturnView{BatchID: r.BatchID, Qty: r.Qty, Condition: string(r.Condition)})
+			returns = append(returns, CreditNoteReturnView{BatchID: r.BatchID, Qty: r.Qty, Condition: string(r.Condition), Free: r.Free})
 		}
 		lines = append(lines, CreditNoteLineView{
 			Line: l.Line, ProductID: l.ProductID, Description: l.Description, HSNCode: l.HSN, GSTRateBps: l.GSTRateBps, TaxableValuePaise: l.TaxablePaise,
@@ -68,8 +79,13 @@ func creditNoteView(orderID order.ID, n *creditnote.CreditNote) CreditNoteView {
 			Returns: returns,
 		})
 	}
+	var restock *CreditNoteRestockView
+	if r := n.Restock(); r != nil {
+		restock = &CreditNoteRestockView{RequestedAt: r.RequestedAt(), RestockedAt: r.RestockedAt(), Stalled: stalled(StallRestock, !r.Done(), r.RequestedAt(), now)}
+	}
 	return CreditNoteView{
-		ID: n.ID().String(), OrderID: orderID.String(), InvoiceID: n.InvoiceID().String(),
+		Restock: restock,
+		ID:      n.ID().String(), OrderID: orderID.String(), InvoiceID: n.InvoiceID().String(),
 		NumberDisplay: n.Number().String(), Kind: n.Kind().String(), Reason: n.Reason(),
 		TaxableValuePaise: n.TaxablePaise(), CGSTPaise: n.Tax().CGST, SGSTPaise: n.Tax().SGST, IGSTPaise: n.Tax().IGST,
 		RoundOffPaise: n.RoundOffPaise(), AmountPaise: n.AmountPaise(), Lines: lines, IssuedAt: n.IssuedAt(),
@@ -90,14 +106,15 @@ type ListCreditNotesByOrderHandler struct {
 	invoices InvoiceLoader
 	notes    CreditNoteLoader
 	leads    LeadSource
+	now      func() time.Time
 }
 
 // NewListCreditNotesByOrderHandler wires the handler.
-func NewListCreditNotesByOrderHandler(orders OrderLoader, invoices InvoiceLoader, notes CreditNoteLoader, leads LeadSource) ListCreditNotesByOrderHandler {
+func NewListCreditNotesByOrderHandler(orders OrderLoader, invoices InvoiceLoader, notes CreditNoteLoader, leads LeadSource, opts ...Option) ListCreditNotesByOrderHandler {
 	if orders == nil || invoices == nil || notes == nil || leads == nil {
 		panic("query: NewListCreditNotesByOrderHandler orders, invoices, notes and leads required")
 	}
-	return ListCreditNotesByOrderHandler{orders: orders, invoices: invoices, notes: notes, leads: leads}
+	return ListCreditNotesByOrderHandler{orders: orders, invoices: invoices, notes: notes, leads: leads, now: newSettings(opts).now}
 }
 
 // Handle returns the order's credit notes, oldest first. An order with no invoice yet has none (an
@@ -119,7 +136,7 @@ func (h ListCreditNotesByOrderHandler) Handle(ctx context.Context, q ListCreditN
 	}
 	out := make([]CreditNoteView, 0, len(notes))
 	for _, n := range notes {
-		out = append(out, creditNoteView(q.OrderID, n))
+		out = append(out, creditNoteView(q.OrderID, n, h.now()))
 	}
 	return out, nil
 }

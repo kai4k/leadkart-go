@@ -80,6 +80,13 @@ func chequeToDto(v query.ChequeView) ChequeDto {
 		DaysToDate: v.DaysToDate, DaysToStale: v.DaysToStale, DepositedOn: dateStr(c.DepositedOn()), ClearedOn: dateStr(c.ClearedOn()),
 		BouncedOn: dateStr(c.BouncedOn()), ReturnedOn: dateStr(c.ReturnedOn()), ReturnedReason: c.ReturnedReason(), Notes: c.Notes(),
 		UnallocatedPaise: c.UnallocatedPaise(), Allocations: []ChequeAllocationDto{}, Returns: []ChequeReturnDto{},
+		Corrections: []ChequeCorrectionDto{},
+	}
+	for _, x := range c.Corrections() {
+		out.Corrections = append(out.Corrections, ChequeCorrectionDto{
+			Step: string(x.Step), Presentation: x.Presentation, UndoneDate: x.UndoneDate.Format(dateLayout), Reason: x.Reason,
+			CorrectedByMembership: x.By.String(), CorrectedAt: x.At.UTC().Format(time.RFC3339),
+		})
 	}
 	for _, a := range c.Allocations() {
 		ref := v.OrderRefs[a.OrderID]
@@ -465,6 +472,17 @@ func handleSettleCheque(log *slog.Logger, a app.Application) http.Handler {
 			return nil
 		}
 		return a.Commands.SettleCheque.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id, On: on, By: by})
+	})
+}
+
+type chequeStepUndoer interface {
+	Handle(context.Context, command.UndoChequeCommand) error
+}
+
+// handleUndoChequeStep is the shell of the three ways a wrongly recorded step is taken back.
+func handleUndoChequeStep(log *slog.Logger, a app.Application, op string, h chequeStepUndoer) http.Handler {
+	return chequeWrite(log, a, op, func(ctx context.Context, tid tenancy.ID, id cheque.ID, by memberid.ID, req UndoChequeStepRequest, _ func(string, string) (time.Time, bool)) error {
+		return h.Handle(ctx, command.UndoChequeCommand{TenantID: tid, ChequeID: id, Reason: req.Reason, By: by})
 	})
 }
 

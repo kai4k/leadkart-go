@@ -129,7 +129,7 @@ FROM (
            CASE WHEN p.kind = 'cheque_return' THEN -p.amount_paise ELSE p.amount_paise END AS paise
     FROM   orders.payments p
     WHERE  p.tenant_id = sqlc.arg('tenant_id')
-    AND    p.kind NOT IN ('refund', 'transfer_out')
+    AND    p.kind NOT IN ('refund', 'refund_reversal', 'transfer_out')
     AND    p.received_at >= sqlc.arg('received_from')::timestamptz
     AND    p.received_at <  sqlc.arg('received_to')::timestamptz
     AND    (NOT sqlc.arg('restrict_leads')::boolean OR EXISTS (
@@ -167,7 +167,7 @@ FROM (
     FROM   (SELECT w.id, w.customer_lead_id, w.amount_paise, w.received_at
             FROM   orders.payments w
             WHERE  w.tenant_id = sqlc.arg('tenant_id')
-            AND    w.kind NOT IN ('refund', 'cheque_return', 'transfer_out')
+            AND    w.kind NOT IN ('refund', 'refund_reversal', 'cheque_return', 'transfer_out')
             ORDER  BY w.received_at DESC, w.id DESC
             LIMIT  sqlc.arg('row_limit')) p
     UNION ALL
@@ -200,7 +200,7 @@ CROSS  JOIN LATERAL (
      FROM   orders.payments p
      WHERE  p.tenant_id = sqlc.arg('tenant_id')
      AND    p.customer_lead_id = l.id
-     AND    p.kind NOT IN ('refund', 'cheque_return', 'transfer_out')
+     AND    p.kind NOT IN ('refund', 'refund_reversal', 'cheque_return', 'transfer_out')
      ORDER  BY p.received_at DESC, p.id DESC
      LIMIT  sqlc.arg('row_limit'))
     UNION ALL

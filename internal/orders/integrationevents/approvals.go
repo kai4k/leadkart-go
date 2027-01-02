@@ -82,6 +82,31 @@ type WriteOffPostedV1 struct {
 	IssuedAtUTC       time.Time `json:"issued_at_utc"`
 }
 
+// WriteOffReversedV1 signals that a write-off was taken back by a reversing voucher: the invoice owes the amount again.
+type WriteOffReversedV1 struct {
+	WriteOffID    string    `json:"write_off_id"`
+	ReversalID    string    `json:"reversal_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	OrderID       string    `json:"order_id"`
+	InvoiceID     string    `json:"invoice_id"`
+	NumberSeq     int64     `json:"number_seq"`
+	AmountPaise   int64     `json:"amount_paise"`
+	ReversedBy    string    `json:"reversed_by_membership_id"`
+	ReversedAtUTC time.Time `json:"reversed_at_utc"`
+}
+
+// TopicWriteOffReversedV1 is the canonical wire alias.
+const TopicWriteOffReversedV1 = "orders.write_off_reversed.v1"
+
+// Topic satisfies [Event].
+func (WriteOffReversedV1) Topic() string { return TopicWriteOffReversedV1 }
+
+// OccurredAt satisfies [Event].
+func (e WriteOffReversedV1) OccurredAt() time.Time { return e.ReversedAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e WriteOffReversedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
 // TopicWriteOffPostedV1 is the canonical wire alias.
 const TopicWriteOffPostedV1 = "orders.write_off_posted.v1"
 
@@ -98,7 +123,9 @@ var (
 	_ TenantScoped = ApprovalRequestedV1{}
 	_ TenantScoped = ApprovalDecidedV1{}
 	_ TenantScoped = WriteOffPostedV1{}
+	_ TenantScoped = WriteOffReversedV1{}
 	_              = register(ApprovalRequestedV1{})
 	_              = register(ApprovalDecidedV1{})
 	_              = register(WriteOffPostedV1{})
+	_              = register(WriteOffReversedV1{})
 )

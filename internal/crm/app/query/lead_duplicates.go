@@ -34,7 +34,9 @@ type Duplicates struct {
 
 // DuplicateFinder reads duplicate candidates.
 type DuplicateFinder interface {
-	ListDuplicates(ctx context.Context, tenantID tenancy.ID, keys DuplicateKeys) ([]DuplicateLead, error)
+	// ListDuplicates returns up to limit matches assigned to one of assignees (nil: every lead) and
+	// counts the matches assigned to anyone else.
+	ListDuplicates(ctx context.Context, tenantID tenancy.ID, keys DuplicateKeys, assignees []string, limit int) (visible []DuplicateLead, hidden int, err error)
 }
 
 const (
@@ -150,17 +152,10 @@ func (h LeadDepthReader) DuplicatesOfDetails(ctx context.Context, t tenancy.ID, 
 
 func (h LeadDepthReader) find(ctx context.Context, t tenancy.ID, k DuplicateKeys, onlyAssignedTo []string) (Duplicates, error) {
 	out := Duplicates{Items: []DuplicateLead{}}
-	found, err := h.finder.ListDuplicates(ctx, t, k)
+	found, hidden, err := h.finder.ListDuplicates(ctx, t, k, onlyAssignedTo, maxDuplicates)
 	if err != nil {
 		return out, fmt.Errorf("crm: find duplicates: %w", err)
 	}
-	for _, d := range found {
-		switch {
-		case onlyAssignedTo != nil && !slices.Contains(onlyAssignedTo, d.AssigneeMembershipID):
-			out.HiddenMatches++
-		case len(out.Items) < maxDuplicates:
-			out.Items = append(out.Items, d)
-		}
-	}
+	out.Items, out.HiddenMatches = append(out.Items, found...), hidden
 	return out, nil
 }

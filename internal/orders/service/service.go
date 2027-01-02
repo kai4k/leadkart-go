@@ -72,7 +72,6 @@ type Customers interface {
 type Neighbours struct {
 	Team         Team                            // Identity: the reporting tree
 	MemberNames  ordersquery.MemberNameReader    // Identity: the member directory
-	ProductFacts ordersquery.ProductFactsReader  // Inventory: manufacturer and drug schedule, for the reports
 	TargetPeople targetplan.MemberLister         // Identity: who can carry a sales target
 	Leads        Leads                           // CRM: who a lead is assigned to
 	Customers    Customers                       // CRM: a lead's contact
@@ -126,7 +125,7 @@ func NewLists(p Platform, n Neighbours) ordersapp.Application {
 			SalesRegister: ordersquery.NewSalesRegisterHandler(ordersadapters.NewReportReader(pool, tx), n.Leads, n.MemberNames),
 			Gstr1:         ordersquery.NewGstr1Handler(ordersadapters.NewReportReader(pool, tx), n.CompanyGSTIN),
 			StandardReports: ordersquery.NewStandardReports(ordersadapters.NewReportReader(pool, tx), n.Leads, n.MemberNames,
-				n.Customers, n.ProductFacts),
+				n.Customers),
 		},
 	}
 }
@@ -231,6 +230,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			RequestDiscountApproval: orderscommand.NewRequestDiscountApprovalHandler(tx, quotations, approvals, policyReplica, now, newApprovalID),
 			PostWriteOff: orderscommand.NewPostWriteOffHandler(tx, customerAccounts, orders, writeOffs, approvals, balances, documentNumbers, policyReplica, now,
 				newWriteOffID, newApprovalID),
+			ReverseWriteOff:             orderscommand.NewReverseWriteOffHandler(tx, customerAccounts, orders, writeOffs, documentNumbers, now, newWriteOffID),
 			DecideApproval:              decideApproval,
 			BulkApprove:                 orderscommand.NewBulkApproveHandler(decideApproval),
 			ConfirmOrder:                orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, receipts, orderMoney, enqueuer, customerAccounts, customerAccounts, policyReplica, now, func() string { return ids.NewV7().String() }).WithLicenceGate(customerStanding, policyReplica, n.Prices),
@@ -242,11 +242,13 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			CancelOrder:                 orderscommand.NewCancelOrderHandler(tx, orders, customerAccounts, orderMoney, policyReplica, now),
 			ResendOrderCancellation:     orderscommand.NewResendOrderCancellationHandler(orders, ordersadapters.NewCancelSettlementRepository(pool, tx), now),
 			ResendStockRelease:          orderscommand.NewResendStockReleaseHandler(orders, now),
+			ResendRestock:               orderscommand.NewResendRestockHandler(tx, creditNotes, creditNotes, invoices, enqueuer, now),
 			RetryReservation:            orderscommand.NewRetryReservationHandler(orders, func() string { return ids.NewV7().String() }, n.Stock, now),
 			ResendTokenReceipt:          orderscommand.NewResendTokenReceiptHandler(tx, customerAccounts, receipts, orderscommand.NewOpenInvoiceReceivableHandler(tx, customerAccounts, receivables, tokenMoney), now),
 			ResendReceiptCancel:         orderscommand.NewResendReceiptCancelHandler(tx, customerAccounts, receipts, orders, receiptEffects, now),
 			DismissReceiptEffect:        orderscommand.NewDismissReceiptEffectHandler(tx, receiptEffects, ordersadapters.NewReceiptEffectDismissalRepository(pool), now),
 			RecordPayment:               orderscommand.NewRecordPaymentHandler(tx, customerAccounts, orders, payments, orderMoney, now, policyReplica, newPaymentID),
+			ReverseRefund:               orderscommand.NewReverseRefundHandler(tx, customerAccounts, orders, payments, now, newPaymentID),
 			RecordReceipt:               orderscommand.NewRecordReceiptHandler(tx, customerAccounts, orders, receipts, creditApplications, creditBalances, documentNumbers, n.InvoiceParties, policyReplica, now, newReceiptID, newCreditApplicationID),
 			ApplyCredit:                 applyCredit,
 			ApplyImportCredits:          orderscommand.NewApplyImportCreditsHandler(applyCredit, importCredits, n.Customers, p.Log),
@@ -281,6 +283,9 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			ChequeNotice:         orderscommand.NewChequeNoticeHandler(tx, customerAccounts, cheques, policyReplica, now),
 			FileChequeComplaint:  orderscommand.NewFileChequeComplaintHandler(tx, customerAccounts, cheques, policyReplica, now),
 			SettleCheque:         orderscommand.NewSettleChequeHandler(tx, customerAccounts, cheques, policyReplica, now),
+			UndoChequeDeposit:    orderscommand.NewUndoChequeDepositHandler(tx, customerAccounts, cheques, now),
+			UndoChequeClearance:  orderscommand.NewUndoChequeClearanceHandler(tx, customerAccounts, cheques, payments, enqueuer, now, newPaymentID),
+			UndoChequeSettlement: orderscommand.NewUndoChequeSettlementHandler(tx, customerAccounts, cheques, now),
 
 			CreateDepositSlip:     orderscommand.NewCreateDepositSlipHandler(tx, customerAccounts, depositSlips, cheques, n.BankAccounts, documentNumbers, now, func() depositslip.ID { return depositslip.ID(ids.NewV7().String()) }),
 			SetDepositSlipCheques: orderscommand.NewSetDepositSlipChequesHandler(tx, customerAccounts, depositSlips, cheques, now),
@@ -304,12 +309,12 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			StandardReports:          lists.Queries.StandardReports,
 			ListQuotationsPage:       ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), n.Leads, customers, businessDay, ordersquery.WithTeam(n.Team), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), p.Log)),
 			GetQuotation:             ordersquery.NewGetQuotationHandler(quotations, n.Leads, customers, licenceWarning),
-			GetInvoiceByOrder:        ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, creditNotes, n.Leads),
-			GetInvoice:               ordersquery.NewGetInvoiceHandler(orders, invoices, creditNotes, n.Leads),
+			GetInvoiceByOrder:        ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, creditNotes, n.Leads, ordersquery.WithClock(now)),
+			GetInvoice:               ordersquery.NewGetInvoiceHandler(orders, invoices, creditNotes, n.Leads, ordersquery.WithClock(now)),
 			ListInvoices:             ordersquery.NewListInvoicesPageHandler(ordersadapters.NewInvoiceListReader(pool, tx), n.Leads, customers, businessDay, ordersquery.WithClock(now), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), p.Log)),
 			ListPaymentsByOrder:      ordersquery.NewListPaymentsByOrderHandler(orders, payments, n.Leads),
-			ListCreditNotesByOrder:   ordersquery.NewListCreditNotesByOrderHandler(orders, invoices, creditNotes, n.Leads),
-			GetCreditNote:            ordersquery.NewGetCreditNoteHandler(orders, invoices, creditNotes, openingReceivables, n.Leads),
+			ListCreditNotesByOrder:   ordersquery.NewListCreditNotesByOrderHandler(orders, invoices, creditNotes, n.Leads, ordersquery.WithClock(now)),
+			GetCreditNote:            ordersquery.NewGetCreditNoteHandler(orders, invoices, creditNotes, openingReceivables, n.Leads, ordersquery.WithClock(now)),
 			GetPolicy:                ordersquery.NewGetPolicyHandler(ordersadapters.NewPolicyReplicaRepository(pool, tx)),
 			ListApprovals:            ordersquery.NewListApprovalsHandler(approvalReads),
 			GetApproval:              ordersquery.NewGetApprovalHandler(approvalReads),

@@ -22,9 +22,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 )
 
-// A cancelled payment keeps its number but its money no longer counts: not in the statement (which must agree
-// with the balance) and not in the cash paid that draws the s.40A(3) warning.
-func TestCancelledPayment_CountsInNoStatement(t *testing.T) {
+// A cancelled payment keeps its number but its money no longer counts: the statement shows it and its reversal
+// (so it still agrees with the balance) and the cash paid that draws the s.40A(3) warning leaves it out.
+func TestCancelledPayment_IsReversedOnTheStatement(t *testing.T) {
 	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
@@ -53,10 +53,13 @@ func TestCancelledPayment_CountsInNoStatement(t *testing.T) {
 	ledger, err := adapters.StatementReader{Reader: b.reader}.Statement(ctx, b.tid, b.supplier.String(), query.Page{PageSize: 50})
 	require.NoError(t, err)
 	var docs []string
+	var paid int64
 	for _, r := range ledger.Items {
-		docs = append(docs, r.DocID)
+		docs = append(docs, r.Kind+" "+r.DocID)
+		paid += r.DebitPaise - r.CreditPaise
 	}
-	require.Equal(t, []string{live}, docs, "the cancelled payment %s is not on the statement", cancelled)
+	require.ElementsMatch(t, []string{"payment " + live, "payment " + cancelled, "payment_cancellation " + cancelled}, docs)
+	require.Equal(t, int64(700000), paid, "only the live payment counts")
 }
 
 // A cancelled payment stays in the payment list, newest first like any other, marked with when it was cancelled;

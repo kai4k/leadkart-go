@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -38,7 +39,7 @@ func newPayablesRig(t *testing.T) *payablesRig {
 		bulkimport.Origin{ImportID: uuid.New(), SourceKey: "S30"})
 	require.NoError(t, err)
 	require.NoError(t, w.suppliers.AddMany(t.Context(), w.tenantID, []*supplier.Supplier{s}))
-	r.h = command.NewImportOpeningPayablesHandler(w.uow, w.openings, w.suppliers, r.held, r.events, clock,
+	r.h = command.NewImportOpeningPayablesHandler(w.uow, w.money, w.openings, w.bills, w.suppliers, r.held, r.events, clock,
 		func() openingpayable.ID { return openingpayable.ID(newID()) }, uuid.New)
 	return r
 }
@@ -424,4 +425,39 @@ func TestImportOpeningPayableRow_Label(t *testing.T) {
 	require.Equal(t, "on-account payment", payable("1", "S", billNumber(""), entry("On account payment")).Label())
 	require.Equal(t, "PMT-1", payable("1", "S", billNumber("PMT-1"), entry("On account payment")).Label())
 	require.Equal(t, "opening bill", payable("1", "S", billNumber(""), entry("Advance")).Label(), "an Entry naming no choice")
+}
+
+// The other way round: an opening bill of an invoice already billed is to fix, and its number cannot be filled in.
+func TestOpeningPayable_AnInvoiceAlreadyBilledIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newPayablesRig(t)
+	r.w.billedInvoice(r.s30, "INV/B1", time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC))
+
+	res := r.land(t, uuid.New(), false, payable("B1", "S30"), payable("B2", "S30"))
+	require.Equal(t, []bulkimport.State{"to_fix", "created"}, states(res))
+	require.Equal(t, bulkimport.CodeClashesWith, res.Rows[0].Reasons[0].Code)
+
+	gap := r.w.openingBill(r.s30, "", time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC))
+	err := command.NewFillOpeningPayableNumberHandler(r.w.uow, r.w.money, r.w.openings, r.w.bills, clock).Handle(t.Context(),
+		command.FillOpeningPayableNumberCommand{TenantID: r.w.tenantID, OpeningPayableID: gap, Number: "inv b1"})
+	require.ErrorIs(t, err, openingpayable.ErrDuplicate)
+}
+
+// A bill or a number entered while the import or the fill waits for the supplier's money lock is still seen.
+func TestOpeningPayable_ABillEnteredWhileWaitingForTheSupplierLockIsRefused(t *testing.T) {
+	t.Parallel()
+	day := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	r := newPayablesRig(t)
+	lock := &racingMoneyLock{MoneyLocker: r.w.money, race: func() { r.w.billedInvoice(r.s30, "INV-B1", day) }}
+	r.h = command.NewImportOpeningPayablesHandler(r.w.uow, lock, r.w.openings, r.w.bills, r.w.suppliers, r.held, r.events, clock,
+		func() openingpayable.ID { return openingpayable.ID(newID()) }, uuid.New)
+
+	res := r.land(t, uuid.New(), false, payable("B1", "S30"))
+	require.Equal(t, []bulkimport.State{"to_fix"}, states(res))
+
+	gap := r.w.openingBill(r.s30, "", day)
+	lock.race = func() { r.w.billedInvoice(r.s30, "INV-B2", day) }
+	err := command.NewFillOpeningPayableNumberHandler(r.w.uow, lock, r.w.openings, r.w.bills, clock).Handle(t.Context(),
+		command.FillOpeningPayableNumberCommand{TenantID: r.w.tenantID, OpeningPayableID: gap, Number: "INV-B2"})
+	require.ErrorIs(t, err, openingpayable.ErrDuplicate)
 }

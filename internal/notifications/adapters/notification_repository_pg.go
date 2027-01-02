@@ -184,6 +184,12 @@ func (r *NotificationRepository) ListPageForRecipient(ctx context.Context, tenan
 		cursorID = pgconv.PgUUID(cid)
 	}
 
+	// Never nil: a NULL array would match nothing.
+	categories := make([]string, 0, len(filter.Categories))
+	for _, c := range filter.Categories {
+		categories = append(categories, c.String())
+	}
+
 	var out []*notification.Notification
 	//nolint:gosec // pageSize clamped to MaxPageSize by the caller
 	limit := int32(pageSize + 1)
@@ -197,14 +203,14 @@ func (r *NotificationRepository) ListPageForRecipient(ctx context.Context, tenan
 			// the history view: every notification, dismissed ones included
 			rows, qerr = q.ListNotificationsForRecipientPage(ctx, db.ListNotificationsForRecipientPageParams{
 				TenantID: pgconv.PgUUID(tid), RecipientMembershipID: pgconv.PgUUID(rid),
-				StateFilter: filter.State.String(), CategoryFilter: filter.Category.String(),
+				StateFilter: filter.State.String(), CategoryFilter: categories,
 				CursorCreatedAt: cursorCreatedAt, CursorID: cursorID, Limit: limit,
 			})
 		} else {
 			// the default inbox: the live ones, off the partial index that holds no dismissed row (GOR-I5)
 			rows, qerr = q.ListLiveNotificationsForRecipientPage(ctx, db.ListLiveNotificationsForRecipientPageParams{
 				TenantID: pgconv.PgUUID(tid), RecipientMembershipID: pgconv.PgUUID(rid),
-				StateFilter: filter.State.String(), CategoryFilter: filter.Category.String(),
+				StateFilter: filter.State.String(), CategoryFilter: categories,
 				CursorCreatedAt: cursorCreatedAt, CursorID: cursorID, Limit: limit,
 			})
 		}
@@ -229,6 +235,33 @@ func (r *NotificationRepository) ListPageForRecipient(ctx context.Context, tenan
 		page.Items = []*notification.Notification{}
 	}
 	return page, nil
+}
+
+// LatestIDForRecipient satisfies [notification.Repository].
+func (r *NotificationRepository) LatestIDForRecipient(ctx context.Context, tenantID tenancy.ID, recipient memberid.ID) (string, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return "", fmt.Errorf("notification repo: parse tenant id: %w", err)
+	}
+	rid, err := uuid.Parse(recipient.String())
+	if err != nil {
+		return "", fmt.Errorf("notification repo: parse recipient id: %w", err)
+	}
+	var latest string
+	err = r.tx.WithinTxPgxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		got, qerr := r.q.WithTx(tx).LatestIDForRecipient(ctx, db.LatestIDForRecipientParams{
+			TenantID:              pgconv.PgUUID(tid),
+			RecipientMembershipID: pgconv.PgUUID(rid),
+		})
+		if qerr != nil {
+			return fmt.Errorf("notification repo: latest id: %w", qerr)
+		}
+		for _, id := range got {
+			latest = uuid.UUID(id.Bytes).String()
+		}
+		return nil
+	})
+	return latest, err
 }
 
 // CountUnreadForRecipient satisfies [notification.Repository]. GUC bound from tenantID.

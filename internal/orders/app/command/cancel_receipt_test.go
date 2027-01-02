@@ -1119,7 +1119,7 @@ func (c *countingChequeAdds) Add(ctx context.Context, x *cheque.Cheque) error {
 	return c.FakeRepository.Add(ctx, x)
 }
 
-// Ruling C2: a refund payment's reference is the company's once among its payments (uq_orders_payments_external_reference),
+// Ruling C2: a refund payment's reference is the company's once among its payments (uq_orders_payments_reference_round),
 // so a refund by a reference another payment already has could only fail in the settlement. The cancel reads it before
 // any lock and refuses (409 payment_duplicate_reference), trimmed as the payment stores it, and writes nothing; a
 // refund with no reference is not read.

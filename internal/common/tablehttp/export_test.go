@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -322,4 +323,26 @@ func TestDownload_SetsTheFileHeaders(t *testing.T) {
 	assert.Equal(t, "text/csv; charset=utf-8", rec.Header().Get("Content-Type"))
 	assert.Equal(t, `attachment; filename="leads-2026-12-01.csv"`, rec.Header().Get("Content-Disposition"), "the IST business day")
 	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+}
+
+// A list with no count of its own is counted by walking its own pages, which the list clamps.
+func TestListExportHandler_RefusesAnOverCapListWithoutItsOwnCount(t *testing.T) {
+	t.Parallel()
+	x := tablehttp.ListExport[int, string]{
+		Route: "POST /x/export", Name: "X", Stem: "x", Note: func(context.Context, tablehttp.Outcome) {},
+		Request: func(_ http.ResponseWriter, r *http.Request) (string, bool) { return r.URL.Query().Get("cursor"), true },
+		Page: func(_ context.Context, cursor string) ([]int, string, error) {
+			page, _ := strconv.Atoi(cursor)
+			if page == tablehttp.MaxExportRows/200 {
+				return []int{0}, "", nil // one row over the cap
+			}
+			return make([]int, 200), strconv.Itoa(page + 1), nil
+		},
+	}
+	req := &asks{}
+	rec := httptest.NewRecorder()
+	x.Handler(exporter(), req).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x/export?format=csv", nil))
+	require.GreaterOrEqual(t, rec.Code, 400, rec.Body.String())
+	require.Less(t, rec.Code, 500, rec.Body.String())
+	require.Empty(t, req.formats, "nothing is stored")
 }

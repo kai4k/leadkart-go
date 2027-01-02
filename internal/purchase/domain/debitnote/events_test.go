@@ -15,7 +15,7 @@ func TestDebitNote_StepsRecordTheirFact(t *testing.T) {
 	require.IsType(t, debitnote.Recorded{}, d.PullEvents()[0], "a goods return waits for Inventory")
 	require.NoError(t, d.Issue(now))
 	require.Equal(t, debitnote.Issued{NoteID: d.ID(), TenantID: d.TenantID(), SupplierID: d.SupplierID(), At: now}, d.PullEvents()[0])
-	require.NoError(t, d.RecordCreditNote("CN/22", now))
+	require.NoError(t, d.RecordCreditNote(creditNote("CN/22"), now))
 	evs := d.PullEvents()
 	require.Len(t, evs, 1)
 	require.Equal(t, debitnote.CreditNoteRecorded{NoteID: d.ID(), TenantID: d.TenantID(), SupplierID: d.SupplierID(), At: now}, evs[0])

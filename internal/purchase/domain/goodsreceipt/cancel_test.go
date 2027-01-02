@@ -66,7 +66,7 @@ func TestGoodsReceipt_RequestCancel_ProductsOnlyGoesStraightToStock(t *testing.T
 	require.NoError(t, g.RequestCancel("wrong supplier", canceller(), ids.NewV7().String(), now))
 	require.Equal(t, goodsreceipt.CancelStepStock, g.Cancellation().Step)
 	ev := oneEvent[goodsreceipt.CancelRequested](t, g)
-	require.Equal(t, []goodsreceipt.ReversedBatch{{BatchID: "batch-1", Quantity: 125}}, ev.Batches)
+	require.Equal(t, []goodsreceipt.ReversedBatch{{BatchID: "batch-1", Quantity: 125, CostPaise: 500000}}, ev.Batches)
 }
 
 func TestGoodsReceipt_MaterialsWithdrawn_MaterialsOnlyIsCancelled(t *testing.T) {
@@ -221,4 +221,51 @@ func TestGoodsReceipt_ApplyBilling_RefusesUnlessReceived(t *testing.T) {
 	g := received(t, true, false)
 	require.NoError(t, g.RequestCancel("r", canceller(), ids.NewV7().String(), now))
 	require.ErrorIs(t, g.ApplyBilling([]goodsreceipt.BillQty{{LineNo: 1, Qty: 1}}, now), goodsreceipt.ErrNotReceived)
+}
+
+func TestGoodsReceipt_Abandon_APendingReceiptAsksInventoryToRefuseItsRequest(t *testing.T) {
+	t.Parallel()
+	g := pending(t)
+	g.PullEvents()
+	by := canceller()
+
+	require.NoError(t, g.Abandon(by, now))
+	require.Equal(t, goodsreceipt.StatusPending, g.Status(), "only Inventory's answer settles it")
+	got := g.PullEvents()
+	require.Len(t, got, 1)
+	ev := got[0].(goodsreceipt.Abandoned)
+	require.Equal(t, g.ID().String(), ev.RequestID)
+	require.False(t, ev.Cancel)
+	require.Equal(t, by, ev.RequestedBy)
+}
+
+func TestGoodsReceipt_Abandon_ACancellationWaitingForStockAsksInventory(t *testing.T) {
+	t.Parallel()
+	g := received(t, false, true)
+	attempt := ids.NewV7().String()
+	require.NoError(t, g.RequestCancel("wrong entry", canceller(), attempt, now))
+	g.PullEvents()
+
+	require.NoError(t, g.Abandon(canceller(), now))
+	ev := g.PullEvents()[0].(goodsreceipt.Abandoned)
+	require.Equal(t, attempt, ev.RequestID)
+	require.True(t, ev.Cancel)
+	require.Equal(t, goodsreceipt.StatusCancelling, g.Status())
+}
+
+func TestGoodsReceipt_Abandon_ACancellationStillAtMaterialsStopsHere(t *testing.T) {
+	t.Parallel()
+	g := received(t, true, true)
+	require.NoError(t, g.RequestCancel("wrong entry", canceller(), ids.NewV7().String(), now))
+	g.PullEvents()
+
+	require.NoError(t, g.Abandon(canceller(), now))
+	require.Equal(t, goodsreceipt.StatusReceived, g.Status())
+	require.Equal(t, "abandoned", g.Cancellation().FailureCode)
+	require.False(t, g.PullEvents()[0].(goodsreceipt.CancelFailed).RestoreMaterials)
+}
+
+func TestGoodsReceipt_Abandon_NothingWaitingIsRefused(t *testing.T) {
+	t.Parallel()
+	require.ErrorIs(t, received(t, false, true).Abandon(canceller(), now), goodsreceipt.ErrNotPending)
 }

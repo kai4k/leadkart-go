@@ -329,15 +329,19 @@ WHERE  l.stage       = 'converted'
   AND  l.assignee_membership_id IS NOT NULL
   AND  NOT EXISTS (SELECT 1 FROM crm.reminders r
                    WHERE r.tenant_id = l.tenant_id AND r.lead_id = l.id
-                     AND r.type = 'mature_lead' AND r.state = 'pending')
+                     AND r.type = 'mature_lead')
+  AND  (l.tenant_id, l.converted_at, l.id) > ($3::uuid, $4::timestamptz, $5::uuid)
 ORDER  BY l.tenant_id, l.converted_at ASC, l.id ASC
-LIMIT  $3::int
+LIMIT  $6
 `
 
 type ListConvertedLeadsForMatureScanAllTenantsParams struct {
-	DefaultDays int32
-	Now         pgtype.Timestamptz
-	RowLimit    int32
+	DefaultDays      int32
+	Now              pgtype.Timestamptz
+	AfterTenant      pgtype.UUID
+	AfterConvertedAt pgtype.Timestamptz
+	AfterLead        pgtype.UUID
+	Batch            int32
 }
 
 type ListConvertedLeadsForMatureScanAllTenantsRow struct {
@@ -355,9 +359,17 @@ type ListConvertedLeadsForMatureScanAllTenantsRow struct {
 // runs once per day for the whole installation; using a single
 // platform-scoped query avoids a per-tenant tx round-trip when most
 // tenants have no qualifying leads.
-// A lead with a pending mature reminder needs no second one and takes no place under the limit.
+// A lead is raised once: any mature reminder, pending or settled, excludes it. The caller pages by the
+// last row it read (tenant, converted_at, id), so one run reaches every candidate.
 func (q *Queries) ListConvertedLeadsForMatureScanAllTenants(ctx context.Context, arg ListConvertedLeadsForMatureScanAllTenantsParams) ([]ListConvertedLeadsForMatureScanAllTenantsRow, error) {
-	rows, err := q.db.Query(ctx, listConvertedLeadsForMatureScanAllTenants, arg.DefaultDays, arg.Now, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listConvertedLeadsForMatureScanAllTenants,
+		arg.DefaultDays,
+		arg.Now,
+		arg.AfterTenant,
+		arg.AfterConvertedAt,
+		arg.AfterLead,
+		arg.Batch,
+	)
 	if err != nil {
 		return nil, err
 	}

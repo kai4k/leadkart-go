@@ -871,13 +871,11 @@ func TestCustomerExposure_CountsAnInvoiceAwaitingItsReceivable(t *testing.T) {
 	require.Equal(t, inv.GrandTotalPaise()-tokenPaise, ex.ReceivablePaise, "owed less the held token the money step applied")
 }
 
-// The awaiting-receivable arm covers the open window (task 3 review M2, coordinator ruling): an invoiced order whose
-// receivable has not opened yet is counted once as unbilled while it is dispatching or dispatched too, and once as owed
-// after the money step. A delivered or completed one is outside the window (the residual gap the SQL documents, closed by
-// Task 7's replay-safe money step).
+// An invoiced order whose receivable has not opened yet is counted once as unbilled in every later state (delivered and
+// complete too: its orders.invoice_issued.v1 may have dead-lettered), and once as owed after the money step.
 func TestCustomerExposure_CountsAnInvoiceAwaitingItsReceivableThroughDispatch(t *testing.T) {
 	t.Parallel()
-	for _, state := range []order.State{order.StateDispatching, order.StateDispatched} {
+	for _, state := range []order.State{order.StateDispatching, order.StateDispatched, order.StateDelivered, order.StateComplete} {
 		// arch-test:serial — one company per state, each its own rows
 		t.Run(string(state), func(t *testing.T) {
 			b := newMoneyBooks(t)
@@ -888,10 +886,16 @@ func TestCustomerExposure_CountsAnInvoiceAwaitingItsReceivableThroughDispatch(t 
 					if err := x.StartDispatch(b.actor, nowUTC()); err != nil {
 						return false, err
 					}
-					if state == order.StateDispatched {
-						return true, x.ConfirmDispatch(uuid.NewString(), b.actor, nowUTC())
+					if state == order.StateDispatching {
+						return true, nil
 					}
-					return true, nil
+					if err := x.ConfirmDispatch(uuid.NewString(), b.actor, nowUTC()); err != nil || state == order.StateDispatched {
+						return true, err
+					}
+					if err := x.MarkDelivered(b.actor, nowUTC()); err != nil || state == order.StateDelivered {
+						return true, err
+					}
+					return true, x.MarkComplete(b.actor, nowUTC())
 				})
 			}))
 			ex, err := b.accounts().Exposure(b.ctx, b.tid, lead, nowUTC())

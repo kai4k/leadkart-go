@@ -46,7 +46,6 @@ import (
 	dispatchevents "github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
-	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
@@ -170,6 +169,19 @@ func TestComponent_QuotationBecomesADeliveredAndPaidOrder(t *testing.T) {
 		!bytes.Contains(answer, []byte("(a) Outward taxable supplies")) {
 		t.Errorf("GSTR-3B: %d %s", got, answer)
 	}
+	for path, query := range map[string]string{"gstr-1-returns": "&section=b2cs&sort=taxable:desc", "gstr-3b-returns": "&sort=taxable:desc"} {
+		var sorted struct {
+			Sort struct {
+				Key string `json:"key"`
+			} `json:"sort"`
+		}
+		s.call(t, owner, http.MethodGet, "/api/v1/orders/reports/"+path+month+query, nil, http.StatusOK, &sorted)
+		if sorted.Sort.Key != "taxable" {
+			t.Errorf("%s sorted by taxable answers sort %q", path, sorted.Sort.Key)
+		}
+	}
+	// a column another section has
+	s.call(t, owner, http.MethodGet, "/api/v1/orders/reports/gstr-1-returns"+month+"&section=b2cs&sort=hsn:asc", nil, http.StatusBadRequest, nil)
 }
 
 func TestComponent_DiscountBeyondTheSellersLimitIsApprovedByTheOwner(t *testing.T) {
@@ -213,8 +225,7 @@ func newStack(t *testing.T) *stack {
 	s := &stack{pool: pool, tx: tx, tenant: uuid.Must(uuid.NewV7()), lead: uuid.NewString(), product: uuid.NewString(), tokens: tokens{}}
 	platform := ordersservice.Platform{Pool: pool, Tx: tx, Log: log}
 	neighbours := ordersservice.Neighbours{
-		ProductFacts: noProductFacts{},
-		Team:         fakeTeam{}, MemberNames: fakeTeam{}, TargetPeople: unasked{},
+		Team: fakeTeam{}, MemberNames: fakeTeam{}, TargetPeople: unasked{},
 		Leads: fakeLeads{}, Customers: fakeLeads{}, Prices: fakeCatalog{},
 		Stock: fakeStock{}, HeldGaps: fakeStock{}, SupplyStates: fakeParties{}, InvoiceParties: fakeParties{},
 		CustomerKeys: unasked{}, BatchProducts: unasked{}, TargetProducts: unasked{}, BankAccounts: unasked{}, HeldRows: unasked{},
@@ -332,7 +343,7 @@ func (s *stack) token(membershipID string, rank int) string {
 		permission.IdentityPermissions.Reports.Sales.View, permission.IdentityPermissions.Reports.GST.View,
 	}
 	if rank == 0 {
-		perms = append(perms, p.Discounts.Approve)
+		perms = append(perms, p.Discounts.Approve, p.Cheques.Reconcile)
 	}
 	token := "token-" + membershipID
 	s.tokens[token] = tokenclaims.Claims{
@@ -561,10 +572,4 @@ type freshStamps struct{}
 
 func (freshStamps) IsFresh(context.Context, string, string, string) (stampFresh, sessionCurrent bool, err error) {
 	return true, true, nil
-}
-
-type noProductFacts struct{}
-
-func (noProductFacts) ProductFacts(context.Context, tenancy.ID, []string) (map[string]ordersquery.ProductFact, error) {
-	return nil, nil
 }

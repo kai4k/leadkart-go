@@ -58,7 +58,7 @@ func (h CancelBillHandler) Handle(ctx context.Context, cmd CancelBillCommand) (C
 		if err := h.money.LockMoney(ctx, cmd.TenantID, supplierID); err != nil {
 			return err
 		}
-		if err := h.refuseDebited(ctx, cmd.TenantID, b); err != nil {
+		if err := refuseDebited(ctx, h.bills, h.notes, cmd.TenantID, b); err != nil {
 			return err
 		}
 		return h.bills.UpdateByID(ctx, cmd.TenantID, cmd.Bill, func(b *bill.Bill) (bool, error) {
@@ -76,16 +76,16 @@ func (h CancelBillHandler) Handle(ctx context.Context, cmd CancelBillCommand) (C
 
 // refuseDebited answers bill.ErrHasSettlements when a live debit note took money for a line of the bill,
 // whether or not it names the bill: money that became credit left nothing debited on it.
-func (h CancelBillHandler) refuseDebited(ctx context.Context, tenantID tenancy.ID, b *bill.Bill) error {
+func refuseDebited(ctx context.Context, billRepo bill.Repository, noteRepo debitnote.Repository, tenantID tenancy.ID, b *bill.Bill) error {
 	grnIDs := make([]string, len(b.Lines()))
 	for i, l := range b.Lines() {
 		grnIDs[i] = l.GRNID
 	}
-	bills, err := h.bills.ListLiveByReceipts(ctx, tenantID, b.SupplierID(), grnIDs)
+	bills, err := billRepo.ListLiveByReceipts(ctx, tenantID, b.SupplierID(), grnIDs)
 	if err != nil {
 		return err
 	}
-	notes, err := h.notes.ListLiveOfSupplier(ctx, tenantID, b.SupplierID())
+	notes, err := noteRepo.ListLiveOfSupplier(ctx, tenantID, b.SupplierID())
 	if err != nil {
 		return err
 	}

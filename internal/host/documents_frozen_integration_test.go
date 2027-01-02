@@ -13,18 +13,23 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	companysettingsports "github.com/leadkart/leadkart-go/internal/companysettings/ports"
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	"github.com/leadkart/leadkart-go/internal/host/hosttest"
 	invports "github.com/leadkart/leadkart-go/internal/inventory/ports"
+	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/customerlicence"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 )
@@ -172,7 +177,7 @@ func TestHTTP_SalesReprintsKeepTheOpeningBillNote(t *testing.T) {
 
 	minted := f.AuthedJSON(t, http.MethodPost, "/api/v1/orders/opening-receivables/"+bill.ID+"/credit-notes", tok,
 		ordersports.MintOpeningCreditNoteRequest{Reason: "expired stock", Lines: []ordersports.MintOpeningCreditNoteLineRequest{{
-			ProductID: productID, BatchID: batchID, Qty: 2, Condition: "expired", UnitTaxablePaise: 5000}}})
+			ProductID: productID, BatchID: batchID, Qty: 2, Condition: "expired", UnitTaxablePaise: 5000, GSTRateBps: new(int32(500))}}})
 	f.WantStatus(t, "credit the opening bill", minted, http.StatusCreated)
 	noteID := hosttest.DecodeInto[ordersports.MintCreditNoteResponse](t, minted.Body).CreditNoteID
 
@@ -207,8 +212,12 @@ func TestHTTP_InvoiceKeepsTheMaker(t *testing.T) {
 	var classes companysettingsports.ScheduleClassesDto
 	require.NoError(t, json.Unmarshal(listed.Body, &classes))
 	require.NotEmpty(t, classes.Items)
-	productID := hosttest.InvCreateProduct(t, f, tok, "MAKER-1", map[string]any{"drug_schedule": classes.Items[0].ID})
+	productID := hosttest.InvCreateProduct(t, f, tok, "MAKER-1", map[string]any{"drug_schedule": classes.Items[1].ID}) // Schedule H
 	batchID := r.Batch(t, productID, "LOT-M1", 100)
+	// a prescription drug sells only to a customer with a drug licence; the rig's stack carries no licence events
+	r.Lead = f.LeadFor(t, tok)
+	require.NoError(t, ordersadapters.NewCustomerStandingRepository(f.Pool, pg.NewTransactor(f.Pool)).StoreLicences(t.Context(),
+		tenancy.ID(hosttest.TenantOfToken(t, tok)), r.Lead, []customerlicence.Licence{{Number: "MH-20B-1", ValidTo: "2030-01-01", Active: true}}, time.Now()))
 	o := r.ReadyOrder(t, []ordersports.QuotationLineRequest{hosttest.Line(productID, "MAKER-1")}, []string{batchID})
 	invoice := "invoice/" + hosttest.ReadOrder(t, f, tok, o.OrderID).InvoiceID
 

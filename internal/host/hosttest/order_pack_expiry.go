@@ -138,7 +138,7 @@ func StartFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts FulfilmentO
 	shipStarted := inventorysubscribers.NewOrderDispatchStartedSubscriber(inventorycommand.NewShipOrderForDispatchHandler(
 		tx, inventoryRequests, shipBatches, movements, shipLedger, policy, inventoryOutbox, time.Now, newMID))
 	salesReturn := inventorysubscribers.NewSalesReturnRequestedSubscriber(inventorycommand.NewReceiveCustomerReturnHandler(
-		tx, inventoryRequests, batches, movements, time.Now, newMID))
+		tx, inventoryRequests, batches, movements, inventoryOutbox, time.Now, newMID))
 	dispatchRequests := ordersadapters.NewDispatchRequestRepository(pool, tx)
 	dispatchOutbox := ordersadapters.NewOutboxEnqueuer()
 	ordersSaga := orderssubscribers.NewDispatchSagaSubscriber(
@@ -153,13 +153,15 @@ func StartFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts FulfilmentO
 		orderscommand.NewReturnChequeTokenHandler(tx, orderRepo, payments, time.Now))
 
 	var handlers []cqrs.EventHandler
-	handlers = append(handlers, inventorysubscribers.Handlers(reserve, release, nil, nil, shipStarted, nil, nil, nil, salesReturn)...)
+	handlers = append(handlers, inventorysubscribers.Handlers(reserve, release, nil, nil, shipStarted, nil, nil, nil, nil, salesReturn, nil)...)
 	handlers = append(handlers, dispatchsubscribers.Handlers(dispatchPacked, dispatchCancelled)...)
 	handlers = append(handlers, dispatchsubscribers.DispatchOutcomeHandlers(dispatchOutcome)...)
 	handlers = append(handlers, dispatchsubscribers.OrderReopenedHandlers(dispatchsubscribers.NewOrderReopenedSubscriber(
 		dispatchcommand.NewWithdrawForReopenHandler(tx, dispatchRepo, dispatchLock, dispatchReopens)))...)
 	// An order sent back to quotation waits for Inventory's release of its stock (apply credit plan 2 T8).
 	handlers = append(handlers, orderssubscribers.StockReleasedHandlers(orderssubscribers.NewStockReleasedSubscriber(orderscommand.NewStockReleasedHandler(orderRepo)))...)
+	handlers = append(handlers, orderssubscribers.CustomerReturnReceivedHandlers(orderssubscribers.NewCustomerReturnReceivedSubscriber(
+		orderscommand.NewMarkRestockedHandler(ordersadapters.NewCreditNoteRepository(pool, tx), time.Now)))...)
 	handlers = append(handlers, orderssubscribers.StockAnswersHandlers(orderssubscribers.NewStockAnswersSubscriber(
 		orderscommand.NewStockReservedHandler(tx, orderRepo, ordersadapters.NewBatchAllocations(pool, tx), time.Now),
 		orderscommand.NewStockShortHandler(orderRepo, time.Now)))...)

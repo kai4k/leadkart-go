@@ -25,6 +25,8 @@ WHERE tenant_id = $1 AND id = $2;
 SELECT tenant_id, id, membership_id, kind, title, file_id, content_type, size_bytes, uploaded_by_membership_id, uploaded_by_operator_person_id, uploaded_at, archived_by_membership_id, archived_by_operator_person_id, archived_at, archive_reason
 FROM identity.employee_documents
 WHERE tenant_id = $1 AND membership_id = $2 AND (archived_at IS NOT NULL) = sqlc.arg(archived)::boolean
+  AND (sqlc.narg(before_at)::timestamptz IS NULL OR uploaded_at < sqlc.narg(before_at)
+       OR (uploaded_at = sqlc.narg(before_at) AND id > sqlc.narg(after_id)::uuid))
 ORDER BY uploaded_at DESC, id
 LIMIT sqlc.arg(row_limit);
 

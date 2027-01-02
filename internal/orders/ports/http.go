@@ -65,10 +65,13 @@ import (
 //	GET  invoices/{invoiceId}                 read one invoice (invoices.read)
 //	GET  orders/{orderId}/payments           list payments (orders.read)
 //	POST orders/{orderId}/payments           record payment (payments.record)
+//	POST orders/{orderId}/payments/{paymentId}/reversals  take a refund back (payments.record)
+//	POST credit-notes/{creditNoteId}/restocks/retry  asks Inventory again to receive a note's goods (orders.manage)
 //	POST orders/{orderId}/credit-notes       operator credit note / return (orders.manage)
 //	POST quotations/{quotationId}/discount-approvals ask for the tip's discount (quotations.manage)
 //	POST orders/{orderId}/write-offs         write off, or ask for it  (write_offs.manage)
 //	GET  orders/{orderId}/write-offs         an order's write-offs     (invoices.read)
+//	POST orders/{orderId}/write-offs/{writeOffId}/reversals  take one back (write_offs.approve)
 //	GET  approvals?box=to_decide|mine&kind=  a box of requests         (any approvals or Orders read permission; the rule filters)
 //	GET  approvals/{approvalId}              one request               (any approvals or Orders read permission; the rule decides)
 //	POST approvals/{approvalId}/approve|reject                         (any approvals permission; the rule decides)
@@ -77,7 +80,7 @@ import (
 //	GET  receivables                        what customers owe (payments.read)
 //	GET  receivables/{invoiceId}             one receivable + reminder log (payments.read)
 //	GET  opening-receivables/{openingReceivableId}           one opening receivable (payments.read)
-//	POST opening-receivables/{openingReceivableId}/credit-notes  a return against an opening bill (orders.manage)
+//	POST opening-receivables/{openingReceivableId}/credit-notes  a return against an opening bill (write_offs.approve)
 //	PATCH opening-receivables/{openingReceivableId}          fill a bill's missing number once (customers.import)
 //	POST opening-receivables/{openingReceivableId}/cancellations  cancel a wrong entry (customers.import)
 //	POST invoices/{invoiceId}/due-date-changes  move a due date (credit.manage)
@@ -141,11 +144,13 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/cancel", orderManage(handleCancelOrder(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/cancellations/retry", orderManage(handleRetryOrderCancellation(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/stock-releases/retry", orderManage(handleRetryStockRelease(log, a)))
+	mux.Handle("POST /api/v1/orders/credit-notes/{creditNoteId}/restocks/retry", orderManage(handleRetryRestock(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/stock-reservations", orderManage(handleRetryReservation(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/complete", orderManage(handleCompleteOrder(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/invoice", invoiceRead(handleGetInvoice(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/payments", orderRead(handleListPayments(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/payments", paymentRecord(handleRecordPayment(log, a)))
+	mux.Handle("POST /api/v1/orders/orders/{orderId}/payments/{paymentId}/reversals", paymentRecord(handleReverseRefund(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/credit-notes", orderManage(handleMintCreditNote(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/credit-notes", invoiceRead(handleListCreditNotes(log, a)))
 
@@ -173,6 +178,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/quotations/{quotationId}/discount-approvals", quoteManage(handleRequestDiscountApproval(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/write-offs", writeOffsManage(handlePostWriteOff(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/write-offs", invoiceRead(handleListWriteOffs(log, a)))
+	mux.Handle("POST /api/v1/orders/orders/{orderId}/write-offs/{writeOffId}/reversals",
+		authn.RequirePermission(verifier, stampValidator, p.WriteOffs.Approve)(handleReverseWriteOff(log, a)))
 	mux.Handle("GET /api/v1/orders/approvals", authn.RejectTenantScope(ownApprovals(handleListApprovals(log, a))))
 	mux.Handle("GET /api/v1/orders/approvals/{approvalId}", authn.RejectTenantScope(ownApprovals(handleGetApproval(log, a))))
 	mux.Handle("POST /api/v1/orders/approvals/bulk-approve", authn.RejectTenantScope(approvals(handleBulkApprove(log, a))))
@@ -189,12 +196,14 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/receivables", paymentRead(handleListReceivables(log, a)))
 	mux.Handle("GET /api/v1/orders/receivables/{invoiceId}", paymentRead(handleGetReceivable(log, a)))
 	// opening receivables (workbook importer): what a customer owed at the cut-over
+	// its value and rate are typed from the old books, so it takes the authority that approves forgiving money
+	writeOffsApprove := authn.RequirePermission(verifier, stampValidator, p.WriteOffs.Approve)
 	mux.Handle("GET /api/v1/orders/opening-receivables/{openingReceivableId}", paymentRead(handleGetOpeningReceivable(log, a)))
 	// a bill imported without its number is completed once, by who may import the customers' open bills
 	customersImport := authn.RequirePermission(verifier, stampValidator, p.Customers.Import)
 	mux.Handle("PATCH /api/v1/orders/opening-receivables/{openingReceivableId}", customersImport(handleFillOpeningReceivable(log, a)))
 	mux.Handle("POST /api/v1/orders/opening-receivables/{openingReceivableId}/cancellations", customersImport(handleCancelOpeningReceivable(log, a)))
-	mux.Handle("POST /api/v1/orders/opening-receivables/{openingReceivableId}/credit-notes", orderManage(handleMintOpeningCreditNote(log, a)))
+	mux.Handle("POST /api/v1/orders/opening-receivables/{openingReceivableId}/credit-notes", writeOffsApprove(handleMintOpeningCreditNote(log, a)))
 	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/due-date-changes", creditManage(handleChangeDueDate(log, a)))
 	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/reminders", paymentRecord(handleLogReminder(log, a)))
 	// customer accounts: credit terms, limit and hold of one customer; the credit gate reads them at confirm
@@ -242,6 +251,9 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/notices", reconcile(handleChequeNotice(log, a)))
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/complaints", reconcile(handleFileChequeComplaint(log, a)))
 	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/settlements", reconcile(handleSettleCheque(log, a)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/deposit-reversals", reconcile(handleUndoChequeStep(log, a, "undo cheque deposit", a.Commands.UndoChequeDeposit)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/clearance-reversals", reconcile(handleUndoChequeStep(log, a, "undo cheque clearance", a.Commands.UndoChequeClearance)))
+	mux.Handle("POST /api/v1/orders/cheques/{chequeId}/settlement-reversals", reconcile(handleUndoChequeStep(log, a, "undo cheque settlement", a.Commands.UndoChequeSettlement)))
 
 	// deposit slips: accounts' own documents (they list cheques of every customer), so every route is
 	// orders.cheques.reconcile and none is narrowed by a lead scope
@@ -380,7 +392,7 @@ func creditLineRequests(w http.ResponseWriter, in []MintCreditNoteLineRequest) (
 			if !ok {
 				return nil, false
 			}
-			returns[j] = creditnote.Return{BatchID: batchID, Qty: ret.Qty, Condition: creditnote.Condition(ret.Condition)}
+			returns[j] = creditnote.Return{BatchID: batchID, Qty: ret.Qty, Condition: creditnote.Condition(ret.Condition), Free: ret.Free}
 		}
 		lines[i] = creditnote.LineRequest{Line: l.Line, TaxablePaise: l.TaxableValuePaise, Returns: returns}
 	}
@@ -708,6 +720,8 @@ func mapInvoiceOrder(w http.ResponseWriter, log *slog.Logger, r *http.Request, e
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvoiceConflict, "")
 	case errors.Is(err, order.ErrNotPacked):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderNotPacked, "the order is not packed: it was sent back to quotation or cancelled; pack it again to invoice it")
+	case errors.Is(err, quotation.ErrTaxBasisChanged):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeTaxBasisChanged, "the company's or the customer's GST state changed since the quotation was approved: put the state back, or cancel the order and quote again")
 	case errors.Is(err, order.ErrStockExpired):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeStockExpired, "the order holds stock that is blocked or too close to its expiry to sell; pick another batch, or cancel the order")
 	case errors.Is(err, order.ErrInvalidTransition):
@@ -890,6 +904,36 @@ func handleRecordPayment(log *slog.Logger, a app.Application) http.Handler {
 		default:
 			internal(w, log, r, "record payment", err)
 		}
+	})
+}
+
+// handleReverseRefund is POST /orders/orders/{orderId}/payments/{paymentId}/reversals {reason}: a refund recorded by
+// mistake is taken back by a second payment row.
+func handleReverseRefund(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor, tid, id, ok := actorTenantOrder(w, r)
+		if !ok {
+			return
+		}
+		paymentID, ok := httpanswer.PathID(w, r, "paymentId")
+		if !ok {
+			return
+		}
+		var req ReasonRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		if !requireOrderInScope(w, log, r, a, tid, id, "reverse refund") {
+			return
+		}
+		reversal, err := a.Commands.ReverseRefund.Handle(r.Context(), command.ReverseRefundCommand{
+			TenantID: tid, OrderID: id, PaymentID: payment.ID(paymentID), Reason: req.Reason, By: actor,
+		})
+		if err != nil {
+			mapCreditWrite(w, log, r, creditWrite{op: "reverse refund"}, err)
+			return
+		}
+		answerOrderChildWrite(w, log, r, a, tid, id, "reverse refund", http.StatusCreated, RecordPaymentResponse{PaymentID: reversal.String()})
 	})
 }
 

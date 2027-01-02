@@ -244,6 +244,42 @@ func (q *Queries) InsertChequeAllocation(ctx context.Context, arg InsertChequeAl
 	return err
 }
 
+const insertChequeCorrection = `-- name: InsertChequeCorrection :exec
+INSERT INTO orders.cheque_corrections (
+    id, tenant_id, cheque_id, step, presentation, undone_date, reason, created_by_membership_id, recorded_at
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6, $7, $8, $9
+)
+`
+
+type InsertChequeCorrectionParams struct {
+	ID           pgtype.UUID
+	TenantID     pgtype.UUID
+	ChequeID     pgtype.UUID
+	Step         string
+	Presentation int32
+	UndoneDate   pgtype.Date
+	Reason       string
+	RecordedBy   pgtype.UUID
+	RecordedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) InsertChequeCorrection(ctx context.Context, arg InsertChequeCorrectionParams) error {
+	_, err := q.db.Exec(ctx, insertChequeCorrection,
+		arg.ID,
+		arg.TenantID,
+		arg.ChequeID,
+		arg.Step,
+		arg.Presentation,
+		arg.UndoneDate,
+		arg.Reason,
+		arg.RecordedBy,
+		arg.RecordedAt,
+	)
+	return err
+}
+
 const listChequeAllocations = `-- name: ListChequeAllocations :many
 SELECT cheque_id, order_id, amount_paise, created_by_membership_id
 FROM   orders.cheque_allocations
@@ -277,6 +313,56 @@ func (q *Queries) ListChequeAllocations(ctx context.Context, arg ListChequeAlloc
 			&i.OrderID,
 			&i.AmountPaise,
 			&i.CreatedByMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChequeCorrections = `-- name: ListChequeCorrections :many
+SELECT cheque_id, step, presentation, undone_date, reason, created_by_membership_id, recorded_at
+FROM orders.cheque_corrections
+WHERE  tenant_id = $1 AND cheque_id = ANY($2::uuid[])
+ORDER  BY cheque_id, recorded_at, id
+`
+
+type ListChequeCorrectionsParams struct {
+	TenantID  pgtype.UUID
+	ChequeIds []pgtype.UUID
+}
+
+type ListChequeCorrectionsRow struct {
+	ChequeID              pgtype.UUID
+	Step                  string
+	Presentation          int32
+	UndoneDate            pgtype.Date
+	Reason                string
+	CreatedByMembershipID pgtype.UUID
+	RecordedAt            pgtype.Timestamptz
+}
+
+func (q *Queries) ListChequeCorrections(ctx context.Context, arg ListChequeCorrectionsParams) ([]ListChequeCorrectionsRow, error) {
+	rows, err := q.db.Query(ctx, listChequeCorrections, arg.TenantID, arg.ChequeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChequeCorrectionsRow
+	for rows.Next() {
+		var i ListChequeCorrectionsRow
+		if err := rows.Scan(
+			&i.ChequeID,
+			&i.Step,
+			&i.Presentation,
+			&i.UndoneDate,
+			&i.Reason,
+			&i.CreatedByMembershipID,
+			&i.RecordedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -134,7 +134,8 @@ CROSS  JOIN LATERAL (
          FROM   orders.credit_notes c
          WHERE  c.tenant_id = i.tenant_id AND c.invoice_id = i.id) cn
 CROSS  JOIN LATERAL (
-         SELECT COALESCE(SUM(w.amount_paise), 0)::bigint AS total
+         -- a reversal takes its write-off back
+         SELECT COALESCE(SUM(CASE WHEN w.reverses_id IS NULL THEN w.amount_paise ELSE -w.amount_paise END), 0)::bigint AS total
          FROM   orders.write_offs w
          WHERE  w.tenant_id = i.tenant_id AND w.order_id = i.order_id) wo
 CROSS  JOIN LATERAL (

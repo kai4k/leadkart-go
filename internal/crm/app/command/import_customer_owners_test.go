@@ -3,6 +3,7 @@ package command_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -182,6 +183,40 @@ type leftMeanwhile struct{ owners }
 
 func (leftMeanwhile) MembersByOwnerKeys(context.Context, tenancy.ID, crmlead.OwnerKeySet) (command.OwnerMatches, error) {
 	return command.OwnerMatches{ByMobile: map[string]string{}, ByEmail: map[string]string{}}, nil
+}
+
+// blindOnce is a directory that names nobody for the first batch it is asked about.
+type blindOnce struct {
+	owners
+	asked bool
+}
+
+func (d *blindOnce) MembersByOwnerKeys(ctx context.Context, tenantID tenancy.ID, keys crmlead.OwnerKeySet) (command.OwnerMatches, error) {
+	if !d.asked {
+		d.asked = true
+		return command.OwnerMatches{}, nil
+	}
+	return d.owners.MembersByOwnerKeys(ctx, tenantID, keys)
+}
+
+// A full batch of customers nobody can be given must not hide the ones waiting behind it.
+func TestClaimOwners_CustomersBehindAnUnclaimableBatchAreStillClaimed(t *testing.T) {
+	t.Parallel()
+	a := uuid.NewString()
+	r := newOwnerRig(owners{})
+	rows := make([]command.ImportCustomerRow, 0, 501)
+	for i := range 501 {
+		row := withOwner(fullCustomer("M"+strconv.Itoa(i)), "", ownEmail)
+		row.Phone = strconv.Itoa(9100000000 + i)
+		rows = append(rows, row)
+	}
+	r.commit(t, uuid.New(), rows...)
+	dir := &blindOnce{owners: owners{a: {Email: ownEmail}}}
+	claim := command.NewClaimOwnersHandler(crmleadtest.InlineTenantUoW{}, r.leads, dir, r.history, func() time.Time { return importAt }, newTestHistoryID, uuid.New)
+
+	out, err := claim.Handle(t.Context(), command.ClaimOwnersCommand{TenantID: importTenant, Members: []string{a}})
+	require.NoError(t, err)
+	require.Len(t, out.Claimed[a], 1)
 }
 
 // failingCommit runs the claim's transaction and then fails to commit it: everything the closure did is

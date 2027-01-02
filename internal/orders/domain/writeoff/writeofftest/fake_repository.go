@@ -21,6 +21,31 @@ var _ writeoff.Repository = (*FakeRepository)(nil)
 // NewFakeRepository returns an empty repository.
 func NewFakeRepository() *FakeRepository { return &FakeRepository{} }
 
+// GetByID finds one write-off and says which row reversed it.
+func (f *FakeRepository) GetByID(_ context.Context, tid tenancy.ID, id writeoff.ID) (*writeoff.WriteOff, error) {
+	var found *writeoff.WriteOff
+	var reversedBy writeoff.ID
+	for _, w := range f.Rows {
+		if w.TenantID() != tid {
+			continue
+		}
+		if w.ID() == id {
+			found = w
+		}
+		if w.ReversesID() == id {
+			reversedBy = w.ID()
+		}
+	}
+	if found == nil {
+		return nil, writeoff.ErrNotFound
+	}
+	return writeoff.UnmarshalFromDB(writeoff.Snapshot{
+		ID: found.ID(), TenantID: tid, OrderID: found.OrderID(), InvoiceID: found.InvoiceID(), NumberSeq: found.NumberSeq(),
+		AmountPaise: found.AmountPaise(), Reason: found.Reason(), ApprovalRequestID: found.ApprovalRequestID(),
+		IssuedBy: found.IssuedBy(), IssuedAt: found.IssuedAt(), ReversesID: found.ReversesID(), ReversedByID: reversedBy,
+	}), nil
+}
+
 // Add appends w.
 func (f *FakeRepository) Add(_ context.Context, w *writeoff.WriteOff) error {
 	f.Rows = append(f.Rows, w)
@@ -61,11 +86,15 @@ func (f *FakeRepository) ListByOrder(_ context.Context, tid tenancy.ID, orderID 
 	return rows, nil
 }
 
-// TotalFor sums an order's write-offs.
+// TotalFor sums an order's write-offs, less their reversals.
 func (f *FakeRepository) TotalFor(orderID string) int64 {
 	var n int64
 	for _, w := range f.Rows {
-		if w.OrderID() == orderID {
+		switch {
+		case w.OrderID() != orderID:
+		case w.ReversesID() != "":
+			n -= w.AmountPaise()
+		default:
 			n += w.AmountPaise()
 		}
 	}

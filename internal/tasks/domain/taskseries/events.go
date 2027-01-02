@@ -17,7 +17,7 @@ type CreatedEvent struct {
 	At         time.Time
 }
 
-// PausedEvent fires when a series is paused.
+// PausedEvent fires when a series is paused; By is "" when a departure paused it.
 type PausedEvent struct {
 	SeriesID ID
 	TenantID tenancy.ID

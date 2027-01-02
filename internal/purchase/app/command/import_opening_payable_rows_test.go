@@ -56,7 +56,7 @@ func TestImportOpeningPayables_ABillAnEarlierChunkTookNamesItsRow(t *testing.T) 
 	require.Equal(t, []bulkimport.State{"created"}, states(free))
 }
 
-// An active supplier that lands takes its GSTIN; an inactive one takes nothing (only live suppliers hold one).
+// A supplier that lands takes its GSTIN, active or not.
 func TestImportSuppliers_AGSTINAnEarlierChunkTookNamesItsRow(t *testing.T) {
 	t.Parallel()
 	r := newImportRig(t)
@@ -65,7 +65,7 @@ func TestImportSuppliers_AGSTINAnEarlierChunkTookNamesItsRow(t *testing.T) {
 	first := r.chunk(t, imp, true, nil, supplierRow("G1", "First", gstin(validGSTIN27), licences(drugLicence, "")))
 	require.Equal(t, []string{value}, first.Rows[0].Takes)
 	inactive := r.chunk(t, imp, true, nil, supplierRow("G0", "Gone", gstin(validGSTIN27), licences(drugLicence, ""), status("Inactive")))
-	require.Empty(t, inactive.Rows[0].Takes)
+	require.Equal(t, []string{value}, inactive.Rows[0].Takes)
 
 	taken := map[string]string{value: "G1"}
 	want := &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: "G1"}

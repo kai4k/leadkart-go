@@ -50,7 +50,18 @@ func TestMatureLeadScanner_LeadsAlreadyRemindedDoNotFillTheWindow(t *testing.T) 
 	require.NoError(t, err)
 	require.NoError(t, f.reminders.Add(ctx, r))
 
-	got, err := adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), 1)
+	got, err := adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), jobs.MatureLeadCandidate{}, 1)
+
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, waiting, got[0].LeadID)
+
+	// A reminder that was sent has been raised all the same.
+	require.NoError(t, f.reminders.UpdateByID(ctx, f.tid, r.ID(), func(x *reminder.Reminder) (bool, error) {
+		return true, x.MarkSent(assignee, f.now.Add(time.Minute))
+	}))
+
+	got, err = adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), jobs.MatureLeadCandidate{}, 1)
 
 	require.NoError(t, err)
 	require.Len(t, got, 1)
@@ -79,7 +90,7 @@ func TestMatureLeadScanner_UsesEachCompanysDays(t *testing.T) {
 	require.NoError(t, adapters.NewLeadSettingsRepository(pool, f.tx).Add(ctx, s))
 	scanner := adapters.NewMatureLeadScannerPG(pool, f.tx)
 	found := func(now time.Time) bool {
-		got, err := scanner.MatureLeads(t.Context(), now, 1000)
+		got, err := scanner.MatureLeads(t.Context(), now, jobs.MatureLeadCandidate{}, 1000)
 		require.NoError(t, err)
 		return slices.ContainsFunc(got, func(c jobs.MatureLeadCandidate) bool { return c.LeadID == crmlead.ID(id) && c.MatureAfterDays == 400 })
 	}

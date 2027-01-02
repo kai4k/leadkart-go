@@ -23,6 +23,7 @@ const (
 	ListIdentityAuditEvents              = "identity.activity"
 	ListIdentityMyAuditEvents            = "identity.my_audit_events"
 	ListIdentityPlatformAccess           = "identity.platform_access"
+	ListIdentityEmployeeDocuments        = "identity.employee_documents"
 	ListIdentityReportingHistory         = "identity.reporting_history"
 	ListIdentityPermissionRequests       = "identity.permission_requests"
 	ListIdentityMyPermissionRequests     = "identity.my_permission_requests"

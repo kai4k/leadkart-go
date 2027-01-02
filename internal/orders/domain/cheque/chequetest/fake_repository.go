@@ -30,7 +30,7 @@ func snapshotOf(c *cheque.Cheque) cheque.Snapshot {
 		AmountPaise: c.AmountPaise(), ChequeDate: c.ChequeDate(), ReceivedOn: c.ReceivedOn(), State: c.State(),
 		Presentations: c.Presentations(), DepositedOn: c.DepositedOn(), ClearedOn: c.ClearedOn(), BouncedOn: c.BouncedOn(),
 		ReturnedOn: c.ReturnedOn(), ReturnedReason: c.ReturnedReason(), Notes: c.Notes(),
-		Allocations: c.Allocations(), Returns: c.Returns(), CreatedBy: c.CreatedBy(), RecordedAt: c.RecordedAt(),
+		Allocations: c.Allocations(), Returns: c.Returns(), Corrections: c.Corrections(), CreatedBy: c.CreatedBy(), RecordedAt: c.RecordedAt(),
 	}
 }
 

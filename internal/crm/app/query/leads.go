@@ -76,8 +76,12 @@ type LeadView struct {
 	// Channel and Campaign say where the lead came from. MergedIntoID is the lead a merged duplicate went
 	// into; ConversionUndo is "pending" while Orders is asked, and the failed reason why it last refused.
 	Channel, Campaign, MergedIntoID, ConversionUndo, ConversionUndoFailedReason string
-	CreatedAt                                                                   time.Time
-	CreatedByMembershipID                                                       string
+	// NextStages is where the stage may be moved by hand (never nil); ConversionUndoUntil the last company
+	// day an undo may be asked for (YYYY-MM-DD, "" when none may).
+	NextStages            []string
+	ConversionUndoUntil   string
+	CreatedAt             time.Time
+	CreatedByMembershipID string
 	// ImportID is the workbook import that created the lead (source imported); "" otherwise.
 	ImportID string
 	// MissingFields is the lead's gaps at any stage (completeness field codes: crmlead), in order;
@@ -99,6 +103,21 @@ func stateName(code string) string {
 		return ""
 	}
 	return s.Name
+}
+
+func nextStagesOf(l *crmlead.CrmLead) []string {
+	next := []string{}
+	for _, s := range l.Stage().Next() {
+		next = append(next, s.String())
+	}
+	return next
+}
+
+func undoUntilOf(l *crmlead.CrmLead) string {
+	if d := l.ConversionUndoUntil(); !d.IsZero() {
+		return d.Format(time.DateOnly)
+	}
+	return ""
 }
 
 // projectLead maps the write aggregate to the flat read View. This is
@@ -167,6 +186,8 @@ func projectLead(l *crmlead.CrmLead) LeadView {
 		MergedIntoID:               l.MergedInto().String(),
 		ConversionUndo:             conversionUndoOf(l),
 		ConversionUndoFailedReason: l.ConversionUndoFailedReason(),
+		NextStages:                 nextStagesOf(l),
+		ConversionUndoUntil:        undoUntilOf(l),
 		CreatedAt:                  l.CreatedAt(),
 		CreatedByMembershipID:      l.CreatedByMembershipID(),
 		ImportID:                   l.ImportID(),

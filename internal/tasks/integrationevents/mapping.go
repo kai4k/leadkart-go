@@ -237,11 +237,17 @@ func FromDomainEvent(d any) (Event, error) {
 		}, nil
 
 	case taskseries.PausedEvent:
-		ids, err := parseUUIDs("series_id", e.SeriesID.String(), "tenant_id", e.TenantID.String(), "actor_membership_id", e.By)
+		ids, err := parseUUIDs("series_id", e.SeriesID.String(), "tenant_id", e.TenantID.String())
 		if err != nil {
 			return nil, err
 		}
-		return TaskSeriesPausedV1{SeriesID: ids[0], TenantIDClaim: ids[1], ActorMembershipID: ids[2], OccurredAtUTC: e.At.UTC()}, nil
+		var actor uuid.UUID
+		if e.By != "" {
+			if actor, err = parseUUID("actor_membership_id", e.By); err != nil {
+				return nil, err
+			}
+		}
+		return TaskSeriesPausedV1{SeriesID: ids[0], TenantIDClaim: ids[1], ActorMembershipID: actor, OccurredAtUTC: e.At.UTC()}, nil
 
 	case taskseries.ResumedEvent:
 		ids, err := parseUUIDs("series_id", e.SeriesID.String(), "tenant_id", e.TenantID.String(), "actor_membership_id", e.By)

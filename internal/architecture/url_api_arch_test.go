@@ -312,6 +312,7 @@ func checkRoutesUsePluralNouns(t *testing.T, root, ext string) []finding {
 		"reject":            true,
 		"approve":           true,
 		"cancel":            true,
+		"close":             true, // verb sub-action: closing a campaign (POST …/campaigns/{campaignId}/close), like cancel
 		"deny":              true,
 		"sent":              true, // CRM Reminder mark-sent state-transition sub-action (ADR 0060 + BRD §4.6)
 		// CRM lead-aggregate state-transition sub-actions per Stripe canon
@@ -594,6 +595,10 @@ func checkPathParamNamingCanonical(t *testing.T, root, ext string) []finding {
 			// context is obvious (e.g. nested /unverified-contacts/{id} is
 			// unambiguous within the platform sub-resource).
 			if name == "id" {
+				continue
+			}
+			// A web form is addressed by the public key a company prints into its own site, not by an id.
+			if name == "formKey" {
 				continue
 			}
 			out = append(out, finding{k, fmt.Sprintf("%s — {%s} should be camelCase + Id suffix", k, name)})

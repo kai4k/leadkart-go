@@ -269,8 +269,8 @@ type ordersTargetsPermissions struct{ Manage string }
 type ordersDiscountsPermissions struct{ Approve string }
 
 // ordersWriteOffsPermissions: Manage = post a write-off of an unpaid balance (within the caller's
-// limit, else it asks); Approve = decide a write-off request. Approve is money, so it is in the
-// Administrator tier's must-hold set.
+// limit, else it asks); Approve = decide a write-off request, and credit a return against an opening bill.
+// Approve is money, so it is in the Administrator tier's must-hold set.
 type ordersWriteOffsPermissions struct{ Manage, Approve string }
 
 // ordersCreditPermissions cover a customer's credit terms: Manage = move an invoice's due date

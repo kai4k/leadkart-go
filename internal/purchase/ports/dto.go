@@ -263,7 +263,7 @@ type POLineRequest struct {
 	RatePaise  int64  `json:"rate_paise"`
 }
 
-// PurchaseOrderRequest is the body of POST /orders and PATCH /orders/{id} (a draft is edited whole).
+// PurchaseOrderRequest is the body of POST /orders.
 type PurchaseOrderRequest struct {
 	SupplierID string          `json:"supplier_id"`
 	ExpectedOn string          `json:"expected_on"`
@@ -271,10 +271,27 @@ type PurchaseOrderRequest struct {
 	Lines      []POLineRequest `json:"lines"`
 }
 
+// PurchaseOrderEditRequest is the body of PATCH /orders/{id}: a draft is edited whole, over the version read.
+type PurchaseOrderEditRequest struct {
+	PurchaseOrderRequest
+	ExpectedVersion *int64 `json:"expected_version"`
+}
+
 // ReasonRequest is the body of the routes that take only why: an order's cancel and short-close, a credit
 // application's reversal and a payment's cancellation.
 type ReasonRequest struct {
 	Reason string `json:"reason"`
+}
+
+// BillVersionRequest names the bill as the caller read it.
+type BillVersionRequest struct {
+	Version *int64 `json:"version"`
+}
+
+// ReviseBillRequest is the body of PUT /bills/{id}: the bill entered again, and the version edited.
+type ReviseBillRequest struct {
+	BillRequest
+	BillVersionRequest
 }
 
 // ----- goods receipts ------------------------------------------------------------------
@@ -695,18 +712,23 @@ type DebitNoteLineDto struct {
 
 // DebitNoteDto is the wire shape of a debit note.
 type DebitNoteDto struct {
-	ID                string             `json:"id"`
-	Number            string             `json:"number"`
-	SupplierID        string             `json:"supplier_id"`
-	SupplierName      string             `json:"supplier_name"`
-	BillID            string             `json:"bill_id,omitzero"`
-	Reason            string             `json:"reason"`
-	SupplierCreditRef string             `json:"supplier_credit_ref"`
-	Lines             []DebitNoteLineDto `json:"lines"`
-	TaxablePaise      int64              `json:"taxable_paise"`
-	CGSTPaise         int64              `json:"cgst_paise"`
-	SGSTPaise         int64              `json:"sgst_paise"`
-	IGSTPaise         int64              `json:"igst_paise"`
+	ID                string `json:"id"`
+	Number            string `json:"number"`
+	SupplierID        string `json:"supplier_id"`
+	SupplierName      string `json:"supplier_name"`
+	BillID            string `json:"bill_id,omitzero"`
+	Reason            string `json:"reason"`
+	SupplierCreditRef string `json:"supplier_credit_ref"`
+	// SupplierCreditDate and SupplierCreditPaise are the supplier's own credit note, once recorded.
+	SupplierCreditDate  *string            `json:"supplier_credit_date,omitzero"`
+	SupplierCreditPaise int64              `json:"supplier_credit_paise,omitzero"`
+	NoteDate            string             `json:"note_date"`
+	ReasonText          string             `json:"reason_text"`
+	Lines               []DebitNoteLineDto `json:"lines"`
+	TaxablePaise        int64              `json:"taxable_paise"`
+	CGSTPaise           int64              `json:"cgst_paise"`
+	SGSTPaise           int64              `json:"sgst_paise"`
+	IGSTPaise           int64              `json:"igst_paise"`
 	// RoundOffPaise is the bill's invoice round-off, on the note that debits its last units (else 0); signed, inside AmountPaise.
 	RoundOffPaise int64 `json:"round_off_paise"`
 	AmountPaise   int64 `json:"amount_paise"`
@@ -718,6 +740,9 @@ type DebitNoteDto struct {
 	Status  string               `json:"status"`
 	Stalled bool                 `json:"stalled"`
 	Failure *DebitNoteFailureDto `json:"failure,omitzero"`
+	// CancelledAt and CancelReason are set on a cancelled note, which stays listed.
+	CancelledAt  *time.Time `json:"cancelled_at,omitzero"`
+	CancelReason string     `json:"cancel_reason,omitzero"`
 }
 
 // DebitNoteFailureDto is why Inventory refused to send a note's goods back: the code and the batch it named.
@@ -749,6 +774,7 @@ type DebitNoteRowDto struct {
 	Reason            string               `json:"reason"`
 	SupplierCreditRef string               `json:"supplier_credit_ref"`
 	AmountPaise       int64                `json:"amount_paise"`
+	NoteDate          string               `json:"note_date"`
 	CreatedAt         time.Time            `json:"created_at"`
 	Status            string               `json:"status"`
 	Stalled           bool                 `json:"stalled"`
@@ -758,15 +784,21 @@ type DebitNoteRowDto struct {
 // DebitNoteRequest is the body of POST /debit-notes. An expired or damaged note names the batch of each
 // line; a short or rate_difference note names a bill and its lines (no stock lines).
 type DebitNoteRequest struct {
-	SupplierID string                 `json:"supplier_id"`
-	BillID     string                 `json:"bill_id"`
-	Reason     string                 `json:"reason"`
+	SupplierID string `json:"supplier_id"`
+	BillID     string `json:"bill_id"`
+	Reason     string `json:"reason"`
+	// NoteDate is the day the note is dated, today when left out; never before the bill's date.
+	NoteDate   string                 `json:"note_date,omitzero"`
+	ReasonText string                 `json:"reason_text,omitzero"`
 	Lines      []DebitNoteLineRequest `json:"lines"`
 }
 
-// CreditNoteRequest is the body of POST /debit-notes/{id}/credit-note.
+// CreditNoteRequest is the body of POST /debit-notes/{id}/credit-notes: the supplier's credit note, sent
+// again to correct it.
 type CreditNoteRequest struct {
 	SupplierCreditRef string `json:"supplier_credit_ref"`
+	CreditNoteDate    string `json:"credit_note_date"`
+	AmountPaise       int64  `json:"amount_paise"`
 }
 
 // ----- job work ------------------------------------------------------------------------------
@@ -808,6 +840,9 @@ type ChallanReceiptDto struct {
 	FGDescription   string                  `json:"fg_description"`
 	FGQty           int64                   `json:"fg_qty"`
 	GRNID           string                  `json:"grn_id,omitzero"`
+	// CancelledAt is set once the receipt was cancelled: it stays listed and counts nowhere.
+	CancelledAt  *time.Time `json:"cancelled_at"`
+	CancelReason string     `json:"cancel_reason"`
 }
 
 // ChallanDto is the wire shape of a job-work challan.
@@ -826,6 +861,9 @@ type ChallanDto struct {
 	Version       int64               `json:"version"`
 	CreatedAt     time.Time           `json:"created_at"`
 	UpdatedAt     time.Time           `json:"updated_at"`
+	// CancelledAt is set once the challan was cancelled; null while it stands.
+	CancelledAt  *time.Time `json:"cancelled_at"`
+	CancelReason string     `json:"cancel_reason"`
 }
 
 // ChallanRowDto is one line of the challan list.
@@ -879,6 +917,7 @@ type BalanceDto struct {
 	QtySent           int64   `json:"qty_sent"`
 	QtyReturned       int64   `json:"qty_returned"`
 	QtyConsumed       int64   `json:"qty_consumed"`
+	QtyLost           int64   `json:"qty_lost"`
 	Balance           int64   `json:"balance"`
 	OldestChallanDate *string `json:"oldest_challan_date,omitzero"`
 }
@@ -886,6 +925,8 @@ type BalanceDto struct {
 // BalancesResponse is the answer of GET /job-work/balances.
 type BalancesResponse struct {
 	Items []BalanceDto `json:"items"`
+	// Truncated: more balances exist than the list holds; filter by job worker.
+	Truncated bool `json:"truncated"`
 }
 
 // Itc04SentDto is one row of ITC-04 table 4 (goods sent to a job worker).

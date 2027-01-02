@@ -5,10 +5,14 @@
 package ports_test
 
 import (
+	"github.com/leadkart/leadkart-go/internal/home/app/query"
+	"github.com/stretchr/testify/assert"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
+	"path"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -91,4 +95,45 @@ func homeSpecRoutes(t *testing.T, path string) []string {
 		}
 	}
 	return out
+}
+
+// A field Go always sends is required in the contract, so a client types it as present and needs no default.
+func TestArch_HomeWidgetFieldsAreRequiredInTheSpec(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../../api/openapi.yaml")
+	require.NoError(t, err)
+	var spec map[string]any
+	require.NoError(t, yaml.Unmarshal(raw, &spec))
+	schemas := spec["components"].(map[string]any)["schemas"].(map[string]any)
+
+	var walk func(at string, typ reflect.Type, schema map[string]any)
+	walk = func(at string, typ reflect.Type, schema map[string]any) {
+		if ref, ok := schema["$ref"].(string); ok {
+			schema = schemas[path.Base(ref)].(map[string]any)
+		}
+		switch typ.Kind() {
+		case reflect.Pointer:
+			walk(at, typ.Elem(), schema)
+		case reflect.Slice:
+			if items, ok := schema["items"].(map[string]any); ok {
+				walk(at+"[]", typ.Elem(), items)
+			}
+		case reflect.Struct:
+			props, _ := schema["properties"].(map[string]any)
+			required, _ := schema["required"].([]any)
+			for f := range typ.Fields() {
+				name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+				prop, ok := props[name].(map[string]any)
+				if !assert.True(t, ok, "%s.%s is not in the spec", at, name) {
+					continue
+				}
+				if !strings.Contains(opts, "omit") {
+					assert.Contains(t, required, name, "%s.%s is always sent", at, name)
+				}
+				walk(at+"."+name, f.Type, prop)
+			}
+		}
+	}
+	summary := schemas["HomeSummary"].(map[string]any)["properties"].(map[string]any)
+	walk("widgets", reflect.TypeFor[query.Widgets](), summary["widgets"].(map[string]any))
 }

@@ -15,6 +15,7 @@ package crmlead
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -709,7 +710,7 @@ func (l *CrmLead) ChangeStageInBatch(newStage Stage, changedBy, reason, batchID 
 	if l.stage == newStage {
 		return nil // idempotent no-op
 	}
-	if !canAdvance(l.stage, newStage) {
+	if !slices.Contains(l.stage.Next(), newStage) {
 		return fmt.Errorf("%w: cannot transition %s → %s", ErrInvalid, l.stage, newStage)
 	}
 	if now.IsZero() {

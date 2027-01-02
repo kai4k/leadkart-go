@@ -149,7 +149,11 @@ func checkIdempotencyOnMutationEndpoints(t *testing.T, root, ext string) []findi
 		t.Fatal("openapi.yaml has no paths object")
 	}
 
-	exempt := map[string]bool{}
+	exempt := map[string]bool{
+		// The public enquiry form takes no duplicate protection (owner decision 2027-01-02): a stranger's
+		// browser sends it, and the route is rate limited.
+		"POST /api/v1/crm/web-forms/{formKey}/enquiries": true,
+	}
 
 	var out []finding
 	for pathKey, raw := range paths {

@@ -246,6 +246,9 @@ func (h InvoiceOrderHandler) check(ctx context.Context, cmd InvoiceOrderCommand,
 	if err := quotation.CheckInvoiceParties(seller, buyer); err != nil {
 		return parties{}, err
 	}
+	if err := o.TaxBasis().CheckStates(seller, buyer); err != nil {
+		return parties{}, err
+	}
 	if len(block.Licences) == 0 {
 		return parties{}, &completeness.MissingError{
 			Kind: completeness.KindCompany, RecordID: cmd.TenantID.String(), RecordName: block.LegalName,

@@ -30,3 +30,23 @@ type Received struct {
 }
 
 func (Received) isJobWorkEvent() {}
+
+// Cancelled — a challan was cancelled: the material never left.
+type Cancelled struct {
+	ChallanID   ID
+	TenantID    tenancy.ID
+	JobWorkerID string
+	At          time.Time
+}
+
+func (Cancelled) isJobWorkEvent() {}
+
+// ReceiptCancelled — a receipt was cancelled: its quantities are with the job worker again.
+type ReceiptCancelled struct {
+	ChallanID   ID
+	TenantID    tenancy.ID
+	JobWorkerID string
+	At          time.Time
+}
+
+func (ReceiptCancelled) isJobWorkEvent() {}

@@ -5,6 +5,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/authn"
@@ -28,6 +29,8 @@ const ITC04ExportRoute = exportfiles.ITC04Route
 //	GET  /api/v1/purchase/job-work-challans                       list (keyset; ?open=true&job_worker_id=)
 //	GET  /api/v1/purchase/job-work-challans/{challanId}           read
 //	POST /api/v1/purchase/job-work-challans/{challanId}/receipts  book a receipt against a challan
+//	POST /api/v1/purchase/job-work-challans/{challanId}/cancellations  cancel a challan nothing came back on
+//	POST /api/v1/purchase/job-work-challans/{challanId}/receipts/{receiptId}/cancellations  cancel a receipt
 //	GET  /api/v1/purchase/job-work-balances                       what is with each job worker, per material
 //	GET  /api/v1/purchase/job-work-returns                        the ITC-04 return of a period (?from=&to=)
 //	POST /api/v1/purchase/job-work-returns/export                 ask for one ITC-04 table as CSV (?from=&to=&table=4|5A)
@@ -39,6 +42,8 @@ func (s server) jobWorkRoutes(mux *http.ServeMux, verifier authn.Verifier, valid
 	mux.Handle("GET /api/v1/purchase/job-work-challans", read(http.HandlerFunc(s.listChallans)))
 	mux.Handle("GET /api/v1/purchase/job-work-challans/{challanId}", read(http.HandlerFunc(s.getChallan)))
 	mux.Handle("POST /api/v1/purchase/job-work-challans/{challanId}/receipts", manage(http.HandlerFunc(s.receiveJobWork)))
+	mux.Handle("POST /api/v1/purchase/job-work-challans/{challanId}/cancellations", manage(http.HandlerFunc(s.cancelChallan)))
+	mux.Handle("POST /api/v1/purchase/job-work-challans/{challanId}/receipts/{receiptId}/cancellations", manage(http.HandlerFunc(s.cancelChallanReceipt)))
 	mux.Handle("GET /api/v1/purchase/job-work-balances", read(http.HandlerFunc(s.jobWorkBalances)))
 	mux.Handle("GET /api/v1/purchase/job-work-returns", read(http.HandlerFunc(s.itc04)))
 	export := authn.RequirePermission(verifier, validator, p.Export)
@@ -143,6 +148,47 @@ func (s server) receiveJobWork(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s server) cancelChallan(w http.ResponseWriter, r *http.Request) {
+	actor, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "challanId")
+	if !ok {
+		return
+	}
+	var req ReasonRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	err := s.a.Commands.CancelJobWork.Handle(r.Context(), command.CancelJobWorkCommand{TenantID: tid, Actor: actor, ChallanID: jobwork.ID(id), Reason: req.Reason})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.JobWork.Read, "cancel job work", err, func(ctx context.Context) (ChallanDto, error) {
+		return s.readChallan(ctx, tid, id)
+	})
+}
+
+func (s server) cancelChallanReceipt(w http.ResponseWriter, r *http.Request) {
+	actor, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "challanId")
+	if !ok {
+		return
+	}
+	// a receipt is named by its number on the challan; anything else is no receipt of it
+	receiptNo, _ := strconv.Atoi(r.PathValue("receiptId"))
+	var req ReasonRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	err := s.a.Commands.CancelJobWorkReceipt.Handle(r.Context(), command.CancelJobWorkReceiptCommand{TenantID: tid, Actor: actor, ChallanID: jobwork.ID(id),
+		ReceiptNo: receiptNo, Reason: req.Reason})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.JobWork.Read, "cancel job work receipt", err, func(ctx context.Context) (ChallanDto, error) {
+		return s.readChallan(ctx, tid, id)
+	})
+}
+
 func (s server) listChallans(w http.ResponseWriter, r *http.Request) {
 	q, ok := s.jobWorkChallansListRequest(w, r)
 	if !ok {
@@ -188,16 +234,16 @@ func (s server) jobWorkBalances(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := s.a.Queries.JobWorkBalances.Handle(r.Context(), query.JobWorkBalancesQuery{TenantID: tid, JobWorker: worker})
+	got, err := s.a.Queries.JobWorkBalances.Handle(r.Context(), query.JobWorkBalancesQuery{TenantID: tid, JobWorker: worker})
 	if err != nil {
 		s.fail(w, r, err, "job-work balances")
 		return
 	}
-	out := make([]BalanceDto, 0, len(rows))
-	for _, b := range rows {
+	out := make([]BalanceDto, 0, len(got.Rows))
+	for _, b := range got.Rows {
 		out = append(out, balanceDto(b))
 	}
-	writeOK(w, BalancesResponse{Items: out})
+	writeOK(w, BalancesResponse{Items: out, Truncated: got.Truncated})
 }
 
 // itc04 answers the ITC-04 return of a period, as JSON or as CSV (one file with a table column, the

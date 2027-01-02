@@ -29,6 +29,13 @@ var _ payment.Repository = (*FakeRepository)(nil)
 // (tenant_id, external_reference) invariant when ExternalReference is
 // non-empty.
 func (r *FakeRepository) Add(_ context.Context, p *payment.Payment) error {
+	if of := p.ReversesPaymentID(); !of.IsZero() {
+		for _, existing := range r.Store {
+			if existing.TenantID() == p.TenantID() && existing.ReversesPaymentID() == of {
+				return payment.ErrAlreadyReversed
+			}
+		}
+	}
 	if ref := p.ExternalReference(); ref != "" {
 		for _, existing := range r.Store {
 			if existing.TenantID() == p.TenantID() && existing.ExternalReference() == ref {

@@ -50,7 +50,7 @@ func NewCreateSupplierHandler(suppliers supplier.Repository, now func() time.Tim
 }
 
 // Handle creates the supplier. supplier.ErrInvalid / ErrLicenceRequired on a bad input;
-// supplier.ErrGSTINTaken when a live supplier already has the GSTIN.
+// supplier.ErrGSTINTaken when a supplier already has the GSTIN.
 func (h CreateSupplierHandler) Handle(ctx context.Context, cmd CreateSupplierCommand) (CreateSupplierResult, error) {
 	if err := requireTenant("create supplier", cmd.TenantID); err != nil {
 		return CreateSupplierResult{}, err
@@ -68,22 +68,22 @@ func (h CreateSupplierHandler) Handle(ctx context.Context, cmd CreateSupplierCom
 	return CreateSupplierResult{SupplierID: s.ID()}, nil
 }
 
-// refuseTakenGSTIN is the rule "one live supplier per GSTIN" ([supplier.GSTINClashes], the rule an import
-// judges its rows by) for a supplier about to be live: [supplier.ErrGSTINTaken] when another live supplier
+// refuseTakenGSTIN is the rule "one supplier per GSTIN" ([supplier.GSTINClashes], the rule an import
+// judges its rows by) for a supplier about to be live: [supplier.ErrGSTINTaken] when another supplier
 // of the company holds its GSTIN. The unique index stays the backstop for two writes racing.
 func refuseTakenGSTIN(ctx context.Context, suppliers supplier.Repository, s *supplier.Supplier) error {
 	g := s.Details().GSTIN
-	if g == "" || !s.IsActive() {
+	if g == "" {
 		return nil
 	}
-	live, err := suppliers.ListLiveGSTINs(ctx, s.TenantID(), []string{g})
+	live, err := suppliers.ListGSTINHolders(ctx, s.TenantID(), []string{g})
 	if err != nil {
-		return fmt.Errorf("supplier live gstins: %w", err)
+		return fmt.Errorf("supplier gstins: %w", err)
 	}
 	if id, ok := live[g]; ok && id == s.ID() { // the supplier itself is not its own clash
 		delete(live, g)
 	}
-	if _, clash := supplier.GSTINClashes([]supplier.Draft{{GSTIN: g, Active: true}}, live)[0]; clash {
+	if _, clash := supplier.GSTINClashes([]supplier.Draft{{GSTIN: g}}, live)[0]; clash {
 		return supplier.ErrGSTINTaken
 	}
 	return nil
@@ -132,7 +132,7 @@ func (h ChangeSupplierHandler) Handle(ctx context.Context, cmd ChangeSupplierCom
 	if err := requireTenant("change supplier", cmd.TenantID); err != nil {
 		return ChangeSupplierResult{}, err
 	}
-	live, err := h.liveGSTINs(ctx, cmd)
+	live, err := h.gstinHolders(ctx, cmd)
 	if err != nil {
 		return ChangeSupplierResult{}, err
 	}
@@ -157,10 +157,10 @@ func (h ChangeSupplierHandler) Handle(ctx context.Context, cmd ChangeSupplierCom
 	return ChangeSupplierResult{}, err
 }
 
-// liveGSTINs reads, before the supplier's row is locked, the live supplier that holds the GSTIN this change
+// liveGSTINs reads, before the supplier's row is locked, the supplier that holds the GSTIN this change
 // would leave on the supplier ([supplier.GSTINClashes]'s input); the closure under the lock only judges. nil
 // for a change that leaves no GSTIN to judge. The unique index stays the backstop for a race.
-func (h ChangeSupplierHandler) liveGSTINs(ctx context.Context, cmd ChangeSupplierCommand) (map[string]supplier.ID, error) {
+func (h ChangeSupplierHandler) gstinHolders(ctx context.Context, cmd ChangeSupplierCommand) (map[string]supplier.ID, error) {
 	var g string
 	if cmd.Change != SupplierDeactivate {
 		s, err := h.suppliers.GetByID(ctx, cmd.TenantID, cmd.SupplierID)
@@ -176,15 +176,15 @@ func (h ChangeSupplierHandler) liveGSTINs(ctx context.Context, cmd ChangeSupplie
 	if g == "" {
 		return map[string]supplier.ID{}, nil
 	}
-	live, err := h.suppliers.ListLiveGSTINs(ctx, cmd.TenantID, []string{g})
+	live, err := h.suppliers.ListGSTINHolders(ctx, cmd.TenantID, []string{g})
 	if err != nil {
-		return nil, fmt.Errorf("supplier live gstins: %w", err)
+		return nil, fmt.Errorf("supplier gstins: %w", err)
 	}
 	return live, nil
 }
 
 // gstinClash is the pure judgement under the lock: [supplier.ErrGSTINTaken] when another supplier of live
-// holds the GSTIN s now carries as an active supplier (s itself is not its own clash).
+// holds the GSTIN s now carries (s itself is not its own clash).
 func gstinClash(s *supplier.Supplier, live map[string]supplier.ID) error {
 	others := make(map[string]supplier.ID, len(live))
 	for g, id := range live {
@@ -192,7 +192,7 @@ func gstinClash(s *supplier.Supplier, live map[string]supplier.ID) error {
 			others[g] = id
 		}
 	}
-	d := []supplier.Draft{{GSTIN: s.Details().GSTIN, Active: s.IsActive()}}
+	d := []supplier.Draft{{GSTIN: s.Details().GSTIN}}
 	if _, clash := supplier.GSTINClashes(d, others)[0]; clash {
 		return supplier.ErrGSTINTaken
 	}

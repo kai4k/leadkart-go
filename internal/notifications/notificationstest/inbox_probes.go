@@ -28,7 +28,7 @@ func CountOfCategory(ctx context.Context, tx pgx.Tx, tenantID tenancy.ID, recipi
 		return 0, err
 	}
 	rows, err := db.New(tx).ListNotificationsForRecipientPage(ctx, db.ListNotificationsForRecipientPageParams{
-		TenantID: tid, RecipientMembershipID: rid, CategoryFilter: category,
+		TenantID: tid, RecipientMembershipID: rid, CategoryFilter: []string{category},
 		CursorCreatedAt: pgconv.PgTimestampAfterAll(),
 		CursorID:        pgtype.UUID{Bytes: [16]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, Valid: true},
 		Limit:           100,

@@ -534,6 +534,8 @@ type PaymentDto struct {
 	AmountPaise       int64     `json:"amount_paise"`
 	ExternalReference string    `json:"external_reference,omitzero"`
 	ReceivedAt        time.Time `json:"received_at"`
+	// ReversesPaymentID is the payment this one takes back.
+	ReversesPaymentID string `json:"reverses_payment_id,omitzero"`
 }
 
 // ListPaymentsResponse wraps the payments list.
@@ -805,6 +807,21 @@ type ChequeReturnDto struct {
 	ComplaintFiledOn    *string `json:"complaint_filed_on"`
 }
 
+// ChequeCorrectionDto is one step of a cheque taken back.
+type ChequeCorrectionDto struct {
+	Step                  string `json:"step"`
+	Presentation          int    `json:"presentation"`
+	UndoneDate            string `json:"undone_date"`
+	Reason                string `json:"reason"`
+	CorrectedByMembership string `json:"corrected_by_membership_id"`
+	CorrectedAt           string `json:"corrected_at"`
+}
+
+// UndoChequeStepRequest takes back a deposit, clearance or settlement.
+type UndoChequeStepRequest struct {
+	Reason string `json:"reason"`
+}
+
 // ChequeLegalDto is the Section 138 NI Act clock of the latest bounce, derived on read.
 type ChequeLegalDto struct {
 	Stage          string  `json:"stage"`
@@ -845,6 +862,7 @@ type ChequeDto struct {
 	UnallocatedPaise int64                 `json:"unallocated_paise"`
 	Allocations      []ChequeAllocationDto `json:"allocations"`
 	Returns          []ChequeReturnDto     `json:"returns"`
+	Corrections      []ChequeCorrectionDto `json:"corrections"`
 	Legal            *ChequeLegalDto       `json:"legal"`
 }
 
@@ -957,6 +975,15 @@ type CreditNoteDto struct {
 	AmountPaise       int64               `json:"amount_paise"`
 	Lines             []CreditNoteLineDto `json:"lines"`
 	IssuedAt          time.Time           `json:"issued_at"`
+	// Restock is set on a note that takes goods back.
+	Restock *CreditNoteRestockDto `json:"restock,omitzero"`
+}
+
+// CreditNoteRestockDto is the wait for Inventory to receive a note's returned goods; Stalled offers "Try again".
+type CreditNoteRestockDto struct {
+	RequestedAt time.Time `json:"requested_at"`
+	RestockedAt time.Time `json:"restocked_at,omitzero"`
+	Stalled     bool      `json:"stalled"`
 }
 
 // CreditNoteDetailDto is one credit note read by id, with the document it is against.
@@ -988,11 +1015,13 @@ type CreditNoteLineDto struct {
 	Returns []CreditNoteReturnDto `json:"returns"`
 }
 
-// CreditNoteReturnDto is units of one batch taken back; condition is saleable, expired or damaged.
+// CreditNoteReturnDto is units of one batch taken back; condition is saleable, expired or damaged. Free says they
+// were given free: they come back as stock only, with no value and no tax.
 type CreditNoteReturnDto struct {
 	BatchID   string `json:"batch_id"`
 	Qty       int64  `json:"qty"`
 	Condition string `json:"condition"`
+	Free      bool   `json:"free,omitzero"`
 }
 
 // ListCreditNotesResponse wraps the credit notes of an order, oldest first.
@@ -1027,13 +1056,17 @@ type MintOpeningCreditNoteRequest struct {
 	Lines  []MintOpeningCreditNoteLineRequest `json:"lines"`
 }
 
-// MintOpeningCreditNoteLineRequest is one batch taken back and the taxable value credited per unit.
+// MintOpeningCreditNoteLineRequest is one batch taken back, the taxable value credited per unit and the GST rate the
+// old bill charged.
 type MintOpeningCreditNoteLineRequest struct {
 	ProductID        string `json:"product_id"`
 	BatchID          string `json:"batch_id"`
 	Qty              int64  `json:"qty"`
 	Condition        string `json:"condition"`
 	UnitTaxablePaise int64  `json:"unit_taxable_paise"`
+	GSTRateBps       *int32 `json:"gst_rate_bps"`
+	// Free units come back with no unit value.
+	Free bool `json:"free,omitzero"`
 }
 
 // ----- Write-offs and approvals -----------------------------------------------
@@ -1050,6 +1083,11 @@ type PostWriteOffResponse struct {
 	Status string `json:"status"`
 }
 
+// ReverseWriteOffRequest is the body for POST /orders/orders/{orderId}/write-offs/{writeOffId}/reversals.
+type ReverseWriteOffRequest struct {
+	Reason string `json:"reason"`
+}
+
 // WriteOffDto is one write-off of an order.
 type WriteOffDto struct {
 	ID                string    `json:"id"`
@@ -1060,6 +1098,9 @@ type WriteOffDto struct {
 	Reason            string    `json:"reason"`
 	ApprovalRequestID string    `json:"approval_request_id,omitzero"`
 	IssuedAt          time.Time `json:"issued_at"`
+	// ReversesID is set on a reversal; ReversedByID on a write-off that has been taken back.
+	ReversesID   string `json:"reverses_id,omitzero"`
+	ReversedByID string `json:"reversed_by_id,omitzero"`
 }
 
 // ListWriteOffsResponse is the keyset envelope of an order's write-offs, oldest first.

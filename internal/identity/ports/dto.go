@@ -244,6 +244,9 @@ type SearchResponse struct {
 	Persons    []SearchPersonHit `json:"persons"`
 	Tenants    []SearchTenantHit `json:"tenants"`
 	HasPartial bool              `json:"has_partial"`
+	// PersonsHasMore and TenantsHasMore: the category matched more than `limit`.
+	PersonsHasMore bool `json:"persons_has_more"`
+	TenantsHasMore bool `json:"tenants_has_more"`
 }
 
 // SearchPersonHit is one persons-category match.
@@ -726,6 +729,9 @@ type ImpersonationSessionDto struct {
 	Reason            string    `json:"reason"`
 	CreatedAt         time.Time `json:"created_at"`
 	ExpiresAt         time.Time `json:"expires_at"`
+	// ExpiresInSeconds is what is left by the server's clock, so a client with a
+	// wrong or sleeping clock need not compare ExpiresAt with its own.
+	ExpiresInSeconds int64 `json:"expires_in_seconds"`
 }
 
 // ListImpersonationSessionsResponse — GET .../impersonation/sessions.
@@ -1019,9 +1025,9 @@ type PermissionRequestDto struct {
 	ExpiresAt   time.Time `json:"expires_at,omitzero"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
-	// CanApprove is present only on the approver queue (GET ...?role=approver):
-	// whether the caller may approve the request as asked. Every listed request
-	// may be denied; approve succeeds iff can_approve is true.
+	// CanApprove is present on the approver queue (GET ...?role=approver) and on
+	// one request's read: whether the caller may approve it as asked. Approve
+	// succeeds iff can_approve is true.
 	CanApprove *bool `json:"can_approve,omitzero" optional:"true"`
 }
 

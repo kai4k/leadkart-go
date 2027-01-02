@@ -1,8 +1,10 @@
 package creditnote
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
@@ -23,8 +25,8 @@ import (
 type LineRequest struct {
 	// Line is the invoice line's position (0-based, the order of the invoice's items).
 	Line int
-	// TaxablePaise is the taxable value credited on it, before tax; positive, or zero to value Returns at the line's
-	// own rate.
+	// TaxablePaise is the taxable value credited on it, before tax: positive on a price correction, zero with Returns,
+	// whose value is the units' own.
 	TaxablePaise int64
 	// Returns are the units that came back, by batch; empty for a price correction.
 	Returns []Return
@@ -42,6 +44,10 @@ type Line struct {
 	TaxablePaise int64
 	Tax          quotation.Tax
 	Returns      []Return
+	// Units are the packs, free ones included, the line takes back from the invoice (GSTR-1 table 12); 0 on a price
+	// correction. BilledUnits are the billed ones among them (what the seller's sale shrinks by).
+	Units       int64
+	BilledUnits int64
 }
 
 // Credit is the money of a credit note: its lines, their taxable value and tax by head, the round-off
@@ -127,10 +133,18 @@ func Price(inv *invoice.Invoice, existing []*CreditNote, asks []LineRequest, rul
 		}
 		seen[a.Line] = true
 		l := left[a.Line]
+		var units, billed int64
 		if len(a.Returns) > 0 {
-			if a.TaxablePaise, err = priceReturns(i, l, existing, a); err != nil {
+			if a.TaxablePaise != 0 {
+				return Credit{}, &LineError{Index: i, Err: fmt.Errorf("%w: line %d: returned units carry their own value, none is typed beside them", ErrInvalid, a.Line)}
+			}
+			before, now, free, err := checkReturns(i, l.item, a.Line, existing, a.Returns)
+			if err != nil {
 				return Credit{}, err
 			}
+			// Zero once price corrections have used up the line: the goods still come back.
+			a.TaxablePaise = min(returnValue(l.full, int64(l.item.Quantity), before, now), l.taxable)
+			units, billed = now+free, now
 		}
 		if a.TaxablePaise > l.taxable {
 			return Credit{}, &LineError{Index: i, Err: fmt.Errorf("%w: line %d has %d paise of taxable value left to credit, %d asked", ErrExceedsInvoice, a.Line, l.taxable, a.TaxablePaise)}
@@ -148,7 +162,7 @@ func Price(inv *invoice.Invoice, existing []*CreditNote, asks []LineRequest, rul
 		}
 		out.Lines = append(out.Lines, Line{
 			Line: a.Line, ProductID: l.item.ProductID, HSN: strings.TrimSpace(l.item.HSN), GSTRateBps: l.item.GstRateBps,
-			TaxablePaise: a.TaxablePaise, Tax: tax, Returns: append([]Return(nil), a.Returns...),
+			TaxablePaise: a.TaxablePaise, Tax: tax, Returns: append([]Return(nil), a.Returns...), Units: units, BilledUnits: billed,
 		})
 		out.TaxablePaise += a.TaxablePaise
 		out.Tax = out.Tax.Add(tax)
@@ -159,19 +173,6 @@ func Price(inv *invoice.Invoice, existing []*CreditNote, asks []LineRequest, rul
 	}
 	out.AmountPaise = out.TaxablePaise + out.Tax.Total() + out.RoundOffPaise
 	return out, nil
-}
-
-// priceReturns judges the returns of one line and answers its taxable value: the one asked, or the units' own.
-func priceReturns(index int, l lineLeft, existing []*CreditNote, a LineRequest) (int64, error) {
-	before, now, err := checkReturns(index, l.item, a.Line, existing, a.Returns)
-	if err != nil || a.TaxablePaise != 0 {
-		return a.TaxablePaise, err
-	}
-	taxable := min(returnValue(l.full, l.item.Units(), before, now), l.taxable)
-	if taxable <= 0 {
-		return 0, &LineError{Index: index, Err: fmt.Errorf("%w: line %d has no taxable value left to credit", ErrExceedsInvoice, a.Line)}
-	}
-	return taxable, nil
 }
 
 // closesInvoice reports whether nothing of any line is left to credit.
@@ -201,7 +202,7 @@ func Remainder(inv *invoice.Invoice, existing []*CreditNote, rule quotation.TaxR
 	return out, nil
 }
 
-// checkCredit enforces a credit note's money: lines non-empty, each with a positive taxable value and
+// checkCredit enforces a credit note's money: lines non-empty, each with a taxable value or returned units and
 // no negative head, the totals the sums of the lines, the round-off a rupee's rounding at most, and
 // the amount taxable + tax + round-off.
 func checkCredit(c Credit) error {
@@ -211,16 +212,8 @@ func checkCredit(c Credit) error {
 	var taxable int64
 	var tax quotation.Tax
 	for i, l := range c.Lines {
-		if l.TaxablePaise <= 0 || l.Tax.CGST < 0 || l.Tax.SGST < 0 || l.Tax.IGST < 0 || l.Line < 0 {
-			return fmt.Errorf("%w: line[%d] %+v", ErrInvalid, i, l)
-		}
-		if strings.TrimSpace(l.HSN) == "" {
-			return fmt.Errorf("%w: line[%d] has no HSN code", ErrInvalid, i)
-		}
-		for _, r := range l.Returns {
-			if r.BatchID == "" || r.Qty <= 0 || !r.Condition.IsValid() {
-				return fmt.Errorf("%w: line[%d] return %+v", ErrInvalid, i, r)
-			}
+		if err := checkLine(i, l); err != nil {
+			return err
 		}
 		taxable += l.TaxablePaise
 		tax = tax.Add(l.Tax)
@@ -232,8 +225,25 @@ func checkCredit(c Credit) error {
 		return fmt.Errorf("%w: round_off_paise %d outside -49..50", ErrInvalid, c.RoundOffPaise)
 	case c.AmountPaise != c.TaxablePaise+c.Tax.Total()+c.RoundOffPaise:
 		return fmt.Errorf("%w: amount %d is not taxable + tax + round-off", ErrInvalid, c.AmountPaise)
-	case c.AmountPaise <= 0:
-		return fmt.Errorf("%w: amount_paise must be positive (got %d)", ErrInvalid, c.AmountPaise)
+	case c.AmountPaise < 0:
+		return fmt.Errorf("%w: amount_paise must not be negative (got %d)", ErrInvalid, c.AmountPaise)
+	}
+	return nil
+}
+
+// checkLine enforces one credited line: money or returned units, no negative head, an HSN and sound returns.
+func checkLine(i int, l Line) error {
+	if l.TaxablePaise < 0 || (l.TaxablePaise == 0 && l.Units == 0) || l.BilledUnits < 0 || l.BilledUnits > l.Units ||
+		l.Tax.CGST < 0 || l.Tax.SGST < 0 || l.Tax.IGST < 0 || l.Line < 0 {
+		return fmt.Errorf("%w: line[%d] %+v", ErrInvalid, i, l)
+	}
+	if strings.TrimSpace(l.HSN) == "" {
+		return fmt.Errorf("%w: line[%d] has no HSN code", ErrInvalid, i)
+	}
+	for _, r := range l.Returns {
+		if r.BatchID == "" || r.Qty <= 0 || !r.Condition.IsValid() {
+			return fmt.Errorf("%w: line[%d] return %+v", ErrInvalid, i, r)
+		}
 	}
 	return nil
 }
@@ -252,11 +262,47 @@ func IsLineError(err error) (*LineError, bool) {
 // written-off part (billed − credited − written off), to the paisa, so the money the cancel frees is the money the
 // person was asked about and a written-off part never turns into credit (F2, Task 10). Nothing written off is the whole
 // remainder ([Remainder], its round-off included); a part is spread over the lines by their value ([creditUpTo]). A
-// zero Credit (no lines) is nothing left to credit; a negative write-off is [ErrInvalid].
+// zero Credit (no lines) is nothing left to credit; a negative write-off is [ErrInvalid]. A cancelled order's goods
+// are all back, so the note takes every unit no earlier note took ([withUnits]).
 func CancellationCredit(inv *invoice.Invoice, existing []*CreditNote, writtenOffPaise int64, rule quotation.TaxRule) (Credit, error) {
 	if writtenOffPaise < 0 {
 		return Credit{}, fmt.Errorf("%w: written off %d", ErrInvalid, writtenOffPaise)
 	}
+	money, err := cancellationMoney(inv, existing, writtenOffPaise, rule)
+	if err != nil {
+		return Credit{}, err
+	}
+	return withUnits(money, inv, existing), nil
+}
+
+// withUnits puts on c every unit of each invoice line the existing notes have not taken, adding a line without money
+// where c has none for it.
+func withUnits(c Credit, inv *invoice.Invoice, existing []*CreditNote) Credit {
+	for i, it := range inv.LineItems() {
+		units, billed := it.Units(), int64(it.Quantity)
+		for _, n := range existing {
+			for _, l := range n.Lines() {
+				if l.Line == i {
+					units, billed = units-l.Units, billed-l.BilledUnits
+				}
+			}
+		}
+		if units <= 0 {
+			continue
+		}
+		at := slices.IndexFunc(c.Lines, func(l Line) bool { return l.Line == i })
+		if at < 0 {
+			at = len(c.Lines)
+			c.Lines = append(c.Lines, Line{Line: i, ProductID: it.ProductID, HSN: strings.TrimSpace(it.HSN), GSTRateBps: it.GstRateBps})
+		}
+		c.Lines[at].Units, c.Lines[at].BilledUnits = units, billed
+	}
+	slices.SortFunc(c.Lines, func(a, b Line) int { return cmp.Compare(a.Line, b.Line) })
+	return c
+}
+
+// cancellationMoney is the money of [CancellationCredit].
+func cancellationMoney(inv *invoice.Invoice, existing []*CreditNote, writtenOffPaise int64, rule quotation.TaxRule) (Credit, error) {
 	if writtenOffPaise == 0 {
 		asks, err := Remainder(inv, existing, rule)
 		if err != nil || len(asks) == 0 {

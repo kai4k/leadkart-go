@@ -57,7 +57,7 @@ func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) 
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)
-		require.Equal(t, []string{"idx_orders_write_offs_tenant_order"}, pgtest.IndexNames(got), "%s plan reads another index:\n%s", mode, got)
+		require.Equal(t, []string{"idx_orders_write_offs_tenant_order", "uq_orders_write_offs_reverses"}, pgtest.IndexNames(got), "%s plan reads another index:\n%s", mode, got)
 		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans the table", mode)
 		require.NotContains(t, got, `"Node Type": "Sort"`, "%s plan sorts instead of reading the index in order", mode)
 	}

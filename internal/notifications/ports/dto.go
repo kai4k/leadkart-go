@@ -61,6 +61,8 @@ type ListNotificationsResponse struct {
 // UnreadCountResponse is the wire shape for GET /api/v1/notifications/unread-count.
 type UnreadCountResponse struct {
 	UnreadCount int64 `json:"unread_count"`
+	// LatestID is the caller's newest notification; absent when they have none.
+	LatestID string `json:"latest_id,omitzero"`
 }
 
 // MarkAllReadResponse is the wire shape for POST /api/v1/notifications/read-all.

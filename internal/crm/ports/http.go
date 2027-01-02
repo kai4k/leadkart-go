@@ -719,6 +719,8 @@ func leadViewToDto(v query.LeadView) LeadDto {
 		MergedIntoID:               v.MergedIntoID,
 		ConversionUndo:             v.ConversionUndo,
 		ConversionUndoFailedReason: v.ConversionUndoFailedReason,
+		NextStages:                 v.NextStages,
+		ConversionUndoUntil:        v.ConversionUndoUntil,
 		CreatedAt:                  v.CreatedAt,
 		CreatedByMembershipID:      v.CreatedByMembershipID,
 

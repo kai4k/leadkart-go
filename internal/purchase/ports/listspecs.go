@@ -16,7 +16,7 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{paymentsSpec, purchaseRegisterSpec, purchaseLinesSpec, msmeSpec}
+	return []*listquery.ListSpec{paymentsSpec, purchaseRegisterSpec, purchaseLinesSpec, msmeSpec, itcSummarySpec}
 }
 
 // paymentsSpec is GET /purchase/payments (AC3b part 3): the payment's date (paid_on, its default, newest first) and its
@@ -91,6 +91,17 @@ var msmeSpec = &listquery.ListSpec{
 		"category": listquery.Enum("micro", "small"),
 		"group":    listquery.Enum("supplier", "category"),
 		"compare":  listquery.Enum(tablehttp.ComparePreviousPeriod, tablehttp.ComparePreviousYear),
+	},
+}
+
+// itcSummarySpec is the ITC summary report, a report like [purchaseRegisterSpec] with no grouping.
+var itcSummarySpec = &listquery.ListSpec{
+	Key:     "reports.itc-summary",
+	Route:   "GET /api/v1/purchase/reports/itc-summaries",
+	Sorts:   tablehttp.ReportSorts(itcSummaryColumns(0)),
+	Filters: []string{"from", "to"},
+	URLValues: map[string]listquery.Param{
+		"from": listquery.Date(), "to": listquery.Date(),
 	},
 }
 

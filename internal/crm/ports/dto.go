@@ -24,7 +24,9 @@ type LeadDto struct {
 	TenantID    string `json:"tenant_id"`
 	Stage       string `json:"stage"`
 	Temperature string `json:"temperature"`
-	ContactName string `json:"contact_name"`
+	// NextStages is the stages the stage route takes for this lead; empty for a closed or negotiating one.
+	NextStages  []string `json:"next_stages"`
+	ContactName string   `json:"contact_name"`
 	// PhoneE164 is null for a customer a workbook import created without a phone (source imported).
 	PhoneE164      *string  `json:"phone_e164"`
 	City           string   `json:"city,omitzero"`
@@ -71,10 +73,12 @@ type LeadDto struct {
 	Campaign                string            `json:"campaign,omitzero"`
 	MergedIntoID            string            `json:"merged_into_id,omitzero"`
 	// ConversionUndo is "pending" while an undo waits for Orders; ConversionUndoFailedReason why the last one was refused.
-	ConversionUndo             string    `json:"conversion_undo,omitzero"`
-	ConversionUndoFailedReason string    `json:"conversion_undo_failed_reason,omitzero"`
-	CreatedAt                  time.Time `json:"created_at"`
-	CreatedByMembershipID      string    `json:"created_by_membership_id,omitzero"`
+	ConversionUndo             string `json:"conversion_undo,omitzero"`
+	ConversionUndoFailedReason string `json:"conversion_undo_failed_reason,omitzero"`
+	// ConversionUndoUntil is the last company day (YYYY-MM-DD) the conversion can be undone; absent when it cannot.
+	ConversionUndoUntil   string    `json:"conversion_undo_until,omitzero"`
+	CreatedAt             time.Time `json:"created_at"`
+	CreatedByMembershipID string    `json:"created_by_membership_id,omitzero"`
 
 	// LastContactedAt is the latest call logged on the lead, NextFollowUpAt the earliest due time of its
 	// pending reminders; absent = never contacted / none pending.

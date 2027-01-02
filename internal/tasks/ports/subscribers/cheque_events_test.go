@@ -153,3 +153,34 @@ func TestChequeNoticeSent_WithoutAServiceDateOpensNoWindow(t *testing.T) {
 	}))
 	require.Empty(t, repo.ByID)
 }
+
+// A settlement recorded by mistake and undone brings the legal follow-up back: the demand notice while none was sent,
+// else the payment window of the sent notice.
+func TestChequeSettlementUndone_ReopensTheFollowUpThatIsDue(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	repo := workitemtest.NewFakeRepository()
+	sub := newChequeSub(repo, now)
+	tid, recorder, cheque, lead := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	memo := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	undone := ordersevents.ChequeSettlementUndoneV1{
+		ChequeID: cheque, TenantIDClaim: uuid.MustParse(tid), CustomerLeadID: lead, Presentation: 1, Reason: "payment_stopped",
+		S138Eligible: true, MemoReceivedOn: memo, RecordedByMembershipID: recorder,
+	}
+	require.NoError(t, sub.HandleSettlementUndone(t.Context(), &undone))
+	require.NoError(t, sub.HandleSettlementUndone(t.Context(), &undone), "a redelivery is a no-op")
+	require.NotNil(t, openOf(repo, "cheque_demand_notice", cheque+":1"))
+	require.Len(t, repo.ByID, 1)
+
+	sent, served := memo.AddDate(0, 0, 2), memo.AddDate(0, 0, 5)
+	other := undone
+	other.ChequeID, other.NoticeSentOn, other.NoticeServedOn = uuid.NewString(), &sent, &served
+	require.NoError(t, sub.HandleSettlementUndone(t.Context(), &other))
+	require.Nil(t, openOf(repo, "cheque_demand_notice", other.ChequeID+":1"))
+	require.NotNil(t, openOf(repo, "cheque_payment_window", other.ChequeID+":1"))
+
+	filed := undone
+	filed.ChequeID, filed.ComplaintFiled = uuid.NewString(), true
+	require.NoError(t, sub.HandleSettlementUndone(t.Context(), &filed))
+	require.Nil(t, openOf(repo, "cheque_demand_notice", filed.ChequeID+":1"), "the complaint is filed: nothing is due")
+}

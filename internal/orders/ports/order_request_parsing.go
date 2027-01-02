@@ -418,8 +418,13 @@ func creditNoteToDto(v query.CreditNoteView) CreditNoteDto {
 			CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise, Returns: returns,
 		})
 	}
+	var restock *CreditNoteRestockDto
+	if v.Restock != nil {
+		restock = new(CreditNoteRestockDto(*v.Restock))
+	}
 	return CreditNoteDto{
-		ID: v.ID, OrderID: v.OrderID, InvoiceID: v.InvoiceID, NumberDisplay: v.NumberDisplay, Kind: v.Kind, Reason: v.Reason,
+		Restock: restock,
+		ID:      v.ID, OrderID: v.OrderID, InvoiceID: v.InvoiceID, NumberDisplay: v.NumberDisplay, Kind: v.Kind, Reason: v.Reason,
 		TaxableValuePaise: v.TaxableValuePaise, CGSTPaise: v.CGSTPaise, SGSTPaise: v.SGSTPaise, IGSTPaise: v.IGSTPaise,
 		RoundOffPaise: v.RoundOffPaise, AmountPaise: v.AmountPaise, Lines: lines, IssuedAt: v.IssuedAt,
 	}
@@ -751,7 +756,7 @@ func taxLinesToDto(lines []query.TaxLineView) []TaxLineDto {
 
 func paymentToDto(v query.PaymentView) PaymentDto {
 	return PaymentDto{
-		ID: v.ID, OrderID: v.OrderID, Kind: v.Kind, Method: v.Method,
+		ID: v.ID, OrderID: v.OrderID, Kind: v.Kind, Method: v.Method, ReversesPaymentID: v.ReversesPaymentID,
 		AmountPaise: v.AmountPaise, ExternalReference: v.ExternalReference, ReceivedAt: v.ReceivedAt,
 	}
 }

@@ -13,7 +13,7 @@ import (
 
 const gstinKA = "29AAACP1234C1Z5"
 
-func TestCreateSupplierHandler_OneLiveGSTINPerCompany(t *testing.T) {
+func TestCreateSupplierHandler_OneSupplierPerGSTIN(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	first := w.manufacturer(gstinKA)
@@ -25,12 +25,14 @@ func TestCreateSupplierHandler_OneLiveGSTINPerCompany(t *testing.T) {
 	_, err := h.Handle(t.Context(), dup)
 	require.ErrorIs(t, err, supplier.ErrGSTINTaken)
 
-	// once the first is switched off the GSTIN is free for a live supplier again
+	// switching the first off does not free its GSTIN: it is reactivated, never entered twice
 	ch := command.NewChangeSupplierHandler(w.suppliers, clock)
 	_, err = ch.Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: first, Change: command.SupplierDeactivate})
 	require.NoError(t, err)
 	_, err = h.Handle(t.Context(), dup)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, supplier.ErrGSTINTaken)
+	_, err = ch.Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: first, Change: command.SupplierReactivate})
+	require.NoError(t, err, "its own GSTIN is not a clash")
 
 	_, err = h.Handle(t.Context(), command.CreateSupplierCommand{Actor: w.actor, Details: dup.Details})
 	require.Error(t, err, "a command without a company is refused")
