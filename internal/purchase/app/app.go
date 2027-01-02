@@ -57,6 +57,8 @@ type Commands struct {
 	// ResendStockRequest sends a pending receipt's or debit note's request to Inventory again ("Try again").
 	ResendStockRequest command.ResendStockRequestHandler
 	// CancelGoodsReceipt starts cancelling a received receipt; ResendReceiptCancel is its "Try again".
+	// AbandonStockRequest stops waiting for Inventory: it refuses the request unless it already decided it.
+	AbandonStockRequest command.AbandonStockRequestHandler
 	CancelGoodsReceipt  command.CancelGoodsReceiptHandler
 	ResendReceiptCancel command.ResendReceiptCancelHandler
 	RecordCreditNote    command.RecordCreditNoteHandler

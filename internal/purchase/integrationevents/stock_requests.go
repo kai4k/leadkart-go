@@ -180,3 +180,36 @@ var (
 	_ TenantScoped = BillDebitReversedV1{}
 	_              = register(BillDebitReversedV1{})
 )
+
+// The kinds of request a [StockRequestAbandonedV1] names; Inventory's ledger spells them the same way.
+const (
+	AbandonedPurchaseReceipt  = "purchase_receipt"
+	AbandonedMakerReturn      = "maker_return"
+	AbandonedPurchaseReversal = "purchase_reversal"
+)
+
+// StockRequestAbandonedV1 — a member gave up waiting for Inventory's answer: Inventory refuses the request if it
+// has not decided it, and repeats its answer if it has. RequestID and SourceID are the request's own. Wire alias
+// `purchase.stock_request_abandoned.v1`. Tenant-scoped.
+type StockRequestAbandonedV1 struct {
+	RequestID             uuid.UUID `json:"request_id"`
+	Kind                  string    `json:"kind"`
+	SourceID              uuid.UUID `json:"source_id"`
+	AbandonedByMembership uuid.UUID `json:"abandoned_by_membership"`
+	TenantIDClaim         uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC         time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (StockRequestAbandonedV1) Topic() string { return "purchase.stock_request_abandoned.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e StockRequestAbandonedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e StockRequestAbandonedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = StockRequestAbandonedV1{}
+	_              = register(StockRequestAbandonedV1{})
+)

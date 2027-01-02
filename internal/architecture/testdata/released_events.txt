@@ -2814,6 +2814,13 @@ purchase.receipt_materials_withdrawn.v1 attempt_id string required
 purchase.receipt_materials_withdrawn.v1 occurred_at_utc string required
 purchase.receipt_materials_withdrawn.v1 receipt_id string required
 purchase.receipt_materials_withdrawn.v1 tenant_id string required
+purchase.stock_request_abandoned.v1 $ object required
+purchase.stock_request_abandoned.v1 abandoned_by_membership string required
+purchase.stock_request_abandoned.v1 kind string required
+purchase.stock_request_abandoned.v1 occurred_at_utc string required
+purchase.stock_request_abandoned.v1 request_id string required
+purchase.stock_request_abandoned.v1 source_id string required
+purchase.stock_request_abandoned.v1 tenant_id string required
 purchase.supplier_deactivated.v1 $ object required
 purchase.supplier_deactivated.v1 occurred_at_utc string required
 purchase.supplier_deactivated.v1 supplier_id string required

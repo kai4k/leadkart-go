@@ -81,15 +81,16 @@ const (
 	ReasonOrderReopened      Reason = "order_reopened"
 	ReasonStockShort         Reason = "stock_short"
 	ReasonStockMoved         Reason = "stock_moved"
+	ReasonAbandoned          Reason = "abandoned"
 )
 
 // reasonsOf is the closed list of reasons per kind.
 var reasonsOf = map[Kind][]Reason{
 	KindOrderShipment:    {ReasonOrderStockNotHeld, ReasonOrderStockMismatch, ReasonOrderStockExpired},
-	KindPurchaseReceipt:  {ReasonProductNotFound, ReasonProductInactive, ReasonBatchMismatch, ReasonBatchExpired, ReasonInvalidBatch},
-	KindMakerReturn:      {ReasonBatchNotFound, ReasonNotQuarantined},
+	KindPurchaseReceipt:  {ReasonProductNotFound, ReasonProductInactive, ReasonBatchMismatch, ReasonBatchExpired, ReasonInvalidBatch, ReasonAbandoned},
+	KindMakerReturn:      {ReasonBatchNotFound, ReasonNotQuarantined, ReasonAbandoned},
 	KindOrderReservation: {ReasonOrderReopened, ReasonStockShort},
-	KindPurchaseReversal: {ReasonStockMoved, ReasonBatchNotFound},
+	KindPurchaseReversal: {ReasonStockMoved, ReasonBatchNotFound, ReasonAbandoned},
 	// a release is never refused: an empty list, not none (none is an unknown kind)
 	KindOrderRelease:   {},
 	KindCustomerReturn: {},

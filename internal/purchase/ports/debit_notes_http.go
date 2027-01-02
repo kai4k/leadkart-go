@@ -20,6 +20,7 @@ import (
 //	GET  /api/v1/purchase/debit-notes/{noteId}                 read
 //	POST /api/v1/purchase/debit-notes/{noteId}/credit-notes    record the supplier's GST credit-note number
 //	POST /api/v1/purchase/debit-notes/{noteId}/retry           send a pending note's request to Inventory again
+//	POST /api/v1/purchase/debit-notes/{noteId}/abandonments    stop waiting for Inventory
 func (s server) debitNoteRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
 	p := permission.IdentityPermissions.Purchase.Bills
 	read := authn.RequirePermission(verifier, validator, p.Read)
@@ -29,6 +30,7 @@ func (s server) debitNoteRoutes(mux *http.ServeMux, verifier authn.Verifier, val
 	mux.Handle("GET /api/v1/purchase/debit-notes/{noteId}", read(http.HandlerFunc(s.getDebitNote)))
 	mux.Handle("POST /api/v1/purchase/debit-notes/{noteId}/credit-notes", manage(http.HandlerFunc(s.recordCreditNote)))
 	mux.Handle("POST /api/v1/purchase/debit-notes/{noteId}/retry", manage(http.HandlerFunc(s.retryDebitNote)))
+	mux.Handle("POST /api/v1/purchase/debit-notes/{noteId}/abandonments", manage(http.HandlerFunc(s.abandonDebitNote)))
 }
 
 func (s server) readDebitNote(ctx context.Context, tid tenancy.ID, id string) (DebitNoteDto, error) {
@@ -160,6 +162,22 @@ func (s server) retryDebitNote(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.a.Commands.ResendStockRequest.Handle(r.Context(), command.ResendStockRequestCommand{TenantID: tid, Note: debitnote.ID(id)})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Bills.Read, "retry debit note", err, func(ctx context.Context) (DebitNoteDto, error) {
+		return s.readDebitNote(ctx, tid, id)
+	})
+}
+
+// abandonDebitNote stops waiting for Inventory's answer to a pending note, as abandonReceipt does for a receipt.
+func (s server) abandonDebitNote(w http.ResponseWriter, r *http.Request) {
+	actor, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "noteId")
+	if !ok {
+		return
+	}
+	err := s.a.Commands.AbandonStockRequest.Handle(r.Context(), command.AbandonStockRequestCommand{TenantID: tid, Note: debitnote.ID(id), Actor: actor})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Bills.Read, "abandon debit note", err, func(ctx context.Context) (DebitNoteDto, error) {
 		return s.readDebitNote(ctx, tid, id)
 	})
 }

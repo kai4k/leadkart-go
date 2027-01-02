@@ -186,6 +186,12 @@ func fromReceiptCancel(d any) (ev Event, ok bool, err error) {
 	switch e := d.(type) {
 	case goodsreceipt.CancelStarted:
 		ev, err = receiptCancelStarted(e)
+	case goodsreceipt.Abandoned:
+		kind := AbandonedPurchaseReceipt
+		if e.Cancel {
+			kind = AbandonedPurchaseReversal
+		}
+		ev, err = stockRequestAbandoned(kind, e.RequestID, e.ReceiptID.String(), e.TenantID, e.RequestedBy.String(), e.At)
 	case goodsreceipt.CancelRequested:
 		ev, err = receiptCancelRequested(e)
 	case goodsreceipt.Cancelled:

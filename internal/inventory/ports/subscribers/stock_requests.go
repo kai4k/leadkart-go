@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	purchaseevents "github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
@@ -30,6 +31,8 @@ const (
 	HandlerGoodsReceiptCancelRequested = "inventory.subscribers.GoodsReceiptCancelRequested"
 	// HandlerSalesReturnRequested takes a credit note's returned goods back into stock.
 	HandlerSalesReturnRequested = "inventory.subscribers.SalesReturnRequested"
+	// HandlerStockRequestAbandoned settles a Purchase request nobody wants to wait for any more.
+	HandlerStockRequestAbandoned = "inventory.subscribers.StockRequestAbandoned"
 )
 
 // wellFormed refuses what no retry can mend: a request without its id, its company or the member it ran for
@@ -246,4 +249,34 @@ func (s *SalesReturnRequestedSubscriber) Handle(ctx context.Context, evt *orders
 		return fmt.Errorf("inventory customer-return: %w", err)
 	}
 	return nil
+}
+
+// requestAbandoner is the handler of an abandoned request.
+type requestAbandoner interface {
+	Handle(ctx context.Context, cmd command.AbandonStockRequestCommand) error
+}
+
+// StockRequestAbandonedSubscriber settles a request Purchase stopped waiting for
+// (purchase.stock_request_abandoned.v1): undecided it is refused, decided it is answered again.
+//
+// Idempotent by dedup-ledger: the request id is decided once in inventory.stock_requests.
+type StockRequestAbandonedSubscriber struct{ abandon requestAbandoner }
+
+// NewStockRequestAbandonedSubscriber wires the subscriber.
+func NewStockRequestAbandonedSubscriber(abandon requestAbandoner) *StockRequestAbandonedSubscriber {
+	if abandon == nil {
+		panic("subscribers: NewStockRequestAbandonedSubscriber handler required")
+	}
+	return &StockRequestAbandonedSubscriber{abandon: abandon}
+}
+
+// Handle decides or replays the abandoned request; the command refuses a kind it does not know.
+func (s *StockRequestAbandonedSubscriber) Handle(ctx context.Context, evt *purchaseevents.StockRequestAbandonedV1) error {
+	if err := wellFormed("abandon stock request", evt.RequestID, evt.TenantIDClaim, evt.AbandonedByMembership); err != nil {
+		return err
+	}
+	return s.abandon.Handle(ctx, command.AbandonStockRequestCommand{
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), RequestID: evt.RequestID, Kind: stockrequest.Kind(evt.Kind),
+		SourceID: evt.SourceID.String(), Actor: memberid.ID(evt.AbandonedByMembership.String()),
+	})
 }

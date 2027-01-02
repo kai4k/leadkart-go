@@ -64,3 +64,13 @@ type CreditNoteRecorded struct {
 }
 
 func (CreditNoteRecorded) isDebitNoteEvent() {}
+
+// Abandoned — a member gave up waiting: Inventory is asked to refuse the return it has not answered.
+type Abandoned struct {
+	NoteID      ID
+	TenantID    tenancy.ID
+	RequestedBy memberid.ID
+	At          time.Time
+}
+
+func (Abandoned) isDebitNoteEvent() {}

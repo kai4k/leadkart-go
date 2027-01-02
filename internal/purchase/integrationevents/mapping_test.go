@@ -271,6 +271,16 @@ func TestMapping_GoodsReceiptCancelEvents(t *testing.T) {
 				RequestedByMembership: uuid.MustParse(member), TenantIDClaim: uuid.MustParse(tid), OccurredAtUTC: at},
 		},
 		{
+			goodsreceipt.Abandoned{ReceiptID: goodsreceipt.ID(rid), TenantID: tenancy.ID(tid), RequestID: attempt, Cancel: true, RequestedBy: memberid.ID(member), At: at},
+			integrationevents.StockRequestAbandonedV1{RequestID: uuid.MustParse(attempt), Kind: "purchase_reversal", SourceID: uuid.MustParse(rid),
+				AbandonedByMembership: uuid.MustParse(member), TenantIDClaim: uuid.MustParse(tid), OccurredAtUTC: at},
+		},
+		{
+			goodsreceipt.Abandoned{ReceiptID: goodsreceipt.ID(rid), TenantID: tenancy.ID(tid), RequestID: rid, RequestedBy: memberid.ID(member), At: at},
+			integrationevents.StockRequestAbandonedV1{RequestID: uuid.MustParse(rid), Kind: "purchase_receipt", SourceID: uuid.MustParse(rid),
+				AbandonedByMembership: uuid.MustParse(member), TenantIDClaim: uuid.MustParse(tid), OccurredAtUTC: at},
+		},
+		{
 			goodsreceipt.Cancelled{ReceiptID: goodsreceipt.ID(rid), TenantID: tenancy.ID(tid), NumberSeq: 7, Reason: "wrong supplier",
 				CancelledBy: memberid.ID(member), At: at},
 			integrationevents.GoodsReceiptCancelledV1{ReceiptID: uuid.MustParse(rid), Number: "GRN-0007", Reason: "wrong supplier",

@@ -18846,6 +18846,28 @@ paths:
         '409': { description: "`not_pending` (Inventory already answered)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/goods-receipts/{receiptId}/abandonments:
+    post:
+      tags: [purchase]
+      summary: Stop waiting for Inventory on a goods receipt
+      description: |
+        For a goods receipt whose answer is late. Asks Inventory to settle the request: it refuses a request it never
+        decided (the goods receipt then shows the failure `abandoned`) and repeats its answer to one it did, so stock
+        never moves twice. The goods receipt stays as it is until that answer arrives. Works on a cancelling receipt too: at the materials step the cancellation ends and the receipt is received again. Gate `purchase.receipts.manage`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: The goods receipt as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseGoodsReceipt' } } } }
+        '204': { description: Asked; the caller may not read it }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending` (Inventory already answered)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/goods-receipts/{receiptId}/cancellations:
     post:
       tags: [purchase]
@@ -20099,6 +20121,28 @@ paths:
       responses:
         '200': { description: The debit note as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseDebitNote' } } } }
         '204': { description: Sent; the caller may not read debit notes }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending` (Inventory already answered)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/debit-notes/{noteId}/abandonments:
+    post:
+      tags: [purchase]
+      summary: Stop waiting for Inventory on a debit note
+      description: |
+        For a debit note whose answer is late. Asks Inventory to settle the request: it refuses a request it never
+        decided (the debit note then shows the failure `abandoned`) and repeats its answer to one it did, so stock
+        never moves twice. The debit note stays as it is until that answer arrives. Gate `purchase.bills.manage`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - { name: noteId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: The debit note as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseDebitNote' } } } }
+        '204': { description: Asked; the caller may not read it }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
@@ -30322,7 +30366,7 @@ components:
       description: Why Inventory refused a goods receipt; nothing of it came in, its order is released.
       required: [code, failed_at]
       properties:
-        code: { type: string, enum: [product_not_found, product_inactive, batch_mismatch, batch_expired, invalid_batch] }
+        code: { type: string, enum: [product_not_found, product_inactive, batch_mismatch, batch_expired, invalid_batch, abandoned] }
         line_no: { type: integer, minimum: 1, description: The line Inventory refused }
         field: { type: string, description: "The printed field a maker or date refusal names, e.g. manufacturer_name" }
         field_code: { type: string, description: "The refusal of that field: required, too_long, invalid_characters" }
@@ -30338,7 +30382,7 @@ components:
         requested_by_name: { type: string }
         step: { type: [string, 'null'], description: "materials or stock while cancelling, else null" }
         cancelled_at: { type: [string, 'null'], format: date-time }
-        failure_code: { type: string, enum: [material_used, batch_not_found, stock_moved] }
+        failure_code: { type: string, enum: [material_used, batch_not_found, stock_moved, abandoned] }
         failure_batch_number: { type: string }
         failure_short_qty: { type: integer, format: int64 }
         stalled: { type: boolean, description: "The step has waited five minutes or more (derived on read): offer Try again" }
@@ -30348,7 +30392,7 @@ components:
       description: Why Inventory did not send a note's goods back; the bill's outstanding amount is restored.
       required: [code, failed_at]
       properties:
-        code: { type: string, enum: [batch_not_found, not_quarantined] }
+        code: { type: string, enum: [batch_not_found, not_quarantined, abandoned] }
         batch_id: { type: string, format: uuid }
         failed_at: { type: string, format: date-time }
 

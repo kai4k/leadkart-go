@@ -33,6 +33,7 @@ func Handlers(
 	noteRecorded *DebitNoteRecordedSubscriber,
 	cancelRequested *GoodsReceiptCancelRequestedSubscriber,
 	salesReturn *SalesReturnRequestedSubscriber,
+	abandoned *StockRequestAbandonedSubscriber,
 ) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
 	if reserve != nil {
@@ -74,6 +75,9 @@ func Handlers(
 	}
 	if noteRecorded != nil {
 		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerDebitNoteRecorded, noteRecorded.Handle)))
+	}
+	if abandoned != nil {
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerStockRequestAbandoned, abandoned.Handle)))
 	}
 	if cancelRequested != nil {
 		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerGoodsReceiptCancelRequested, cancelRequested.Handle)))

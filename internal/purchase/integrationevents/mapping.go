@@ -3,10 +3,12 @@ package integrationevents
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
@@ -199,6 +201,8 @@ func fromPaymentNoteAndJobWork(d any) (ev Event, ok bool, err error) {
 		})
 	case debitnote.Recorded:
 		ev, err = debitNoteRecorded(e)
+	case debitnote.Abandoned:
+		ev, err = stockRequestAbandoned(AbandonedMakerReturn, e.NoteID.String(), e.NoteID.String(), e.TenantID, e.RequestedBy.String(), e.At)
 	case debitnote.Failed:
 		ev, err = debitNoteFailed(e)
 	case debitnote.Issued:
@@ -400,6 +404,19 @@ func goodsReceiptFailed(e goodsreceipt.Failed) (Event, error) {
 	return GoodsReceiptFailedV1{ReceiptID: id, Number: docnumber.Format(docnumber.KindGoodsReceipt, e.NumberSeq), Reason: string(e.Failure.Code),
 		LineNo: e.Failure.LineNo, Field: e.Failure.Field, FieldCode: e.Failure.FieldCode, RequestedByMembership: by, TenantIDClaim: t,
 		OccurredAtUTC: e.At.UTC()}, nil
+}
+
+// stockRequestAbandoned is the request Inventory settles: refused if undecided, answered again if decided.
+func stockRequestAbandoned(kind, requestID, sourceID string, tenant tenancy.ID, by string, at time.Time) (Event, error) {
+	r, t, s, err := ids(requestID, tenant.String(), sourceID)
+	if err != nil {
+		return nil, err
+	}
+	m, err := parseUUID("abandoned_by_membership", by)
+	if err != nil {
+		return nil, err
+	}
+	return StockRequestAbandonedV1{RequestID: r, Kind: kind, SourceID: s, AbandonedByMembership: m, TenantIDClaim: t, OccurredAtUTC: at.UTC()}, nil
 }
 
 // debitNoteRecorded is the request Inventory sends a goods-return note's units back to the maker on.

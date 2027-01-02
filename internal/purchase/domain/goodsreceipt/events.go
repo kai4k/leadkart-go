@@ -143,3 +143,16 @@ type BillingReversed struct {
 }
 
 func (BillingReversed) isGoodsReceiptEvent() {}
+
+// Abandoned — a member gave up waiting: Inventory is asked to refuse the request it has not answered. RequestID
+// is the receipt's id, or the attempt's when Cancel.
+type Abandoned struct {
+	ReceiptID   ID
+	TenantID    tenancy.ID
+	RequestID   string
+	Cancel      bool
+	RequestedBy memberid.ID
+	At          time.Time
+}
+
+func (Abandoned) isGoodsReceiptEvent() {}

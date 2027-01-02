@@ -99,6 +99,8 @@ type FailureCode string
 
 // The reasons a pending receipt fails with (Inventory's codes, design X4E §3).
 const (
+	// FailureAbandoned: a member gave up waiting before Inventory decided.
+	FailureAbandoned       FailureCode = "abandoned"
 	FailureProductNotFound FailureCode = "product_not_found"
 	FailureProductInactive FailureCode = "product_inactive"
 	FailureBatchMismatch   FailureCode = "batch_mismatch"
@@ -109,7 +111,7 @@ const (
 // IsValid reports whether c is in the closed list.
 func (c FailureCode) IsValid() bool {
 	switch c {
-	case FailureProductNotFound, FailureProductInactive, FailureBatchMismatch, FailureBatchExpired, FailureInvalidBatch:
+	case FailureAbandoned, FailureProductNotFound, FailureProductInactive, FailureBatchMismatch, FailureBatchExpired, FailureInvalidBatch:
 		return true
 	}
 	return false

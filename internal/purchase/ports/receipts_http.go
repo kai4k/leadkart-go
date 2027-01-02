@@ -19,6 +19,7 @@ import (
 //	POST /api/v1/purchase/goods-receipts                 post a receipt (purchase.receipts.manage; without an order also purchase.receipts.direct)
 //	GET  /api/v1/purchase/goods-receipts                 list (keyset; ?to_bill=true&supplier_id=)
 //	GET  /api/v1/purchase/goods-receipts/{receiptId}     read, with the bills that cover it
+//	POST /api/v1/purchase/goods-receipts/{receiptId}/abandonments         stop waiting for Inventory
 //	POST /api/v1/purchase/goods-receipts/{receiptId}/cancellations        cancel a received receipt
 //	POST /api/v1/purchase/goods-receipts/{receiptId}/cancellations/retry  re-send a late cancellation
 func (s server) receiptRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
@@ -29,6 +30,7 @@ func (s server) receiptRoutes(mux *http.ServeMux, verifier authn.Verifier, valid
 	mux.Handle("GET /api/v1/purchase/goods-receipts", read(http.HandlerFunc(s.listReceipts)))
 	mux.Handle("GET /api/v1/purchase/goods-receipts/{receiptId}", read(http.HandlerFunc(s.getReceipt)))
 	mux.Handle("POST /api/v1/purchase/goods-receipts/{receiptId}/retry", manage(http.HandlerFunc(s.retryReceipt)))
+	mux.Handle("POST /api/v1/purchase/goods-receipts/{receiptId}/abandonments", manage(http.HandlerFunc(s.abandonReceipt)))
 	mux.Handle("POST /api/v1/purchase/goods-receipts/{receiptId}/cancellations", manage(http.HandlerFunc(s.cancelReceipt)))
 	mux.Handle("POST /api/v1/purchase/goods-receipts/{receiptId}/cancellations/retry", manage(http.HandlerFunc(s.retryReceiptCancel)))
 }
@@ -171,6 +173,23 @@ func (s server) retryReceipt(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.a.Commands.ResendStockRequest.Handle(r.Context(), command.ResendStockRequestCommand{TenantID: tid, Receipt: goodsreceipt.ID(id)})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Orders.Read, "retry goods receipt", err, func(ctx context.Context) (GoodsReceiptDto, error) {
+		return s.readReceipt(ctx, tid, id)
+	})
+}
+
+// abandonReceipt stops waiting for Inventory's answer to a pending or cancelling receipt: Inventory refuses the
+// request unless it already decided it, and the receipt shows the answer once it arrives.
+func (s server) abandonReceipt(w http.ResponseWriter, r *http.Request) {
+	actor, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "receiptId")
+	if !ok {
+		return
+	}
+	err := s.a.Commands.AbandonStockRequest.Handle(r.Context(), command.AbandonStockRequestCommand{TenantID: tid, Receipt: goodsreceipt.ID(id), Actor: actor})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Orders.Read, "abandon goods receipt", err, func(ctx context.Context) (GoodsReceiptDto, error) {
 		return s.readReceipt(ctx, tid, id)
 	})
 }

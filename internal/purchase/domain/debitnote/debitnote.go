@@ -167,12 +167,16 @@ type FailureCode string
 
 // The reasons a pending note fails with (Inventory's codes, design X4E §4).
 const (
+	// FailureAbandoned: a member gave up waiting before Inventory decided.
+	FailureAbandoned      FailureCode = "abandoned"
 	FailureBatchNotFound  FailureCode = "batch_not_found"
 	FailureNotQuarantined FailureCode = "not_quarantined"
 )
 
 // IsValid reports whether c is in the closed list.
-func (c FailureCode) IsValid() bool { return c == FailureBatchNotFound || c == FailureNotQuarantined }
+func (c FailureCode) IsValid() bool {
+	return c == FailureBatchNotFound || c == FailureNotQuarantined || c == FailureAbandoned
+}
 
 // ParseFailureCode answers the code a wire reason names, or ErrInvalid for one outside the list.
 func ParseFailureCode(s string) (FailureCode, error) {
@@ -405,6 +409,17 @@ func (d *DebitNote) Resend(now time.Time) error {
 	d.requestedAt = now.UTC()
 	d.version++
 	d.recordEvent(d.recorded(d.requestedAt))
+	return nil
+}
+
+// Abandon asks Inventory to refuse the request of a pending note ([ErrNotPending] otherwise). The note stays
+// pending until Inventory answers: refused as abandoned, or as it had already decided.
+func (d *DebitNote) Abandon(by memberid.ID, now time.Time) error {
+	if d.status != StatusPending {
+		return fmt.Errorf("%w: it is %s", ErrNotPending, d.status)
+	}
+	d.version++
+	d.recordEvent(Abandoned{NoteID: d.id, TenantID: d.tenantID, RequestedBy: by, At: now.UTC()})
 	return nil
 }
 

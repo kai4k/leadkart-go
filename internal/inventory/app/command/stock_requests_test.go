@@ -647,3 +647,7 @@ func TestReceivePurchasedStock_ABatchCommittedAfterTheJudgeIsNeverMergedInto(t *
 	require.Zero(t, conflicting.QuantityOnHand())
 	require.Zero(t, r.movements.AddCalls)
 }
+
+func (r *requestRig) abandon() command.AbandonStockRequestHandler {
+	return command.NewAbandonStockRequestHandler(r.uow, r.requests, r.outbox, fixedClock)
+}

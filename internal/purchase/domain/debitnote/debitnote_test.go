@@ -264,3 +264,19 @@ func TestDebitNote_UnappliedOnlyWhenIssuedWithoutBill(t *testing.T) {
 		require.EqualValues(t, 700, d.UnappliedPaise())
 	})
 }
+
+func TestAbandon_APendingNoteAsksInventoryToRefuseItsRequest(t *testing.T) {
+	t.Parallel()
+	d := pendingNote(t)
+	d.PullEvents()
+	by := memberid.ID(ids.NewV7().String())
+
+	require.NoError(t, d.Abandon(by, now))
+	got := d.PullEvents()
+	require.Len(t, got, 1)
+	require.Equal(t, by, got[0].(debitnote.Abandoned).RequestedBy)
+	require.Equal(t, debitnote.StatusPending, d.Status())
+
+	require.NoError(t, d.Fail(debitnote.Failure{Code: debitnote.FailureAbandoned}, now))
+	require.ErrorIs(t, d.Abandon(by, now), debitnote.ErrNotPending)
+}
