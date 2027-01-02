@@ -348,6 +348,49 @@ func (q *Queries) InsertBillReceipts(ctx context.Context, arg InsertBillReceipts
 	return err
 }
 
+const listBilledInvoices = `-- name: ListBilledInvoices :many
+SELECT supplier_id, invoice_key, fiscal_year
+FROM   purchase.bills
+WHERE  tenant_id   = $1
+AND    invoice_key = ANY($2::text[])
+AND    supplier_id = ANY($3::uuid[])
+AND    status      = 'live'
+`
+
+type ListBilledInvoicesParams struct {
+	TenantID    pgtype.UUID
+	InvoiceKeys []string
+	SupplierIds []pgtype.UUID
+}
+
+type ListBilledInvoicesRow struct {
+	SupplierID pgtype.UUID
+	InvoiceKey string
+	FiscalYear string
+}
+
+// Which of the suppliers' invoices with one of the keys have a live bill. Served by the unique key
+// (tenant_id, invoice_key, fiscal_year, supplier_id) over live bills.
+func (q *Queries) ListBilledInvoices(ctx context.Context, arg ListBilledInvoicesParams) ([]ListBilledInvoicesRow, error) {
+	rows, err := q.db.Query(ctx, listBilledInvoices, arg.TenantID, arg.InvoiceKeys, arg.SupplierIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBilledInvoicesRow
+	for rows.Next() {
+		var i ListBilledInvoicesRow
+		if err := rows.Scan(&i.SupplierID, &i.InvoiceKey, &i.FiscalYear); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBillsPage = `-- name: ListBillsPage :many
 SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.bill_date, b.due_on, b.review,
        b.total_paise, b.outstanding_paise, b.created_at, b.status

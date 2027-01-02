@@ -48,6 +48,7 @@ type ImportOpeningPayableRowsCommand struct {
 type ImportOpeningPayablesHandler struct {
 	uow        pg.TenantUnitOfWork
 	payables   openingpayable.Repository
+	bills      bill.Repository
 	suppliers  supplier.Repository
 	held       HeldRowReader
 	events     ImportEventEnqueuer
@@ -57,13 +58,13 @@ type ImportOpeningPayablesHandler struct {
 }
 
 // NewImportOpeningPayablesHandler wires the handler; every dependency is required.
-func NewImportOpeningPayablesHandler(uow pg.TenantUnitOfWork, payables openingpayable.Repository, suppliers supplier.Repository, held HeldRowReader,
+func NewImportOpeningPayablesHandler(uow pg.TenantUnitOfWork, payables openingpayable.Repository, bills bill.Repository, suppliers supplier.Repository, held HeldRowReader,
 	events ImportEventEnqueuer, now func() time.Time, newID func() openingpayable.ID, newChunkID func() uuid.UUID,
 ) ImportOpeningPayablesHandler {
-	if uow == nil || payables == nil || suppliers == nil || held == nil || events == nil || now == nil || newID == nil || newChunkID == nil {
+	if uow == nil || payables == nil || bills == nil || suppliers == nil || held == nil || events == nil || now == nil || newID == nil || newChunkID == nil {
 		panic("command: NewImportOpeningPayablesHandler all dependencies required")
 	}
-	return ImportOpeningPayablesHandler{uow: uow, payables: payables, suppliers: suppliers, held: held, events: events,
+	return ImportOpeningPayablesHandler{uow: uow, payables: payables, bills: bills, suppliers: suppliers, held: held, events: events,
 		now: now, newID: newID, newChunkID: newChunkID}
 }
 
@@ -150,7 +151,7 @@ func (h ImportOpeningPayablesHandler) decide(ctx context.Context, cmd ImportOpen
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	posted, terms, err := h.readPosted(ctx, cmd.TenantID, drafts)
+	posted, billed, terms, err := h.readPosted(ctx, cmd.TenantID, drafts)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -169,7 +170,7 @@ func (h ImportOpeningPayablesHandler) decide(ctx context.Context, cmd ImportOpen
 			continue
 		}
 		if len(d.reasons) == 0 && d.unique() {
-			d.reasons = clashes(d, i, first, posted, taken, out, rows)
+			d.reasons = clashes(d, i, first, posted, billed, taken, out, rows)
 		}
 		out[i].Notes = d.notes
 		if len(d.reasons) > 0 {
@@ -247,11 +248,12 @@ func (h ImportOpeningPayablesHandler) link(ctx context.Context, tid tenancy.ID, 
 }
 
 // readPosted reads what the rows that can land depend on: the entries already holding their natural keys
-// (posted, by key) and the payment terms of their suppliers (the days a missing due date is worked out from;
+// (posted, by key), the invoices a bill has already entered (billed) and the payment terms of their suppliers (the days a missing due date is worked out from;
 // bill.TermsDays: capped for a micro or small supplier, as a posted bill's due date is).
-func (h ImportOpeningPayablesHandler) readPosted(ctx context.Context, tid tenancy.ID, drafts map[int]*payableDraft) (map[openingpayable.Key]openingpayable.ID, map[string]int, error) {
+func (h ImportOpeningPayablesHandler) readPosted(ctx context.Context, tid tenancy.ID, drafts map[int]*payableDraft) (map[openingpayable.Key]openingpayable.ID, map[bill.Invoice]bool, map[string]int, error) {
 	var keys []openingpayable.Key
 	var suppliers []supplier.ID
+	var invoiceKeys, invoiceParties []string
 	seen := map[string]bool{}
 	for _, d := range drafts {
 		if len(d.reasons) > 0 || d.supplierID == "" {
@@ -259,6 +261,10 @@ func (h ImportOpeningPayablesHandler) readPosted(ctx context.Context, tid tenanc
 		}
 		if d.unique() {
 			keys = append(keys, openingpayable.KeyOf(d.supplierID, d.kind, d.number, d.billDate))
+			if d.kind == openingpayable.KindBill {
+				invoiceKeys = append(invoiceKeys, bill.InvoiceKey(d.number))
+				invoiceParties = append(invoiceParties, d.supplierID)
+			}
 		}
 		if !seen[d.supplierID] {
 			seen[d.supplierID] = true
@@ -267,17 +273,25 @@ func (h ImportOpeningPayablesHandler) readPosted(ctx context.Context, tid tenanc
 	}
 	posted, err := h.payables.ListIDsByKey(ctx, tid, keys)
 	if err != nil {
-		return nil, nil, fmt.Errorf("import opening payables: posted entries: %w", err)
+		return nil, nil, nil, fmt.Errorf("import opening payables: posted entries: %w", err)
+	}
+	invoices, err := h.bills.ListInvoices(ctx, tid, invoiceParties, invoiceKeys)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("import opening payables: billed invoices: %w", err)
+	}
+	billed := make(map[bill.Invoice]bool, len(invoices))
+	for _, in := range invoices {
+		billed[in] = true
 	}
 	got, err := h.suppliers.ListPaymentTermsByIDs(ctx, tid, suppliers)
 	if err != nil {
-		return nil, nil, fmt.Errorf("import opening payables: supplier terms: %w", err)
+		return nil, nil, nil, fmt.Errorf("import opening payables: supplier terms: %w", err)
 	}
 	terms := make(map[string]int, len(got))
 	for id, t := range got {
 		terms[id.String()] = bill.TermsDays(t.Days, t.MSME.DueDateCapped())
 	}
-	return posted, terms, nil
+	return posted, billed, terms, nil
 }
 
 // known is the entries that carry keys, and the import that landed each: rule 3's lookup, and a commit's
@@ -298,9 +312,12 @@ func (h ImportOpeningPayablesHandler) known(ctx context.Context, tid tenancy.ID,
 // (clashes_with naming that record, and the row of an earlier chunk of the import that took the key), an
 // earlier chunk of the import took it (a dry run: naming that row; [bulkimport.Taken.First]), or an earlier
 // row of the chunk that lands takes it (clashes_with naming that row, and the record it posted). A row that
-// does not clash takes its key.
-func clashes(d *payableDraft, i int, first map[payableKey]int, posted map[openingpayable.Key]openingpayable.ID, taken bulkimport.Taken, out []bulkimport.Landed, rows []ImportOpeningPayableRow) []bulkimport.Reason {
+// does not clash takes its key. An invoice a purchase bill holds (billed) clashes too.
+func clashes(d *payableDraft, i int, first map[payableKey]int, posted map[openingpayable.Key]openingpayable.ID, billed map[bill.Invoice]bool, taken bulkimport.Taken, out []bulkimport.Landed, rows []ImportOpeningPayableRow) []bulkimport.Reason {
 	reason := bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: d.clashField()}
+	if d.kind == openingpayable.KindBill && billed[bill.Invoice{SupplierID: d.supplierID, Key: bill.InvoiceKey(d.number), FiscalYear: bill.FiscalYear(d.billDate)}] {
+		return []bulkimport.Reason{reason} // a purchase bill holds the invoice: no opening record to name
+	}
 	id, held := openingpayable.ID(""), false
 	if d.supplierID != "" {
 		id, held = posted[openingpayable.KeyOf(d.supplierID, d.kind, d.number, d.billDate)]

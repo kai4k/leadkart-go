@@ -5,6 +5,7 @@ package openingpayabletest
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -86,6 +87,18 @@ func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenancy.ID, ke
 	for id, p := range f.Store {
 		if p.TenantID() == tenantID && p.CancelledAt().IsZero() && p.Key().Unique() && asked[p.Key()] {
 			out[p.Key()] = id
+		}
+	}
+	return out, nil
+}
+
+// ListBillKeys satisfies [openingpayable.Repository].
+func (f *FakeRepository) ListBillKeys(_ context.Context, tenantID tenancy.ID, supplierIDs []string) ([]openingpayable.Key, error) {
+	var out []openingpayable.Key
+	for _, p := range f.Store {
+		if p.TenantID() == tenantID && p.CancelledAt().IsZero() && p.Kind() == openingpayable.KindBill && p.Number() != "" &&
+			slices.Contains(supplierIDs, p.SupplierID()) {
+			out = append(out, p.Key())
 		}
 	}
 	return out, nil

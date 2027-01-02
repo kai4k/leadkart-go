@@ -77,7 +77,7 @@ func (h ReviseBillHandler) revise(ctx context.Context, cmd ReviseBillCommand, b 
 		return err
 	}
 	if key, year := bill.InvoiceKey(cmd.InvoiceNo), bill.FiscalYear(cmd.BillDate); key != "" && (key != b.InvoiceKey() || year != b.FiscalYear()) {
-		entered, err := p.bills.ExistsInvoice(ctx, cmd.TenantID, b.SupplierID(), key, year)
+		entered, err := p.invoiceEntered(ctx, cmd.TenantID, b.SupplierID(), key, year)
 		if err != nil {
 			return err
 		}

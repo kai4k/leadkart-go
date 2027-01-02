@@ -25,6 +25,16 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
 FROM   purchase.bills
 WHERE  id = $1 AND tenant_id = $2;
 
+-- name: ListBilledInvoices :many
+-- Which of the suppliers' invoices with one of the keys have a live bill. Served by the unique key
+-- (tenant_id, invoice_key, fiscal_year, supplier_id) over live bills.
+SELECT supplier_id, invoice_key, fiscal_year
+FROM   purchase.bills
+WHERE  tenant_id   = sqlc.arg('tenant_id')
+AND    invoice_key = ANY(sqlc.arg('invoice_keys')::text[])
+AND    supplier_id = ANY(sqlc.arg('supplier_ids')::uuid[])
+AND    status      = 'live';
+
 -- name: BillInvoiceExists :one
 -- Is the supplier's invoice already entered in the fiscal year? Served by the unique key
 -- (tenant_id, invoice_key, fiscal_year, supplier_id) over live bills (a cancelled bill frees its invoice); the insert's own unique violation is the final guard.

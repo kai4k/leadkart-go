@@ -237,7 +237,7 @@ func TestFillOpeningPayableNumber_RefusesADuplicateBeforeItsLock(t *testing.T) {
 	billOf("SB-1")
 	gap := billOf("")
 	log := &lockLog{}
-	h := command.NewFillOpeningPayableNumberHandler(recordingOpenings{w.openings, log}, clock)
+	h := command.NewFillOpeningPayableNumberHandler(recordingOpenings{w.openings, log}, w.bills, clock)
 
 	err := h.Handle(t.Context(), command.FillOpeningPayableNumberCommand{TenantID: w.tenantID, OpeningPayableID: gap, Number: " SB-1 "})
 	require.ErrorIs(t, err, openingpayable.ErrDuplicate)

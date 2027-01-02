@@ -95,7 +95,7 @@ func TestFillOpeningPayableNumberHandler_FillsABillsMissingNumberOnce(t *testing
 		return o
 	}
 	held, gap := post("OLD-1"), post("")
-	h := command.NewFillOpeningPayableNumberHandler(w.openings, func() time.Time { return fixedNow })
+	h := command.NewFillOpeningPayableNumberHandler(w.openings, w.bills, func() time.Time { return fixedNow })
 	fill := func(id openingpayable.ID, number string) error {
 		return h.Handle(t.Context(), command.FillOpeningPayableNumberCommand{TenantID: w.tenantID, OpeningPayableID: id, Number: number})
 	}

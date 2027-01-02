@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
@@ -63,6 +64,7 @@ type PostBillHandler struct {
 	money     MoneyLocker
 	bills     bill.Repository
 	notes     debitnote.Repository
+	openings  openingpayable.Repository
 	receipts  goodsreceipt.Repository
 	orders    purchaseorder.Repository
 	suppliers supplier.Repository
@@ -75,14 +77,14 @@ type PostBillHandler struct {
 
 // NewPostBillHandler wires the handler; the tolerances (rate variance, invoice total) and newID are
 // required, now is required.
-func NewPostBillHandler(uow pg.TenantUnitOfWork, money MoneyLocker, bills bill.Repository, notes debitnote.Repository, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, company CompanyStateResolver, numbers docnumber.Allocator, limits TolerancesReader, now func() time.Time, newID func() bill.ID) PostBillHandler {
-	if newID == nil || limits == nil {
-		panic("command: NewPostBillHandler tolerances and newID required")
+func NewPostBillHandler(uow pg.TenantUnitOfWork, money MoneyLocker, bills bill.Repository, openings openingpayable.Repository, notes debitnote.Repository, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, company CompanyStateResolver, numbers docnumber.Allocator, limits TolerancesReader, now func() time.Time, newID func() bill.ID) PostBillHandler {
+	if newID == nil || limits == nil || openings == nil {
+		panic("command: NewPostBillHandler tolerances, openings and newID required")
 	}
 	if now == nil {
 		panic("purchase: now is required")
 	}
-	return PostBillHandler{uow: uow, money: money, bills: bills, notes: notes, receipts: receipts, orders: orders, suppliers: suppliers, company: company, numbers: numbers, limits: limits, now: now, newID: newID}
+	return PostBillHandler{uow: uow, money: money, bills: bills, openings: openings, notes: notes, receipts: receipts, orders: orders, suppliers: suppliers, company: company, numbers: numbers, limits: limits, now: now, newID: newID}
 }
 
 // Handle posts the bill. Refusals: supplier.ErrNotFound / ErrSupplierInactive, a company without a GSTIN (*completeness.MissingError),
@@ -118,7 +120,7 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 		// the duplicate guard answers before any receipt is locked: the same invoice sent again must
 		// say "already entered", not "already billed" (the insert's unique key stays the final guard)
 		if key := bill.InvoiceKey(cmd.InvoiceNo); key != "" {
-			entered, err := h.bills.ExistsInvoice(ctx, cmd.TenantID, cmd.SupplierID, key, bill.FiscalYear(cmd.BillDate))
+			entered, err := h.invoiceEntered(ctx, cmd.TenantID, cmd.SupplierID, key, bill.FiscalYear(cmd.BillDate))
 			if err != nil {
 				return fmt.Errorf("post bill: %w", err)
 			}
@@ -337,4 +339,20 @@ func (h AcceptBillVarianceHandler) Handle(ctx context.Context, cmd AcceptBillVar
 		return merr == nil, merr
 	})
 	return AcceptBillVarianceResult{}, err
+}
+
+// invoiceEntered reports whether the books already hold the supplier's invoice of the fiscal year: as a live
+// bill, or as a bill taken over at the cut-over (an opening payable), however its number is written.
+func (h PostBillHandler) invoiceEntered(ctx context.Context, tid tenancy.ID, supplierID, key, year string) (bool, error) {
+	entered, err := h.bills.ExistsInvoice(ctx, tid, supplierID, key, year)
+	if err != nil || entered {
+		return entered, err
+	}
+	taken, err := h.openings.ListBillKeys(ctx, tid, []string{supplierID})
+	if err != nil {
+		return false, fmt.Errorf("opening payables: %w", err)
+	}
+	return slices.ContainsFunc(taken, func(k openingpayable.Key) bool {
+		return bill.InvoiceKey(k.Number) == key && bill.FiscalYear(k.BillDate) == year
+	}), nil
 }

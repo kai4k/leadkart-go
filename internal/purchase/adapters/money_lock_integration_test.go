@@ -419,7 +419,7 @@ func TestMoneyLock_ADuplicateNumberFillNeverWaitsForAMoneyWrite(t *testing.T) {
 
 	fEnded, fDone := make(chan struct{}), make(chan error, 1)
 	go func() {
-		err := command.NewFillOpeningPayableNumberHandler(b.openings, time.Now).Handle(ctx,
+		err := command.NewFillOpeningPayableNumberHandler(b.openings, adapters.NewBillRepository(pool, b.tx), time.Now).Handle(ctx,
 			command.FillOpeningPayableNumberCommand{TenantID: b.tid, OpeningPayableID: o2, Number: "SB-1"})
 		close(fEnded)
 		fDone <- err

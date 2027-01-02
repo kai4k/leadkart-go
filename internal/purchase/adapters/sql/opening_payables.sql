@@ -62,6 +62,17 @@ SET    paid_paise = sqlc.arg('paid_paise'), applied_paise = sqlc.arg('applied_pa
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
 
+-- name: ListOpeningBillKeys :many
+-- The suppliers' live, numbered opening bills: the invoices the books took over at the cut-over. Served by
+-- uq_purchase_opening_payables_bill.
+SELECT supplier_id, number, bill_date
+FROM   purchase.opening_payables
+WHERE  tenant_id   = sqlc.arg('tenant_id')::uuid
+AND    supplier_id = ANY(sqlc.arg('supplier_ids')::uuid[])
+AND    kind        = 'bill'
+AND    number     <> ''
+AND    cancelled_at IS NULL;
+
 -- name: ListOpeningPayableIDsByKeys :many
 -- The company's openings holding one of the natural keys (final review I1): a numbered bill or on-account
 -- payment by its supplier, kind, number and date, a difference by its supplier alone (the arrays are

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 )
 
@@ -21,21 +22,22 @@ type FillOpeningPayableNumberCommand struct {
 // FillOpeningPayableNumberHandler runs the fill under the repository's transaction (TDL UpdateFn).
 type FillOpeningPayableNumberHandler struct {
 	openings openingpayable.Repository
+	bills    bill.Repository
 	now      func() time.Time
 }
 
 // NewFillOpeningPayableNumberHandler wires the handler; now is the injected clock.
-func NewFillOpeningPayableNumberHandler(openings openingpayable.Repository, now func() time.Time) FillOpeningPayableNumberHandler {
-	if openings == nil || now == nil {
-		panic("command: NewFillOpeningPayableNumberHandler openings and now required")
+func NewFillOpeningPayableNumberHandler(openings openingpayable.Repository, bills bill.Repository, now func() time.Time) FillOpeningPayableNumberHandler {
+	if openings == nil || bills == nil || now == nil {
+		panic("command: NewFillOpeningPayableNumberHandler openings, bills and now required")
 	}
-	return FillOpeningPayableNumberHandler{openings: openings, now: now}
+	return FillOpeningPayableNumberHandler{openings: openings, bills: bills, now: now}
 }
 
 // Handle fills the number once: the same number again changes nothing. openingpayable.ErrNotFound → 404;
 // ErrInvalid (empty, too long) and ErrNotABill → 422; completeness.ErrAlreadySet (a number already set is
 // imported history) → 422 field_already_set; ErrDuplicate (the supplier's bill of that date holds the
-// number) → 409.
+// number, or a purchase bill holds the invoice) → 409.
 //
 // The duplicate is refused from an unlocked read before the entry is locked: the fill is a non-money write on a
 // supplier's money row and must wait for nothing while it holds that row ([creditSettlement], R3). Locked first, its
@@ -72,6 +74,13 @@ func (h FillOpeningPayableNumberHandler) refuseDuplicate(ctx context.Context, cm
 	key := openingpayable.KeyOf(seen.SupplierID(), openingpayable.KindBill, cmd.Number, seen.BillDate())
 	if !key.Unique() {
 		return nil
+	}
+	billed, err := h.bills.ExistsInvoice(ctx, cmd.TenantID, seen.SupplierID(), bill.InvoiceKey(key.Number), bill.FiscalYear(key.BillDate))
+	if err != nil {
+		return err
+	}
+	if billed {
+		return fmt.Errorf("%w: a purchase bill holds invoice %q", openingpayable.ErrDuplicate, key.Number)
 	}
 	taken, err := h.openings.ListIDsByKey(ctx, cmd.TenantID, []openingpayable.Key{key})
 	if err != nil {
