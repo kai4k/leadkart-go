@@ -168,6 +168,41 @@ func (q *Queries) InsertNotificationOnce(ctx context.Context, arg InsertNotifica
 	return result.RowsAffected(), nil
 }
 
+const latestIDForRecipient = `-- name: LatestIDForRecipient :many
+SELECT id
+FROM   notifications.notifications
+WHERE  tenant_id = $1
+AND    recipient_membership_id = $2
+ORDER  BY created_at DESC, id DESC
+LIMIT  1
+`
+
+type LatestIDForRecipientParams struct {
+	TenantID              pgtype.UUID
+	RecipientMembershipID pgtype.UUID
+}
+
+// The newest row of any state, over idx_notifications_recipient_keyset.
+func (q *Queries) LatestIDForRecipient(ctx context.Context, arg LatestIDForRecipientParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, latestIDForRecipient, arg.TenantID, arg.RecipientMembershipID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveNotificationsForRecipientPage = `-- name: ListLiveNotificationsForRecipientPage :many
 SELECT id, tenant_id, recipient_membership_id, category, title, body, state,
        source_module, source_entity_type, source_entity_id, deep_link,

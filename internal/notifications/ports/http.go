@@ -134,7 +134,7 @@ func handleUnreadCount(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 			return
 		}
-		httpanswer.WriteJSON(w, http.StatusOK, UnreadCountResponse{UnreadCount: n})
+		httpanswer.WriteJSON(w, http.StatusOK, UnreadCountResponse{UnreadCount: n.Count, LatestID: n.LatestID})
 	})
 }
 

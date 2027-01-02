@@ -207,6 +207,9 @@ func TestNotifications_AnEventReachesItsRecipientsInbox(t *testing.T) {
 	require.EqualValues(t, 0, do("admin", http.MethodGet, "/unread-count", http.StatusOK)["unread_count"])
 	do("admin", http.MethodPost, "/"+id+"/dismiss", http.StatusNoContent)
 	require.Empty(t, items("admin"))
+	// latest_id names the newest arrival whatever was read or dismissed, so a poll never guesses from the count.
+	require.Equal(t, id, do("admin", http.MethodGet, "/unread-count", http.StatusOK)["latest_id"])
+	require.NotContains(t, do("peer", http.MethodGet, "/unread-count", http.StatusOK), "latest_id")
 }
 
 // deliver hands the event to the module's handlers for its type, as the router would.

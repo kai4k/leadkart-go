@@ -83,6 +83,15 @@ WHERE  tenant_id = $1
 AND    recipient_membership_id = $2
 AND    state = 'unread';
 
+-- name: LatestIDForRecipient :many
+-- The newest row of any state, over idx_notifications_recipient_keyset.
+SELECT id
+FROM   notifications.notifications
+WHERE  tenant_id = $1
+AND    recipient_membership_id = $2
+ORDER  BY created_at DESC, id DESC
+LIMIT  1;
+
 -- name: MarkAllUnreadReadForRecipient :execrows
 -- Bulk read-all for the inbox. Returns rows-affected.
 UPDATE notifications.notifications
