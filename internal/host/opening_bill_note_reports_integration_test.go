@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/host/hosttest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
@@ -48,9 +49,17 @@ func TestHTTP_OpeningBillNoteIsInTheReports(t *testing.T) {
 	bill := land("/api/v1/orders/opening-receivables/bulk", bulkimport.LandingRequest[orderscommand.ImportOpeningReceivableRow]{
 		ImportID: uuid.New(), FileName: "c.xlsx", LastChunk: true, Rows: []orderscommand.ImportOpeningReceivableRow{{
 			Key: "C1|OLD-7", PartyKey: "C1", BillNumber: "OLD-7", BillDate: "2026-04-10", BillAmount: "3000", OpenAmount: "2500"}}})
+	// a return types its value and rate from the old books: it takes the approving authority, not only order management
+	manager := f.CreateMember(t, hosttest.RegisteredTenant{TenantID: r.Tid, AccessToken: tok, MembershipID: r.Actor.String()}, "salesmanager")
+	f.AssignRole(t, tok, manager.MembershipID, f.RoleIDByName(t, tok, role.SystemRoles.Tenant.SalesManager))
+	refused := f.AuthedJSON(t, http.MethodPost, "/api/v1/orders/opening-receivables/"+bill.ID+"/credit-notes",
+		f.LoginToken(t, manager.Email, manager.Password),
+		ordersports.MintOpeningCreditNoteRequest{Reason: "expired stock", Lines: []ordersports.MintOpeningCreditNoteLineRequest{{
+			ProductID: productID, BatchID: batchID, Qty: 2, Condition: "expired", UnitTaxablePaise: 5000, GSTRateBps: new(int32(500))}}})
+	f.WantStatus(t, "a sales manager credits the opening bill", refused, http.StatusForbidden)
 	minted := f.AuthedJSON(t, http.MethodPost, "/api/v1/orders/opening-receivables/"+bill.ID+"/credit-notes", tok,
 		ordersports.MintOpeningCreditNoteRequest{Reason: "expired stock", Lines: []ordersports.MintOpeningCreditNoteLineRequest{{
-			ProductID: productID, BatchID: batchID, Qty: 2, Condition: "expired", UnitTaxablePaise: 5000}}})
+			ProductID: productID, BatchID: batchID, Qty: 2, Condition: "expired", UnitTaxablePaise: 5000, GSTRateBps: new(int32(500))}}})
 	f.WantStatus(t, "credit the opening bill", minted, http.StatusCreated)
 	number := hosttest.DecodeInto[ordersports.MintCreditNoteResponse](t, minted.Body).NumberDisplay
 

@@ -1027,13 +1027,15 @@ type MintOpeningCreditNoteRequest struct {
 	Lines  []MintOpeningCreditNoteLineRequest `json:"lines"`
 }
 
-// MintOpeningCreditNoteLineRequest is one batch taken back and the taxable value credited per unit.
+// MintOpeningCreditNoteLineRequest is one batch taken back, the taxable value credited per unit and the GST rate the
+// old bill charged.
 type MintOpeningCreditNoteLineRequest struct {
 	ProductID        string `json:"product_id"`
 	BatchID          string `json:"batch_id"`
 	Qty              int64  `json:"qty"`
 	Condition        string `json:"condition"`
 	UnitTaxablePaise int64  `json:"unit_taxable_paise"`
+	GSTRateBps       *int32 `json:"gst_rate_bps"`
 }
 
 // ----- Write-offs and approvals -----------------------------------------------
