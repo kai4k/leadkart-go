@@ -30357,7 +30357,7 @@ components:
             type: object
             required: [kind, document_id, number, date, debit_paise, credit_paise, created_at]
             properties:
-              kind: { type: string, enum: [bill, payment, debit_note, opening_bill, opening_on_account], description: '`opening_bill` is an opening payable: owed at the cut-over (credit) or an advance paid (debit); its `number` is the old books'' number, empty for a bill imported without one. `opening_on_account` is an on-account payment of the old books (label it On-account payment): money paid the supplier that was never set against a bill (debit); its `number` is the voucher''s, maybe empty.' }
+              kind: { type: string, enum: [bill, payment, debit_note, bill_cancellation, payment_cancellation, opening_bill, opening_on_account], description: 'A cancelled bill or payment stays, and its `*_cancellation` row reverses it on the day it was cancelled (same number and document id). `opening_bill` is an opening payable: owed at the cut-over (credit) or an advance paid (debit); its `number` is the old books'' number, empty for a bill imported without one. `opening_on_account` is an on-account payment of the old books (label it On-account payment): money paid the supplier that was never set against a bill (debit); its `number` is the voucher''s, maybe empty.' }
               document_id: { type: string, format: uuid }
               number: { type: string }
               date: { type: string, format: date }

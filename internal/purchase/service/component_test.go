@@ -202,6 +202,21 @@ func TestComponent_ABillIsReadInTheRegistersAndITC(t *testing.T) {
 	wantCells(t, rows[4], map[string]any{"document": "Bill cancellation", "rate": "5%", "taxable": -180000.0, "igst": -9000.0, "itc": -9000.0, "tcs": 0.0})
 	wantCells(t, rows[3], map[string]any{"document": "Bill cancellation", "rate": "0%", "tcs": -200.0})
 
+	// the ledger keeps the cancelled bill and payment and reverses each, so it still sums to the balance
+	paid := s.create(t, "/payments", purchaseports.PaymentRequest{SupplierID: supplier, AmountPaise: 5000, Method: "neft", Reference: "UTR9", PaidOn: today()})
+	s.call(t, http.MethodPost, "/payments/"+paid+"/cancellations", purchaseports.ReasonRequest{Reason: "entered twice"}, http.StatusOK, nil)
+	var kinds []string
+	var net float64
+	items, _ := s.get(t, "/suppliers/"+supplier+"/ledger-entries")["items"].([]any)
+	for _, it := range items {
+		row := it.(map[string]any)
+		kinds = append(kinds, row["kind"].(string))
+		net += row["credit_paise"].(float64) - row["debit_paise"].(float64)
+	}
+	if want := []string{"payment_cancellation", "payment", "bill_cancellation", "bill"}; !slices.Equal(kinds, want) || net != 0 {
+		t.Fatalf("ledger %v net %v, want %v net 0", kinds, net, want)
+	}
+
 	viewer, err := s.tokens.Verify(s.token)
 	if err != nil {
 		t.Fatal(err)
