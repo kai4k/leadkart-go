@@ -91,17 +91,10 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 
 func handleCreateWorkItem(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, ok := authn.ClaimsFromContext(r.Context())
+		c, ok := seriesCallerOr(w, r, log, a)
 		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		effTenant, ok := authn.EffectiveTenantID(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
-			return
-		}
-		tid := tenancy.ID(effTenant)
 		var req CreateWorkItemRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
@@ -120,6 +113,14 @@ func handleCreateWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		assignedTo, ok := authn.CanonicalID(req.AssignedToMembershipID)
 		if !ok {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assigned_to_membership_id must be a UUID")
+			return
+		}
+		targets, ok := targetsOr500(w, r, log, a)
+		if !ok {
+			return
+		}
+		if !targets.MayAssignTo(assignedTo) {
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, errAssigneeOutOfReach)
 			return
 		}
 		var batchID string
@@ -141,13 +142,13 @@ func handleCreateWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			}
 		}
 		out, err := a.Commands.CreateWorkItem.Handle(r.Context(), command.CreateWorkItemCommand{
-			TenantID:               tid,
+			TenantID:               c.tenantID,
 			Type:                   taskType,
 			Priority:               priority,
 			Title:                  req.Title,
 			Description:            req.Description,
 			AssignedToMembershipID: assignedTo,
-			AssignedByMembershipID: c.MembershipID,
+			AssignedByMembershipID: c.member,
 			BatchID:                batchID,
 			DueAt:                  req.DueAt,
 			ReviewRequired:         req.ReviewRequired,
@@ -426,19 +427,23 @@ func handleReassignWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
+		targets, ok := targetsOr500(w, r, log, a)
+		if !ok {
+			return
+		}
 		err := a.Commands.ReassignWorkItem.Handle(r.Context(), command.ReassignWorkItemCommand{
 			TenantID: tid, WorkItemID: id,
 			NewAssigneeMembershipID:  newAssignee,
 			ReassignedByMembershipID: c.MembershipID,
 			Reason:                   req.Reason,
-			MayAssignTo:              mayAssignTo(scope),
+			MayAssignTo:              targets.MayAssignTo,
 			OnlyVisibleTo:            visibilityOf(scope, c.MembershipID),
 		})
 		switch {
 		// ADR 0076 W5: unknown, left and outside-the-scope targets are one answer
 		case errors.Is(err, command.ErrForbiddenReassign), errors.Is(err, command.ErrInvalidAssignee):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible,
-				"the new assignee must be a current member (not one who has left) inside your scope")
+				"the new assignee must be a current member (not one who has left) you may give tasks to")
 		default:
 			writeWorkItemResult(w, log, r, a, tid, id, "reassign work item", err)
 		}

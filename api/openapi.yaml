@@ -2134,10 +2134,10 @@ paths:
       tags: [users]
       summary: Member picker (search current members by name)
       description: |
-        The picker behind reassignment, of leads or of tasks (`for`). The route is open to whoever holds `crm.leads.assign` OR `tasks.work_items.reassign` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068); the permission that is then required is the one of the purpose asked for: `for=leads` (the default) needs `crm.leads.assign`, `for=tasks` needs `tasks.work_items.reassign`, otherwise 403 `forbidden` (an Accounts, Purchase, Dispatch or HR manager hands tasks over but never leads). An unknown `for` is 400 `invalid_search_purpose`. It searches the caller's effective tenant only.
+        The picker behind reassignment, of leads or of tasks (`for`). The route is open to whoever holds `crm.leads.assign`, `tasks.work_items.manage` OR `tasks.work_items.reassign` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068); the permission that is then required is the one of the purpose asked for: `for=leads` (the default) needs `crm.leads.assign`, `for=tasks` needs `tasks.work_items.manage` or `tasks.work_items.reassign`, otherwise 403 `forbidden` (an Accounts, Purchase, Dispatch or HR manager hands tasks over but never leads). An unknown `for` is 400 `invalid_search_purpose`. It searches the caller's effective tenant only.
 
-        Returns current members (active or switched off, never one who has left; ADR 0079) whose display name (first name, a space, last name) contains `q`, case-insensitively, best first (by name), at most `limit`, among the members the caller may assign THAT KIND of work to (ADR 0076 W5), by the scope of that module: for leads the whole company for a caller who reads all leads (the Owner, the Administrator tier, platform staff in the company, or `crm.leads.read_all`), the caller and everyone under them in the reporting tree for a holder of `crm.leads.read_team` (a Team Lead, a manager), the caller alone otherwise; for tasks the same three tiers through `tasks.work_items.read_all`, `tasks.work_items.read_team` and own. The bound is part of the search itself, so `limit` and "no match" mean what they say. A hit carries `membership_id`, `display_name`, `designation` and `status` (`active` or `inactive`, so a picker can mark a switched-off member) only: no email, no phone, no person id. A deactivated or globally suspended person is never offered. `q` is trimmed and measured in characters: under 2 is 400 `search_query_too_short`, over 100 is 400 `search_query_too_long`. An empty match is 200 with `members: []`, which a client shows as "no match" and keeps apart from a failed call.
-      x-required-permissions: [crm.leads.assign, tasks.work_items.reassign]
+        Returns current members (active or switched off, never one who has left; ADR 0079) whose display name (first name, a space, last name) contains `q`, case-insensitively, best first (by name), at most `limit`, among the members the caller may assign THAT KIND of work to (ADR 0076 W5), by the scope of that module: for leads the whole company for a caller who reads all leads (the Owner, the Administrator tier, platform staff in the company, or `crm.leads.read_all`), the caller and everyone under them in the reporting tree for a holder of `crm.leads.read_team` (a Team Lead, a manager), the caller alone otherwise; for tasks the task target rule: the caller, anyone under them and the colleagues who report to the same manager, and the whole company with `tasks.work_items.assign_outside_team` or `tasks.work_items.read_all`. The bound is part of the search itself, so `limit` and "no match" mean what they say. A hit carries `membership_id`, `display_name`, `designation` and `status` (`active` or `inactive`, so a picker can mark a switched-off member) only: no email, no phone, no person id. A deactivated or globally suspended person is never offered. `q` is trimmed and measured in characters: under 2 is 400 `search_query_too_short`, over 100 is 400 `search_query_too_long`. An empty match is 200 with `members: []`, which a client shows as "no match" and keeps apart from a failed call.
+      x-required-permissions: [crm.leads.assign, tasks.work_items.manage, tasks.work_items.reassign]
       parameters:
         - name: q
           in: query
@@ -9002,8 +9002,10 @@ paths:
         Creates a new manual task in the caller's tenant. The caller's
         membership becomes the AssignedByMembershipID; the request body's
         `assigned_to_membership_id` must reference a membership still with the company in
-        the same tenant, active or switched off (otherwise, for a member who has left, 422 `assignee_inactive`). Emits
-        `tasks.work_item_created.v1`.
+        the same tenant, active or switched off (otherwise, for a member who has left, 422 `assignee_inactive`).
+        The assignee must pass the task target rule (ADR 0076 W5): the caller, anyone under them in the
+        reporting tree, or a colleague who reports to the same manager; any member with
+        `tasks.work_items.assign_outside_team` or `read_all`. Else 422 `assignee_not_eligible`. Emits `tasks.work_item_created.v1`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -9194,8 +9196,8 @@ paths:
         Answers (ADR 0076 W2): 400 malformed body or ids, both or neither selection, over 500
         ids; 403 a source member outside the caller's scope (`forbidden`); 422 `reason_required`,
         `reason_too_long` (over 1000 bytes), `reason_invalid_characters` (U+0000),
-        `same_assignee`, or `assignee_not_eligible` (the target must be active and inside the
-        caller's scope). The answer is its own envelope (ADR 0074 section 4), not a work item:
+        `same_assignee`, or `assignee_not_eligible` (the target must be active and pass the task
+        target rule, ADR 0076 W5). The answer is its own envelope (ADR 0074 section 4), not a work item:
         200 only, never 204; the count field is `assigned`, the same name the CRM call uses.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
@@ -9426,6 +9428,7 @@ paths:
       description: |
         Required: title, assigned_to_membership_id, recurrence, due_minute, starts_on; type is manual (default) or custom.
         422 `invalid_type`, `no_weekdays`, `invalid_month_day`, `invalid_recurrence`, `end_before_start`, `assignee_not_eligible`, `assignee_inactive`, `reviewer_required`; 403 `self_decision`.
+        The assignee, here and when changed by PATCH, must pass the task target rule (ADR 0076 W5), as for a one-time task.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -9646,9 +9649,10 @@ paths:
         Moves the task to a new membership. The caller must hold
         `tasks.work_items.reassign`, the task must be inside the caller's scope (else 404
         `work_item_not_found`, nothing runs), and the new assignee must be a CURRENT member (active or
-        switched off, not one who has left) inside the caller's scope: the caller or their reporting
-        subtree, or any current member for a caller who sees the whole company. Anything else
-        (unknown, has left, outside the team) is one answer, 422 `assignee_not_eligible` (ADR 0076 W5; it replaces 403
+        switched off, not one who has left) who passes the task target rule: the caller, anyone under
+        them, or a colleague who reports to the same manager; any current member with
+        `tasks.work_items.assign_outside_team` or `read_all`. Anything else
+        (unknown, has left, outside the rule) is one answer, 422 `assignee_not_eligible` (ADR 0076 W5; it replaces 403
         `reassign_forbidden` and 422 `assignee_inactive`).
       parameters:
         - { $ref: '#/components/parameters/WorkItemId' }

@@ -45,13 +45,22 @@ func (r *recordingSearcher) SearchCurrentMembers(_ context.Context, tenantID ten
 // teamOf answers a fixed subtree, like the hierarchy reader of the composition root.
 type teamOf struct {
 	nodes []hierarchy.Node
+	up    []hierarchy.Node
+	under map[string][]hierarchy.Node
 	err   error
 	asked string
 }
 
 func (t *teamOf) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
 	t.asked = id
+	if n, ok := t.under[id]; ok {
+		return n, t.err
+	}
 	return t.nodes, t.err
+}
+
+func (t *teamOf) Ancestors(context.Context, tenancy.ID, string) ([]hierarchy.Node, error) {
+	return t.up, t.err
 }
 
 const (
@@ -92,6 +101,29 @@ func TestSearchMembers_ReachBoundsTheSearch(t *testing.T) {
 				t.Errorf("ids = %v, want %v", got, c.wantIDs)
 			}
 		})
+	}
+}
+
+// ADR 0076 W5: for a task the picker offers the caller, their team and the colleagues under the
+// same manager, never the manager.
+func TestSearchMembers_ForATaskOffersTeamAndColleagues(t *testing.T) {
+	t.Parallel()
+	const boss, peer = "aaaaaaaa-0000-0000-0000-000000000004", "aaaaaaaa-0000-0000-0000-000000000005"
+	team := &teamOf{
+		up: []hierarchy.Node{{ID: boss, Depth: 1}},
+		under: map[string][]hierarchy.Node{
+			reachSelf: {{ID: reachSelf}, {ID: reachMate, Depth: 1}},
+			boss:      {{ID: boss}, {ID: reachSelf, Depth: 1}, {ID: peer, Depth: 1}},
+		},
+	}
+	idx := &recordingSearcher{}
+	q := query.SearchMembersQuery{TenantID: testTenantID, Q: "ravi", ForTask: true, Reach: leadscope.Input{MembershipID: reachSelf}}
+	if _, err := query.NewSearchMembersHandler(idx, team).Handle(t.Context(), q); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	got := slices.Sorted(slices.Values(idx.within.IDs()))
+	if want := []string{reachSelf, reachMate, peer}; idx.within.Unrestricted() || !slices.Equal(got, want) {
+		t.Errorf("ids = %v, want %v", got, want)
 	}
 }
 

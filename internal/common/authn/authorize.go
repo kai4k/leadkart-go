@@ -310,6 +310,16 @@ func LeadScopeInput(ctx context.Context, perms leadscope.Perms) (leadscope.Input
 	}, true
 }
 
+// TaskTargetInput is the caller as [leadscope.TaskTargets] takes them: All means they may give a
+// task to anyone (all-scope, or tasks.work_items.assign_outside_team). The one reading of those
+// permissions, for the task handlers and the task people picker.
+func TaskTargetInput(ctx context.Context) (leadscope.Input, bool) {
+	p := permission.IdentityPermissions.Tasks.WorkItems
+	in, ok := LeadScopeInput(ctx, leadscope.Perms{ReadAll: p.ReadAll})
+	in.All = in.All || (ok && Satisfies(ctx, p.AssignOutsideTeam))
+	return in, ok
+}
+
 // MaySelfOrSatisfy is the predicate behind RequirePermissionOrSelf: the target
 // membership id is the caller's own, or permName is satisfied. A write's
 // answer uses it to apply the GET route's own gate to the resource it would

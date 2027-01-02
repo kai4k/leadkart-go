@@ -66,7 +66,8 @@ func TestSearchMembers_PurposeDecidesPermissionAndReach(t *testing.T) {
 	leads, tasks := permission.IdentityPermissions.Crm.Leads, permission.IdentityPermissions.Tasks.WorkItems
 	idx := &pickerIndex{}
 	a := app.Application{Queries: app.Queries{SearchMembers: query.NewSearchMembersHandler(idx, nil)}}
-	c := azClaims(leads.Assign, tasks.Reassign, tasks.ReadAll)
+	every := permission.IdentityPermissions.Tasks.WorkItems.AssignOutsideTeam
+	c := azClaims(leads.Assign, tasks.Manage, tasks.ReadAll)
 	get := func(path string, perms ...string) *httptest.ResponseRecorder {
 		if len(perms) > 0 {
 			return azServeApp(t, a, azClaims(perms...), "GET", path, "")
@@ -77,9 +78,9 @@ func TestSearchMembers_PurposeDecidesPermissionAndReach(t *testing.T) {
 		t.Errorf("unknown purpose = %d %s", rec.Code, rec.Body)
 	}
 	if rec := get("/api/v1/users/search?q=ra&for=tasks", leads.Assign); rec.Code != http.StatusForbidden {
-		t.Errorf("tasks without tasks.reassign = %d", rec.Code)
+		t.Errorf("tasks without tasks.manage or reassign = %d", rec.Code)
 	}
-	if rec := get("/api/v1/users/search?q=ra", tasks.Reassign); rec.Code != http.StatusForbidden {
+	if rec := get("/api/v1/users/search?q=ra", tasks.Manage); rec.Code != http.StatusForbidden {
 		t.Errorf("leads (default) without leads.assign = %d", rec.Code)
 	}
 	if rec := get("/api/v1/users/search?q=ra&for=tasks"); rec.Code != http.StatusOK {
@@ -87,6 +88,13 @@ func TestSearchMembers_PurposeDecidesPermissionAndReach(t *testing.T) {
 	}
 	if len(idx.within) != 1 || !cmp.Equal(idx.within[0], query.Anyone(), cmp.AllowUnexported(query.Within{})) {
 		t.Errorf("tasks read_all must search the whole company, got %+v", idx.within)
+	}
+	for _, perm := range []string{tasks.Manage, tasks.Reassign} {
+		idx.within = nil
+		rec := get("/api/v1/users/search?q=ra&for=tasks", perm, every)
+		if rec.Code != http.StatusOK || len(idx.within) != 1 || !idx.within[0].Unrestricted() {
+			t.Errorf("%s with assign_outside_team = %d %+v, want the whole company", perm, rec.Code, idx.within)
+		}
 	}
 }
 

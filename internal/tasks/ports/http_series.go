@@ -24,7 +24,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
-// seriesCaller is what every series handler starts from.
+// seriesCaller is what every series handler, and one-time task create, starts from.
 type seriesCaller struct {
 	tenantID tenancy.ID
 	member   string
@@ -52,12 +52,6 @@ func seriesCallerOr(w http.ResponseWriter, r *http.Request, log *slog.Logger, a 
 // sees is the one-series rule: the caller's scope reaches the assignee, or the caller made it.
 func (c seriesCaller) sees(s query.SeriesView) bool {
 	return c.scope.Allows(s.Definition.AssigneeID) || s.CreatedBy == c.member
-}
-
-// reaches reports whether the caller may give a series to the member: themselves, or anyone in reach.
-func (c seriesCaller) reaches(member string) bool {
-	may := mayAssignTo(c.scope)
-	return member == c.member || may == nil || may(member)
 }
 
 // readSeries is the read behind GET and every series write: out of scope is not found.
@@ -239,7 +233,7 @@ func set[T any](to, from *T) { // arch-test:bare-any-generic — strings, a bool
 	}
 }
 
-const errAssigneeOutOfReach = "assignee is outside your reach"
+const errAssigneeOutOfReach = "you may not give tasks to this person"
 
 func handleCreateSeries(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -255,7 +249,11 @@ func handleCreateSeries(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assigned_to_membership_id must be a UUID")
 			return
 		}
-		if !c.reaches(assignee) {
+		targets, ok := targetsOr500(w, r, log, a)
+		if !ok {
+			return
+		}
+		if !targets.MayAssignTo(assignee) {
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, errAssigneeOutOfReach)
 			return
 		}
@@ -385,9 +383,15 @@ func handleChangeSeries(log *slog.Logger, a app.Application) http.Handler {
 		if edit == nil {
 			return
 		}
-		if assignee != "" && !c.reaches(assignee) {
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, errAssigneeOutOfReach)
-			return
+		if assignee != "" {
+			targets, ok := targetsOr500(w, r, log, a)
+			if !ok {
+				return
+			}
+			if !targets.MayAssignTo(assignee) {
+				httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, errAssigneeOutOfReach)
+				return
+			}
 		}
 		err := a.Commands.ChangeSeries.Handle(r.Context(), command.ChangeSeriesCommand{
 			TenantID: c.tenantID, SeriesID: id, Writer: seriesWriter(r.Context(), c), Edit: edit,

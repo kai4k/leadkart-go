@@ -20,7 +20,7 @@ import (
 // Neighbours is what Tasks asks of other modules.
 type Neighbours struct {
 	Members command.MembershipReader
-	Team    command.TeamReader
+	Team    command.ReportingTree
 	// Perms is asked only by the leaver's handover.
 	Perms command.TaskWorkAuthorizer
 	// Offsets decides a company's business day for recurring tasks.

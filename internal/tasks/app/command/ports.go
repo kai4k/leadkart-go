@@ -14,3 +14,11 @@ type TeamReader interface {
 	// Subtree returns the member and everyone under them, any depth, left or not.
 	Subtree(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
 }
+
+// ReportingTree adds the read of who is above a member: what the task target rule
+// ([leadscope.TaskTargets]) needs.
+type ReportingTree interface {
+	Subtree(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
+	// Ancestors returns the managers above the member, Depth 1 the direct one.
+	Ancestors(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
+}

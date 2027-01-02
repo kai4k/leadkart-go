@@ -2203,7 +2203,7 @@ Generated from the identity module's `ports.AddRoutes`, then the import log's (`
 | `POST /api/v1/tenants/{tenantId}/suspend` | platform operator and `identity.tenants.suspend` | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |
 | `POST /api/v1/tenants/{tenantId}/activate` | platform operator and `identity.tenants.activate` | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |
 | `GET /api/v1/users` | `identity.users.view` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
-| `GET /api/v1/users/search` | any of `crm.leads.assign`, `tasks.work_items.reassign` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
+| `GET /api/v1/users/search` | any of `crm.leads.assign`, `tasks.work_items.manage`, `tasks.work_items.reassign` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/users/names` | any of `identity.users.view`, `identity.tenants.view`, `crm.leads.read`, `tasks.work_items.read`, `orders.quotations.read`, `orders.orders.read`, `dispatch.consignment_notes.read`, `inventory.stock.read` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/users/{userId}` | `identity.users.view`, or the member's own record (`{userId}`) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/users/{userId}/reporting-history` | `identity.users.view`, or the member's own record (`{userId}`) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
