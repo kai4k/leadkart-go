@@ -1,6 +1,7 @@
 package ports_test
 
 import (
+	"encoding/json"
 	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
@@ -22,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence/companylicencetest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
@@ -62,6 +64,35 @@ func TestCreateImpersonationSession_ShortReasonIs422(t *testing.T) {
 	rec := azServeApp(t, a, op, "POST", "/api/v1/platform/impersonation/sessions", `{"target_tenant_id":"`+azTenant+`","reason":"short"}`)
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "impersonation_invalid") {
 		t.Fatalf("got %d %s, want 422 impersonation_invalid", rec.Code, rec.Body)
+	}
+}
+
+// The web's clock may be wrong or asleep: the list says how long is left by the server's clock.
+func TestListImpersonationSessions_SaysSecondsLeft(t *testing.T) {
+	t.Parallel()
+	store := identitytest.NewImpersonationMemoryStore(time.Now)
+	s, err := impersonation.NewSession("6b1d6b5e-0000-4000-8000-000000000001", azClaims().Subject, azTenant, "support ticket 4711", 10*time.Minute, time.Now()) // arch-test:wall-clock, the handler reads the real clock
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	a := capabilitiesApp(t)
+	a.Queries.ListImpersonationSessions = query.NewListImpersonationSessionsHandler(store, tenanttest.NewFakeRepository())
+	op := azClaims(permission.IdentityPermissions.Platform.ImpersonationManage)
+	op.TenantSlug, op.IsPlatform = authn.PlatformTenantSlug, true
+	rec := azServeApp(t, a, op, "GET", "/api/v1/platform/impersonation/sessions", "")
+	var out struct {
+		Sessions []struct {
+			ExpiresInSeconds int `json:"expires_in_seconds"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Sessions) != 1 {
+		t.Fatalf("got %d %s, want one session", rec.Code, rec.Body)
+	}
+	if got := out.Sessions[0].ExpiresInSeconds; got < 540 || got > 600 {
+		t.Fatalf("expires_in_seconds = %d, want about 600", got)
 	}
 }
 
