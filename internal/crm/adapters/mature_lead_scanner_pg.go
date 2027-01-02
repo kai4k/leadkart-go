@@ -77,6 +77,7 @@ func (s *MatureLeadScannerPG) MatureLeads(ctx context.Context, cutoff time.Time,
 				LeadID:                 crmlead.ID(pgconv.UUIDFromPg(row.ID).String()),
 				AssignedToMembershipID: uuidStringOrEmpty(row.AssigneeMembershipID),
 				ConvertedAt:            pgconv.TimeFromPg(row.ConvertedAt),
+				LastRaisedAt:           pgconv.TimeFromPg(row.LastRaisedAt),
 			})
 		}
 		return nil
