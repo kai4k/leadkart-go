@@ -88,8 +88,8 @@ func (r *FakeRepository) list(tenantID tenancy.ID, match func(*creditnote.Credit
 	return out
 }
 
-// UpdateRestock satisfies [creditnote.RestockRepository]: fn works on a copy, stored only when it reports a change.
-func (r *FakeRepository) UpdateRestock(ctx context.Context, tenantID tenancy.ID, id creditnote.ID, fn func(*creditnote.Restock) (bool, error)) error {
+// UpdateByID satisfies [creditnote.RestockRepository]: fn works on a copy, stored only when it reports a change.
+func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id creditnote.ID, fn func(*creditnote.Restock) (bool, error)) error {
 	c, err := r.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err

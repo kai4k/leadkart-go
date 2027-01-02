@@ -47,7 +47,7 @@ func TestHTTP_CreditNoteReadsRestockedOnceInventoryAnswers(t *testing.T) {
 			Key: "C1|OLD-7", PartyKey: "C1", BillNumber: "OLD-7", BillDate: "2026-04-10", BillAmount: "3000", OpenAmount: "2500"}}})
 	minted := f.AuthedJSON(t, http.MethodPost, "/api/v1/orders/opening-receivables/"+bill.ID+"/credit-notes", tok,
 		ordersports.MintOpeningCreditNoteRequest{Reason: "expired stock", Lines: []ordersports.MintOpeningCreditNoteLineRequest{{
-			ProductID: productID, BatchID: batchID, Qty: 2, Condition: "expired", UnitTaxablePaise: 5000}}})
+			ProductID: productID, BatchID: batchID, Qty: 2, Condition: "expired", UnitTaxablePaise: 5000, GSTRateBps: new(int32(500))}}})
 	f.WantStatus(t, "credit the opening bill", minted, http.StatusCreated)
 	noteID := hosttest.DecodeInto[ordersports.MintCreditNoteResponse](t, minted.Body).CreditNoteID
 

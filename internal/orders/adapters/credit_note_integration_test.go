@@ -189,7 +189,7 @@ func TestCreditNoteRepository_RestockWaitsUntilInventoryAnswers(t *testing.T) {
 	require.False(t, notes[0].Restock().Done())
 
 	at := nowUTC().Truncate(time.Microsecond)
-	require.NoError(t, repo.UpdateRestock(ctx, tid, notes[0].ID(), func(r *creditnote.Restock) (bool, error) {
+	require.NoError(t, repo.UpdateByID(ctx, tid, notes[0].ID(), func(r *creditnote.Restock) (bool, error) {
 		return r.MarkRestocked(at), nil
 	}))
 	got, err := repo.GetByID(ctx, tid, notes[0].ID())
@@ -198,7 +198,7 @@ func TestCreditNoteRepository_RestockWaitsUntilInventoryAnswers(t *testing.T) {
 	require.Equal(t, at, got.Restock().RestockedAt())
 
 	// another company's id finds nothing
-	err = repo.UpdateRestock(ctx, tenancy.ID(uuid.NewString()), notes[0].ID(), func(*creditnote.Restock) (bool, error) { return false, nil })
+	err = repo.UpdateByID(ctx, tenancy.ID(uuid.NewString()), notes[0].ID(), func(*creditnote.Restock) (bool, error) { return false, nil })
 	require.ErrorIs(t, err, creditnote.ErrNotFound)
 }
 

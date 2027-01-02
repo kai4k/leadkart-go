@@ -187,8 +187,8 @@ func (r *CreditNoteRepository) ListByOpeningReceivable(ctx context.Context, tena
 	return out, nil
 }
 
-// UpdateRestock locks the note's restock row for fn.
-func (r *CreditNoteRepository) UpdateRestock(ctx context.Context, tenantID tenancy.ID, id creditnote.ID, fn func(*creditnote.Restock) (bool, error)) error {
+// UpdateByID locks the note's restock row for fn.
+func (r *CreditNoteRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id creditnote.ID, fn func(*creditnote.Restock) (bool, error)) error {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return fmt.Errorf("orders repo: parse tenant id %q: %w", tenantID, err)
@@ -197,7 +197,7 @@ func (r *CreditNoteRepository) UpdateRestock(ctx context.Context, tenantID tenan
 	if err != nil {
 		return fmt.Errorf("orders repo: parse credit note id %q: %w", id, err)
 	}
-	return r.tx.JoinTxPgxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+	run := func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		row, err := q.GetCreditNoteRestockForUpdate(ctx, db.GetCreditNoteRestockForUpdateParams{TenantID: pgconv.PgUUID(tid), CreditNoteID: pgconv.PgUUID(nid)})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -211,15 +211,18 @@ func (r *CreditNoteRepository) UpdateRestock(ctx context.Context, tenantID tenan
 		if err != nil || !changed {
 			return err
 		}
-		restockedAt := pgtype.Timestamptz{Time: rs.RestockedAt(), Valid: rs.Done()}
 		if err := q.UpdateCreditNoteRestock(ctx, db.UpdateCreditNoteRestockParams{
 			TenantID: pgconv.PgUUID(tid), CreditNoteID: pgconv.PgUUID(nid),
-			RequestedAt: pgconv.PgRequiredTimestamp(rs.RequestedAt()), RestockedAt: restockedAt,
+			RequestedAt: pgconv.PgRequiredTimestamp(rs.RequestedAt()), RestockedAt: pgconv.PgTimestamp(rs.RestockedAt()),
 		}); err != nil {
 			return fmt.Errorf("orders repo: update credit note restock: %w", err)
 		}
 		return nil
-	})
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return run(ctx, tx)
+	}
+	return r.tx.JoinTxPgxTenant(ctx, tenantID, run)
 }
 
 // ----- mappers --------------------------------------------------------------

@@ -41,7 +41,7 @@ type Repository interface {
 
 // RestockRepository moves the wait of a note's returned goods; the note itself never changes.
 type RestockRepository interface {
-	// UpdateRestock locks the note's restock, applies fn and stores it when fn reports a change. A note that is not there,
+	// UpdateByID locks the note's restock, applies fn and stores it when fn reports a change. A note that is not there,
 	// or takes nothing back, is [ErrNotFound].
-	UpdateRestock(ctx context.Context, tenantID tenancy.ID, id ID, fn func(*Restock) (bool, error)) error
+	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, fn func(*Restock) (bool, error)) error
 }

@@ -1,7 +1,6 @@
 package command_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -51,11 +50,11 @@ func TestMarkRestocked_EndsTheWaitOnce(t *testing.T) {
 	h := command.NewMarkRestockedHandler(notes, func() time.Time { return later })
 	cmd := command.MarkRestockedCommand{TenantID: n.TenantID(), CreditNoteID: n.ID()}
 
-	require.NoError(t, h.Handle(context.Background(), cmd))
-	require.NoError(t, h.Handle(context.Background(), cmd), "a redelivered answer is a no-op")
+	require.NoError(t, h.Handle(t.Context(), cmd))
+	require.NoError(t, h.Handle(t.Context(), cmd), "a redelivered answer is a no-op")
 	require.Equal(t, later, n.Restock().RestockedAt())
 
-	err := h.Handle(context.Background(), command.MarkRestockedCommand{TenantID: n.TenantID(), CreditNoteID: cnID()})
+	err := h.Handle(t.Context(), command.MarkRestockedCommand{TenantID: n.TenantID(), CreditNoteID: cnID()})
 	require.ErrorIs(t, err, creditnote.ErrNotFound)
 }
 

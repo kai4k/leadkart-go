@@ -34,7 +34,7 @@ func NewMarkRestockedHandler(restocks creditnote.RestockRepository, now func() t
 
 // Handle records the answer; a redelivered one changes nothing.
 func (h MarkRestockedHandler) Handle(ctx context.Context, cmd MarkRestockedCommand) error {
-	err := h.restocks.UpdateRestock(ctx, cmd.TenantID, cmd.CreditNoteID, func(r *creditnote.Restock) (bool, error) {
+	err := h.restocks.UpdateByID(ctx, cmd.TenantID, cmd.CreditNoteID, func(r *creditnote.Restock) (bool, error) {
 		return r.MarkRestocked(h.now()), nil
 	})
 	if err != nil {
@@ -96,7 +96,7 @@ func (h ResendRestockHandler) Handle(ctx context.Context, cmd ResendRestockComma
 		orderID = inv.OrderID().String()
 	}
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		err := h.restocks.UpdateRestock(ctx, cmd.TenantID, cmd.CreditNoteID, func(r *creditnote.Restock) (bool, error) {
+		err := h.restocks.UpdateByID(ctx, cmd.TenantID, cmd.CreditNoteID, func(r *creditnote.Restock) (bool, error) {
 			err := r.Resend(h.now())
 			if errors.Is(err, creditnote.ErrNoRestockPending) {
 				return false, ErrNothingPending

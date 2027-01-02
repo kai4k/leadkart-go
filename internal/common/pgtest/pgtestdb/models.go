@@ -1468,7 +1468,7 @@ type OrdersCreditNote struct {
 	Buyer               []byte
 }
 
-// The goods a credit note takes back: asked of Inventory at requested_at, received at restocked_at. Tenant-scoped, FORCE RLS.
+// no-author: written with its credit note, which carries the author, then moved only by Inventory's answer. Tenant-scoped, FORCE RLS: the goods are asked of Inventory at requested_at and received at restocked_at.
 type OrdersCreditNoteRestock struct {
 	TenantID     pgtype.UUID
 	CreditNoteID pgtype.UUID

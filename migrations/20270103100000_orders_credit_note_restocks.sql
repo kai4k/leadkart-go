@@ -15,8 +15,12 @@ CREATE TABLE orders.credit_note_restocks (
         REFERENCES orders.credit_notes (tenant_id, id)
 );
 
+-- the stalled-saga count reads only the waits still open.
+CREATE INDEX idx_orders_credit_note_restocks_pending ON orders.credit_note_restocks (requested_at)
+    WHERE restocked_at IS NULL;
+
 COMMENT ON TABLE orders.credit_note_restocks IS
-    'The goods a credit note takes back: asked of Inventory at requested_at, received at restocked_at. Tenant-scoped, FORCE RLS.';
+    'no-author: written with its credit note, which carries the author, then moved only by Inventory''s answer. Tenant-scoped, FORCE RLS: the goods are asked of Inventory at requested_at and received at restocked_at.';
 
 ALTER TABLE orders.credit_note_restocks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE orders.credit_note_restocks FORCE  ROW LEVEL SECURITY;
