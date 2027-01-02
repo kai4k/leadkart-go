@@ -191,18 +191,20 @@ WHERE  tenant_id = $1
 -- runs once per day for the whole installation; using a single
 -- platform-scoped query avoids a per-tenant tx round-trip when most
 -- tenants have no qualifying leads.
--- A lead with a pending mature reminder needs no second one and takes no place under the limit.
+-- A lead is raised once: any mature reminder, pending or settled, excludes it. The caller pages by the
+-- last row it read (tenant, converted_at, id), so one run reaches every candidate.
 SELECT l.id, l.tenant_id, l.assignee_membership_id, l.contact_name, l.converted_at
 FROM   crm.crm_leads l
 WHERE  l.stage       = 'converted'
   AND  l.converted_at IS NOT NULL
-  AND  l.converted_at < $1
+  AND  l.converted_at < sqlc.arg('cutoff')
   AND  l.assignee_membership_id IS NOT NULL
   AND  NOT EXISTS (SELECT 1 FROM crm.reminders r
                    WHERE r.tenant_id = l.tenant_id AND r.lead_id = l.id
-                     AND r.type = 'mature_lead' AND r.state = 'pending')
+                     AND r.type = 'mature_lead')
+  AND  (l.tenant_id, l.converted_at, l.id) > (sqlc.arg('after_tenant')::uuid, sqlc.arg('after_converted_at')::timestamptz, sqlc.arg('after_lead')::uuid)
 ORDER  BY l.tenant_id, l.converted_at ASC, l.id ASC
-LIMIT  $2;
+LIMIT  sqlc.arg('batch');
 
 -- name: ListRemindersDueToNotifyAllTenants :many
 -- The due scan's candidates, across companies under platform scope: pending reminders whose due notice is not yet

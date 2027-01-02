@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
@@ -46,7 +47,18 @@ func TestMatureLeadScanner_LeadsAlreadyRemindedDoNotFillTheWindow(t *testing.T) 
 	require.NoError(t, err)
 	require.NoError(t, f.reminders.Add(ctx, r))
 
-	got, err := adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), 1)
+	got, err := adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), jobs.MatureLeadCandidate{}, 1)
+
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, waiting, got[0].LeadID)
+
+	// A reminder that was sent has been raised all the same.
+	require.NoError(t, f.reminders.UpdateByID(ctx, f.tid, r.ID(), func(x *reminder.Reminder) (bool, error) {
+		return true, x.MarkSent(assignee, f.now.Add(time.Minute))
+	}))
+
+	got, err = adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), jobs.MatureLeadCandidate{}, 1)
 
 	require.NoError(t, err)
 	require.Len(t, got, 1)
