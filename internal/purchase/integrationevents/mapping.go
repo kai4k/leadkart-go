@@ -199,6 +199,8 @@ func fromPaymentNoteAndJobWork(d any) (ev Event, ok bool, err error) {
 		ev, err = mapDoc(e.PaymentID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
 			return PaymentCancelledV1{TenantIDClaim: t, PaymentID: id, SupplierID: s, AmountPaise: e.AmountPaise, Reason: e.Reason, OccurredAtUTC: e.At.UTC()}
 		})
+	case debitnote.Cancelled:
+		ev, err = debitNoteCancelled(e)
 	case debitnote.Recorded:
 		ev, err = debitNoteRecorded(e)
 	case debitnote.Abandoned:
@@ -429,24 +431,41 @@ func stockRequestAbandoned(kind, requestID, sourceID string, tenant tenancy.ID, 
 
 // debitNoteRecorded is the request Inventory sends a goods-return note's units back to the maker on.
 func debitNoteRecorded(e debitnote.Recorded) (Event, error) {
+	return recordedNote(e)
+}
+
+// recordedNote is the goods a note sends back, as Inventory is told of them.
+func recordedNote(e debitnote.Recorded) (DebitNoteRecordedV1, error) {
+	var none DebitNoteRecordedV1
 	id, t, s, err := ids(e.NoteID.String(), e.TenantID.String(), e.SupplierID)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	by, err := parseUUID("recorded_by_membership", e.RecordedBy.String())
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	returns := make([]RecordedReturn, 0, len(e.Returns))
 	for _, r := range e.Returns {
 		b, berr := parseUUID("batch_id", r.BatchID)
 		if berr != nil {
-			return nil, berr
+			return none, berr
 		}
 		returns = append(returns, RecordedReturn{BatchID: b, Quantity: r.Quantity})
 	}
 	return DebitNoteRecordedV1{NoteID: id, Number: docnumber.Format(docnumber.KindDebitNote, e.NumberSeq), SupplierID: s, Returns: returns,
 		RecordedByMembership: by, TenantIDClaim: t, OccurredAtUTC: e.At.UTC()}, nil
+}
+
+// debitNoteCancelled is the request Inventory takes a cancelled return's units back into quarantine on.
+func debitNoteCancelled(e debitnote.Cancelled) (Event, error) {
+	r, err := recordedNote(debitnote.Recorded{NoteID: e.NoteID, TenantID: e.TenantID, NumberSeq: e.NumberSeq,
+		SupplierID: e.SupplierID, Returns: e.Returns, RecordedBy: e.CancelledBy, At: e.At})
+	if err != nil {
+		return nil, err
+	}
+	return DebitNoteCancelledV1{NoteID: r.NoteID, Number: r.Number, SupplierID: r.SupplierID, Returns: r.Returns,
+		CancelledByMembership: r.RecordedByMembership, TenantIDClaim: r.TenantIDClaim, OccurredAtUTC: r.OccurredAtUTC}, nil
 }
 
 // debitNoteFailed is the note's end when Inventory refused.

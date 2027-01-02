@@ -91,10 +91,25 @@ SELECT (SELECT count(*) FROM (
                            (coalesce(b.itc_eligible, true) AND NOT coalesce((l.e->>'itc_ineligible')::boolean, false)) = $7::boolean)
                    GROUP  BY 1
             ) r
-            WHERE  $11::boolean AND d.tenant_id = $3 AND d.status = 'issued'
+            WHERE  $11::boolean AND d.tenant_id = $3 AND d.status IN ('issued', 'cancelled')
             AND    d.created_at >= $9::timestamptz AND d.created_at < $10::timestamptz
             AND    ($6::uuid IS NULL OR d.supplier_id = $6::uuid)
-            LIMIT  $8) notes) AS total
+            LIMIT  $8) notes)
+     + (SELECT count(*) FROM (
+            SELECT 1 FROM purchase.debit_notes d
+            LEFT   JOIN purchase.bills b ON b.tenant_id = d.tenant_id AND b.id = d.bill_id
+            CROSS  JOIN LATERAL (
+                   SELECT (l.e->>'gst_rate_bps')::int AS rate
+                   FROM   jsonb_array_elements(d.lines) AS l(e)
+                   WHERE  ($1::int IS NULL OR (l.e->>'gst_rate_bps')::int = $1::int)
+                   AND    ($7::boolean IS NULL OR
+                           (coalesce(b.itc_eligible, true) AND NOT coalesce((l.e->>'itc_ineligible')::boolean, false)) = $7::boolean)
+                   GROUP  BY 1
+            ) r
+            WHERE  $11::boolean AND d.tenant_id = $3 AND d.status = 'cancelled'
+            AND    d.cancelled_at >= $9::timestamptz AND d.cancelled_at < $10::timestamptz
+            AND    ($6::uuid IS NULL OR d.supplier_id = $6::uuid)
+            LIMIT  $8) note_cancellations) AS total
 `
 
 type CountPurchaseRegisterCappedParams struct {
@@ -554,6 +569,119 @@ func (q *Queries) ListPurchaseRegisterCancellations(ctx context.Context, arg Lis
 	return items, nil
 }
 
+const listPurchaseRegisterNoteCancellations = `-- name: ListPurchaseRegisterNoteCancellations :many
+SELECT d.id, d.number_seq, d.supplier_id, coalesce(d.supplier->>'name', '')::text AS supplier_name, coalesce(d.supplier->>'gstin', '')::text AS supplier_gstin,
+       coalesce(b.supplier_state, d.supplier->>'state_code', '')::text AS supplier_state, coalesce(b.invoice_no, '')::text AS invoice_no,
+       d.cancelled_at, r.itc_eligible,
+       r.rate_bps, r.taxable_paise, r.cgst_paise, r.sgst_paise, r.igst_paise, r.itc_cgst_paise, r.itc_sgst_paise, r.itc_igst_paise
+FROM   purchase.debit_notes d
+LEFT   JOIN purchase.bills b ON b.tenant_id = d.tenant_id AND b.id = d.bill_id
+CROSS  JOIN LATERAL (
+       SELECT (l.e->>'gst_rate_bps')::int AS rate_bps, sum((l.e->>'taxable_paise')::bigint)::bigint AS taxable_paise,
+              sum((l.e->>'cgst_paise')::bigint)::bigint AS cgst_paise, sum((l.e->>'sgst_paise')::bigint)::bigint AS sgst_paise,
+              sum((l.e->>'igst_paise')::bigint)::bigint AS igst_paise,
+              coalesce(sum((l.e->>'cgst_paise')::bigint) FILTER (WHERE x.eligible), 0)::bigint AS itc_cgst_paise,
+              coalesce(sum((l.e->>'sgst_paise')::bigint) FILTER (WHERE x.eligible), 0)::bigint AS itc_sgst_paise,
+              coalesce(sum((l.e->>'igst_paise')::bigint) FILTER (WHERE x.eligible), 0)::bigint AS itc_igst_paise,
+              bool_or(x.eligible)::boolean AS itc_eligible
+       FROM   jsonb_array_elements(d.lines) AS l(e)
+       CROSS  JOIN LATERAL (
+              SELECT coalesce(b.itc_eligible, true) AND NOT coalesce((l.e->>'itc_ineligible')::boolean, false) AS eligible
+       ) x
+       WHERE  ($1::int IS NULL OR (l.e->>'gst_rate_bps')::int = $1::int)
+       AND    ($2::boolean IS NULL OR x.eligible = $2::boolean)
+       GROUP  BY 1
+) r
+WHERE  d.tenant_id = $3 AND d.status = 'cancelled'
+AND    d.cancelled_at < $4::timestamptz
+AND    (d.cancelled_at, d.id) >= ($5::timestamptz, $6::uuid)
+AND    (d.cancelled_at > $5::timestamptz OR d.id <> $6::uuid OR r.rate_bps > $7::int)
+AND    ($8::uuid IS NULL OR d.supplier_id = $8::uuid)
+ORDER  BY d.cancelled_at, d.id, r.rate_bps
+LIMIT  $9
+`
+
+type ListPurchaseRegisterNoteCancellationsParams struct {
+	RateBps     *int32
+	ItcEligible *bool
+	TenantID    pgtype.UUID
+	PeriodEnd   pgtype.Timestamptz
+	AfterAt     pgtype.Timestamptz
+	AfterID     pgtype.UUID
+	AfterRate   int32
+	SupplierID  pgtype.UUID
+	RowLimit    int32
+}
+
+type ListPurchaseRegisterNoteCancellationsRow struct {
+	ID            pgtype.UUID
+	NumberSeq     int64
+	SupplierID    pgtype.UUID
+	SupplierName  string
+	SupplierGstin string
+	SupplierState string
+	InvoiceNo     string
+	CancelledAt   pgtype.Timestamptz
+	ItcEligible   bool
+	RateBps       int32
+	TaxablePaise  int64
+	CgstPaise     int64
+	SgstPaise     int64
+	IgstPaise     int64
+	ItcCgstPaise  int64
+	ItcSgstPaise  int64
+	ItcIgstPaise  int64
+}
+
+// A cancelled note stays above in the period it was raised; this reverses it in the period it was cancelled.
+func (q *Queries) ListPurchaseRegisterNoteCancellations(ctx context.Context, arg ListPurchaseRegisterNoteCancellationsParams) ([]ListPurchaseRegisterNoteCancellationsRow, error) {
+	rows, err := q.db.Query(ctx, listPurchaseRegisterNoteCancellations,
+		arg.RateBps,
+		arg.ItcEligible,
+		arg.TenantID,
+		arg.PeriodEnd,
+		arg.AfterAt,
+		arg.AfterID,
+		arg.AfterRate,
+		arg.SupplierID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPurchaseRegisterNoteCancellationsRow
+	for rows.Next() {
+		var i ListPurchaseRegisterNoteCancellationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.SupplierGstin,
+			&i.SupplierState,
+			&i.InvoiceNo,
+			&i.CancelledAt,
+			&i.ItcEligible,
+			&i.RateBps,
+			&i.TaxablePaise,
+			&i.CgstPaise,
+			&i.SgstPaise,
+			&i.IgstPaise,
+			&i.ItcCgstPaise,
+			&i.ItcSgstPaise,
+			&i.ItcIgstPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPurchaseRegisterNotes = `-- name: ListPurchaseRegisterNotes :many
 SELECT d.id, d.number_seq, d.supplier_id, coalesce(d.supplier->>'name', '')::text AS supplier_name, coalesce(d.supplier->>'gstin', '')::text AS supplier_gstin,
        coalesce(b.supplier_state, d.supplier->>'state_code', '')::text AS supplier_state, coalesce(b.invoice_no, '')::text AS invoice_no,
@@ -577,7 +705,7 @@ CROSS  JOIN LATERAL (
        AND    ($2::boolean IS NULL OR x.eligible = $2::boolean)
        GROUP  BY 1
 ) r
-WHERE  d.tenant_id = $3 AND d.status = 'issued'
+WHERE  d.tenant_id = $3 AND d.status IN ('issued', 'cancelled')
 AND    d.created_at < $4::timestamptz
 AND    (d.created_at, d.id) >= ($5::timestamptz, $6::uuid)
 AND    (d.created_at > $5::timestamptz OR d.id <> $6::uuid OR r.rate_bps > $7::int)

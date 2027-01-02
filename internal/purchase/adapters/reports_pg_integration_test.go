@@ -6,6 +6,18 @@
 package adapters_test
 
 import (
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	purchasedb "github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
+
 	"context"
 	"testing"
 
@@ -102,4 +114,64 @@ func TestPurchaseRegister_ACancelledBillReversesItsCreditByHead(t *testing.T) {
 	require.EqualValues(t, -900, got[0].ITCCGSTPaise)
 	require.EqualValues(t, -900, got[0].ITCSGSTPaise)
 	require.Zero(t, got[0].ITCIGSTPaise)
+}
+
+// SQL-contract: a cancelled note stays where it was issued and is reversed by a second row in the period it was
+// cancelled, in the register, its count and the supplier statement.
+func TestPurchaseRegisterAndStatement_ReverseACancelledDebitNote(t *testing.T) {
+	t.Parallel()
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	notes := adapters.NewDebitNoteRepository(purchasePool(t), b.tx)
+	note := b.issuedNoteAt(1, creditNow())
+	cancelledAt := creditNow().AddDate(0, 1, 0)
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		return notes.UpdateByID(ctx, b.tid, note.ID(), func(d *debitnote.DebitNote) (bool, error) {
+			return true, d.Cancel("raised twice", b.actor, cancelledAt)
+		})
+	}))
+	reader := adapters.NewReader(purchasePool(t), b.tx)
+	f := query.PurchaseRegisterFilter{Start: creditNow().AddDate(0, 0, -1), End: cancelledAt.AddDate(0, 0, 1)}
+
+	rows, err := reader.PurchaseRegisterNotes(ctx, b.tid, f, query.PurchaseRegisterAfter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	byKind := map[string]query.PurchaseRegisterRow{}
+	for _, r := range rows {
+		byKind[r.Kind] = r
+	}
+	was, undone := byKind[query.RegisterDebitNote], byKind[query.RegisterDebitNoteCancellation]
+	require.Negative(t, was.TaxablePaise)
+	require.Equal(t, -was.TaxablePaise, undone.TaxablePaise)
+	require.Equal(t, -was.TaxPaise, undone.TaxPaise)
+	require.Equal(t, -was.ITCPaise, undone.ITCPaise)
+	require.True(t, undone.At.Equal(cancelledAt))
+
+	n, err := reader.CountPurchaseRegister(ctx, b.tid, f, false, true, 10)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+
+	var debit, credit int64
+	require.NoError(t, b.tx.WithinTenantTx(ctx, tenancy.ID(b.tid), func(ctx context.Context) error {
+		tx, ok := pg.TxFromContext(ctx)
+		if !ok {
+			return errors.New("no transaction on the context")
+		}
+		stmt, err := purchasedb.New(tx).SupplierStatement(ctx, purchasedb.SupplierStatementParams{
+			TenantID: pgconv.PgUUID(uuid.MustParse(b.tid.String())), SupplierID: pgconv.PgUUID(uuid.MustParse(b.supplier.String())),
+			CursorCreatedAt: pgtype.Timestamptz{Time: time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true},
+			CursorID:        pgconv.PgUUID(uuid.MustParse("ffffffff-ffff-ffff-ffff-ffffffffffff")),
+			RowLimit:        10, BusinessDayOffsetMinutes: int32(company.BusinessDayOffsetMinutes())})
+		for _, r := range stmt {
+			switch r.Kind {
+			case "debit_note":
+				debit = r.DebitPaise
+			case query.RegisterDebitNoteCancellation:
+				credit = r.CreditPaise
+			}
+		}
+		return err
+	}))
+	require.Positive(t, debit)
+	require.Equal(t, debit, credit)
 }

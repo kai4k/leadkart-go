@@ -6551,7 +6551,7 @@ paths:
               - $ref: '#/components/schemas/ListSort'
               - enum: ['occurred:desc', 'occurred:asc']
             default: 'occurred:desc'
-        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine] } } }
+        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal] } } }
         - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: batch_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: occurred_from, in: query, required: false, schema: { type: string, format: date } }
@@ -6974,7 +6974,7 @@ paths:
         Gate `inventory.stock.read` or `.manage`, as the per-batch ledger.
       parameters:
         - { $ref: '#/components/parameters/ProductId' }
-        - { name: type, in: query, required: false, schema: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine] }, description: 'Any other value is 400 `invalid_query`.' }
+        - { name: type, in: query, required: false, schema: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal] }, description: 'Any other value is 400 `invalid_query`.' }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
@@ -7306,7 +7306,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine]
+            enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal]
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -19651,7 +19651,8 @@ paths:
       x-required-permissions: [reports.purchase.view]
       description: |
         Every live bill dated in the period, one row per GST rate, and every issued debit note raised in it, negative,
-        in date order. A bill held for review is listed and flagged. The caller's own company only
+        in date order. A cancelled bill or debit note stays, with a reversal row on the day it was cancelled.
+        A bill held for review is listed and flagged. The caller's own company only
         (`403 tenant_scope_not_supported` inside an operator scope).
       parameters:
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
@@ -20148,6 +20149,32 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`not_pending` (Inventory already answered)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/debit-notes/{noteId}/cancellations:
+    post:
+      tags: [purchase]
+      summary: Cancel an issued debit note entered wrongly
+      description: |
+        The note stays, marked cancelled, and gives its bill back what it took off. A goods return's units go back to
+        quarantine. The register and the statement show a reversal row on the day it was cancelled. Gate
+        `purchase.bills.manage`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - { name: noteId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseReasonRequest' } } }
+      responses:
+        '200': { description: The debit note as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseDebitNote' } } } }
+        '204': { description: Cancelled; the caller may not read it }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`debit_note_not_issued` | `debit_note_cancelled` | `debit_note_credit_applied` (reverse the applications first)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_debit_note` (a reason is required) or validation", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/job-work-challans:
@@ -27232,7 +27259,7 @@ components:
         batch_id:                 { type: string, format: uuid }
         product_id:               { type: string, format: uuid }
         tenant_id:                { type: string, format: uuid }
-        type:                     { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine] }
+        type:                     { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal] }
         quantity:                 { type: integer, format: int64, description: 'Signed delta; Outbound is negative.' }
         quantity_on_hand_after:   { type: integer, format: int64, minimum: 0 }
         reason:                   { type: string, minLength: 1, maxLength: 500 }
@@ -30562,7 +30589,7 @@ components:
             type: object
             required: [kind, document_id, number, date, debit_paise, credit_paise, created_at]
             properties:
-              kind: { type: string, enum: [bill, payment, debit_note, bill_cancellation, payment_cancellation, opening_bill, opening_on_account], description: 'A cancelled bill or payment stays, and its `*_cancellation` row reverses it on the day it was cancelled (same number and document id). `opening_bill` is an opening payable: owed at the cut-over (credit) or an advance paid (debit); its `number` is the old books'' number, empty for a bill imported without one. `opening_on_account` is an on-account payment of the old books (label it On-account payment): money paid the supplier that was never set against a bill (debit); its `number` is the voucher''s, maybe empty.' }
+              kind: { type: string, enum: [bill, payment, debit_note, bill_cancellation, payment_cancellation, debit_note_cancellation, opening_bill, opening_on_account], description: 'A cancelled bill, payment or debit note stays, and its `*_cancellation` row reverses it on the day it was cancelled (same number and document id). `opening_bill` is an opening payable: owed at the cut-over (credit) or an advance paid (debit); its `number` is the old books'' number, empty for a bill imported without one. `opening_on_account` is an on-account payment of the old books (label it On-account payment): money paid the supplier that was never set against a bill (debit); its `number` is the voucher''s, maybe empty.' }
               document_id: { type: string, format: uuid }
               number: { type: string }
               date: { type: string, format: date }
@@ -31342,9 +31369,11 @@ components:
         unapplied_paise: { type: integer, format: int64, minimum: 0, description: 'The credit an issued note that names no bill still holds to apply (POST /purchase/credit-applications, `source_kind: debit_note`); 0 for any other note.' }
         version: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
-        status: { type: string, enum: [pending, issued, failed], description: "A goods return waits for Inventory (pending): it already lowers its bill; a failed note restores the bill and is final. short and rate_difference notes are issued at once." }
+        status: { type: string, enum: [pending, issued, failed, cancelled], description: "A goods return waits for Inventory (pending): it already lowers its bill; a failed note restores the bill and is final. short and rate_difference notes are issued at once. An issued note entered wrongly can be cancelled." }
         stalled: { type: boolean, description: "A pending note that has waited five minutes or more (derived on read): offer Try again" }
         failure: { $ref: '#/components/schemas/PurchaseDebitNoteFailure' }
+        cancelled_at: { type: string, format: date-time }
+        cancel_reason: { type: string }
 
     PurchaseDebitNotePage:
       type: object
@@ -31365,7 +31394,7 @@ components:
               supplier_credit_ref: { type: string }
               amount_paise: { type: integer, format: int64 }
               created_at: { type: string, format: date-time }
-              status: { type: string, enum: [pending, issued, failed] }
+              status: { type: string, enum: [pending, issued, failed, cancelled] }
               stalled: { type: boolean }
               failure: { $ref: '#/components/schemas/PurchaseDebitNoteFailure' }
         has_more: { type: boolean }

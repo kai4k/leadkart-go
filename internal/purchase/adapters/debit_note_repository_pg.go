@@ -161,10 +161,19 @@ func (r *DebitNoteRepository) UpdateByID(ctx context.Context, tenantID tenancy.I
 					return merr
 				}
 			}
+			var cancelledBy pgtype.UUID
+			if by := d.Cancellation().By; by != "" {
+				parsed, perr := parseID("cancelled_by", by.String())
+				if perr != nil {
+					return perr
+				}
+				cancelledBy = pgconv.PgUUID(parsed)
+			}
 			if perr := r.q.WithTx(tx).UpdateDebitNote(ctx, db.UpdateDebitNoteParams{
 				ID: pgconv.PgUUID(uid), SupplierCreditRef: d.SupplierCreditRef(), Version: d.Version(), Status: string(d.Status()),
 				FailureCode: string(d.Failure().Code), FailureBatchID: d.Failure().BatchID, FailedAt: pgconv.PgTimestamp(d.FailedAt()),
 				RequestedAt: pgconv.PgRequiredTimestamp(d.RequestedAt()), UnappliedPaise: d.UnappliedPaise(),
+				CancelledAt: pgconv.PgTimestamp(d.Cancellation().At), CancelReason: d.Cancellation().Reason, CancelledByMembershipID: cancelledBy,
 			}); perr != nil {
 				return fmt.Errorf("debit note repo: update: %w", perr)
 			}
@@ -198,6 +207,7 @@ func rowToDebitNote(row db.PurchaseDebitNote) (*debitnote.DebitNote, error) {
 		Reason: debitnote.Reason(row.Reason), SupplierCreditRef: row.SupplierCreditRef, Status: debitnote.Status(row.Status),
 		Failure: debitnote.Failure{Code: debitnote.FailureCode(row.FailureCode), BatchID: row.FailureBatchID}, FailedAt: pgconv.TimeFromPg(row.FailedAt),
 		RequestedAt: pgconv.TimeFromPg(row.RequestedAt), Lines: lines, RoundOffPaise: row.RoundOffPaise, OverBillPaise: row.OverBillPaise, UnappliedPaise: row.UnappliedPaise, Version: row.Version,
-		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		Cancellation: debitnote.Cancellation{Reason: row.CancelReason, By: optionalMembership(row.CancelledByMembershipID), At: pgconv.TimeFromPg(row.CancelledAt)},
+		CreatedAt:    pgconv.TimeFromPg(row.CreatedAt), CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
 }

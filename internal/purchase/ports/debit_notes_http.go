@@ -21,6 +21,7 @@ import (
 //	POST /api/v1/purchase/debit-notes/{noteId}/credit-notes    record the supplier's GST credit-note number
 //	POST /api/v1/purchase/debit-notes/{noteId}/retry           send a pending note's request to Inventory again
 //	POST /api/v1/purchase/debit-notes/{noteId}/abandonments    stop waiting for Inventory
+//	POST /api/v1/purchase/debit-notes/{noteId}/cancellations   cancel an issued note entered wrongly
 func (s server) debitNoteRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
 	p := permission.IdentityPermissions.Purchase.Bills
 	read := authn.RequirePermission(verifier, validator, p.Read)
@@ -31,6 +32,7 @@ func (s server) debitNoteRoutes(mux *http.ServeMux, verifier authn.Verifier, val
 	mux.Handle("POST /api/v1/purchase/debit-notes/{noteId}/credit-notes", manage(http.HandlerFunc(s.recordCreditNote)))
 	mux.Handle("POST /api/v1/purchase/debit-notes/{noteId}/retry", manage(http.HandlerFunc(s.retryDebitNote)))
 	mux.Handle("POST /api/v1/purchase/debit-notes/{noteId}/abandonments", manage(http.HandlerFunc(s.abandonDebitNote)))
+	mux.Handle("POST /api/v1/purchase/debit-notes/{noteId}/cancellations", manage(http.HandlerFunc(s.cancelDebitNote)))
 }
 
 func (s server) readDebitNote(ctx context.Context, tid tenancy.ID, id string) (DebitNoteDto, error) {
@@ -178,6 +180,26 @@ func (s server) abandonDebitNote(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.a.Commands.AbandonStockRequest.Handle(r.Context(), command.AbandonStockRequestCommand{TenantID: tid, Note: debitnote.ID(id), Actor: actor})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Bills.Read, "abandon debit note", err, func(ctx context.Context) (DebitNoteDto, error) {
+		return s.readDebitNote(ctx, tid, id)
+	})
+}
+
+// cancelDebitNote cancels an issued note entered wrongly.
+func (s server) cancelDebitNote(w http.ResponseWriter, r *http.Request) {
+	actor, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "noteId")
+	if !ok {
+		return
+	}
+	var req ReasonRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	err := s.a.Commands.CancelDebitNote.Handle(r.Context(), command.CancelDebitNoteCommand{TenantID: tid, Actor: actor, NoteID: debitnote.ID(id), Reason: req.Reason})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Bills.Read, "cancel debit note", err, func(ctx context.Context) (DebitNoteDto, error) {
 		return s.readDebitNote(ctx, tid, id)
 	})
 }

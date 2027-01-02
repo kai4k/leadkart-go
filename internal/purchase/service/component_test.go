@@ -134,6 +134,17 @@ func TestComponent_AnOrderIsReceivedBilledPaidAndReturned(t *testing.T) {
 		t.Fatalf("register %v, want the bill and the note", rows)
 	}
 	wantCells(t, rows[1], map[string]any{"document": "Debit note", "taxable": -50000.0, "tax": -2500.0, "itc": -2500.0})
+
+	// Cancelling the note owes the bill again and adds a reversal row; the note's own row stays.
+	s.call(t, http.MethodPost, "/debit-notes/"+note+"/cancellations", purchaseports.ReasonRequest{Reason: "wrong batch"}, http.StatusOK, nil)
+	if got := s.get(t, "/bills/"+bill)["outstanding_paise"]; got != 110000.0 {
+		t.Fatalf("outstanding after the cancel %v, want 110000", got)
+	}
+	rows = s.rows(t, "/reports/purchase-registers")
+	if len(rows) != 3 {
+		t.Fatalf("register %v, want the bill, the note and its cancellation", rows)
+	}
+	wantCells(t, rows[2], map[string]any{"document": "Debit note cancellation", "taxable": 50000.0, "tax": 2500.0, "itc": 2500.0})
 }
 
 // The purchase register holds one row per rate, a purchase line carries its receipt's batch, and the pages of

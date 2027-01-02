@@ -20,6 +20,8 @@ const (
 	RegisterBill             = "bill"
 	RegisterBillCancellation = "bill_cancellation" // a cancelled bill's reversal, on the day it was cancelled
 	RegisterDebitNote        = "debit_note"
+	// RegisterDebitNoteCancellation is a cancelled debit note's reversal, on the day it was cancelled.
+	RegisterDebitNoteCancellation = "debit_note_cancellation"
 )
 
 // PurchaseRegisterRow is one document at one GST rate. A debit note's and a cancellation's money is negative.

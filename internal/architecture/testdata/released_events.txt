@@ -2526,6 +2526,17 @@ purchase.credit_note_recorded.v1 note_id string required
 purchase.credit_note_recorded.v1 occurred_at_utc string required
 purchase.credit_note_recorded.v1 supplier_id string required
 purchase.credit_note_recorded.v1 tenant_id string required
+purchase.debit_note_cancelled.v1 $ object required
+purchase.debit_note_cancelled.v1 cancelled_by_membership string required
+purchase.debit_note_cancelled.v1 note_id string required
+purchase.debit_note_cancelled.v1 number string required
+purchase.debit_note_cancelled.v1 occurred_at_utc string required
+purchase.debit_note_cancelled.v1 returns array required
+purchase.debit_note_cancelled.v1 returns[] object required
+purchase.debit_note_cancelled.v1 returns[].batch_id string required
+purchase.debit_note_cancelled.v1 returns[].quantity integer required
+purchase.debit_note_cancelled.v1 supplier_id string required
+purchase.debit_note_cancelled.v1 tenant_id string required
 purchase.debit_note_failed.v1 $ object required
 purchase.debit_note_failed.v1 batch_id string optional
 purchase.debit_note_failed.v1 note_id string required

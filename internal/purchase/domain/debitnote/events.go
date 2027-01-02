@@ -74,3 +74,17 @@ type Abandoned struct {
 }
 
 func (Abandoned) isDebitNoteEvent() {}
+
+// Cancelled — an issued debit note was cancelled. Returns are the units of a goods return that come back into
+// quarantine; none for a short or rate-difference note.
+type Cancelled struct {
+	NoteID      ID
+	TenantID    tenancy.ID
+	NumberSeq   int64
+	SupplierID  string
+	Returns     []Return
+	CancelledBy memberid.ID
+	At          time.Time
+}
+
+func (Cancelled) isDebitNoteEvent() {}

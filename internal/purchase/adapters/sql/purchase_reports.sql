@@ -95,12 +95,44 @@ CROSS  JOIN LATERAL (
        AND    (sqlc.narg('itc_eligible')::boolean IS NULL OR x.eligible = sqlc.narg('itc_eligible')::boolean)
        GROUP  BY 1
 ) r
-WHERE  d.tenant_id = sqlc.arg('tenant_id') AND d.status = 'issued'
+WHERE  d.tenant_id = sqlc.arg('tenant_id') AND d.status IN ('issued', 'cancelled')
 AND    d.created_at < sqlc.arg('period_end')::timestamptz
 AND    (d.created_at, d.id) >= (sqlc.arg('after_at')::timestamptz, sqlc.arg('after_id')::uuid)
 AND    (d.created_at > sqlc.arg('after_at')::timestamptz OR d.id <> sqlc.arg('after_id')::uuid OR r.rate_bps > sqlc.arg('after_rate')::int)
 AND    (sqlc.narg('supplier_id')::uuid IS NULL OR d.supplier_id = sqlc.narg('supplier_id')::uuid)
 ORDER  BY d.created_at, d.id, r.rate_bps
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListPurchaseRegisterNoteCancellations :many
+-- A cancelled note stays above in the period it was raised; this reverses it in the period it was cancelled.
+SELECT d.id, d.number_seq, d.supplier_id, coalesce(d.supplier->>'name', '')::text AS supplier_name, coalesce(d.supplier->>'gstin', '')::text AS supplier_gstin,
+       coalesce(b.supplier_state, d.supplier->>'state_code', '')::text AS supplier_state, coalesce(b.invoice_no, '')::text AS invoice_no,
+       d.cancelled_at, r.itc_eligible,
+       r.rate_bps, r.taxable_paise, r.cgst_paise, r.sgst_paise, r.igst_paise, r.itc_cgst_paise, r.itc_sgst_paise, r.itc_igst_paise
+FROM   purchase.debit_notes d
+LEFT   JOIN purchase.bills b ON b.tenant_id = d.tenant_id AND b.id = d.bill_id
+CROSS  JOIN LATERAL (
+       SELECT (l.e->>'gst_rate_bps')::int AS rate_bps, sum((l.e->>'taxable_paise')::bigint)::bigint AS taxable_paise,
+              sum((l.e->>'cgst_paise')::bigint)::bigint AS cgst_paise, sum((l.e->>'sgst_paise')::bigint)::bigint AS sgst_paise,
+              sum((l.e->>'igst_paise')::bigint)::bigint AS igst_paise,
+              coalesce(sum((l.e->>'cgst_paise')::bigint) FILTER (WHERE x.eligible), 0)::bigint AS itc_cgst_paise,
+              coalesce(sum((l.e->>'sgst_paise')::bigint) FILTER (WHERE x.eligible), 0)::bigint AS itc_sgst_paise,
+              coalesce(sum((l.e->>'igst_paise')::bigint) FILTER (WHERE x.eligible), 0)::bigint AS itc_igst_paise,
+              bool_or(x.eligible)::boolean AS itc_eligible
+       FROM   jsonb_array_elements(d.lines) AS l(e)
+       CROSS  JOIN LATERAL (
+              SELECT coalesce(b.itc_eligible, true) AND NOT coalesce((l.e->>'itc_ineligible')::boolean, false) AS eligible
+       ) x
+       WHERE  (sqlc.narg('rate_bps')::int IS NULL OR (l.e->>'gst_rate_bps')::int = sqlc.narg('rate_bps')::int)
+       AND    (sqlc.narg('itc_eligible')::boolean IS NULL OR x.eligible = sqlc.narg('itc_eligible')::boolean)
+       GROUP  BY 1
+) r
+WHERE  d.tenant_id = sqlc.arg('tenant_id') AND d.status = 'cancelled'
+AND    d.cancelled_at < sqlc.arg('period_end')::timestamptz
+AND    (d.cancelled_at, d.id) >= (sqlc.arg('after_at')::timestamptz, sqlc.arg('after_id')::uuid)
+AND    (d.cancelled_at > sqlc.arg('after_at')::timestamptz OR d.id <> sqlc.arg('after_id')::uuid OR r.rate_bps > sqlc.arg('after_rate')::int)
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR d.supplier_id = sqlc.narg('supplier_id')::uuid)
+ORDER  BY d.cancelled_at, d.id, r.rate_bps
 LIMIT  sqlc.arg('row_limit');
 
 -- name: CountPurchaseRegisterCapped :one
@@ -149,10 +181,25 @@ SELECT (SELECT count(*) FROM (
                            (coalesce(b.itc_eligible, true) AND NOT coalesce((l.e->>'itc_ineligible')::boolean, false)) = sqlc.narg('itc_eligible')::boolean)
                    GROUP  BY 1
             ) r
-            WHERE  sqlc.arg('with_notes')::boolean AND d.tenant_id = sqlc.arg('tenant_id') AND d.status = 'issued'
+            WHERE  sqlc.arg('with_notes')::boolean AND d.tenant_id = sqlc.arg('tenant_id') AND d.status IN ('issued', 'cancelled')
             AND    d.created_at >= sqlc.arg('period_start')::timestamptz AND d.created_at < sqlc.arg('period_end')::timestamptz
             AND    (sqlc.narg('supplier_id')::uuid IS NULL OR d.supplier_id = sqlc.narg('supplier_id')::uuid)
-            LIMIT  sqlc.arg('row_cap')) notes) AS total;
+            LIMIT  sqlc.arg('row_cap')) notes)
+     + (SELECT count(*) FROM (
+            SELECT 1 FROM purchase.debit_notes d
+            LEFT   JOIN purchase.bills b ON b.tenant_id = d.tenant_id AND b.id = d.bill_id
+            CROSS  JOIN LATERAL (
+                   SELECT (l.e->>'gst_rate_bps')::int AS rate
+                   FROM   jsonb_array_elements(d.lines) AS l(e)
+                   WHERE  (sqlc.narg('rate_bps')::int IS NULL OR (l.e->>'gst_rate_bps')::int = sqlc.narg('rate_bps')::int)
+                   AND    (sqlc.narg('itc_eligible')::boolean IS NULL OR
+                           (coalesce(b.itc_eligible, true) AND NOT coalesce((l.e->>'itc_ineligible')::boolean, false)) = sqlc.narg('itc_eligible')::boolean)
+                   GROUP  BY 1
+            ) r
+            WHERE  sqlc.arg('with_notes')::boolean AND d.tenant_id = sqlc.arg('tenant_id') AND d.status = 'cancelled'
+            AND    d.cancelled_at >= sqlc.arg('period_start')::timestamptz AND d.cancelled_at < sqlc.arg('period_end')::timestamptz
+            AND    (sqlc.narg('supplier_id')::uuid IS NULL OR d.supplier_id = sqlc.narg('supplier_id')::uuid)
+            LIMIT  sqlc.arg('row_cap')) note_cancellations) AS total;
 
 -- name: ListPurchaseLines :many
 -- Rule 65: one row per line of a live bill, with the batch of its receipt line and the supplier's licence.

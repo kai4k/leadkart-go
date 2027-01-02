@@ -729,6 +729,9 @@ type DebitNoteDto struct {
 	Status  string               `json:"status"`
 	Stalled bool                 `json:"stalled"`
 	Failure *DebitNoteFailureDto `json:"failure,omitzero"`
+	// CancelledAt and CancelReason are set on a cancelled note, which stays listed.
+	CancelledAt  *time.Time `json:"cancelled_at,omitzero"`
+	CancelReason string     `json:"cancel_reason,omitzero"`
 }
 
 // DebitNoteFailureDto is why Inventory refused to send a note's goods back: the code and the batch it named.

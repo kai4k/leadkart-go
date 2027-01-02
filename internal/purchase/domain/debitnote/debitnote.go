@@ -141,25 +141,27 @@ type DebitNote struct {
 	lines       []Line
 	// unapplied is the credit of an issued note not yet applied to the supplier's bills: that of a note which
 	// names no bill, or of the part its bill no longer owed.
-	unapplied int64
-	overBill  int64
-	roundOff  int64 // the bill's invoice round-off, on the note that debits its last units
-	version   int64
-	createdAt time.Time
-	createdBy memberid.ID
-	events    []Event
+	unapplied    int64
+	cancellation Cancellation
+	overBill     int64
+	roundOff     int64 // the bill's invoice round-off, on the note that debits its last units
+	version      int64
+	createdAt    time.Time
+	createdBy    memberid.ID
+	events       []Event
 }
 
 // Status is where the note stands in the debit-note return saga (design X4E §4).
 type Status string
 
 // The closed set of statuses; they match the CHECK of purchase.debit_notes.status. A goods return is pending
-// until Inventory sends the units back, then issued (final) or failed (final: it keeps its number and its
+// until Inventory sends the units back, then issued (cancellable, see [DebitNote.Cancel]) or failed (final: it keeps its number and its
 // reason, and the bill's outstanding is restored). A short or rate-difference note is issued at once.
 const (
-	StatusPending Status = "pending"
-	StatusIssued  Status = "issued"
-	StatusFailed  Status = "failed"
+	StatusPending   Status = "pending"
+	StatusIssued    Status = "issued"
+	StatusFailed    Status = "failed"
+	StatusCancelled Status = "cancelled"
 )
 
 // FailureCode is why Inventory refused a return: its closed list of reasons.
@@ -428,6 +430,9 @@ func (d *DebitNote) RecordCreditNote(ref string, now time.Time) error {
 	if d.status == StatusFailed {
 		return fmt.Errorf("%w: a failed note takes no supplier credit note", ErrFailed)
 	}
+	if d.status == StatusCancelled {
+		return ErrCancelled
+	}
 	r, err := fieldcheck.Text(ErrInvalid, "supplier_credit_ref", ref, 100, false)
 	if err != nil {
 		return err
@@ -466,12 +471,13 @@ type Snapshot struct {
 	CreatedAt         time.Time
 	CreatedBy         memberid.ID
 	Parties           company.Parties
+	Cancellation      Cancellation
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *DebitNote {
 	return &DebitNote{parties: s.Parties, id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, billID: s.BillID,
-		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, roundOff: s.RoundOffPaise, unapplied: s.UnappliedPaise, overBill: s.OverBillPaise, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, roundOff: s.RoundOffPaise, unapplied: s.UnappliedPaise, overBill: s.OverBillPaise, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, cancellation: s.Cancellation}
 }
 
 // Parties are the company and supplier the note was issued with.

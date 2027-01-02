@@ -74,6 +74,8 @@ func TestPurchaseRegister_UsesTheDateIndexesUnderCustomAndGenericPlans(t *testin
 			map[string]any{"date_to": now, "after_date": now.Add(-48 * time.Hour)}},
 		{"ListPurchaseRegisterNotes", "idx_purchase_dn_tenant_created",
 			map[string]any{"period_end": now, "after_at": now.Add(-48 * time.Hour)}},
+		{"ListPurchaseRegisterNoteCancellations", "idx_purchase_dn_tenant_cancelled_at",
+			map[string]any{"period_end": now, "after_at": now.Add(-48 * time.Hour)}},
 		{"ListPurchaseRegisterCancellations", "idx_purchase_bills_tenant_cancelled_at",
 			map[string]any{"period_end": now, "after_at": now.Add(-48 * time.Hour)}},
 	} {

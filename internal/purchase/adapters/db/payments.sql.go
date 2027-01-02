@@ -40,7 +40,8 @@ func (q *Queries) CashPaidToSupplierOn(ctx context.Context, arg CashPaidToSuppli
 const getDebitNoteByID = `-- name: GetDebitNoteByID :one
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier,
+       cancelled_at, cancel_reason, cancelled_by_membership_id
 FROM   purchase.debit_notes
 WHERE  id = $1
 `
@@ -75,6 +76,9 @@ func (q *Queries) GetDebitNoteByID(ctx context.Context, id pgtype.UUID) (Purchas
 		&i.OverBillPaise,
 		&i.Seller,
 		&i.Supplier,
+		&i.CancelledAt,
+		&i.CancelReason,
+		&i.CancelledByMembershipID,
 	)
 	return i, err
 }
@@ -82,7 +86,8 @@ func (q *Queries) GetDebitNoteByID(ctx context.Context, id pgtype.UUID) (Purchas
 const getDebitNoteByIDForUpdate = `-- name: GetDebitNoteByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier,
+       cancelled_at, cancel_reason, cancelled_by_membership_id
 FROM   purchase.debit_notes
 WHERE  id = $1
 FOR UPDATE
@@ -118,6 +123,9 @@ func (q *Queries) GetDebitNoteByIDForUpdate(ctx context.Context, id pgtype.UUID)
 		&i.OverBillPaise,
 		&i.Seller,
 		&i.Supplier,
+		&i.CancelledAt,
+		&i.CancelReason,
+		&i.CancelledByMembershipID,
 	)
 	return i, err
 }
@@ -536,9 +544,10 @@ func (q *Queries) ListDebitNotesPageOfSuppliers(ctx context.Context, arg ListDeb
 const listLiveDebitNotesOfSupplier = `-- name: ListLiveDebitNotesOfSupplier :many
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier,
+       cancelled_at, cancel_reason, cancelled_by_membership_id
 FROM   purchase.debit_notes
-WHERE  tenant_id = $1 AND supplier_id = $2 AND status <> 'failed'
+WHERE  tenant_id = $1 AND supplier_id = $2 AND status NOT IN ('failed', 'cancelled')
 ORDER  BY created_at, id
 `
 
@@ -547,7 +556,7 @@ type ListLiveDebitNotesOfSupplierParams struct {
 	SupplierID pgtype.UUID
 }
 
-// The supplier's notes that have not failed (what already stands against its bills and receipts), read under the
+// The supplier's notes that are neither failed nor cancelled (what already stands against its bills and receipts), read under the
 // supplier's money lock; walks idx_purchase_dn_tenant_supplier_created.
 func (q *Queries) ListLiveDebitNotesOfSupplier(ctx context.Context, arg ListLiveDebitNotesOfSupplierParams) ([]PurchaseDebitNote, error) {
 	rows, err := q.db.Query(ctx, listLiveDebitNotesOfSupplier, arg.TenantID, arg.SupplierID)
@@ -585,6 +594,9 @@ func (q *Queries) ListLiveDebitNotesOfSupplier(ctx context.Context, arg ListLive
 			&i.OverBillPaise,
 			&i.Seller,
 			&i.Supplier,
+			&i.CancelledAt,
+			&i.CancelReason,
+			&i.CancelledByMembershipID,
 		); err != nil {
 			return nil, err
 		}
@@ -761,24 +773,27 @@ func (q *Queries) ListSupplierPaymentsByIDs(ctx context.Context, arg ListSupplie
 
 const updateDebitNote = `-- name: UpdateDebitNote :exec
 UPDATE purchase.debit_notes SET supplier_credit_ref = $2, version = $3, status = $4, failure_code = $5, failure_batch_id = $6,
-       failed_at = $7, requested_at = $8, unapplied_paise = $9
+       failed_at = $7, requested_at = $8, unapplied_paise = $9, cancelled_at = $10, cancel_reason = $11, cancelled_by_membership_id = $12
 WHERE id = $1
 `
 
 type UpdateDebitNoteParams struct {
-	ID                pgtype.UUID
-	SupplierCreditRef string
-	Version           int64
-	Status            string
-	FailureCode       string
-	FailureBatchID    string
-	FailedAt          pgtype.Timestamptz
-	RequestedAt       pgtype.Timestamptz
-	UnappliedPaise    int64
+	ID                      pgtype.UUID
+	SupplierCreditRef       string
+	Version                 int64
+	Status                  string
+	FailureCode             string
+	FailureBatchID          string
+	FailedAt                pgtype.Timestamptz
+	RequestedAt             pgtype.Timestamptz
+	UnappliedPaise          int64
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            string
+	CancelledByMembershipID pgtype.UUID
 }
 
 // What moves after a note is issued: the supplier's credit-note number, the saga (status, failure, the request time)
-// and the credit a bill-less issued note still holds to apply (unapplied_paise).
+// the credit a bill-less issued note still holds to apply (unapplied_paise) and its cancellation.
 func (q *Queries) UpdateDebitNote(ctx context.Context, arg UpdateDebitNoteParams) error {
 	_, err := q.db.Exec(ctx, updateDebitNote,
 		arg.ID,
@@ -790,6 +805,9 @@ func (q *Queries) UpdateDebitNote(ctx context.Context, arg UpdateDebitNoteParams
 		arg.FailedAt,
 		arg.RequestedAt,
 		arg.UnappliedPaise,
+		arg.CancelledAt,
+		arg.CancelReason,
+		arg.CancelledByMembershipID,
 	)
 	return err
 }

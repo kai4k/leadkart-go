@@ -1319,7 +1319,7 @@ debit_note_walk AS (
                     y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.debit_notes y
              WHERE  y.tenant_id = $4 AND y.supplier_id = c.supplier_id
-             AND    (y.status = 'issued' OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
+             AND    (y.status IN ('issued', 'cancelled') OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -1332,7 +1332,7 @@ debit_note_walk AS (
                     y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.debit_notes y
              WHERE  y.tenant_id = $4 AND y.supplier_id = w.supplier_id
-             AND    (y.status = 'issued' OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
+             AND    (y.status IN ('issued', 'cancelled') OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
              AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -1393,6 +1393,33 @@ payment_cancel_walk AS (
     WHERE  w.n < $5::integer
 )
 ,
+debit_note_cancel_walk AS (
+    SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, 1 AS n
+    FROM   (SELECT $1::uuid AS supplier_id, $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'debit_note_cancellation'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.cancelled_at AT TIME ZONE 'UTC') + make_interval(mins => $6::int))::date AS doc_date,
+                    0::bigint AS debit_paise, y.amount_paise AS credit_paise, y.cancelled_at AS created_at
+             FROM   purchase.debit_notes y
+             WHERE  y.tenant_id = $4 AND y.supplier_id = c.supplier_id AND y.status = 'cancelled'
+             AND    (y.cancelled_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.cancelled_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, w.n + 1
+    FROM   debit_note_cancel_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'debit_note_cancellation'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.cancelled_at AT TIME ZONE 'UTC') + make_interval(mins => $6::int))::date AS doc_date,
+                    0::bigint AS debit_paise, y.amount_paise AS credit_paise, y.cancelled_at AS created_at
+             FROM   purchase.debit_notes y
+             WHERE  y.tenant_id = $4 AND y.supplier_id = w.supplier_id AND y.status = 'cancelled'
+             AND    (y.cancelled_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.cancelled_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $5::integer
+)
+,
 opening_walk AS (
     SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, 1 AS n
     FROM   (SELECT $1::uuid AS supplier_id, $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
@@ -1429,6 +1456,8 @@ SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise
     SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM bill_cancel_walk
     UNION ALL
     SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM payment_cancel_walk
+    UNION ALL
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM debit_note_cancel_walk
     UNION ALL
     SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM opening_walk
 ) AS ledger
@@ -1474,7 +1503,7 @@ type SupplierStatementRow struct {
 // (company.BusinessDay, the one rule; Go passes its BusinessDayOffsetMinutes), not the UTC day nor a zone of
 // SQL's own; the walk seeks idx_purchase_dn_supplier_statement, whose predicate is the status below, so a
 // seek never reads past a debit note the ledger skips (fix round 1b)
-// a cancelled bill or payment stays in the ledger and is reversed on the day it was cancelled
+// a cancelled bill, payment or debit note stays in the ledger and is reversed on the day it was cancelled
 func (q *Queries) SupplierStatement(ctx context.Context, arg SupplierStatementParams) ([]SupplierStatementRow, error) {
 	rows, err := q.db.Query(ctx, supplierStatement,
 		arg.SupplierID,

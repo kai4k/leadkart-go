@@ -27,6 +27,7 @@ const (
 	HandlerOrderDispatchStarted = "inventory.subscribers.OrderDispatchStarted"
 	HandlerGoodsReceiptRecorded = "inventory.subscribers.GoodsReceiptRecorded"
 	HandlerDebitNoteRecorded    = "inventory.subscribers.DebitNoteRecorded"
+	HandlerDebitNoteCancelled   = "inventory.subscribers.DebitNoteCancelled"
 	// HandlerGoodsReceiptCancelRequested takes a cancelled receipt's units back out.
 	HandlerGoodsReceiptCancelRequested = "inventory.subscribers.GoodsReceiptCancelRequested"
 	// HandlerSalesReturnRequested takes a credit note's returned goods back into stock.
@@ -163,6 +164,46 @@ func (s *DebitNoteRecordedSubscriber) Handle(ctx context.Context, evt *purchasee
 		Actor: memberid.ID(evt.RecordedByMembership.String()), Returns: returns,
 	}); err != nil {
 		return fmt.Errorf("inventory return-debit-note-goods: %w", err)
+	}
+	return nil
+}
+
+// returnRestorer is the handler of a cancelled debit note.
+type returnRestorer interface {
+	Handle(ctx context.Context, cmd command.RestoreMakerReturnCommand) error
+}
+
+// DebitNoteCancelledSubscriber takes back the units a cancelled debit note had returned to the maker
+// (purchase.debit_note_cancelled.v1). A note with no goods moves nothing. The actor is who cancelled it.
+//
+// Idempotent by dedup-ledger: decided once per note in inventory.stock_requests with the movements.
+type DebitNoteCancelledSubscriber struct{ restore returnRestorer }
+
+// NewDebitNoteCancelledSubscriber wires the subscriber.
+func NewDebitNoteCancelledSubscriber(restore returnRestorer) *DebitNoteCancelledSubscriber {
+	if restore == nil {
+		panic("subscribers: NewDebitNoteCancelledSubscriber handler required")
+	}
+	return &DebitNoteCancelledSubscriber{restore: restore}
+}
+
+// Handle is the typed cqrs handler for purchase.debit_note_cancelled.v1.
+func (s *DebitNoteCancelledSubscriber) Handle(ctx context.Context, evt *purchaseevents.DebitNoteCancelledV1) error {
+	if len(evt.Returns) == 0 {
+		return nil
+	}
+	if err := wellFormed("inventory restore-maker-return", evt.NoteID, evt.TenantIDClaim, evt.CancelledByMembership); err != nil {
+		return err
+	}
+	returns := make([]command.BatchQuantity, 0, len(evt.Returns))
+	for _, r := range evt.Returns {
+		returns = append(returns, command.BatchQuantity{BatchID: batch.ID(r.BatchID.String()), Quantity: r.Quantity})
+	}
+	if err := s.restore.Handle(ctx, command.RestoreMakerReturnCommand{
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), NoteID: evt.NoteID, Reference: evt.Number,
+		Actor: memberid.ID(evt.CancelledByMembership.String()), Returns: returns,
+	}); err != nil {
+		return fmt.Errorf("inventory restore-maker-return: %w", err)
 	}
 	return nil
 }

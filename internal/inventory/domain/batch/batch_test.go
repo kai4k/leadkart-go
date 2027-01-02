@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/stretchr/testify/require"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -821,4 +822,21 @@ func TestRebatch_OnlyFreeUnitsLeaveAndExpiredArrivalsAreQuarantined(t *testing.T
 	require.NoError(t, err)
 	require.True(t, quarantined)
 	require.EqualValues(t, 6, to.QuantityQuarantined())
+}
+
+// A cancelled debit note's units come back set apart, past expiry too.
+func TestMakerReturnReversal_ComesBackQuarantined(t *testing.T) {
+	t.Parallel()
+	b := stocked(t, 30)
+	after := time.Date(2028, 2, 1, 0, 0, 0, 0, time.UTC)
+	if err := b.ApplyMovement(batch.MovementMakerReturnReversal, 7, after, after); err != nil {
+		t.Fatal(err)
+	}
+	if b.QuantityOnHand() != 37 || b.QuantityQuarantined() != 7 {
+		t.Fatalf("on-hand %d quarantined %d", b.QuantityOnHand(), b.QuantityQuarantined())
+	}
+	if !batch.MovementMakerReturnReversal.IsValid() || !batch.MovementMakerReturnReversal.IsMutating() ||
+		!slices.Contains(batch.LedgerReceived, batch.MovementMakerReturnReversal) {
+		t.Fatal("it is a receipt of the stock ledger")
+	}
 }

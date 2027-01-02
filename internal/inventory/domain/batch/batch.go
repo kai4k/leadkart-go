@@ -97,6 +97,8 @@ const (
 	MovementCustomerReturn MovementType = "customer_return"
 	// MovementCustomerReturnQuarantine takes returned units in already set apart as "Not for sale".
 	MovementCustomerReturnQuarantine MovementType = "customer_return_quarantine"
+	// MovementMakerReturnReversal takes back, set apart, the units of a cancelled debit note's return.
+	MovementMakerReturnReversal MovementType = "maker_return_reversal"
 )
 
 // IsValid reports whether m is in the closed catalogue.
@@ -106,7 +108,7 @@ func (m MovementType) IsValid() bool {
 		MovementReservation, MovementRelease,
 		MovementQuarantine, MovementReleaseQuarantine, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal,
 		MovementRebatchOut, MovementRebatchIn,
-		MovementCustomerReturn, MovementCustomerReturnQuarantine:
+		MovementCustomerReturn, MovementCustomerReturnQuarantine, MovementMakerReturnReversal:
 		return true
 	default:
 		return false
@@ -122,7 +124,7 @@ func (m MovementType) IsMutating() bool {
 	switch m {
 	case MovementInbound, MovementOutbound, MovementAdjustment, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal,
 		MovementRebatchOut, MovementRebatchIn,
-		MovementCustomerReturn, MovementCustomerReturnQuarantine:
+		MovementCustomerReturn, MovementCustomerReturnQuarantine, MovementMakerReturnReversal:
 		return true
 	default:
 		return false
@@ -854,7 +856,7 @@ func (l stockLevels) afterQuarantine(movement MovementType, quantity int64, past
 			return l, expired
 		}
 		l.onHand += quantity
-	case MovementCustomerReturnQuarantine:
+	case MovementCustomerReturnQuarantine, MovementMakerReturnReversal:
 		l.onHand += quantity
 		l.quarantined += quantity
 	default:
