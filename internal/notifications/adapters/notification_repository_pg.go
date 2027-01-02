@@ -231,6 +231,33 @@ func (r *NotificationRepository) ListPageForRecipient(ctx context.Context, tenan
 	return page, nil
 }
 
+// LatestIDForRecipient satisfies [notification.Repository].
+func (r *NotificationRepository) LatestIDForRecipient(ctx context.Context, tenantID tenancy.ID, recipient memberid.ID) (string, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return "", fmt.Errorf("notification repo: parse tenant id: %w", err)
+	}
+	rid, err := uuid.Parse(recipient.String())
+	if err != nil {
+		return "", fmt.Errorf("notification repo: parse recipient id: %w", err)
+	}
+	var latest string
+	err = r.tx.WithinTxPgxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		got, qerr := r.q.WithTx(tx).LatestIDForRecipient(ctx, db.LatestIDForRecipientParams{
+			TenantID:              pgconv.PgUUID(tid),
+			RecipientMembershipID: pgconv.PgUUID(rid),
+		})
+		if qerr != nil {
+			return fmt.Errorf("notification repo: latest id: %w", qerr)
+		}
+		for _, id := range got {
+			latest = uuid.UUID(id.Bytes).String()
+		}
+		return nil
+	})
+	return latest, err
+}
+
 // CountUnreadForRecipient satisfies [notification.Repository]. GUC bound from tenantID.
 func (r *NotificationRepository) CountUnreadForRecipient(ctx context.Context, tenantID tenancy.ID, recipient memberid.ID) (int64, error) {
 	tid, err := uuid.Parse(tenantID.String())
