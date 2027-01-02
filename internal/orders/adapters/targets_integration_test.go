@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
@@ -60,6 +61,14 @@ func TestSalesLedger_FollowsTheInvoiceAndTheCreditNote(t *testing.T) {
 	// the credit's pre-tax share comes off: grand/2 of a grand total whose pre-tax part is sub
 	credited := (float64(grand/2) * float64(sub)) / float64(grand)
 	require.InDelta(t, float64(sub)-credited, float64(got[seller.String()]), 1)
+
+	var packs int64
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.Background()) })
+	require.NoError(t, owner.QueryRow(t.Context(),
+		`SELECT quantity FROM orders.sales_ledger WHERE tenant_id = $1 AND kind = 'credit_note'`, tid.String()).Scan(&packs))
+	require.Equal(t, int64(-2), packs, "the billed packs the note took back")
 
 	mine, err := facts.MemberSales(t.Context(), tenancy.ID(tid), homefacts.MemberRestriction{Members: []string{bystander.String()}}, billed, from, to)
 	require.NoError(t, err)
