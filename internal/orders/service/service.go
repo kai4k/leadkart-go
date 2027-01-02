@@ -106,8 +106,8 @@ func NewTargetsBoard(p Platform, n Neighbours) ordersquery.GetTargetsHandler {
 		ordersadapters.NewPolicyReplicaRepository(p.Pool, p.Tx), p.clock())
 }
 
-// NewLists builds the Orders, Due, Customers and Invoices lists with their scope. The API serves them and
-// the worker writes their export files, so both take them from here; only those four queries are set.
+// NewLists builds the lists and reports that have an export file, with their scope. The API serves them and
+// the worker writes the files, so both take them from here; only what an export calls is set.
 func NewLists(p Platform, n Neighbours) ordersapp.Application {
 	pool, tx, now := p.Pool, p.Tx, p.clock()
 	customers := ordersquery.WithCustomers(n.Customers)
@@ -129,6 +129,11 @@ func NewLists(p Platform, n Neighbours) ordersapp.Application {
 			Gstr1:         ordersquery.NewGstr1Handler(ordersadapters.NewReportReader(pool, tx), n.CompanyGSTIN),
 			StandardReports: ordersquery.NewStandardReports(ordersadapters.NewReportReader(pool, tx), n.Leads, n.MemberNames,
 				n.Customers),
+			ListQuotationsPage: ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), n.Leads, customers, businessDay, ordersquery.WithTeam(n.Team), measure),
+			ListCheques:        ordersquery.NewListChequesPageHandler(ordersadapters.NewChequeRepository(pool, tx), n.Leads, customers, businessDay, measure),
+			ListDepositSlips:   ordersquery.NewListDepositSlipsPageHandler(ordersadapters.NewDepositSlipRepository(pool, tx), ordersadapters.NewPolicyReplicaRepository(pool, tx)),
+			ListReceipts:       ordersquery.NewListReceiptsPageHandler(ordersadapters.NewReceiptReader(pool, tx), n.Leads, customers, ordersquery.WithClock(now), measure),
+			GetPolicy:          ordersquery.NewGetPolicyHandler(ordersadapters.NewPolicyReplicaRepository(pool, tx)),
 		},
 	}
 }
@@ -330,7 +335,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			SalesRegister:            lists.Queries.SalesRegister,
 			Gstr1:                    lists.Queries.Gstr1,
 			StandardReports:          lists.Queries.StandardReports,
-			ListQuotationsPage:       ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), n.Leads, customers, businessDay, ordersquery.WithTeam(n.Team), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), p.Log)),
+			ListQuotationsPage:       lists.Queries.ListQuotationsPage,
 			GetQuotation:             ordersquery.NewGetQuotationHandler(quotations, n.Leads, customers, licenceWarning),
 			GetInvoiceByOrder:        ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, creditNotes, n.Leads, ordersquery.WithClock(now)),
 			GetInvoice:               ordersquery.NewGetInvoiceHandler(orders, invoices, creditNotes, n.Leads, ordersquery.WithClock(now)),
@@ -338,7 +343,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			ListPaymentsByOrder:      ordersquery.NewListPaymentsByOrderHandler(orders, payments, n.Leads),
 			ListCreditNotesByOrder:   ordersquery.NewListCreditNotesByOrderHandler(orders, invoices, creditNotes, n.Leads, ordersquery.WithClock(now)),
 			GetCreditNote:            ordersquery.NewGetCreditNoteHandler(orders, invoices, creditNotes, openingReceivables, n.Leads, ordersquery.WithClock(now)),
-			GetPolicy:                ordersquery.NewGetPolicyHandler(ordersadapters.NewPolicyReplicaRepository(pool, tx)),
+			GetPolicy:                lists.Queries.GetPolicy,
 			ListApprovals:            ordersquery.NewListApprovalsHandler(approvalReads),
 			GetApproval:              ordersquery.NewGetApprovalHandler(approvalReads),
 			OldestDecidableApprovals: ordersquery.NewOldestDecidableApprovalsHandler(approvalReads),
@@ -348,7 +353,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			OrderToken:               ordersquery.NewOrderTokenHandler(receipts, payments, cheques, creditApplications, now),
 			OrderCancellation:        ordersquery.NewOrderCancellationHandler(ordersadapters.NewCancelSettlementRepository(pool, tx), orderMoney, now),
 			OrderHeldMoney:           ordersquery.NewOrderHeldMoneyHandler(orderMoney),
-			ListReceipts:             ordersquery.NewListReceiptsPageHandler(ordersadapters.NewReceiptReader(pool, tx), n.Leads, customers, ordersquery.WithClock(now), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), p.Log)),
+			ListReceipts:             lists.Queries.ListReceipts,
 			GetReceipt:               ordersquery.NewGetReceiptHandler(receipts, advanceRefunds, receiptEffects, orders, n.Leads, ordersquery.NewReceiptCancelOfferHandler(creditApplications, creditBalances, orderMoney), customers),
 			OrderReceiptEffects:      ordersquery.NewOrderReceiptEffectsHandler(receiptEffects),
 			CreditRecordScope:        ordersquery.NewCreditRecordScopeHandler(creditApplications, advanceRefunds, n.Leads),
@@ -363,9 +368,9 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			ListReceivables:          lists.Queries.ListReceivables,
 			GetReceivable:            ordersquery.NewGetReceivableHandler(receivables, n.Leads, customers, businessDay),
 			GetOpeningReceivable:     ordersquery.NewGetOpeningReceivableHandler(openingReceivables, receivables, creditNotes, n.Leads, customers, businessDay),
-			ListCheques:              ordersquery.NewListChequesPageHandler(cheques, n.Leads, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), p.Log)),
+			ListCheques:              lists.Queries.ListCheques,
 			GetCheque:                ordersquery.NewGetChequeHandler(cheques, cheques, n.Leads, customers, businessDay),
-			ListDepositSlips:         ordersquery.NewListDepositSlipsPageHandler(depositSlips, policyReplica),
+			ListDepositSlips:         lists.Queries.ListDepositSlips,
 			GetDepositSlip:           ordersquery.NewGetDepositSlipHandler(depositSlips, depositSlips),
 			GetCustomerAccount:       ordersquery.NewGetCustomerAccountHandler(customerAccounts, customerAccounts, n.Leads, customers, businessDay),
 			ListCustomerAccounts:     lists.Queries.ListCustomerAccounts,
