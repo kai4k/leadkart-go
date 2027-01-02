@@ -25885,6 +25885,8 @@ components:
         lost_by_membership_id:       { type: string, format: uuid }
         lost_reason:                 { type: string }
         lost_reason_code:            { type: string, description: 'Of a lost lead; absent for one lost before codes existed.', enum: [price, competitor, no_requirement, not_reachable, wrong_contact, credit_terms, product_not_available, duplicate, other] }
+        channel:                     { type: string, enum: [walk_in, phone, whatsapp, website, referral, exhibition, field, other], description: 'How the lead reached the company; absent when not recorded.' }
+        campaign:                    { type: string, maxLength: 80, description: 'Absent when none.' }
         created_at:                  { type: string, format: date-time }
         created_by_membership_id:    { type: string, format: uuid }
         profile_updated_at:          { type: string, format: date-time, description: 'when the contact or profile was last edited by hand (LB-4); absent when never' }
@@ -26001,6 +26003,8 @@ components:
         pincode:                { type: string, description: 'India-Post, 6 digits, first digit 1-9' }
         business_type:          { type: string, enum: [PCD, ThirdParty] }
         medicine_system:        { type: string, enum: [Allopathic, Ayurvedic] }
+        channel:                { type: string, enum: ['', walk_in, phone, whatsapp, website, referral, exhibition, field, other], description: 'How the lead reached the company; "" or absent = not recorded.' }
+        campaign:               { type: string, maxLength: 80 }
         assignee_membership_id: { type: string, format: uuid, description: 'defaults to the creator' }
         gstin:                  { type: string, description: '15 characters (a valid GSTIN, stored upper case; else 422 `gstin_invalid`). Its first two digits fill `state_code` when that is empty (else 422 `errors.state_code` `gstin_state_mismatch`); its PAN fills `pan_number` when that is empty (else 422 `errors.pan_number` `gstin_pan_mismatch`).' }
         address_line1:          { type: string, maxLength: 200 }
@@ -26033,6 +26037,8 @@ components:
         pincode:         { type: string }
         business_type:   { type: string, enum: ['', PCD, ThirdParty] }
         medicine_system: { type: string, enum: ['', Allopathic, Ayurvedic] }
+        channel:         { type: string, enum: ['', walk_in, phone, whatsapp, website, referral, exhibition, field, other], description: '"" clears it.' }
+        campaign:        { type: string, maxLength: 80, description: '"" clears it.' }
         gstin:           { type: string, description: '15 characters (a valid GSTIN, stored upper case; else 422 `gstin_invalid`); "" clears it.' }
         address_line1:   { type: string, maxLength: 200 }
         address_line2:   { type: string, maxLength: 200 }

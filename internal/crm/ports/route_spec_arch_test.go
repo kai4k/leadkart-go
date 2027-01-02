@@ -13,10 +13,14 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/crm/ports"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
 
@@ -178,4 +182,29 @@ func extractSpecRoutes(path string) ([]routeKey, error) {
 		}
 	}
 	return out, nil
+}
+
+// A field Go reads or writes on a lead is in the contract, so a client never declares it by hand.
+func TestArch_LeadFieldsAreDeclaredInTheSpec(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../../api/openapi.yaml")
+	require.NoError(t, err)
+	var spec struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]any `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &spec))
+	for name, typ := range map[string]reflect.Type{
+		"CrmLeadDto":        reflect.TypeFor[ports.LeadDto](),
+		"CreateLeadRequest": reflect.TypeFor[ports.CreateLeadRequest](),
+		"UpdateLeadRequest": reflect.TypeFor[ports.UpdateLeadRequest](),
+	} {
+		for f := range typ.Fields() {
+			field, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			assert.Contains(t, spec.Components.Schemas[name].Properties, field, "%s.%s is not in the spec", name, field)
+		}
+	}
 }
