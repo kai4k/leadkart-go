@@ -50,8 +50,11 @@ func (r *CrmLeadRepository) ListDuplicates(ctx context.Context, tenantID tenancy
 		return nil, 0, fmt.Errorf("crm duplicates: tenant id: %w", err)
 	}
 	var members []pgtype.UUID
+	var pool bool
 	if assignees != nil {
-		if members, err = memberUUIDs(assignees); err != nil {
+		var ids []string
+		ids, pool = poolEntry(assignees)
+		if members, err = memberUUIDs(ids); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -68,7 +71,7 @@ func (r *CrmLeadRepository) ListDuplicates(ctx context.Context, tenantID tenancy
 			TenantID: pgconv.PgUUID(tid), Exclude: pgconv.PgUUID(exclude),
 			PhoneKey: k.PhoneKey, GstinKey: k.GSTINKey, CityKey: k.CityKey,
 			NameFrom: k.NamePrefix, NameTo: k.NamePrefix + "\U0010FFFF",
-			Assignees: members, RowLimit: int32(limit), //nolint:gosec // G115: a handful of rows.
+			Assignees: members, Pool: pool, RowLimit: int32(limit), //nolint:gosec // G115: a handful of rows.
 		})
 		if err != nil {
 			return fmt.Errorf("crm duplicates: %w", err)

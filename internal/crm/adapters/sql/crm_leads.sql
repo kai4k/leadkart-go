@@ -651,7 +651,7 @@ SELECT id FROM crm.crm_leads WHERE tenant_id = $1 AND merged_into_id = sqlc.arg(
 -- The leads that may be the same customer as the given details: the phone of the lead or of one of its contacts,
 -- the GSTIN, or a name starting alike in the same city. Every branch walks its own (tenant_id, key) index; an empty
 -- key matches nothing. Merged leads are not offered again. name_from/name_to bound the name prefix.
--- assignees NULL means every lead is visible; the visible ones come first, hidden_total counts all the others.
+-- assignees NULL means every lead is visible, and pool adds the unassigned ones; the visible ones come first, hidden_total counts all the others.
 WITH matches AS (
     SELECT c.id, 'phone'::text AS reason FROM crm.crm_leads c
      WHERE c.tenant_id = sqlc.arg('tenant_id')::uuid AND sqlc.arg('phone_key')::text <> '' AND c.phone_key = sqlc.arg('phone_key')::text
@@ -669,8 +669,8 @@ WITH matches AS (
 )
 SELECT l.id, l.contact_name, l.phone_e164, l.city, l.gstin, l.stage, l.assignee_membership_id,
        array_agg(DISTINCT m.reason ORDER BY m.reason)::text[] AS reasons,
-       (sqlc.narg('assignees')::uuid[] IS NULL OR coalesce(l.assignee_membership_id = ANY(sqlc.narg('assignees')::uuid[]), false))::boolean AS visible,
-       (count(*) FILTER (WHERE NOT (sqlc.narg('assignees')::uuid[] IS NULL OR coalesce(l.assignee_membership_id = ANY(sqlc.narg('assignees')::uuid[]), false))) OVER ())::int AS hidden_total
+       (sqlc.narg('assignees')::uuid[] IS NULL OR coalesce(l.assignee_membership_id = ANY(sqlc.narg('assignees')::uuid[]), sqlc.arg('pool')::boolean))::boolean AS visible,
+       (count(*) FILTER (WHERE NOT (sqlc.narg('assignees')::uuid[] IS NULL OR coalesce(l.assignee_membership_id = ANY(sqlc.narg('assignees')::uuid[]), sqlc.arg('pool')::boolean))) OVER ())::int AS hidden_total
 FROM   matches m
 JOIN   crm.crm_leads l ON l.tenant_id = sqlc.arg('tenant_id')::uuid AND l.id = m.id
 WHERE  l.stage <> 'merged' AND l.id <> sqlc.arg('exclude')::uuid
