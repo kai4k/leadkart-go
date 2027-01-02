@@ -13,6 +13,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
+	"github.com/leadkart/leadkart-go/internal/tasks/domain/taskseries"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 	"github.com/leadkart/leadkart-go/internal/tasks/integrationevents"
 )
@@ -26,15 +27,16 @@ const HandlerSeriesOccurred = "tasks.subscribers.SeriesOccurred"
 // SeriesOccurredSubscriber raises the work item of one occurrence.
 type SeriesOccurredSubscriber struct {
 	create command.CreateWorkItemHandler
+	pause  command.PauseDepartedSeriesHandler
 	log    *slog.Logger
 }
 
 // NewSeriesOccurredSubscriber wires the subscriber. log is required.
-func NewSeriesOccurredSubscriber(create command.CreateWorkItemHandler, log *slog.Logger) *SeriesOccurredSubscriber {
+func NewSeriesOccurredSubscriber(create command.CreateWorkItemHandler, pause command.PauseDepartedSeriesHandler, log *slog.Logger) *SeriesOccurredSubscriber {
 	if log == nil {
 		panic("subscribers: NewSeriesOccurredSubscriber log required")
 	}
-	return &SeriesOccurredSubscriber{create: create, log: log}
+	return &SeriesOccurredSubscriber{create: create, pause: pause, log: log}
 }
 
 // Handle is the typed cqrs handler for `tasks.task_series_occurred.v1`.
@@ -65,8 +67,12 @@ func (h *SeriesOccurredSubscriber) Handle(ctx context.Context, evt *integratione
 		return nil
 	case errors.Is(err, command.ErrInvalidAssignee), errors.Is(err, workitem.ErrReviewerRequired):
 		// the assignee or reviewer has left: a retry cannot succeed
-		h.log.WarnContext(ctx, "tasks: occurrence skipped", "err", err,
+		h.log.WarnContext(ctx, "tasks: occurrence skipped, series paused", "err", err,
 			"series_id", evt.SeriesID.String(), "tenant_id", evt.TenantIDClaim.String(), "date", evt.OccurrenceDate)
+		if err := h.pause.Handle(ctx, command.PauseDepartedSeriesCommand{TenantID: cmd.TenantID, SeriesID: taskseries.ID(cmd.SeriesID),
+			AssigneeID: cmd.AssignedToMembershipID, ReviewerID: cmd.ReviewerMembershipID}); err != nil {
+			return fmt.Errorf("tasks subscribers: pause series: %w", err)
+		}
 		return nil
 	default:
 		return fmt.Errorf("tasks subscribers: raise occurrence: %w", err)

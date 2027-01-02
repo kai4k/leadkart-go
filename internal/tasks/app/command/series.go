@@ -191,6 +191,35 @@ func (h SetSeriesActiveHandler) Handle(ctx context.Context, cmd SetSeriesActiveC
 	})
 }
 
+// PauseDepartedSeriesCommand pauses the series of an occurrence its people could not be given.
+type PauseDepartedSeriesCommand struct {
+	TenantID   tenancy.ID
+	SeriesID   taskseries.ID
+	AssigneeID string
+	ReviewerID string
+}
+
+// PauseDepartedSeriesHandler runs [PauseDepartedSeriesCommand].
+type PauseDepartedSeriesHandler struct {
+	repo taskseries.Repository
+	now  func() time.Time
+}
+
+// NewPauseDepartedSeriesHandler wires the handler.
+func NewPauseDepartedSeriesHandler(repo taskseries.Repository, now func() time.Time) PauseDepartedSeriesHandler {
+	if repo == nil || now == nil {
+		panic("command: NewPauseDepartedSeriesHandler repo and now required")
+	}
+	return PauseDepartedSeriesHandler{repo: repo, now: now}
+}
+
+// Handle pauses; a series already paused or since given to others is left alone.
+func (h PauseDepartedSeriesHandler) Handle(ctx context.Context, cmd PauseDepartedSeriesCommand) error {
+	return h.repo.UpdateByID(ctx, cmd.TenantID, cmd.SeriesID, func(s *taskseries.Series) (bool, error) {
+		return s.PauseDeparted(cmd.AssigneeID, cmd.ReviewerID, h.now()), nil
+	})
+}
+
 // OccurSeriesCommand raises a series' next occurrence if its business day has started.
 type OccurSeriesCommand struct {
 	TenantID tenancy.ID
