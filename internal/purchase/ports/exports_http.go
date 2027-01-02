@@ -54,19 +54,13 @@ func payablesExport(s server) tablehttp.ListExport[query.PayableRow, query.ListP
 	}
 }
 
-// plainExport completes an export whose pages and count both come from the list's own query handler. Its file has no
-// Total row: these lists hold cancelled rows, which a sum must not count.
-// shortcut: the count reads the rows; add a SQL count if a list makes exports slow to accept.
+// plainExport completes an export whose pages come from the list's own query handler, and are counted by walking them.
+// Its file has no Total row: these lists hold cancelled rows, which a sum must not count.
 func plainExport[T, Q any](x tablehttp.ListExport[T, Q], list interface {
 	Handle(context.Context, Q) (pagination.Page[T], error)
-}, paging func(*Q) *query.Page) tablehttp.ListExport[T, Q] { // arch-test:bare-any-generic — a list's row and query; both are only handed to the list's own functions.
+}) tablehttp.ListExport[T, Q] { // arch-test:bare-any-generic — a list's row and query; both are only handed to the list's own functions.
 	x.TextParams, x.Refusal, x.Note = []string{"q"}, exportRefusal, noteExport
 	x.Offset = func(context.Context) (int, error) { return company.BusinessDayOffsetMinutes(), nil }
-	x.Count = func(ctx context.Context, q Q, limit int) (int, error) {
-		paging(&q).PageSize = limit
-		page, err := list.Handle(ctx, q)
-		return len(page.Items), err
-	}
 	x.Page = func(ctx context.Context, q Q) ([]T, string, error) {
 		page, err := list.Handle(ctx, q)
 		if !page.HasMore {
@@ -90,7 +84,7 @@ func supplierPaymentsExport(s server) tablehttp.ListExport[query.PaymentRow, que
 	x := plainExport(tablehttp.ListExport[query.PaymentRow, query.ListPaymentsQuery]{
 		Route: "POST /api/v1/purchase/payments/export", Name: "Supplier payments", Stem: "supplier-payments", Permissions: []string{p.Export, p.Read},
 		Spec: paymentsSpec, Columns: supplierPaymentExportColumns, Request: s.supplierPaymentsListRequest,
-	}, s.a.Queries.ListPayments, nil)
+	}, s.a.Queries.ListPayments)
 	// The payments walk can stop at its scan budget, so it counts itself.
 	x.Count = func(ctx context.Context, q query.ListPaymentsQuery, limit int) (int, error) {
 		return s.a.Queries.ListPayments.Count(ctx, q, limit)
@@ -103,7 +97,7 @@ func suppliersExport(s server) tablehttp.ListExport[query.SupplierRow, query.Lis
 	return plainExport(tablehttp.ListExport[query.SupplierRow, query.ListSuppliersQuery]{
 		Route: "POST /api/v1/purchase/suppliers/export", Name: "Suppliers", Stem: "suppliers", Permissions: []string{p.Export, p.Read},
 		Spec: suppliersSpec, Columns: supplierExportColumns, Request: s.suppliersListRequest,
-	}, s.a.Queries.ListSuppliers, func(q *query.ListSuppliersQuery) *query.Page { return &q.Page })
+	}, s.a.Queries.ListSuppliers)
 }
 
 func purchaseOrdersExport(s server) tablehttp.ListExport[query.OrderRow, query.ListOrdersQuery] {
@@ -111,7 +105,7 @@ func purchaseOrdersExport(s server) tablehttp.ListExport[query.OrderRow, query.L
 	return plainExport(tablehttp.ListExport[query.OrderRow, query.ListOrdersQuery]{
 		Route: "POST /api/v1/purchase/orders/export", Name: "Purchase orders", Stem: "purchase-orders", Permissions: []string{p.Export, p.Read},
 		Spec: purchaseOrdersSpec, Columns: purchaseOrderExportColumns, Request: s.purchaseOrdersListRequest,
-	}, s.a.Queries.ListOrders, func(q *query.ListOrdersQuery) *query.Page { return &q.Page })
+	}, s.a.Queries.ListOrders)
 }
 
 func goodsReceiptsExport(s server) tablehttp.ListExport[query.ReceiptRow, query.ListReceiptsQuery] {
@@ -119,7 +113,7 @@ func goodsReceiptsExport(s server) tablehttp.ListExport[query.ReceiptRow, query.
 	return plainExport(tablehttp.ListExport[query.ReceiptRow, query.ListReceiptsQuery]{
 		Route: "POST /api/v1/purchase/goods-receipts/export", Name: "Goods receipts", Stem: "goods-receipts", Permissions: []string{p.Export, p.Read},
 		Spec: goodsReceiptsSpec, Columns: goodsReceiptExportColumns, Request: s.goodsReceiptsListRequest,
-	}, s.a.Queries.ListReceipts, func(q *query.ListReceiptsQuery) *query.Page { return &q.Page })
+	}, s.a.Queries.ListReceipts)
 }
 
 func billsExport(s server) tablehttp.ListExport[query.BillRow, query.ListBillsQuery] {
@@ -127,7 +121,7 @@ func billsExport(s server) tablehttp.ListExport[query.BillRow, query.ListBillsQu
 	return plainExport(tablehttp.ListExport[query.BillRow, query.ListBillsQuery]{
 		Route: "POST /api/v1/purchase/bills/export", Name: "Purchase bills", Stem: "purchase-bills", Permissions: []string{p.Export, p.Read},
 		Spec: billsSpec, Columns: billExportColumns, Request: s.billsListRequest,
-	}, s.a.Queries.ListBills, func(q *query.ListBillsQuery) *query.Page { return &q.Page })
+	}, s.a.Queries.ListBills)
 }
 
 func debitNotesExport(s server) tablehttp.ListExport[query.DebitNoteRow, query.ListDebitNotesQuery] {
@@ -135,7 +129,7 @@ func debitNotesExport(s server) tablehttp.ListExport[query.DebitNoteRow, query.L
 	return plainExport(tablehttp.ListExport[query.DebitNoteRow, query.ListDebitNotesQuery]{
 		Route: "POST /api/v1/purchase/debit-notes/export", Name: "Debit notes", Stem: "debit-notes", Permissions: []string{p.Export, p.Read},
 		Spec: debitNotesSpec, Columns: debitNoteExportColumns, Request: s.debitNotesListRequest,
-	}, s.a.Queries.ListDebitNotes, func(q *query.ListDebitNotesQuery) *query.Page { return &q.Page })
+	}, s.a.Queries.ListDebitNotes)
 }
 
 func materialsExport(s server) tablehttp.ListExport[query.MaterialRow, query.ListMaterialsQuery] {
@@ -143,7 +137,7 @@ func materialsExport(s server) tablehttp.ListExport[query.MaterialRow, query.Lis
 	return plainExport(tablehttp.ListExport[query.MaterialRow, query.ListMaterialsQuery]{
 		Route: "POST /api/v1/purchase/materials/export", Name: "Materials", Stem: "materials", Permissions: []string{p.Export, p.Read},
 		Spec: materialsSpec, Columns: materialExportColumns, Request: s.materialsListRequest,
-	}, s.a.Queries.ListMaterials, func(q *query.ListMaterialsQuery) *query.Page { return &q.Page })
+	}, s.a.Queries.ListMaterials)
 }
 
 func jobWorkChallansExport(s server) tablehttp.ListExport[query.ChallanRow, query.ListChallansQuery] {
@@ -151,7 +145,7 @@ func jobWorkChallansExport(s server) tablehttp.ListExport[query.ChallanRow, quer
 	return plainExport(tablehttp.ListExport[query.ChallanRow, query.ListChallansQuery]{
 		Route: "POST /api/v1/purchase/job-work-challans/export", Name: "Job-work challans", Stem: "job-work-challans", Permissions: []string{p.Export, p.Read},
 		Spec: jobWorkChallansSpec, Columns: challanExportColumns, Request: s.jobWorkChallansListRequest,
-	}, s.a.Queries.ListChallans, func(q *query.ListChallansQuery) *query.Page { return &q.Page })
+	}, s.a.Queries.ListChallans)
 }
 
 // addExportRoutes registers the list exports: each needs the list's read permission and its export one.
