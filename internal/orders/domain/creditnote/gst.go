@@ -212,17 +212,8 @@ func checkCredit(c Credit) error {
 	var taxable int64
 	var tax quotation.Tax
 	for i, l := range c.Lines {
-		if l.TaxablePaise < 0 || (l.TaxablePaise == 0 && l.Units == 0) || l.BilledUnits < 0 || l.BilledUnits > l.Units ||
-			l.Tax.CGST < 0 || l.Tax.SGST < 0 || l.Tax.IGST < 0 || l.Line < 0 {
-			return fmt.Errorf("%w: line[%d] %+v", ErrInvalid, i, l)
-		}
-		if strings.TrimSpace(l.HSN) == "" {
-			return fmt.Errorf("%w: line[%d] has no HSN code", ErrInvalid, i)
-		}
-		for _, r := range l.Returns {
-			if r.BatchID == "" || r.Qty <= 0 || !r.Condition.IsValid() {
-				return fmt.Errorf("%w: line[%d] return %+v", ErrInvalid, i, r)
-			}
+		if err := checkLine(i, l); err != nil {
+			return err
 		}
 		taxable += l.TaxablePaise
 		tax = tax.Add(l.Tax)
@@ -236,6 +227,23 @@ func checkCredit(c Credit) error {
 		return fmt.Errorf("%w: amount %d is not taxable + tax + round-off", ErrInvalid, c.AmountPaise)
 	case c.AmountPaise < 0:
 		return fmt.Errorf("%w: amount_paise must not be negative (got %d)", ErrInvalid, c.AmountPaise)
+	}
+	return nil
+}
+
+// checkLine enforces one credited line: money or returned units, no negative head, an HSN and sound returns.
+func checkLine(i int, l Line) error {
+	if l.TaxablePaise < 0 || (l.TaxablePaise == 0 && l.Units == 0) || l.BilledUnits < 0 || l.BilledUnits > l.Units ||
+		l.Tax.CGST < 0 || l.Tax.SGST < 0 || l.Tax.IGST < 0 || l.Line < 0 {
+		return fmt.Errorf("%w: line[%d] %+v", ErrInvalid, i, l)
+	}
+	if strings.TrimSpace(l.HSN) == "" {
+		return fmt.Errorf("%w: line[%d] has no HSN code", ErrInvalid, i)
+	}
+	for _, r := range l.Returns {
+		if r.BatchID == "" || r.Qty <= 0 || !r.Condition.IsValid() {
+			return fmt.Errorf("%w: line[%d] return %+v", ErrInvalid, i, r)
+		}
 	}
 	return nil
 }
