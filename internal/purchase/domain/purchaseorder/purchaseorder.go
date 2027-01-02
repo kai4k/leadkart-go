@@ -26,6 +26,8 @@ var (
 	ErrInvalid = errors.New("purchaseorder: invalid")
 	// ErrInvalidTransition — an illegal state edge (409).
 	ErrInvalidTransition = errors.New("purchaseorder: invalid state transition")
+	// ErrChanged — the order was edited after the caller read it (409 order_changed).
+	ErrChanged = errors.New("purchaseorder: changed since it was read")
 	// ErrNotReceivable — the order takes no goods in its state (409 po_not_receivable).
 	ErrNotReceivable = errors.New("purchaseorder: not receivable")
 	// ErrOverReceipt — the receipt would take in more than ordered plus the allowed excess (409).
@@ -229,6 +231,14 @@ func New(in NewInput) (*PurchaseOrder, error) {
 		createdAt: now, updatedAt: now, createdBy: in.Actor}
 	po.recordEvent(Drafted{OrderID: po.id, TenantID: po.tenantID, SupplierID: po.supplierID, At: now})
 	return po, nil
+}
+
+// ExpectVersion refuses a change typed over an older copy of the order.
+func (po *PurchaseOrder) ExpectVersion(v int64) error {
+	if v != po.version {
+		return fmt.Errorf("%w: version %d, expected %d", ErrChanged, po.version, v)
+	}
+	return nil
 }
 
 // Edit replaces the header and lines of a draft. A placed order is a commitment to the supplier and

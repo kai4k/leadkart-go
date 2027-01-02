@@ -18765,7 +18765,7 @@ paths:
     patch:
       tags: [purchase]
       summary: Edit a draft purchase order
-      description: The draft is replaced whole. A placed order is a commitment to the supplier and is not edited (409 `invalid_state_transition`). Gate `purchase.orders.manage`.
+      description: The draft is replaced whole. A placed order is a commitment to the supplier and is not edited (409 `invalid_state_transition`). `expected_version` is the `version` the draft was typed over; 409 `order_changed` if the order was edited since. Gate `purchase.orders.manage`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: orderId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -18774,7 +18774,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/PurchaseOrderRequest' }
+            schema: { $ref: '#/components/schemas/PurchaseOrderEditRequest' }
       responses:
         '200': { description: The order as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseOrder' } } } }
         '204': { description: Written; the caller may not read orders }
@@ -18782,7 +18782,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`invalid_state_transition`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`invalid_state_transition`, `order_changed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`invalid_purchase_order`, `validation_failed` with `errors['lines[i].item_id'] = [supplier_kind_cannot_supply_medicine]` (a medicine line to a `packing` or `other` supplier; a licence gap does not stop an order, only receiving), `supplier_inactive`, `product_not_found`, `product_inactive`, `material_inactive`, `missing_field` (a product line without a GST rate, an imported product: `missing{kind: product, field: gst_rate, action: purchasing}`, set the rate first); `validation_failed` with `errors.<field>: [invalid_id]` for a body id that is no UUID (`supplier_id`, `lines[i].item_id`; read canonical, so an upper-case UUID names the same record)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -30928,6 +30928,14 @@ components:
         expected_on: { type: string, format: date }
         notes: { type: string, maxLength: 1000 }
         lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/PurchaseOrderLineRequest' } }
+
+    PurchaseOrderEditRequest:
+      allOf:
+        - $ref: '#/components/schemas/PurchaseOrderRequest'
+        - type: object
+          required: [expected_version]
+          properties:
+            expected_version: { type: integer, format: int64 }
 
     PurchaseOrderLine:
       type: object

@@ -55,6 +55,7 @@ var refusals = []refusal{
 	{purchaseorder.ErrNotFound, http.StatusNotFound, "purchase_order_not_found"},
 	{purchaseorder.ErrNotReceivable, http.StatusConflict, "po_not_receivable"},
 	{purchaseorder.ErrOverReceipt, http.StatusConflict, "over_receipt"},
+	{purchaseorder.ErrChanged, http.StatusConflict, "order_changed"},
 	{purchaseorder.ErrInvalidTransition, http.StatusConflict, "invalid_state_transition"},
 	{command.ErrItemMismatch, http.StatusUnprocessableEntity, "item_mismatch"},
 	{command.ErrProductNotFound, http.StatusUnprocessableEntity, "product_not_found"},
