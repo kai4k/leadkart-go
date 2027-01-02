@@ -66,19 +66,20 @@ func NewAuthorizePermissionRequestViewHandler(uow pg.UnitOfWork, requests permis
 	return AuthorizePermissionRequestViewHandler{uow: uow, requests: requests, facts: authorityFacts{memberships: m, roles: r, persons: p}, now: now}
 }
 
-// Handle returns nil when the request exists in the tenant and Actor may see it;
-// every other outcome (missing, other tenant, not eligible, an actor who can no
+// Handle answers without error when the request exists in the tenant and Actor
+// may see it, and reports whether Actor may approve it as asked (the queue's
+// can_approve; false once it is decided, and for the requester). Every other outcome (missing, other tenant, not eligible, an actor who can no
 // longer act, facts that cannot be loaded) is [ErrPermissionRequestNotFound],
 // indistinguishable from a missing id.
-func (h AuthorizePermissionRequestViewHandler) Handle(ctx context.Context, cmd AuthorizePermissionRequestViewCommand) error {
+func (h AuthorizePermissionRequestViewHandler) Handle(ctx context.Context, cmd AuthorizePermissionRequestViewCommand) (canApprove bool, err error) {
 	if cmd.TenantID.IsZero() || cmd.RequestID.IsZero() {
-		return errors.New("authorize_permission_request_view: tenant id and request id required")
+		return false, errors.New("authorize_permission_request_view: tenant id and request id required")
 	}
 	if !cmd.Actor.Valid() {
-		return ErrPermissionRequestNotFound
+		return false, ErrPermissionRequestNotFound
 	}
 	now := h.now()
-	return h.uow.WithinTx(tenancy.WithID(ctx, tenancy.ID(cmd.TenantID.String())), pg.TxScopeTenant, func(ctx context.Context) error {
+	err = h.uow.WithinTx(tenancy.WithID(ctx, tenancy.ID(cmd.TenantID.String())), pg.TxScopeTenant, func(ctx context.Context) error {
 		actor, err := h.facts.freshActor(ctx, cmd.TenantID, cmd.Actor, now)
 		if errors.Is(err, authority.ErrNoAuthority) {
 			return ErrPermissionRequestNotFound
@@ -109,8 +110,16 @@ func (h AuthorizePermissionRequestViewHandler) Handle(ctx context.Context, cmd A
 		if actor.MayDeny(requester) != nil {
 			return ErrPermissionRequestNotFound
 		}
+		canApprove = req.State() == permissionrequest.StatePending && mayApproveAsAsked(actor, requester, req)
 		return nil
 	})
+	return canApprove, err
+}
+
+// mayApproveAsAsked is can_approve: the stored permission is requestable and within actor's authority.
+func mayApproveAsAsked(actor authority.Actor, requester authority.Member, req *permissionrequest.Request) bool {
+	name := req.Permission().Name()
+	return permission.IsRequestable(name) && actor.MayApprove(requester, name) == nil
 }
 
 // queueFilter is the store filter of q: the civil dates become instants of the business day.
@@ -228,7 +237,7 @@ func (h ListDecidablePermissionRequestsHandler) Handle(ctx context.Context, q Li
 			}
 			out.Items = append(out.Items, DecidableRequest{
 				Request:    req,
-				CanApprove: permission.IsRequestable(req.Permission().Name()) && actor.MayApprove(m, req.Permission().Name()) == nil,
+				CanApprove: mayApproveAsAsked(actor, m, req),
 			})
 		}
 		return nil

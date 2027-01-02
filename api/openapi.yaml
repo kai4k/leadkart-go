@@ -2101,7 +2101,7 @@ paths:
 
         A person who was a member of THIS company before (an inactive membership) is not added
         again: `409 user_already_member`, reactivate them (`POST /users/{userId}/reactivate`)
-        instead (re-review 2 OOS-A).
+        instead (re-review 2 OOS-A). The answer carries `membership_id` and `membership_status`.
 
         Limited per ACTING person (`rate_limit.create_user`, 2 a minute, burst 20, by default):
         `429` with `Retry-After` (re-review 2 OOS-C), spent after the authority check and before the
@@ -4327,7 +4327,7 @@ paths:
       summary: Get a single permission request
       description: |
         Returns the request to the requester and to anyone who may decide it (the same eligibility
-        as deny, ADR 0069); every other caller, and a missing id, get the same 404 per ADR 0044
+        as deny, ADR 0069), with `can_approve`; every other caller, and a missing id, get the same 404 per ADR 0044
         enumeration-safety canon.
       parameters:
         - { $ref: '#/components/parameters/PermissionRequestId' }
@@ -22967,7 +22967,8 @@ components:
           type: integer
           format: int64
           description: 'Present only on a version conflict, where it is the version to reload: `409 settings_version_conflict` (the stored commerce policy version, `PATCH /company/commerce-settings`) and `409 tenant_version_conflict` (the company''s `TenantDto.version`, the five `PATCH /tenants/{tenantId}/...` section saves sent with a stale `expected_version`) and `409 target_version_conflict` (the stored version of the sales-target plan named by `membership_id`) and `409 version_conflict` of `PUT /analytics/activity-targets/{periodId}` (the stored version of the plan named by `membership_id`). Absent everywhere else.'
-        membership_id: { type: string, format: uuid, description: 'Only on `409 target_version_conflict`, `404 member_not_found` and `422 member_not_eligible` of the two `PUT /sales-targets` saves, and `404 member_not_found` and `409 version_conflict` of `PUT /analytics/activity-targets/{periodId}`: the member whose plan is at fault.' }
+        membership_id: { type: string, format: uuid, description: 'Only on `409 target_version_conflict`, `404 member_not_found` and `422 member_not_eligible` of the two `PUT /sales-targets` saves, and `404 member_not_found` and `409 version_conflict` of `PUT /analytics/activity-targets/{periodId}`: the member whose plan is at fault. Also on `409 user_already_member` of `POST /users`, when the membership is a current one: the person to open and reactivate.' }
+        membership_status: { type: string, enum: [active, inactive], description: 'Only with `membership_id` on `409 user_already_member`: where that membership stands.' }
         period: { type: string, example: '2026-12', description: 'Only on `409 target_version_conflict` of the two `PUT /sales-targets` saves: the month of the stale plan.' }
         product_id: { type: string, format: uuid, description: 'Only on `422 product_inactive` of the two `PUT /sales-targets` saves: the product line to remove.' }
         company_choice_token: { type: string, description: 'Only on `403 company_choice_required` of the login (ADR 0079): opaque, valid 5 minutes, for this person only; never an access token.' }
@@ -25351,7 +25352,7 @@ components:
         updated_at:               { type: string, format: date-time }
         can_approve:
           type: boolean
-          description: 'Present only on the approver queue (`role=approver`): whether approving this request as asked would pass for the caller. Approve succeeds iff true (barring a change since the list was read).'
+          description: 'Present on the approver queue (`role=approver`) and on one request''s read: whether approving this request as asked would pass for the caller. Approve succeeds iff true (barring a change since it was read); false once the request is decided and for the requester.'
 
     ListPermissionRequestsResponse:
       type: object
