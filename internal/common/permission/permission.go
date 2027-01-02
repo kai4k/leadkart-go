@@ -279,10 +279,13 @@ type ordersChequesPermissions struct{ Reconcile string }
 // customers' and the suppliers') from the workbook importer: admin tier only.
 type ordersCustomersPermissions struct{ Import string }
 
-// ordersPermissions groups the Orders bounded context surface (ADR 0063).
+// ordersPriceListsPermissions: price lists by customer class and party (PBI-60).
+type ordersPriceListsPermissions struct{ Read, Write string }
+
 // ordersSchemesPermissions: Manage creates and changes free schemes; reading them takes Quotations.Read.
 type ordersSchemesPermissions struct{ Manage string }
 
+// ordersPermissions groups the Orders bounded context surface (ADR 0063).
 type ordersPermissions struct {
 	Quotations ordersQuotationsPermissions
 	Orders     ordersOrdersPermissions
@@ -295,6 +298,7 @@ type ordersPermissions struct {
 	Cheques    ordersChequesPermissions
 	Customers  ordersCustomersPermissions
 	Schemes    ordersSchemesPermissions
+	PriceLists ordersPriceListsPermissions
 }
 
 // purchasePermissions group the Purchase bounded context surface (purchase-design.md, owner answers
@@ -610,8 +614,9 @@ var IdentityPermissions = struct {
 		Cheques: ordersChequesPermissions{Reconcile: "orders.cheques.reconcile"},
 
 		// ADR 0081: the workbook importer's customer accounts and opening bills.
-		Customers: ordersCustomersPermissions{Import: "orders.customers.import"},
-		Schemes:   ordersSchemesPermissions{Manage: "orders.schemes.manage"},
+		Customers:  ordersCustomersPermissions{Import: "orders.customers.import"},
+		Schemes:    ordersSchemesPermissions{Manage: "orders.schemes.manage"},
+		PriceLists: ordersPriceListsPermissions{Read: "orders.price_lists.read", Write: "orders.price_lists.write"},
 	},
 
 	Notifications: notificationsPermissions{
@@ -754,6 +759,7 @@ func allNames() []string {
 		p.Orders.Invoices.Read,
 		p.Orders.Targets.Manage,
 		p.Orders.Schemes.Manage,
+		p.Orders.PriceLists.Read, p.Orders.PriceLists.Write,
 		p.Orders.Discounts.Approve,
 		p.Orders.WriteOffs.Manage, p.Orders.WriteOffs.Approve,
 		p.Orders.Credit.Manage, p.Orders.Credit.Override, p.Orders.Cheques.Reconcile,

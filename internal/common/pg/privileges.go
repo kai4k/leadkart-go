@@ -54,6 +54,7 @@ var privilegeRevokingMigrations = []string{
 	"20261231900507_identity_employee_documents_kept.sql",
 	"20261231901002_common_stored_files_kept.sql",
 	"20270102000108_common_row_history_kept.sql",
+	"20270106100001_orders_price_lists.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -191,6 +192,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		// A scheme is switched off, never deleted; its customer list is versioned.
 		"orders.schemes":          {"SELECT", "INSERT", "UPDATE"},
 		"orders.scheme_customers": {"SELECT", "INSERT"},
+		"orders.price_lists":      {"SELECT", "INSERT", "UPDATE"},
+		"orders.price_list_items": {"SELECT", "INSERT", "UPDATE"},
 		// Dispatch's record of an order's latest reopen is moved forward, never deleted; an order cancelled before its note
 		// existed is recorded once, never changed or deleted (apply credit plan 2 T8).
 		"dispatch.order_reopens":       {"SELECT", "INSERT", "UPDATE"},

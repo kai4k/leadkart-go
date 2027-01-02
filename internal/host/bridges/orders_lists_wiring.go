@@ -33,6 +33,7 @@ func NewOrdersNeighbours(tx *pg.Transactor, now func() time.Time, team ordersser
 		Stock:          HeldStockExpiry{Held: inventoryquery.NewOrderHoldExpiryHandler(heldStock, inventoryPolicy, now)},
 		HeldGaps:       HeldStockInvoiceGap{Held: inventoryquery.NewOrderHoldInvoiceGapHandler(heldStock)},
 		Prices:         CatalogPrices{Prices: inventoryquery.NewProductPricesHandler(inventoryadapters.NewProductReader(pool, tx), inventoryPolicy, now)},
+		SKUs:           ProductSKUs{Products: inventoryadapters.NewProductRepository(pool, tx)},
 		BatchProducts:  BatchProducts{Batch: inventoryquery.NewGetBatchHandler(inventoryadapters.NewBatchRepository(pool, tx), inventoryPolicy, now)},
 		TargetProducts: NewTargetProducts(tx),
 		SupplyStates:   NewSupplyStates(tx),

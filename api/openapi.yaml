@@ -10352,6 +10352,183 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/orders/price-lists:
+    post:
+      tags: [orders]
+      summary: Create a draft price list, optionally copying the rates of another
+      description: Requires `orders.price_lists.write`.
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePriceListRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListDetailDto' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { description: "`validation_failed` (fields in `errors`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    get:
+      tags: [orders]
+      summary: Price lists, newest first; party lists only for customers the caller sees
+      description: Requires `orders.price_lists.read`.
+      parameters:
+        - { name: tier, in: query, schema: { type: string, enum: [ptr, pts, party] } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1 } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/orders/price-lists/{priceListId}:
+    get:
+      tags: [orders]
+      summary: One price list with its rates
+      description: Requires `orders.price_lists.read`.
+      parameters:
+        - { name: priceListId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListDetailDto' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    patch:
+      tags: [orders]
+      summary: Change name or dates; a started list takes a new end date only
+      description: Requires `orders.price_lists.write`.
+      parameters:
+        - { name: priceListId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdatePriceListRequest' }
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListDetailDto' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`version_conflict`, `price_list_started`, `price_list_overlap`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (fields in `errors`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/orders/price-lists/{priceListId}/items:
+    put:
+      tags: [orders]
+      summary: Set rates by product id or SKU; rate 0 removes a product. Any bad row and nothing is written
+      description: Requires `orders.price_lists.write`.
+      parameters:
+        - { name: priceListId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetPriceListItemsRequest' }
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListDetailDto' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`version_conflict`, `price_list_started`, `price_list_overlap`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (fields in `errors`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/orders/price-lists/{priceListId}/activations:
+    post:
+      tags: [orders]
+      summary: Put a price list in use
+      description: Requires `orders.price_lists.write`.
+      parameters:
+        - { name: priceListId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceListVersionRequest' }
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListDetailDto' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`version_conflict`, `price_list_started`, `price_list_overlap`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (fields in `errors`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/orders/price-lists/{priceListId}/withdrawals:
+    post:
+      tags: [orders]
+      summary: Take a price list out of use
+      description: Requires `orders.price_lists.write`.
+      parameters:
+        - { name: priceListId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceListVersionRequest' }
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListDetailDto' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`version_conflict`, `price_list_started`, `price_list_overlap`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (fields in `errors`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/orders/quotations:
     post:
       tags: [orders]
@@ -28212,6 +28389,86 @@ components:
         created_at:     { type: string, format: date-time }
         updated_at:     { type: string, format: date-time }
 
+    CreatePriceListRequest:
+      type: object
+      required: [name, tier, valid_from]
+      properties:
+        name: { type: string }
+        tier: { type: string, enum: [ptr, pts, party] }
+        customer_lead_id: { type: string, format: uuid, description: 'Only with tier party.' }
+        valid_from: { type: string, format: date }
+        valid_to: { type: string, format: date }
+        copy_from_id: { type: string, format: uuid }
+    UpdatePriceListRequest:
+      type: object
+      required: [expected_version]
+      properties:
+        name: { type: string }
+        valid_from: { type: string, format: date }
+        valid_to: { type: string, description: 'A date; empty removes the end.' }
+        expected_version: { type: integer, format: int64 }
+    SetPriceListItemsRequest:
+      type: object
+      required: [items, expected_version]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [rate_paise]
+            properties:
+              product_id: { type: string, format: uuid }
+              sku: { type: string, description: 'Used when product_id is left out.' }
+              rate_paise: { type: integer, format: int64, minimum: 0 }
+        expected_version: { type: integer, format: int64 }
+    PriceListVersionRequest:
+      type: object
+      required: [expected_version]
+      properties:
+        expected_version: { type: integer, format: int64 }
+    PriceListDto:
+      type: object
+      required: [id, name, tier, valid_from, status, display_status, started, version, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        tier: { type: string, enum: [ptr, pts, party] }
+        customer_lead_id: { type: string, format: uuid }
+        customer_name: { type: string }
+        valid_from: { type: string, format: date }
+        valid_to: { type: string, format: date }
+        status: { type: string, enum: [draft, active, withdrawn] }
+        display_status: { type: string, enum: [draft, active, upcoming, expired, withdrawn] }
+        started: { type: boolean, description: 'Only its end date can still change.' }
+        version: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    PriceListListResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PriceListDto' }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+    PriceListDetailDto:
+      allOf:
+        - { $ref: '#/components/schemas/PriceListDto' }
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                required: [product_id, sku, product_name, rate_paise]
+                properties:
+                  product_id: { type: string, format: uuid }
+                  sku: { type: string }
+                  product_name: { type: string }
+                  rate_paise: { type: integer, format: int64 }
+
     SchemeListResponse:
       type: object
       required: [items, has_more]
@@ -28289,6 +28546,8 @@ components:
         display_quantity:      { type: integer, format: int32, description: '`quantity` + `free_quantity`, only under `pricing.scheme_valuation` = discount_equivalent: the quantity to print.' }
         scheme_discount_paise: { type: integer, format: int64, description: 'The free units at `unit_sale_paise`, shown as a discount; only with `display_quantity`.' }
         rate_overridden: { type: boolean, description: 'A quotation line whose sale rate a permitted member typed (`unit_rate_paise`); its `discount_bps` is measured from it. Absent otherwise.' }
+        price_source: { type: string, description: 'Where list_rate_paise came from: a price list id, `product` or `mrp`. Absent on lines priced before price lists.' }
+        pts_rate_missing: { type: boolean, description: 'A PTS customer whose price lists name no rate for this product: the default rate was used.' }
         batches:
           type: array
           description: Invoice lines only; the batches the line ships, whose quantities add up to `quantity`. Absent elsewhere.
@@ -30193,6 +30452,7 @@ components:
         overdue_paise: { type: integer, format: int64, description: 'Bill-wise: the open bills past due after `credit.overdue_grace_days`.' }
         oldest_due_on: { type: string, format: date, nullable: true }
         state: { type: string, enum: [ok, over_limit, overdue, on_hold] }
+        price_tier: { type: string, enum: [ptr, pts], description: 'The rate the customer buys at.' }
 
     SetCustomerAccountRequest:
       type: object
@@ -30204,6 +30464,7 @@ components:
         hold_reason: { type: string, maxLength: 300 }
         reason: { type: string, minLength: 1, maxLength: 300 }
         expected_version: { type: integer, format: int64 }
+        price_tier: { type: string, enum: [ptr, pts], description: 'Left out, the account keeps its tier.' }
 
     ChangeDueDateRequest:
       type: object

@@ -27,7 +27,7 @@ SELECT EXISTS (
 
 -- name: GetCustomerAccount :one
 SELECT tenant_id, customer_lead_id, terms_days, limit_paise, hold, hold_reason, version,
-       updated_by_membership_id, updated_at
+       updated_by_membership_id, updated_at, price_tier
 FROM   orders.customer_accounts
 WHERE  tenant_id        = sqlc.arg('tenant_id')
 AND    customer_lead_id = sqlc.arg('customer_lead_id');
@@ -35,15 +35,16 @@ AND    customer_lead_id = sqlc.arg('customer_lead_id');
 -- name: UpsertCustomerAccount :exec
 INSERT INTO orders.customer_accounts (
     tenant_id, customer_lead_id, terms_days, limit_paise, hold, hold_reason, version,
-    created_by_membership_id, updated_by_membership_id, updated_at
+    created_by_membership_id, updated_by_membership_id, updated_at, price_tier
 ) VALUES (
     sqlc.arg('tenant_id'), sqlc.arg('customer_lead_id'), sqlc.narg('terms_days'), sqlc.narg('limit_paise'),
-    sqlc.arg('hold'), sqlc.arg('hold_reason'), sqlc.arg('version'), sqlc.arg('updated_by'), sqlc.arg('updated_by'), sqlc.arg('updated_at')
+    sqlc.arg('hold'), sqlc.arg('hold_reason'), sqlc.arg('version'), sqlc.arg('updated_by'), sqlc.arg('updated_by'), sqlc.arg('updated_at'), sqlc.arg('price_tier')
 )
 ON CONFLICT (tenant_id, customer_lead_id) DO UPDATE SET
     terms_days = EXCLUDED.terms_days, limit_paise = EXCLUDED.limit_paise, hold = EXCLUDED.hold,
     hold_reason = EXCLUDED.hold_reason, version = EXCLUDED.version,
-    updated_by_membership_id = EXCLUDED.updated_by_membership_id, updated_at = EXCLUDED.updated_at;
+    updated_by_membership_id = EXCLUDED.updated_by_membership_id, updated_at = EXCLUDED.updated_at,
+    price_tier = EXCLUDED.price_tier;
 
 -- name: ListCustomerAccountsPage :many
 -- The Payments > Customers list: every customer who owes something (an open receivable), holds credit to apply or
@@ -157,11 +158,11 @@ ORDER  BY p.net_paise DESC, CASE WHEN sqlc.arg('by_outstanding')::boolean THEN p
 -- name: InsertCustomerAccountHistory :exec
 INSERT INTO orders.customer_account_history (
     id, tenant_id, customer_lead_id, version, terms_days, limit_paise, hold, hold_reason, reason,
-    created_by_membership_id, changed_at
+    created_by_membership_id, changed_at, price_tier
 ) VALUES (
     sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('customer_lead_id'), sqlc.arg('version'),
     sqlc.narg('terms_days'), sqlc.narg('limit_paise'), sqlc.arg('hold'), sqlc.arg('hold_reason'),
-    sqlc.arg('reason'), sqlc.arg('changed_by'), sqlc.arg('changed_at')
+    sqlc.arg('reason'), sqlc.arg('changed_by'), sqlc.arg('changed_at'), sqlc.arg('price_tier')
 );
 
 -- name: CustomerExposure :one

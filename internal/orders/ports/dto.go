@@ -33,6 +33,10 @@ type LineItemDto struct {
 	// it was kept.
 	HSN            string `json:"hsn,omitzero"`
 	RateOverridden bool   `json:"rate_overridden,omitzero"`
+	// PriceSource is where list_rate_paise came from: a price list id, "product" or "mrp" ("" on lines
+	// priced before price lists). PTSRateMissing flags a PTS customer whose lists name no rate here.
+	PriceSource    string `json:"price_source,omitzero"`
+	PTSRateMissing bool   `json:"pts_rate_missing,omitzero"`
 	// SchemeID is the free-quantity scheme the line was priced under; FreeQuantity the units it gives,
 	// worth nothing. Under discount-equivalent valuation DisplayQuantity (billed plus free) and
 	// SchemeDiscountPaise (the free units at the line's rate) say how to show them.

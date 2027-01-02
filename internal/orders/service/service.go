@@ -28,6 +28,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/pricelist"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/scheme"
@@ -80,6 +81,7 @@ type Neighbours struct {
 	Stock          orderscommand.StockExpiryChecker        // Inventory: the held batches' expiry
 	HeldGaps       orderscommand.HeldStockInvoiceGapReader // Inventory: what the held batches lack to be invoiced
 	Prices         orderscommand.CatalogReader             // Inventory: the product master's prices
+	SKUs           orderscommand.SKUReader                 // Inventory: products by SKU
 	BatchProducts  orderscommand.BatchProductReader        // Inventory: a batch's product
 	TargetProducts targetplan.Products                     // Inventory: product names
 
@@ -192,6 +194,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 
 	approvals := ordersadapters.NewApprovalRepository(pool, tx)
 	schemes := ordersadapters.NewSchemeRepository(pool, tx)
+	priceLists := ordersadapters.NewPriceListRepository(pool, tx)
 	writeOffs := ordersadapters.NewWriteOffRepository(pool, tx)
 	balances := ordersadapters.NewReceivableBalances(pool, tx)
 	approvalReads := NewApprovalReads(p, n)
@@ -223,8 +226,8 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 		LeadTeam: n.Team,
 		Leads:    n.Leads,
 		Commands: ordersapp.Commands{
-			CreateQuotation:         orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, n.Prices, policyReplica, n.SupplyStates, standardTerms, now, newQuotationID).WithSchemes(schemes).WithStanding(customerStanding),
-			ReviseQuotation:         orderscommand.NewReviseQuotationHandler(tx, quotations, approvals, n.Prices, policyReplica, n.SupplyStates, standardTerms, now).WithSchemes(schemes),
+			CreateQuotation:         orderscommand.NewCreateQuotationHandler(tx, quotations, documentNumbers, n.Prices, policyReplica, n.SupplyStates, standardTerms, now, newQuotationID).WithSchemes(schemes).WithStanding(customerStanding).WithPriceLists(priceLists),
+			ReviseQuotation:         orderscommand.NewReviseQuotationHandler(tx, quotations, approvals, n.Prices, policyReplica, n.SupplyStates, standardTerms, now).WithSchemes(schemes).WithPriceLists(priceLists),
 			ApproveQuotation:        orderscommand.NewApproveQuotationHandler(tx, quotations, orders, approvals, documentNumbers, policyReplica, n.Leads, now, newOrderID),
 			RejectQuotation:         orderscommand.NewRejectQuotationHandler(tx, quotations, approvals, now),
 			RequestDiscountApproval: orderscommand.NewRequestDiscountApprovalHandler(tx, quotations, approvals, policyReplica, now, newApprovalID),
@@ -295,12 +298,19 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			CreateScheme:    orderscommand.NewCreateSchemeHandler(schemes, n.Prices, now, func() scheme.ID { return scheme.ID(ids.NewV7().String()) }),
 			UpdateScheme:    orderscommand.NewUpdateSchemeHandler(schemes, now),
 			SetSchemeActive: orderscommand.NewSetSchemeActiveHandler(schemes, now),
+
+			CreatePriceList:    orderscommand.NewCreatePriceListHandler(priceLists, now, func() pricelist.ID { return pricelist.ID(ids.NewV7().String()) }),
+			UpdatePriceList:    orderscommand.NewUpdatePriceListHandler(priceLists, policyReplica, now),
+			SetPriceListItems:  orderscommand.NewSetPriceListItemsHandler(priceLists, n.Prices, n.SKUs, policyReplica, now),
+			SetPriceListActive: orderscommand.NewSetPriceListActiveHandler(priceLists, policyReplica, now),
 		},
 		Queries: ordersapp.Queries{
 			ListSchemes:            ordersquery.NewListSchemesHandler(schemes, n.Leads, policyReplica, now),
 			GetScheme:              ordersquery.NewGetSchemeHandler(schemes, n.Leads, n.Customers, policyReplica, now),
 			UnknownSchemeCustomers: ordersquery.NewUnknownSchemeCustomersHandler(n.Leads, n.Customers),
 			ApplicableSchemes:      ordersquery.NewApplicableSchemesHandler(schemes, n.Leads, policyReplica, now),
+			ListPriceLists:         ordersquery.NewListPriceListsHandler(priceLists, n.Leads, n.Customers, policyReplica, now),
+			GetPriceList:           ordersquery.NewGetPriceListHandler(priceLists, n.Leads, n.Customers, policyReplica, now),
 			GetOrder: ordersquery.NewGetOrderHandler(orders, n.Leads, customers, overriders, ordersquery.WithClock(now),
 				ordersquery.WithGateFacts(ordersadapters.NewGateFacts(pool, tx))),
 			ListOrdersPage:           lists.Queries.ListOrdersPage,

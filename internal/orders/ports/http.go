@@ -104,6 +104,9 @@ import (
 //	GET  customers/{customerLeadId}/statements                  a customer's statement of account (payments.read)
 //	POST, GET schemes; GET, PATCH schemes/{id}; POST schemes/{id}/{activations,deactivations}; GET applicable-schemes
 //	                                         free schemes (quotations.read; writes schemes.manage)
+//	POST, GET price-lists; GET, PATCH price-lists/{id}; PUT price-lists/{id}/items;
+//	POST price-lists/{id}/{activations,withdrawals}
+//	                                         PTR, PTS and party price lists (price_lists.read/.write)
 //	POST cheques/{id}/{deposits,clearances,bounces,representations,returns,notices,settlements}
 //	                                         move a cheque through the bank (cheques.reconcile)
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator, exporter *tablehttp.Exporter, requests tablehttp.Requester) {
@@ -117,6 +120,17 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	orderManage := authn.RequirePermission(verifier, stampValidator, p.Orders.Manage)
 	invoiceRead := authn.RequirePermission(verifier, stampValidator, p.Invoices.Read)
 	paymentRecord := authn.RequirePermission(verifier, stampValidator, p.Payments.Record)
+
+	// Price lists (price_lists_http.go).
+	priceListRead := authn.RequirePermission(verifier, stampValidator, p.PriceLists.Read)
+	priceListWrite := authn.RequirePermission(verifier, stampValidator, p.PriceLists.Write)
+	mux.Handle("POST /api/v1/orders/price-lists", priceListWrite(handleCreatePriceList(log, a)))
+	mux.Handle("GET /api/v1/orders/price-lists", priceListRead(handleListPriceLists(log, a)))
+	mux.Handle("GET /api/v1/orders/price-lists/{priceListId}", priceListRead(handleGetPriceList(log, a)))
+	mux.Handle("PATCH /api/v1/orders/price-lists/{priceListId}", priceListWrite(handleUpdatePriceList(log, a)))
+	mux.Handle("PUT /api/v1/orders/price-lists/{priceListId}/items", priceListWrite(handleSetPriceListItems(log, a)))
+	mux.Handle("POST /api/v1/orders/price-lists/{priceListId}/activations", priceListWrite(handleSetPriceListActive(log, a, true)))
+	mux.Handle("POST /api/v1/orders/price-lists/{priceListId}/withdrawals", priceListWrite(handleSetPriceListActive(log, a, false)))
 
 	// Free schemes (schemes_http.go).
 	schemeManage := authn.RequirePermission(verifier, stampValidator, p.Schemes.Manage)

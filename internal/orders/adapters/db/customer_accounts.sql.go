@@ -97,7 +97,7 @@ func (q *Queries) CustomerExposure(ctx context.Context, arg CustomerExposurePara
 
 const getCustomerAccount = `-- name: GetCustomerAccount :one
 SELECT tenant_id, customer_lead_id, terms_days, limit_paise, hold, hold_reason, version,
-       updated_by_membership_id, updated_at
+       updated_by_membership_id, updated_at, price_tier
 FROM   orders.customer_accounts
 WHERE  tenant_id        = $1
 AND    customer_lead_id = $2
@@ -118,6 +118,7 @@ type GetCustomerAccountRow struct {
 	Version               int64
 	UpdatedByMembershipID pgtype.UUID
 	UpdatedAt             pgtype.Timestamptz
+	PriceTier             string
 }
 
 func (q *Queries) GetCustomerAccount(ctx context.Context, arg GetCustomerAccountParams) (GetCustomerAccountRow, error) {
@@ -133,6 +134,7 @@ func (q *Queries) GetCustomerAccount(ctx context.Context, arg GetCustomerAccount
 		&i.Version,
 		&i.UpdatedByMembershipID,
 		&i.UpdatedAt,
+		&i.PriceTier,
 	)
 	return i, err
 }
@@ -140,11 +142,11 @@ func (q *Queries) GetCustomerAccount(ctx context.Context, arg GetCustomerAccount
 const insertCustomerAccountHistory = `-- name: InsertCustomerAccountHistory :exec
 INSERT INTO orders.customer_account_history (
     id, tenant_id, customer_lead_id, version, terms_days, limit_paise, hold, hold_reason, reason,
-    created_by_membership_id, changed_at
+    created_by_membership_id, changed_at, price_tier
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6, $7, $8,
-    $9, $10, $11
+    $9, $10, $11, $12
 )
 `
 
@@ -160,6 +162,7 @@ type InsertCustomerAccountHistoryParams struct {
 	Reason         string
 	ChangedBy      pgtype.UUID
 	ChangedAt      pgtype.Timestamptz
+	PriceTier      string
 }
 
 func (q *Queries) InsertCustomerAccountHistory(ctx context.Context, arg InsertCustomerAccountHistoryParams) error {
@@ -175,6 +178,7 @@ func (q *Queries) InsertCustomerAccountHistory(ctx context.Context, arg InsertCu
 		arg.Reason,
 		arg.ChangedBy,
 		arg.ChangedAt,
+		arg.PriceTier,
 	)
 	return err
 }
@@ -629,15 +633,16 @@ func (q *Queries) MoneyLockHeld(ctx context.Context, arg MoneyLockHeldParams) (b
 const upsertCustomerAccount = `-- name: UpsertCustomerAccount :exec
 INSERT INTO orders.customer_accounts (
     tenant_id, customer_lead_id, terms_days, limit_paise, hold, hold_reason, version,
-    created_by_membership_id, updated_by_membership_id, updated_at
+    created_by_membership_id, updated_by_membership_id, updated_at, price_tier
 ) VALUES (
     $1, $2, $3, $4,
-    $5, $6, $7, $8, $8, $9
+    $5, $6, $7, $8, $8, $9, $10
 )
 ON CONFLICT (tenant_id, customer_lead_id) DO UPDATE SET
     terms_days = EXCLUDED.terms_days, limit_paise = EXCLUDED.limit_paise, hold = EXCLUDED.hold,
     hold_reason = EXCLUDED.hold_reason, version = EXCLUDED.version,
-    updated_by_membership_id = EXCLUDED.updated_by_membership_id, updated_at = EXCLUDED.updated_at
+    updated_by_membership_id = EXCLUDED.updated_by_membership_id, updated_at = EXCLUDED.updated_at,
+    price_tier = EXCLUDED.price_tier
 `
 
 type UpsertCustomerAccountParams struct {
@@ -650,6 +655,7 @@ type UpsertCustomerAccountParams struct {
 	Version        int64
 	UpdatedBy      pgtype.UUID
 	UpdatedAt      pgtype.Timestamptz
+	PriceTier      string
 }
 
 func (q *Queries) UpsertCustomerAccount(ctx context.Context, arg UpsertCustomerAccountParams) error {
@@ -663,6 +669,7 @@ func (q *Queries) UpsertCustomerAccount(ctx context.Context, arg UpsertCustomerA
 		arg.Version,
 		arg.UpdatedBy,
 		arg.UpdatedAt,
+		arg.PriceTier,
 	)
 	return err
 }

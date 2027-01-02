@@ -70,10 +70,10 @@ type pricedRevision struct {
 // priceRevision prices the lines ([priceLines]), adds their schemes' free units ([applySchemes]) and reads the revision's tax basis: the company's
 // and the customer's state now, and the company's round-off rule (invoice.round_off).
 func priceRevision(
-	ctx context.Context, prices CatalogReader, policy PolicyReader, states SupplyStatesReader, schemes SchemeReader,
+	ctx context.Context, prices CatalogReader, policy PolicyReader, states SupplyStatesReader, schemes SchemeReader, lists PriceListReader,
 	tenantID tenancy.ID, leadID string, lines []QuotationLine, mayOverrideRate bool, now time.Time,
 ) (pricedRevision, error) {
-	items, p, err := priceLines(ctx, prices, policy, tenantID, lines, mayOverrideRate)
+	items, p, err := priceLines(ctx, prices, policy, lists, tenantID, leadID, lines, mayOverrideRate, now)
 	if err != nil {
 		return pricedRevision{}, err
 	}
@@ -104,7 +104,10 @@ func priceRevision(
 // company's rules that bind everyone before any approval: a typed rate only where
 // pricing.rate_override allows it and the caller may type one (mayOverrideRate), the discount
 // switch and the cap. It returns the policy it read.
-func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, tenantID tenancy.ID, lines []QuotationLine, mayOverrideRate bool) ([]quotation.LineItem, commercepolicy.Versioned, error) {
+func priceLines(
+	ctx context.Context, prices CatalogReader, policy PolicyReader, lists PriceListReader, tenantID tenancy.ID, leadID string,
+	lines []QuotationLine, mayOverrideRate bool, now time.Time,
+) ([]quotation.LineItem, commercepolicy.Versioned, error) {
 	var none commercepolicy.Versioned
 	if len(lines) > quotation.MaxLineItems {
 		return nil, none, fmt.Errorf("%w: at most %d lines (got %d)", quotation.ErrInvalid, quotation.MaxLineItems, len(lines))
@@ -132,6 +135,9 @@ func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, 
 		if catalogue, err = prices.CatalogPrices(ctx, tenantID, ids); err != nil {
 			return nil, none, fmt.Errorf("read product prices: %w", err)
 		}
+	}
+	if err := applyPriceLists(ctx, lists, p, tenantID, leadID, ids, catalogue, now); err != nil {
+		return nil, none, err
 	}
 	items, err := quotation.PriceLines(reqs, catalogue)
 	if err != nil {
@@ -175,6 +181,7 @@ type CreateQuotationHandler struct {
 	now        func() time.Time
 	newID      func() quotation.ID
 	standing   CustomerStandingReader
+	priceLists PriceListReader
 }
 
 // NewCreateQuotationHandler wires the handler. The quotation's human number is allocated inside the
@@ -230,7 +237,7 @@ func (h CreateQuotationHandler) Handle(ctx context.Context, cmd CreateQuotationC
 	}
 	// Priced and its states read before the transaction: the catalogue, the company and the lead are
 	// other modules' reads and need no lock here.
-	rev, err := priceRevision(ctx, h.prices, h.policy, h.states, h.schemes, cmd.TenantID, cmd.CustomerLeadID, cmd.Items, cmd.MayOverrideRate, h.now())
+	rev, err := priceRevision(ctx, h.prices, h.policy, h.states, h.schemes, h.priceLists, cmd.TenantID, cmd.CustomerLeadID, cmd.Items, cmd.MayOverrideRate, h.now())
 	if err != nil {
 		return "", fmt.Errorf("orders create_quotation: %w", err)
 	}
@@ -301,6 +308,7 @@ type ReviseQuotationHandler struct {
 	states     SupplyStatesReader
 	standard   StandardTermsReader
 	now        func() time.Time
+	priceLists PriceListReader
 }
 
 // NewReviseQuotationHandler wires the handler. A discount approval is tied to one revision, so a
@@ -330,7 +338,7 @@ func (h ReviseQuotationHandler) Handle(ctx context.Context, cmd ReviseQuotationC
 	// The customer never changes on a quotation, so the revision is priced and its states read before
 	// the transaction (other modules' reads, on connections of their own), for the customer the command
 	// names; the locked quotation must name the same one.
-	rev, err := priceRevision(ctx, h.prices, h.policy, h.states, h.schemes, cmd.TenantID, cmd.CustomerLeadID, cmd.Items, cmd.MayOverrideRate, h.now())
+	rev, err := priceRevision(ctx, h.prices, h.policy, h.states, h.schemes, h.priceLists, cmd.TenantID, cmd.CustomerLeadID, cmd.Items, cmd.MayOverrideRate, h.now())
 	if err != nil {
 		return fmt.Errorf("orders revise_quotation: %w", err)
 	}

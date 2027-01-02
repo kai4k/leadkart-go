@@ -89,7 +89,7 @@ func (r *CustomerAccountRepository) load(ctx context.Context, q *db.Queries, ten
 	}
 	return customeraccount.UnmarshalFromDB(customeraccount.Snapshot{
 		TenantID: tenantID, LeadID: lid.String(), TermsDays: termsFromPg(row.TermsDays), LimitPaise: limit,
-		Hold: customeraccount.Hold(row.Hold), HoldReason: row.HoldReason, Version: row.Version,
+		Hold: customeraccount.Hold(row.Hold), HoldReason: row.HoldReason, PriceTier: row.PriceTier, Version: row.Version,
 		UpdatedBy: memberid.ID(optionalID(row.UpdatedByMembershipID)), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 	}), nil
 }
@@ -170,14 +170,14 @@ func (r *CustomerAccountRepository) store(ctx context.Context, q *db.Queries, ti
 	if err := q.UpsertCustomerAccount(ctx, db.UpsertCustomerAccountParams{
 		TenantID: pgconv.PgUUID(tid), CustomerLeadID: pgconv.PgUUID(lid), TermsDays: terms, LimitPaise: ch.LimitPaise,
 		Hold: string(ch.Hold), HoldReason: ch.HoldReason, Version: ch.Version, UpdatedBy: pgconv.PgUUID(by),
-		UpdatedAt: pgconv.PgRequiredTimestamp(ch.At),
+		UpdatedAt: pgconv.PgRequiredTimestamp(ch.At), PriceTier: ch.PriceTier,
 	}); err != nil {
 		return fmt.Errorf("customer account: upsert: %w", err)
 	}
 	if err := q.InsertCustomerAccountHistory(ctx, db.InsertCustomerAccountHistoryParams{
 		ID: pgconv.PgUUID(uuid.New()), TenantID: pgconv.PgUUID(tid), CustomerLeadID: pgconv.PgUUID(lid), Version: ch.Version,
 		TermsDays: terms, LimitPaise: ch.LimitPaise, Hold: string(ch.Hold), HoldReason: ch.HoldReason, Reason: ch.Reason,
-		ChangedBy: pgconv.PgUUID(by), ChangedAt: pgconv.PgRequiredTimestamp(ch.At),
+		ChangedBy: pgconv.PgUUID(by), ChangedAt: pgconv.PgRequiredTimestamp(ch.At), PriceTier: ch.PriceTier,
 	}); err != nil {
 		return fmt.Errorf("customer account: history: %w", err)
 	}

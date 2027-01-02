@@ -7,6 +7,7 @@
 package customeraccount
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/pricelist"
 )
 
 // ErrInvalid is the sentinel for a refused account change. Map to HTTP 422.
@@ -52,6 +54,7 @@ type Account struct {
 	limitPaise *int64
 	hold       Hold
 	holdReason string
+	priceTier  string
 	version    int64
 	updatedBy  memberid.ID
 	updatedAt  time.Time
@@ -67,6 +70,7 @@ type Change struct {
 	LimitPaise *int64
 	Hold       Hold
 	HoldReason string
+	PriceTier  string
 	Reason     string
 	By         memberid.ID
 	// Operator is the LeadKart staff person who made the change inside operator scope (an import, ADR
@@ -116,7 +120,7 @@ func NewAccount(tenantID tenancy.ID, leadID string) (*Account, error) {
 	if tenantID == "" || leadID == "" {
 		return nil, fmt.Errorf("%w: tenant and customer lead id required", ErrInvalid)
 	}
-	a := &Account{tenantID: tenantID, leadID: leadID, hold: HoldAuto}
+	a := &Account{tenantID: tenantID, leadID: leadID, hold: HoldAuto, priceTier: pricelist.TierPTR}
 	a.record(Registered{TenantID: tenantID, LeadID: leadID, Source: SourceManual})
 	return a, nil
 }
@@ -129,6 +133,7 @@ type Snapshot struct {
 	LimitPaise *int64
 	Hold       Hold
 	HoldReason string
+	PriceTier  string
 	Version    int64
 	UpdatedBy  memberid.ID
 	UpdatedAt  time.Time
@@ -139,7 +144,8 @@ type Snapshot struct {
 // UnmarshalFromDB rehydrates a stored account; it does not validate or emit.
 func UnmarshalFromDB(s Snapshot) *Account {
 	return &Account{
-		tenantID: s.TenantID, leadID: s.LeadID, termsDays: s.TermsDays, limitPaise: s.LimitPaise, hold: s.Hold,
+		priceTier: cmp.Or(s.PriceTier, pricelist.TierPTR),
+		tenantID:  s.TenantID, leadID: s.LeadID, termsDays: s.TermsDays, limitPaise: s.LimitPaise, hold: s.Hold,
 		holdReason: s.HoldReason, version: s.Version, updatedBy: s.UpdatedBy, updatedAt: s.UpdatedAt, origin: s.Origin,
 	}
 }
@@ -158,6 +164,9 @@ func (a *Account) LimitPaise() *int64 { return a.limitPaise }
 
 // Hold is the manual hold mode.
 func (a *Account) Hold() Hold { return a.hold }
+
+// PriceTier is which tier list prices the customer: ptr (default) or pts.
+func (a *Account) PriceTier() string { return a.priceTier }
 
 // HoldReason is why a manual hold was set.
 func (a *Account) HoldReason() string { return a.holdReason }
@@ -180,8 +189,10 @@ type ChangeInput struct {
 	LimitPaise *int64
 	Hold       Hold
 	HoldReason string
-	Reason     string
-	By         memberid.ID
+	// PriceTier is ptr or pts; empty keeps the current tier.
+	PriceTier string
+	Reason    string
+	By        memberid.ID
 	// Operator is the LeadKart staff person making the change inside operator scope (an import), instead
 	// of By.
 	Operator uuid.UUID
@@ -193,6 +204,7 @@ type ChangeInput struct {
 func (a *Account) Change(in ChangeInput) error {
 	reason := strings.TrimSpace(in.Reason)
 	holdReason := strings.TrimSpace(in.HoldReason)
+	tier := cmp.Or(in.PriceTier, a.priceTier)
 	switch {
 	case reason == "":
 		return fmt.Errorf("%w: a reason is required", ErrInvalid)
@@ -200,17 +212,20 @@ func (a *Account) Change(in ChangeInput) error {
 		return fmt.Errorf("%w: reasons are at most %d characters", ErrInvalid, MaxReasonChars)
 	case !in.Hold.IsValid():
 		return fmt.Errorf("%w: hold %q is not known", ErrInvalid, in.Hold)
+	case tier != pricelist.TierPTR && tier != pricelist.TierPTS:
+		return fmt.Errorf("%w: price tier %q is not known", ErrInvalid, tier)
 	case in.TermsDays != nil && !termsInRange(*in.TermsDays):
 		return fmt.Errorf("%w: terms are 0 to %d days", ErrInvalid, MaxTermsDays)
 	case in.LimitPaise != nil && *in.LimitPaise < 0:
 		return fmt.Errorf("%w: the limit may not be negative", ErrInvalid)
 	}
 	a.termsDays, a.limitPaise, a.hold, a.holdReason = in.TermsDays, in.LimitPaise, in.Hold, holdReason
+	a.priceTier = tier
 	a.version++
 	a.updatedBy, a.updatedAt = in.By, in.Now
 	a.changes = append(a.changes, Change{
 		Version: a.version, TermsDays: in.TermsDays, LimitPaise: in.LimitPaise, Hold: in.Hold,
-		HoldReason: holdReason, Reason: reason, By: in.By, Operator: in.Operator, At: in.Now,
+		HoldReason: holdReason, PriceTier: tier, Reason: reason, By: in.By, Operator: in.Operator, At: in.Now,
 	})
 	return nil
 }
