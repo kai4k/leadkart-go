@@ -7116,6 +7116,27 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/v1/inventory/orders/{orderId}/picking-lines:
+    get:
+      tags: [inventory]
+      summary: The picking list of an order
+      description: |
+        Requires `inventory.stock.read`, `inventory.stock.manage` or `orders.orders.manage`.
+        What the order holds now, per batch, by product name then first expiry. An order that holds
+        nothing (or does not exist) has an empty list.
+      parameters:
+        - { name: orderId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: Lines to pick
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PickingListResponse' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+
   /api/v1/inventory/batches/{batchId}:
     get:
       tags: [inventory]
@@ -28149,6 +28170,23 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/BatchDto' }
+
+    PickingLineDto:
+      type: object
+      required: [product_name, batch_number, expiry_date, quantity]
+      properties:
+        product_name: { type: string }
+        batch_number: { type: string }
+        expiry_date:  { type: string, format: date-time }
+        quantity:     { type: integer, format: int64 }
+
+    PickingListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PickingLineDto' }
 
     ListBatchesResponse:
       type: object

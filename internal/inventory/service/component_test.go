@@ -290,6 +290,14 @@ func TestComponent_AConfirmedOrderHoldsStockUntilItIsCancelled(t *testing.T) {
 		ConfirmedAtUTC: time.Now(), ConfirmedByMembershipID: c.asker,
 	})
 	c.assertStock(t, batchID, 10, 4)
+	pick := c.call(t, http.MethodGet, c.asker, "orders/"+orderID+"/picking-lines", nil, http.StatusOK)
+	lines, _ := pick["items"].([]any)
+	if len(lines) != 1 {
+		t.Fatalf("picking list: %v", pick)
+	}
+	if l, _ := lines[0].(map[string]any); l["product_name"] != "Paracetamol 500" || l["batch_number"] != "B1" || l["quantity"] != 4.0 {
+		t.Fatalf("picking line: %v", l)
+	}
 	c.on(t, subscribers.HandlerReleaseStock, &ordersevents.OrderCancelledV1{
 		OrderID: orderID, TenantIDClaim: c.tenantID, Reason: "buyer withdrew",
 		CancelledAtUTC: time.Now(), CancelledByMembership: c.asker,

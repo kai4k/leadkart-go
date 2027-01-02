@@ -71,6 +71,7 @@ type Queries struct {
 	// ListProductMovementsPage is the ledger of a whole product across its batches (C-5).
 	ListProductMovementsPage query.ListProductMovementsPageHandler
 	FefoBatches              query.FefoBatchesHandler
+	PickingList              query.PickingListHandler
 	ListProductCategories    query.ListProductCategoriesHandler
 	// GetPolicy reads the replica of the company commerce policy (ADR 0070).
 	ScheduleUsage    query.ScheduleUsageHandler

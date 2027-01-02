@@ -519,6 +519,61 @@ func (q *Queries) ListOutstandingReservationsForSource(ctx context.Context, arg 
 	return items, nil
 }
 
+const listPickingLinesForOrder = `-- name: ListPickingLinesForOrder :many
+SELECT p.name AS product_name,
+       COALESCE(b.batch_number, b.source_key, '')::text AS batch_number,
+       b.expiry_date,
+       held.quantity
+FROM  (SELECT m.batch_id,
+              SUM(CASE m.type WHEN 'reservation' THEN m.quantity WHEN 'release' THEN -m.quantity ELSE 0 END)::bigint AS quantity
+       FROM   inventory.stock_movements m
+       WHERE  m.tenant_id = $1 AND m.source_reference = $2
+       GROUP  BY m.batch_id) held
+JOIN   inventory.batches  b ON b.tenant_id = $1 AND b.id = held.batch_id
+JOIN   inventory.products p ON p.tenant_id = $1 AND p.id = b.product_id
+WHERE  held.quantity > 0
+ORDER  BY p.name, b.expiry_date, batch_number, b.id
+`
+
+type ListPickingLinesForOrderParams struct {
+	TenantID        pgtype.UUID
+	SourceReference *string
+}
+
+type ListPickingLinesForOrderRow struct {
+	ProductName string
+	BatchNumber string
+	ExpiryDate  pgtype.Date
+	Quantity    int64
+}
+
+// What to take off the shelf for an order: the units it holds now (the rule of
+// ListOutstandingReservationsForSource), per batch, by product name then first expiry.
+func (q *Queries) ListPickingLinesForOrder(ctx context.Context, arg ListPickingLinesForOrderParams) ([]ListPickingLinesForOrderRow, error) {
+	rows, err := q.db.Query(ctx, listPickingLinesForOrder, arg.TenantID, arg.SourceReference)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPickingLinesForOrderRow
+	for rows.Next() {
+		var i ListPickingLinesForOrderRow
+		if err := rows.Scan(
+			&i.ProductName,
+			&i.BatchNumber,
+			&i.ExpiryDate,
+			&i.Quantity,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReversedMovements = `-- name: ListReversedMovements :many
 SELECT reverses_movement_id
 FROM   inventory.stock_movements

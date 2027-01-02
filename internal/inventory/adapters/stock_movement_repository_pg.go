@@ -179,6 +179,33 @@ func (r *StockMovementRepository) ListOutstandingReservationsForOrder(ctx contex
 	return out, err
 }
 
+// ListPickingLines satisfies [query.PickingListReader].
+func (r *StockMovementRepository) ListPickingLines(ctx context.Context, tenantID tenancy.ID, orderRef string) ([]query.PickingLine, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("movement repo: parse tenant id: %w", err)
+	}
+	var out []query.PickingLine
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListPickingLinesForOrder(ctx, db.ListPickingLinesForOrderParams{
+			TenantID:        pgconv.PgUUID(tid),
+			SourceReference: &orderRef,
+		})
+		if qerr != nil {
+			return fmt.Errorf("movement repo: list picking lines: %w", qerr)
+		}
+		out = make([]query.PickingLine, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, query.PickingLine{
+				ProductName: row.ProductName, BatchNumber: row.BatchNumber,
+				ExpiryDate: row.ExpiryDate.Time, Quantity: row.Quantity,
+			})
+		}
+		return nil
+	})
+	return out, err
+}
+
 // CountUnsellableBatchesHeldByOrder counts the batches an order still holds units on
 // that expire before minSellable, the first expiry that may still be sold. Joins the
 // ambient tx when present, else opens its own tenant-scoped read tx. Satisfies
