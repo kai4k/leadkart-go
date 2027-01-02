@@ -158,6 +158,11 @@ func (r *OrderRepository) UpdateByID(
 		if err := r.q.WithTx(tx).UpdateOrder(ctx, params); err != nil {
 			return fmt.Errorf("orders repo: update order: %w", err)
 		}
+		if agg.State() == order.StateCancelled {
+			if err := oweBounceCharges(ctx, tx, row.TenantID, row.ID); err != nil {
+				return err
+			}
+		}
 		return drainOrderEvents(ctx, tx, agg)
 	}
 	if tx, ok := pg.TxFromContext(ctx); ok {

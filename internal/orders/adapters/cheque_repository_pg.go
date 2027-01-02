@@ -387,6 +387,23 @@ func writeAllocationsAndRefresh(ctx context.Context, tx pgx.Tx, q *db.Queries, c
 			return err
 		}
 	}
+	return oweChargesOfReturns(ctx, tx, ids.tenant, c, prior)
+}
+
+// oweChargesOfReturns posts the charge of each changed return whose order already stands cancelled without a bill.
+func oweChargesOfReturns(ctx context.Context, tx pgx.Tx, tenantID pgtype.UUID, c *cheque.Cheque, prior *chequeChildren) error {
+	for _, rt := range c.Returns() {
+		if rt.CustomerChargePaise == 0 || !returnChanged(rt, prior) {
+			continue
+		}
+		charged, err := parseUUID("charged order id", rt.ChargedOrderID)
+		if err != nil {
+			return err
+		}
+		if err := oweBounceCharges(ctx, tx, tenantID, charged); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

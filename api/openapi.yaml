@@ -30910,7 +30910,7 @@ components:
         customer_lead_id:     { type: string, format: uuid }
         customer_name:        { type: string }
         customer_phone_e164:  { type: string, description: 'Absent for a customer imported without a phone (workbook importer).' }
-        kind:                 { type: string, enum: [bill, difference, on_account], description: '`on_account` is an on-account receipt of the old books (label it On-account receipt): a credit on the customer''s account, never due, aged or paid.' }
+        kind:                 { type: string, enum: [bill, difference, on_account, bounce_charge], description: '`bounce_charge` is a customer''s bounce charge on an order cancelled without a bill (label it Bounce charge): owed like a bill, paid by a receipt applied to it. `on_account` is an on-account receipt of the old books (label it On-account receipt): a credit on the customer''s account, never due, aged or paid.' }
         number:               { type: string, description: 'The old books'' bill or voucher number; empty for a difference, maybe for a bill (then incomplete) or an on-account receipt.' }
         bill_date:            { type: string, format: date }
         due_on:               { type: string, format: date }

@@ -24,7 +24,7 @@ WITH inv AS (
     AND    r.cancelled_at IS NULL AND r.earmark NOT IN ('pending', 'held')
 ), opening AS (
     -- cancelled ones stay here for the numbers that reversed applications name; only the 'opening' entry drops them
-    SELECT o.id, o.number, o.open_paise, o.bill_date, o.created_at, o.cancelled_at
+    SELECT o.id, o.number, o.open_paise, o.bill_date, o.created_at, o.cancelled_at, o.kind
     FROM   orders.opening_receivables o
     WHERE  o.tenant_id = $1 AND o.customer_lead_id = $2
 ), entries (day, at, kind, document_kind, document_id, number, number_seq, reference, debit_paise, credit_paise, applied_paise, row_id) AS (
@@ -32,7 +32,7 @@ WITH inv AS (
            'invoice', 'invoice', i.id, i.number_display::text, 0::bigint, '', i.grand_total_paise, 0::bigint, 0::bigint, i.id
     FROM   inv i
     UNION ALL
-    SELECT o.bill_date, o.created_at, 'opening', 'opening', o.id, o.number, 0, '',
+    SELECT o.bill_date, o.created_at, CASE o.kind WHEN 'bounce_charge' THEN 'bounce_charge' ELSE 'opening' END, 'opening', o.id, o.number, 0, '',
            GREATEST(o.open_paise, 0), GREATEST(-o.open_paise, 0), 0, o.id
     FROM   opening o
     WHERE  o.cancelled_at IS NULL

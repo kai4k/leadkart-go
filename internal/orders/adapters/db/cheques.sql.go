@@ -159,6 +159,53 @@ func (q *Queries) GetChequeForUpdate(ctx context.Context, arg GetChequeForUpdate
 	return i, err
 }
 
+const insertBounceChargeReceivables = `-- name: InsertBounceChargeReceivables :many
+INSERT INTO orders.opening_receivables (
+    id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days, open_paise, import_id,
+    created_at, created_by_membership_id
+)
+SELECT v.id, v.tenant_id, o.customer_lead_id, 'bounce_charge', left('Bounce charge ' || q.cheque_number, 100),
+       v.memo_received_on, v.memo_received_on, 0, v.customer_charge_paise, v.id, v.recorded_at, v.created_by_membership_id
+FROM   orders.cheque_returns v
+JOIN   orders.cheques q ON q.tenant_id = v.tenant_id AND q.id = v.cheque_id
+JOIN   orders.orders  o ON o.tenant_id = v.tenant_id AND o.id = v.charged_order_id
+WHERE  v.tenant_id = $1
+AND    v.charged_order_id = $2
+AND    v.customer_charge_paise > 0
+AND    o.state = 'cancelled'
+AND    NOT EXISTS (SELECT 1 FROM orders.invoices i WHERE i.tenant_id = v.tenant_id AND i.order_id = v.charged_order_id)
+ON CONFLICT (tenant_id, id) DO NOTHING
+RETURNING id
+`
+
+type InsertBounceChargeReceivablesParams struct {
+	TenantID pgtype.UUID
+	OrderID  pgtype.UUID
+}
+
+// The customer's bounce charges on an order cancelled without a bill have no invoice receivable to sit on
+// (PBI-91 audit item 15): each is posted once as a receivable of its own, under the return's id, so a second
+// call (or one after it was cancelled) posts nothing. Any other order answers none.
+func (q *Queries) InsertBounceChargeReceivables(ctx context.Context, arg InsertBounceChargeReceivablesParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, insertBounceChargeReceivables, arg.TenantID, arg.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertCheque = `-- name: InsertCheque :exec
 
 INSERT INTO orders.cheques (
