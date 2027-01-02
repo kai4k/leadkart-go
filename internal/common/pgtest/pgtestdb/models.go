@@ -2661,22 +2661,25 @@ type PurchaseItemLastPurchase struct {
 }
 
 type PurchaseJobworkChallan struct {
-	ID                    pgtype.UUID
-	TenantID              pgtype.UUID
-	NumberSeq             int64
-	JobWorkerID           pgtype.UUID
-	ChallanDate           pgtype.Date
-	Purpose               string
-	State                 string
-	Lines                 []byte
-	Receipts              []byte
-	TotalValuePaise       int64
-	Version               int64
-	CreatedAt             pgtype.Timestamptz
-	UpdatedAt             pgtype.Timestamptz
-	CreatedByMembershipID pgtype.UUID
-	Seller                []byte
-	JobWorker             []byte
+	ID                      pgtype.UUID
+	TenantID                pgtype.UUID
+	NumberSeq               int64
+	JobWorkerID             pgtype.UUID
+	ChallanDate             pgtype.Date
+	Purpose                 string
+	State                   string
+	Lines                   []byte
+	Receipts                []byte
+	TotalValuePaise         int64
+	Version                 int64
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+	CreatedByMembershipID   pgtype.UUID
+	Seller                  []byte
+	JobWorker               []byte
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            string
+	CancelledByMembershipID pgtype.UUID
 }
 
 type PurchaseMaterial struct {

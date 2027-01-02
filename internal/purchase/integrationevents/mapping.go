@@ -217,6 +217,14 @@ func fromPaymentNoteAndJobWork(d any) (ev Event, ok bool, err error) {
 		ev, err = mapDoc(e.ChallanID.String(), e.TenantID.String(), e.JobWorkerID, func(id, t, w uuid.UUID) Event {
 			return JobWorkSentV1{ChallanID: id, TenantIDClaim: t, JobWorkerID: w, OccurredAtUTC: e.At.UTC()}
 		})
+	case jobwork.Cancelled:
+		ev, err = mapDoc(e.ChallanID.String(), e.TenantID.String(), e.JobWorkerID, func(id, t, w uuid.UUID) Event {
+			return JobWorkCancelledV1{ChallanID: id, TenantIDClaim: t, JobWorkerID: w, OccurredAtUTC: e.At.UTC()}
+		})
+	case jobwork.ReceiptCancelled:
+		ev, err = mapDoc(e.ChallanID.String(), e.TenantID.String(), e.JobWorkerID, func(id, t, w uuid.UUID) Event {
+			return JobWorkReceiptCancelledV1{ChallanID: id, TenantIDClaim: t, JobWorkerID: w, OccurredAtUTC: e.At.UTC()}
+		})
 	case jobwork.Received:
 		ev, err = mapDoc(e.ChallanID.String(), e.TenantID.String(), e.JobWorkerID, func(id, t, w uuid.UUID) Event {
 			return JobWorkReceivedV1{ChallanID: id, TenantIDClaim: t, JobWorkerID: w, OccurredAtUTC: e.At.UTC()}

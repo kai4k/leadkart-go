@@ -330,9 +330,13 @@ func challanDto(v query.ChallanView) ChallanDto {
 		}
 		receipts = append(receipts, ChallanReceiptDto{ReceiptNo: r.ReceiptNo, ReceivedOn: day(r.ReceivedOn), ChallanRef: r.ChallanRef,
 			ChallanDate: day(r.ChallanDate), NatureOfJobWork: r.NatureOfJobWork, Lines: rl,
-			FGDescription: r.FGDescription, FGQty: r.FGQty, GRNID: r.GRNID})
+			FGDescription: r.FGDescription, FGQty: r.FGQty, GRNID: r.GRNID, CancelledAt: r.CancelledAt, CancelReason: r.CancelReason})
 	}
-	return ChallanDto{ID: c.ID().String(), Number: number(docnumber.KindJobWork, c.NumberSeq()), JobWorkerID: c.JobWorkerID(), JobWorkerName: v.JobWorkerName,
+	var cancelledAt *time.Time
+	if at := c.Cancellation().At; !at.IsZero() {
+		cancelledAt = &at
+	}
+	return ChallanDto{CancelledAt: cancelledAt, CancelReason: c.Cancellation().Reason, ID: c.ID().String(), Number: number(docnumber.KindJobWork, c.NumberSeq()), JobWorkerID: c.JobWorkerID(), JobWorkerName: v.JobWorkerName,
 		ChallanDate: day(c.ChallanDate()), ReturnDueOn: day(c.ReturnDueOn()), Purpose: c.Purpose(), State: string(c.State()), Lines: lines, Receipts: receipts,
 		TotalValue: c.TotalValue(), Version: c.Version(), CreatedAt: c.CreatedAt(), UpdatedAt: c.UpdatedAt()}
 }

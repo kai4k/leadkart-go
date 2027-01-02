@@ -58,12 +58,14 @@ type Commands struct {
 	ResendStockRequest command.ResendStockRequestHandler
 	// CancelGoodsReceipt starts cancelling a received receipt; ResendReceiptCancel is its "Try again".
 	// AbandonStockRequest stops waiting for Inventory: it refuses the request unless it already decided it.
-	AbandonStockRequest command.AbandonStockRequestHandler
-	CancelGoodsReceipt  command.CancelGoodsReceiptHandler
-	ResendReceiptCancel command.ResendReceiptCancelHandler
-	RecordCreditNote    command.RecordCreditNoteHandler
-	SendJobWork         command.SendJobWorkHandler
-	ReceiveJobWork      command.ReceiveJobWorkHandler
+	AbandonStockRequest  command.AbandonStockRequestHandler
+	CancelGoodsReceipt   command.CancelGoodsReceiptHandler
+	ResendReceiptCancel  command.ResendReceiptCancelHandler
+	RecordCreditNote     command.RecordCreditNoteHandler
+	SendJobWork          command.SendJobWorkHandler
+	ReceiveJobWork       command.ReceiveJobWorkHandler
+	CancelJobWork        command.CancelJobWorkHandler
+	CancelJobWorkReceipt command.CancelJobWorkReceiptHandler
 }
 
 // Queries aggregates all Purchase query handlers.

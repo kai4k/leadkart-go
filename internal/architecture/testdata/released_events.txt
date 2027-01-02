@@ -2641,6 +2641,16 @@ purchase.goods_received.v1 occurred_at_utc string required
 purchase.goods_received.v1 receipt_id string required
 purchase.goods_received.v1 supplier_id string required
 purchase.goods_received.v1 tenant_id string required
+purchase.job_work_cancelled.v1 $ object required
+purchase.job_work_cancelled.v1 challan_id string required
+purchase.job_work_cancelled.v1 job_worker_id string required
+purchase.job_work_cancelled.v1 occurred_at_utc string required
+purchase.job_work_cancelled.v1 tenant_id string required
+purchase.job_work_receipt_cancelled.v1 $ object required
+purchase.job_work_receipt_cancelled.v1 challan_id string required
+purchase.job_work_receipt_cancelled.v1 job_worker_id string required
+purchase.job_work_receipt_cancelled.v1 occurred_at_utc string required
+purchase.job_work_receipt_cancelled.v1 tenant_id string required
 purchase.job_work_received.v1 $ object required
 purchase.job_work_received.v1 challan_id string required
 purchase.job_work_received.v1 job_worker_id string required

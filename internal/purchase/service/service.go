@@ -134,6 +134,8 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 			ResendReceiptCancel:      purchasecommand.NewResendReceiptCancelHandler(receipts, now),
 			SendJobWork:              purchasecommand.NewSendJobWorkHandler(tx, materialLock, challans, materials, suppliers, numbers, n.Seller, now, newChallanID, newLedgerID),
 			ReceiveJobWork:           purchasecommand.NewReceiveJobWorkHandler(tx, materialLock, challans, materials, receipts, now, newLedgerID),
+			CancelJobWork:            purchasecommand.NewCancelJobWorkHandler(tx, materialLock, challans, materials, now, newLedgerID),
+			CancelJobWorkReceipt:     purchasecommand.NewCancelJobWorkReceiptHandler(tx, materialLock, challans, materials, now, newLedgerID),
 		},
 		Queries: purchaseapp.Queries{
 			ListSuppliers:         purchasequery.NewListSuppliersHandler(supplierReader),

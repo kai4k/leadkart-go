@@ -20377,6 +20377,57 @@ paths:
         '422': { description: "`invalid_job_work`; `validation_failed` with `errors.<field>: [invalid_id]` for a body id that is no UUID (`grn_id`; read canonical, so an upper-case UUID names the same record)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/job-work-challans/{challanId}/cancellations:
+    post:
+      tags: [purchase]
+      summary: Cancel a job-work challan
+      description: |
+        Cancels a challan nothing has come back on (cancel its receipts first): the material goes back into stock and
+        the challan leaves the balances, the return alerts and ITC-04. It stays listed. Gate `purchase.jobwork.manage`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - { name: challanId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseReasonRequest' } } }
+      responses:
+        '200': { description: The challan as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseChallan' } } } }
+        '204': { description: Written; the caller may not read job work }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`job_work_cancelled`, `job_work_has_receipts`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_job_work` (the reason)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/job-work-challans/{challanId}/receipts/{receiptId}/cancellations:
+    post:
+      tags: [purchase]
+      summary: Cancel a job-work receipt
+      description: |
+        Cancels one receipt: its balances are with the job worker again, the material it returned leaves stock (refused
+        when it is no longer on hand) and it leaves ITC-04. It stays listed. Gate `purchase.jobwork.manage`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - { name: challanId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: receiptId, in: path, required: true, schema: { type: integer, minimum: 1 }, description: The receipt_no of the receipt on this challan }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseReasonRequest' } } }
+      responses:
+        '200': { description: The challan as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseChallan' } } } }
+        '204': { description: Written; the caller may not read job work }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`job_work_cancelled`, `job_work_receipt_cancelled`, `insufficient_material_stock`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_job_work` (the reason)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/summary:
     get:
       tags: [purchase]
@@ -30606,7 +30657,7 @@ components:
             required: [id, kind, quantity, on_hand_after, reference, occurred_at]
             properties:
               id: { type: string, format: uuid }
-              kind: { type: string, enum: [receipt, job_work_out, job_work_in, adjustment] }
+              kind: { type: string, enum: [receipt, job_work_out, job_work_in, adjustment, job_work_out_undone, job_work_in_undone] }
               quantity: { type: integer, format: int64, description: Signed }
               on_hand_after: { type: integer, format: int64 }
               reference: { type: string }
@@ -31379,7 +31430,7 @@ components:
 
     PurchaseChallanReceipt:
       type: object
-      required: [receipt_no, received_on, challan_ref, challan_date, nature_of_job_work, lines, fg_description, fg_qty]
+      required: [receipt_no, received_on, challan_ref, challan_date, nature_of_job_work, lines, fg_description, fg_qty, cancelled_at, cancel_reason]
       properties:
         receipt_no: { type: integer }
         received_on: { type: string, format: date }
@@ -31390,10 +31441,12 @@ components:
         fg_description: { type: string }
         fg_qty: { type: integer, format: int64 }
         grn_id: { type: string, format: uuid }
+        cancelled_at: { type: [string, 'null'], format: date-time, description: A cancelled receipt stays listed and counts nowhere }
+        cancel_reason: { type: string }
 
     PurchaseChallan:
       type: object
-      required: [id, number, job_worker_id, job_worker_name, challan_date, return_due_on, state, lines, receipts, total_value_paise, version, created_at, updated_at]
+      required: [id, number, job_worker_id, job_worker_name, challan_date, return_due_on, state, lines, receipts, total_value_paise, version, created_at, updated_at, cancelled_at, cancel_reason]
       properties:
         id: { type: string, format: uuid }
         number: { type: string, example: JW-0003 }
@@ -31402,13 +31455,15 @@ components:
         challan_date: { type: string, format: date }
         return_due_on: { type: string, format: date, description: One year after the challan (CGST Act s.143) }
         purpose: { type: string }
-        state: { type: string, enum: [open, closed] }
+        state: { type: string, enum: [open, closed, cancelled] }
         lines: { type: array, items: { $ref: '#/components/schemas/PurchaseChallanLine' } }
         receipts: { type: array, items: { $ref: '#/components/schemas/PurchaseChallanReceipt' } }
         total_value_paise: { type: integer, format: int64 }
         version: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        cancelled_at: { type: [string, 'null'], format: date-time }
+        cancel_reason: { type: string }
 
     PurchaseChallanPage:
       type: object
@@ -31425,7 +31480,7 @@ components:
               job_worker_id: { type: string, format: uuid }
               job_worker_name: { type: string }
               challan_date: { type: string, format: date }
-              state: { type: string, enum: [open, closed] }
+              state: { type: string, enum: [open, closed, cancelled] }
               value_paise: { type: integer, format: int64 }
               created_at: { type: string, format: date-time }
         has_more: { type: boolean }

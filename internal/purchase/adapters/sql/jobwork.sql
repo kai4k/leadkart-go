@@ -8,19 +8,22 @@ INSERT INTO purchase.jobwork_challans (
 
 -- name: GetJobworkChallanByID :one
 SELECT id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
-       version, created_at, updated_at, created_by_membership_id, seller, job_worker
+       version, created_at, updated_at, created_by_membership_id, seller, job_worker, cancelled_at, cancel_reason,
+       cancelled_by_membership_id
 FROM   purchase.jobwork_challans
 WHERE  id = $1;
 
 -- name: GetJobworkChallanByIDForUpdate :one
 SELECT id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
-       version, created_at, updated_at, created_by_membership_id, seller, job_worker
+       version, created_at, updated_at, created_by_membership_id, seller, job_worker, cancelled_at, cancel_reason,
+       cancelled_by_membership_id
 FROM   purchase.jobwork_challans
 WHERE  id = $1
 FOR UPDATE;
 
 -- name: UpdateJobworkChallan :exec
-UPDATE purchase.jobwork_challans SET state = $2, lines = $3, receipts = $4, version = $5, updated_at = $6
+UPDATE purchase.jobwork_challans SET state = $2, lines = $3, receipts = $4, version = $5, updated_at = $6,
+    cancelled_at = $7, cancel_reason = $8, cancelled_by_membership_id = $9
 WHERE id = $1;
 
 -- name: ListJobworkChallansPage :many
@@ -138,6 +141,7 @@ FROM   purchase.jobwork_challans c
 CROSS  JOIN LATERAL jsonb_array_elements(c.lines) AS l(e)
 WHERE  c.tenant_id = sqlc.arg('tenant_id')
 AND    c.challan_date BETWEEN sqlc.arg('from_date')::date AND sqlc.arg('to_date')::date
+AND    c.state <> 'cancelled'
 ORDER  BY c.challan_date, c.number_seq, line_no
 LIMIT  sqlc.arg('row_limit');
 
@@ -167,6 +171,7 @@ FROM (
     WHERE  c.tenant_id = sqlc.arg('tenant_id')
     AND    c.challan_date <= sqlc.arg('to_date')::date
     AND    c.updated_at >= (sqlc.arg('from_date')::date - 1)::timestamptz
+    AND    r.e ->> 'cancelled_at' IS NULL
 ) AS x
 WHERE  x.received_on::date BETWEEN sqlc.arg('from_date')::date AND sqlc.arg('to_date')::date
 ORDER  BY x.received_on, x.number_seq, x.line_no

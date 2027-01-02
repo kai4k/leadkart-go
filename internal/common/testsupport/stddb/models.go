@@ -2557,22 +2557,25 @@ type PurchaseItemLastPurchase struct {
 }
 
 type PurchaseJobworkChallan struct {
-	ID                    string
-	TenantID              string
-	NumberSeq             int64
-	JobWorkerID           string
-	ChallanDate           pgtype.Date
-	Purpose               string
-	State                 string
-	Lines                 json.RawMessage
-	Receipts              json.RawMessage
-	TotalValuePaise       int64
-	Version               int64
-	CreatedAt             pgtype.Timestamptz
-	UpdatedAt             pgtype.Timestamptz
-	CreatedByMembershipID string
-	Seller                json.RawMessage
-	JobWorker             json.RawMessage
+	ID                      string
+	TenantID                string
+	NumberSeq               int64
+	JobWorkerID             string
+	ChallanDate             pgtype.Date
+	Purpose                 string
+	State                   string
+	Lines                   json.RawMessage
+	Receipts                json.RawMessage
+	TotalValuePaise         int64
+	Version                 int64
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+	CreatedByMembershipID   string
+	Seller                  json.RawMessage
+	JobWorker               json.RawMessage
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            string
+	CancelledByMembershipID pgtype.UUID
 }
 
 type PurchaseMaterial struct {

@@ -69,6 +69,8 @@ func TestFromDomainEvent_MapsEveryFactToItsTopic(t *testing.T) {
 		{debitnote.CreditNoteRecorded{NoteID: debitnote.ID(newID()), TenantID: tid, SupplierID: sup, At: at}, "purchase.credit_note_recorded.v1"},
 		{jobwork.Sent{ChallanID: jobwork.ID(newID()), TenantID: tid, JobWorkerID: sup, At: at}, "purchase.job_work_sent.v1"},
 		{jobwork.Received{ChallanID: jobwork.ID(newID()), TenantID: tid, JobWorkerID: sup, At: at}, "purchase.job_work_received.v1"},
+		{jobwork.Cancelled{ChallanID: jobwork.ID(newID()), TenantID: tid, JobWorkerID: sup, At: at}, "purchase.job_work_cancelled.v1"},
+		{jobwork.ReceiptCancelled{ChallanID: jobwork.ID(newID()), TenantID: tid, JobWorkerID: sup, At: at}, "purchase.job_work_receipt_cancelled.v1"},
 	} {
 		e, err := integrationevents.FromDomainEvent(tc.event)
 		require.NoError(t, err, tc.want)

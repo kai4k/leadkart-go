@@ -819,6 +819,9 @@ type ChallanReceiptDto struct {
 	FGDescription   string                  `json:"fg_description"`
 	FGQty           int64                   `json:"fg_qty"`
 	GRNID           string                  `json:"grn_id,omitzero"`
+	// CancelledAt is set once the receipt was cancelled: it stays listed and counts nowhere.
+	CancelledAt  *time.Time `json:"cancelled_at"`
+	CancelReason string     `json:"cancel_reason"`
 }
 
 // ChallanDto is the wire shape of a job-work challan.
@@ -837,6 +840,9 @@ type ChallanDto struct {
 	Version       int64               `json:"version"`
 	CreatedAt     time.Time           `json:"created_at"`
 	UpdatedAt     time.Time           `json:"updated_at"`
+	// CancelledAt is set once the challan was cancelled; null while it stands.
+	CancelledAt  *time.Time `json:"cancelled_at"`
+	CancelReason string     `json:"cancel_reason"`
 }
 
 // ChallanRowDto is one line of the challan list.

@@ -292,6 +292,21 @@ func TestComponent_PackingMaterialGoesToJobWorkAndIntoITC04(t *testing.T) {
 	if len(sent) != 1 || len(back) != 1 || sent[0].(map[string]any)["uqc"] != "NOS" || sent[0].(map[string]any)["igst_rate_bps"] != 1800.0 {
 		t.Fatalf("ITC-04: %v", itc)
 	}
+
+	// entered wrongly: the receipt is cancelled, then the challan, and the material is all back
+	challanPath := "/job-work-challans/" + challan
+	s.call(t, http.MethodPost, challanPath+"/cancellations", purchaseports.ReasonRequest{Reason: "wrong job worker"}, http.StatusConflict, nil)
+	s.call(t, http.MethodPost, challanPath+"/receipts/1/cancellations", purchaseports.ReasonRequest{Reason: "wrong quantities"}, http.StatusOK, nil)
+	s.call(t, http.MethodPost, challanPath+"/cancellations", purchaseports.ReasonRequest{Reason: "wrong job worker"}, http.StatusOK, nil)
+	got := s.get(t, challanPath)
+	receipt := got["receipts"].([]any)[0].(map[string]any)
+	if got["state"] != "cancelled" || got["cancel_reason"] != "wrong job worker" || got["cancelled_at"] == nil ||
+		receipt["cancel_reason"] != "wrong quantities" || receipt["cancelled_at"] == nil {
+		t.Fatalf("cancelled challan: %v", got)
+	}
+	if onHand := s.get(t, "/materials/"+mat)["quantity_on_hand"]; onHand != 1000.0 {
+		t.Fatalf("material on hand %v, want 1000", onHand)
+	}
 }
 
 // ADR 0092: the payables file holds the rows the list shows, in the list's order.
