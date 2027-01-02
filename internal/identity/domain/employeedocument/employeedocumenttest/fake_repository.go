@@ -2,8 +2,10 @@
 package employeedocumenttest
 
 import (
+	"cmp"
 	"context"
 	"slices"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -60,12 +62,15 @@ func (f *FakeRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id
 	return nil
 }
 
-// ListByMember answers newest first.
-func (f *FakeRepository) ListByMember(_ context.Context, tenantID tenancy.ID, member memberid.ID, archived bool, limit int) ([]*employeedocument.Document, error) {
+// ListByMember answers newest first, id breaking ties.
+func (f *FakeRepository) ListByMember(_ context.Context, tenantID tenancy.ID, member memberid.ID, archived bool, beforeAt time.Time, afterID employeedocument.ID, limit int) ([]*employeedocument.Document, error) {
+	newestFirst := func(a, b employeedocument.State) int {
+		return cmp.Or(b.UploadedAt.Compare(a.UploadedAt), cmp.Compare(a.ID, b.ID))
+	}
 	var out []*employeedocument.Document
-	for i := len(f.documents) - 1; i >= 0 && len(out) < limit; i-- {
-		s := f.documents[i]
-		if s.TenantID == tenantID && s.Member == member && s.ArchivedAt.IsZero() != archived {
+	for _, s := range slices.SortedFunc(slices.Values(f.documents), newestFirst) {
+		after := beforeAt.IsZero() || newestFirst(employeedocument.State{UploadedAt: beforeAt, ID: afterID}, s) < 0
+		if len(out) < limit && after && s.TenantID == tenantID && s.Member == member && s.ArchivedAt.IsZero() != archived {
 			out = append(out, employeedocument.UnmarshalFromDB(s))
 		}
 	}

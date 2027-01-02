@@ -163,14 +163,18 @@ const listEmployeeDocuments = `-- name: ListEmployeeDocuments :many
 SELECT tenant_id, id, membership_id, kind, title, file_id, content_type, size_bytes, uploaded_by_membership_id, uploaded_by_operator_person_id, uploaded_at, archived_by_membership_id, archived_by_operator_person_id, archived_at, archive_reason
 FROM identity.employee_documents
 WHERE tenant_id = $1 AND membership_id = $2 AND (archived_at IS NOT NULL) = $3::boolean
+  AND ($4::timestamptz IS NULL OR uploaded_at < $4
+       OR (uploaded_at = $4 AND id > $5::uuid))
 ORDER BY uploaded_at DESC, id
-LIMIT $4
+LIMIT $6
 `
 
 type ListEmployeeDocumentsParams struct {
 	TenantID     pgtype.UUID
 	MembershipID pgtype.UUID
 	Archived     bool
+	BeforeAt     pgtype.Timestamptz
+	AfterID      pgtype.UUID
 	RowLimit     int32
 }
 
@@ -179,6 +183,8 @@ func (q *Queries) ListEmployeeDocuments(ctx context.Context, arg ListEmployeeDoc
 		arg.TenantID,
 		arg.MembershipID,
 		arg.Archived,
+		arg.BeforeAt,
+		arg.AfterID,
 		arg.RowLimit,
 	)
 	if err != nil {
