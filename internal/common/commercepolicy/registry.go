@@ -82,7 +82,7 @@ var registry = []Setting{
 
 	{Key: "fulfilment.shortage_allowed", InUse: false, Kind: KindEnumSet, Options: []string{ShortageHold, ShortageRefuse, ShortagePartialBackord, ShortagePartialReduce}, ptr: func(p *Policy) any { return &p.Fulfilment.ShortageAllowed }},
 	{Key: "fulfilment.shortage_default", InUse: false, Kind: KindEnum, Options: []string{ShortageHold, ShortageRefuse, ShortagePartialBackord, ShortagePartialReduce}, ptr: func(p *Policy) any { return &p.Fulfilment.ShortageDefault }},
-	{Key: "fulfilment.hold_keeps_available", InUse: false, Kind: KindBool, ptr: func(p *Policy) any { return &p.Fulfilment.HoldKeepsAvailable }},
+	{Key: "fulfilment.hold_keeps_available", InUse: true, Kind: KindBool, ptr: func(p *Policy) any { return &p.Fulfilment.HoldKeepsAvailable }},
 	{Key: "fulfilment.invoice_timing", InUse: false, TaxManage: true, Kind: KindEnum, Options: []string{InvoiceAtPack, InvoiceAtDispatch}, ptr: func(p *Policy) any { return &p.Fulfilment.InvoiceTiming }},
 
 	{Key: "pricing.rate_override", InUse: true, Kind: KindBool, ptr: func(p *Policy) any { return &p.Pricing.RateOverride }},

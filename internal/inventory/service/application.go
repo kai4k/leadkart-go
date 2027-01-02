@@ -82,6 +82,7 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours) app.App
 			ListBatchMovementsPage:   query.NewListBatchMovementsPageHandler(movements),
 			ListProductMovementsPage: query.NewListProductMovementsPageHandler(adapters.NewProductMovementReader(pool, tx), movements),
 			FefoBatches:              query.NewFefoBatchesHandler(batches, policyReplica, now),
+			PickingList:              query.NewPickingListHandler(movements),
 			ListProductCategories:    query.NewListProductCategoriesHandler(adapters.NewProductCategoryReader(pool)),
 			ScheduleUsage:            query.NewScheduleUsageHandler(adapters.NewScheduleUsageReader(pool, tx)),
 			GetStockChange:           query.NewGetStockChangeHandler(adapters.NewStockChangeReader(pool, tx), n.Members),

@@ -14,8 +14,8 @@ import (
 // records the answer to the reservation request it last made, so it can refuse to pack goods nobody holds.
 type StockState string
 
-// The stock states: none (no request made), awaiting (asked, not answered), held (the whole order) and short (nothing
-// is held: reservation is all-or-nothing).
+// The stock states: none (no request made), awaiting (asked, not answered), held (the whole order) and short (not the
+// whole order: nothing is held unless the company keeps the available units).
 const (
 	StockNone     StockState = "none"
 	StockAwaiting StockState = "awaiting"

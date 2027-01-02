@@ -107,6 +107,13 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		stockRead(handleListBatchesForProduct(log, a)))
 	mux.Handle("GET /api/v1/inventory/products/{productId}/fefo-batches",
 		stockRead(handleFefoBatches(log, a)))
+	// The packer manages orders and need not hold a stock permission.
+	picking := authn.RequireAnyPermission(verifier, stampValidator,
+		permission.IdentityPermissions.Inventory.Stock.Read,
+		permission.IdentityPermissions.Inventory.Stock.Manage,
+		permission.IdentityPermissions.Orders.Orders.Manage)
+	mux.Handle("GET /api/v1/inventory/orders/{orderId}/picking-lines",
+		picking(handlePickingList(log, a)))
 	mux.Handle("GET /api/v1/inventory/batches",
 		stockRead(handleListBatchRegister(log, a)))
 	mux.Handle("GET /api/v1/inventory/batches/{batchId}",
@@ -866,6 +873,36 @@ func handleFefoBatches(log *slog.Logger, a app.Application) http.Handler {
 			items = append(items, batchViewToDto(r.Context(), b))
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, FefoBatchesResponse{Items: items})
+	})
+}
+
+func handlePickingList(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		effTenant, ok := authn.EffectiveTenantID(r.Context())
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			return
+		}
+		orderID, ok := parsePathUUID(w, r, "orderId")
+		if !ok {
+			return
+		}
+		lines, err := a.Queries.PickingList.Handle(r.Context(), query.PickingListQuery{
+			TenantID: tenancy.ID(effTenant),
+			OrderID:  orderID.String(),
+		})
+		if err != nil {
+			log.ErrorContext(r.Context(), "picking list failed", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return
+		}
+		items := make([]PickingLineDto, 0, len(lines))
+		for _, l := range lines {
+			items = append(items, PickingLineDto{
+				ProductName: l.ProductName, BatchNumber: l.BatchNumber, ExpiryDate: l.ExpiryDate, Quantity: l.Quantity,
+			})
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, PickingListResponse{Items: items})
 	})
 }
 

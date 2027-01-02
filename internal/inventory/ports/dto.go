@@ -297,6 +297,20 @@ type FefoBatchesResponse struct {
 	Items []BatchDto `json:"items"`
 }
 
+// PickingLineDto is one batch to take off the shelf for an order.
+type PickingLineDto struct {
+	ProductName string    `json:"product_name"`
+	BatchNumber string    `json:"batch_number"`
+	ExpiryDate  time.Time `json:"expiry_date"`
+	Quantity    int64     `json:"quantity"`
+}
+
+// PickingListResponse — GET /api/v1/inventory/orders/{orderId}/picking-lines: the order's current
+// hold, by product name then first expiry.
+type PickingListResponse struct {
+	Items []PickingLineDto `json:"items"`
+}
+
 // ----- StockMovement ---------------------------------------------------------
 
 // MovementDto is the wire shape for a single ledger row.
