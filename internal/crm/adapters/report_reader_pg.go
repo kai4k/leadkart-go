@@ -61,7 +61,8 @@ func (r *ReportReader) ReportLeads(ctx context.Context, f query.ReportLeadFilter
 			out[i] = query.ReportLead{
 				AssigneeID: uuidStringOrEmpty(v.AssigneeMembershipID), Source: source, Stage: v.Stage, Temperature: v.Temperature,
 				LostReason: v.LostReasonCode, LostBy: uuidStringOrEmpty(v.LostByMembershipID),
-				Created: pgconv.TimeFromPg(v.CreatedAt), LastContacted: pgconv.TimeFromPg(v.LastContactedAt),
+				ConvertedFrom: v.ConvertedFromStage,
+				Created:       pgconv.TimeFromPg(v.CreatedAt), LastContacted: pgconv.TimeFromPg(v.LastContactedAt),
 				Contacted: pgconv.TimeFromPg(v.ContactedAt), Interested: pgconv.TimeFromPg(v.InterestedAt),
 				Negotiation: pgconv.TimeFromPg(v.NegotiationAt), Converted: pgconv.TimeFromPg(v.ConvertedAt), Lost: pgconv.TimeFromPg(v.LostAt),
 			}

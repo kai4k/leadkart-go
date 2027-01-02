@@ -2,7 +2,7 @@
 
 -- name: ListReportLeads :many
 SELECT id, assignee_membership_id, source_purchase_id, import_id, stage, temperature, created_at, last_contacted_at,
-       contacted_at, interested_at, negotiation_at, converted_at, lost_at, lost_by_membership_id, lost_reason_code
+       contacted_at, interested_at, negotiation_at, converted_at, converted_from_stage, lost_at, lost_by_membership_id, lost_reason_code
 FROM   crm.crm_leads
 WHERE  tenant_id = @tenant_id
   AND  stage <> 'merged'

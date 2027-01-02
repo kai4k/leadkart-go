@@ -16,6 +16,7 @@ import (
 // ReportLead is what the lead reports read of one lead; a moment that never happened is zero.
 type ReportLead struct {
 	AssigneeID, Source, Stage, Temperature, LostReason, LostBy string
+	ConvertedFrom                                              string // the stage it was converted from here
 	Created, LastContacted, Contacted, Interested              time.Time
 	Negotiation, Converted, Lost                               time.Time
 }
@@ -148,8 +149,8 @@ func funnel(leads []ReportLead, offset int) []FunnelRow {
 	}
 	days := make([][]int64, len(funnelStages))
 	for _, l := range leads {
-		// a customer a workbook brought was never a lead to work
-		if l.Source == "imported" && !l.Converted.IsZero() && !l.Converted.After(l.Created) {
+		// a customer a workbook brought (converted, but from no stage here) was never a lead to work
+		if l.Source == "imported" && !l.Converted.IsZero() && l.ConvertedFrom == "" {
 			continue
 		}
 		at := l.reachedAt()
