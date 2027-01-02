@@ -197,37 +197,51 @@ func insertOrderParams(o *order.Order) (db.InsertOrderParams, error) {
 	if err != nil {
 		return db.InsertOrderParams{}, fmt.Errorf("orders repo: parse seller: %w", err)
 	}
+	shortfalls, _, err := stockDocs(o)
+	if err != nil {
+		return db.InsertOrderParams{}, err
+	}
 	return db.InsertOrderParams{
-		ID:                    pgconv.PgUUID(oid),
-		TenantID:              pgconv.PgUUID(tid),
-		ApprovedQuotationID:   pgconv.PgUUID(quoteID),
-		CustomerLeadID:        pgconv.PgUUID(lead),
-		State:                 o.State().String(),
-		ConfirmedItems:        items,
-		SubtotalPaise:         o.SubtotalPaise(),
-		TaxPaise:              o.TaxPaise(),
-		GrandTotalPaise:       o.GrandTotalPaise(),
-		InvoiceID:             pgUUIDFromStringOrNull(o.InvoiceID()),
-		ConsignmentNoteID:     pgUUIDFromStringOrNull(o.ConsignmentNoteID()),
-		ConfirmedAt:           pgconv.PgTimestampPtr(o.ConfirmedAt()),
-		PackedAt:              pgconv.PgTimestampPtr(o.PackedAt()),
-		InvoicedAt:            pgconv.PgTimestampPtr(o.InvoicedAt()),
-		DispatchedAt:          pgconv.PgTimestampPtr(o.DispatchedAt()),
-		DeliveredAt:           pgconv.PgTimestampPtr(o.DeliveredAt()),
-		CompletedAt:           pgconv.PgTimestampPtr(o.CompletedAt()),
-		CancelledAt:           pgconv.PgTimestampPtr(o.CancelledAt()),
-		CancellationReason:    o.CancellationReason(),
-		CreatedAt:             pgconv.PgRequiredTimestamp(o.CreatedAt()),
-		CreatedByMembershipID: pgconv.PgUUID(createdBy),
-		NumberSeq:             o.NumberSeq(),
-		SellerMembershipID:    pgconv.PgUUID(seller),
-		CompanyStateCode:      o.TaxBasis().CompanyState,
-		PlaceOfSupply:         o.TaxBasis().PlaceOfSupply,
-		RoundOffRule:          o.TaxBasis().RoundOff,
-		CgstPaise:             o.Totals().Tax.CGST,
-		SgstPaise:             o.Totals().Tax.SGST,
-		IgstPaise:             o.Totals().Tax.IGST,
-		RoundOffPaise:         o.Totals().RoundOffPaise,
+		CreditTermsDays:              termsToPg(o.CreditTermsDays()),
+		CreditOverrideByMembershipID: overrideByToPg(o),
+		CreditOverrideReason:         overrideReasonToPg(o),
+		CreditOverrideAt:             pgconv.PgTimestampPtr(overrideAt(o)),
+		AdvanceRequiredPaise:         o.AdvanceRequiredPaise(),
+		StockState:                   string(o.StockState()),
+		StockRequestedAt:             pgconv.PgTimestampPtr(o.StockRequestedAt()),
+		StockRequestedByMembershipID: pgUUIDFromStringOrNull(o.StockRequestedBy().String()),
+		StockShortfalls:              shortfalls,
+		BackorderOfOrderID:           pgUUIDFromStringOrNull(o.BackorderOf().String()),
+		ID:                           pgconv.PgUUID(oid),
+		TenantID:                     pgconv.PgUUID(tid),
+		ApprovedQuotationID:          pgconv.PgUUID(quoteID),
+		CustomerLeadID:               pgconv.PgUUID(lead),
+		State:                        o.State().String(),
+		ConfirmedItems:               items,
+		SubtotalPaise:                o.SubtotalPaise(),
+		TaxPaise:                     o.TaxPaise(),
+		GrandTotalPaise:              o.GrandTotalPaise(),
+		InvoiceID:                    pgUUIDFromStringOrNull(o.InvoiceID()),
+		ConsignmentNoteID:            pgUUIDFromStringOrNull(o.ConsignmentNoteID()),
+		ConfirmedAt:                  pgconv.PgTimestampPtr(o.ConfirmedAt()),
+		PackedAt:                     pgconv.PgTimestampPtr(o.PackedAt()),
+		InvoicedAt:                   pgconv.PgTimestampPtr(o.InvoicedAt()),
+		DispatchedAt:                 pgconv.PgTimestampPtr(o.DispatchedAt()),
+		DeliveredAt:                  pgconv.PgTimestampPtr(o.DeliveredAt()),
+		CompletedAt:                  pgconv.PgTimestampPtr(o.CompletedAt()),
+		CancelledAt:                  pgconv.PgTimestampPtr(o.CancelledAt()),
+		CancellationReason:           o.CancellationReason(),
+		CreatedAt:                    pgconv.PgRequiredTimestamp(o.CreatedAt()),
+		CreatedByMembershipID:        pgconv.PgUUID(createdBy),
+		NumberSeq:                    o.NumberSeq(),
+		SellerMembershipID:           pgconv.PgUUID(seller),
+		CompanyStateCode:             o.TaxBasis().CompanyState,
+		PlaceOfSupply:                o.TaxBasis().PlaceOfSupply,
+		RoundOffRule:                 o.TaxBasis().RoundOff,
+		CgstPaise:                    o.Totals().Tax.CGST,
+		SgstPaise:                    o.Totals().Tax.SGST,
+		IgstPaise:                    o.Totals().Tax.IGST,
+		RoundOffPaise:                o.Totals().RoundOffPaise,
 	}, nil
 }
 
@@ -259,7 +273,24 @@ func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
 	if err != nil {
 		return db.UpdateOrderParams{}, err
 	}
+	items, err := marshalLineItems(o.ConfirmedItems())
+	if err != nil {
+		return db.UpdateOrderParams{}, err
+	}
+	reducedBy, reductionReason, reducedAt := o.Reduction()
 	return db.UpdateOrderParams{
+		ConfirmedItems:                     items,
+		SubtotalPaise:                      o.SubtotalPaise(),
+		TaxPaise:                           o.TaxPaise(),
+		GrandTotalPaise:                    o.GrandTotalPaise(),
+		CgstPaise:                          o.Totals().Tax.CGST,
+		SgstPaise:                          o.Totals().Tax.SGST,
+		IgstPaise:                          o.Totals().Tax.IGST,
+		RoundOffPaise:                      o.Totals().RoundOffPaise,
+		ReducedByMembershipID:              pgUUIDFromStringOrNull(reducedBy.String()),
+		ReductionReason:                    pgconv.ZeroToNil(reductionReason),
+		ReducedAt:                          pgconv.PgTimestampPtr(reducedAt),
+		StockReleaseReason:                 pgconv.ZeroToNil(ask.Reason),
 		ID:                                 pgconv.PgUUID(oid),
 		State:                              o.State().String(),
 		InvoiceID:                          pgUUIDFromStringOrNull(o.InvoiceID()),
@@ -421,6 +452,10 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		StockRequestedBy:      memberid.ID(stringFromPgUUID(row.StockRequestedByMembershipID)),
 		StockShortfalls:       shortfalls,
 		StockGap:              gap,
+		BackorderOf:           order.ID(stringFromPgUUID(row.BackorderOfOrderID)),
+		ReducedBy:             memberid.ID(stringFromPgUUID(row.ReducedByMembershipID)),
+		ReductionReason:       strFromPtr(row.ReductionReason),
+		ReducedAt:             pgconv.TimePtrFromPg(row.ReducedAt),
 
 		ReservationRequestID:    stringFromPgUUID(row.ReservationRequestID),
 		StockReleaseRequestID:   stringFromPgUUID(row.StockReleaseRequestID),
@@ -511,5 +546,6 @@ func stockReleaseAskFromPg(row db.OrdersOrder) order.StockReleaseAsk {
 		ReservationRequestID: stringFromPgUUID(row.StockReleaseReservationRequestID),
 		ReopenedAt:           pgconv.TimeFromPg(row.StockReleaseReopenedAt),
 		By:                   memberid.ID(stringFromPgUUID(row.StockReleaseReopenedByMembershipID)),
+		Reason:               strFromPtr(row.StockReleaseReason),
 	}
 }

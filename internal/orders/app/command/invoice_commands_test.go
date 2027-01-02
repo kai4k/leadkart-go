@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -53,13 +54,29 @@ func TestAutoInvoice_AcksStockNotHeld(t *testing.T) {
 	t.Parallel()
 	orders, tid, orderID, actor := packedUnheld(t)
 	sub := subscribers.NewAutoInvoiceSubscriber(command.NewInvoiceOrderHandler(fakeUoW{}, orders,
-		invoicetest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(), invoiceDeps(stockFresh(), orders), now, invID))
+		invoicetest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(), invoiceDeps(stockFresh(), orders), now, invID), quotationtest.Policy{})
 
 	err := sub.Handle(t.Context(), &integrationevents.OrderPackedV1{
 		TenantIDClaim: uuid.MustParse(string(tid)), OrderID: string(orderID), PackedByMembershipID: string(actor),
 	})
 
 	require.NoError(t, err, "no retry can change what is held")
+}
+
+func TestAutoInvoice_LeavesTheInvoiceToDispatchWhenTheCompanySaysSo(t *testing.T) {
+	t.Parallel()
+	r, cmd := packedHeld(t)
+	policy := quotationtest.Policy{Set: func(p *commercepolicy.Policy) { p.Fulfilment.InvoiceTiming = commercepolicy.InvoiceAtDispatch }}
+	invoices := invoicetest.NewFakeRepository()
+	sub := subscribers.NewAutoInvoiceSubscriber(command.NewInvoiceOrderHandler(fakeUoW{}, r.orders, invoices,
+		invoicenumbertest.NewFakeAllocator(), invoiceDeps(stockFresh(), r.orders), now, invID), policy)
+
+	err := sub.Handle(t.Context(), &integrationevents.OrderPackedV1{
+		TenantIDClaim: uuid.MustParse(string(cmd.TenantID)), OrderID: string(cmd.OrderID), PackedByMembershipID: string(cmd.IssuedByMembership),
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, order.StatePacked, stored(t, r).State())
 }
 
 // packedHeld is a packed order whose stock is held, ready to invoice.

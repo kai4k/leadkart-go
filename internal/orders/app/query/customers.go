@@ -26,9 +26,11 @@ type settings struct {
 	scopedListLog
 	customers LeadDirectory
 	policy    PolicyReader
-	members   MemberNameReader
-	gate      GateFactsReader
-	team      TeamReader
+	// backorders links a split order to its halves.
+	backorders BackorderReader
+	members    MemberNameReader
+	gate       GateFactsReader
+	team       TeamReader
 }
 
 // WithMemberNames wires the member directory an order's credit override names its overrider from

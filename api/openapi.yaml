@@ -14759,6 +14759,40 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/orders/{orderId}/shortage-choices:
+    post:
+      tags: [orders]
+      summary: Decide what to do with a short order
+      description: For a `confirmed` order whose stock is `short`, besides waiting. `refuse` takes it back to `token_paid` or `quotation_approved` (not for a backorder, which is cancelled); `partial_backorder` cuts it to the available units and makes a second confirmed order holding the rest, named in `backorders`; `partial_reduce` cuts it and drops the rest, with a reason. The choices allowed now are in the order's `shortage`.
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ShortageChoiceRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The order as `GET /orders/orders/{orderId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`order_stock_not_short` — the order is not `confirmed` and short, or nothing would be left to cut. `order_shortage_choice_not_allowed` — the company does not allow this choice. `order_nothing_available` — no unit can ship. `invalid_state_transition` — a backorder cannot be refused."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { description: "`partial_reduce` without a reason of 1 to 300 characters.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/orders/{orderId}/invoice:
     get:
       tags: [orders]
@@ -29980,6 +30014,18 @@ components:
         dispatch_gate:
           $ref: '#/components/schemas/OrderDispatchGateDto'
           description: "Whether the company's dispatch rule is met: on the same reads once the order is invoiced."
+        backorder_of:
+          $ref: '#/components/schemas/OrderRefDto'
+          description: 'The order this one holds the unshipped units of; on the single read and the order write answers.'
+        backorders:
+          type: array
+          description: 'The backorders cut from this order; same reads.'
+          items: { $ref: '#/components/schemas/OrderRefDto' }
+        shortage:
+          $ref: '#/components/schemas/OrderShortageDto'
+          description: 'What may be done now with a short confirmed order; same reads, absent otherwise.'
+        reduction_reason: { type: string, description: 'Why a short order was cut to its available units without a backorder.' }
+        reduced_at: { type: string, format: date-time }
         stock_release:
           type: object
           description: "Present while the order, sent back to quotation, waits for Inventory to release its stock (apply credit plan 2 T8): it cannot be confirmed until then (409 `order_stock_release_pending`). Pending is visible and never timed out: `stalled` says it has waited past the saga's stall time. On the single read and the order write answers and on the list row (read from the order's own row), so a stalled release shows in the list."
@@ -30001,6 +30047,27 @@ components:
           type: array
           description: 'On a confirm answer only, when the company warns instead of blocking: why the customer is over its credit rules.'
           items: { type: string, enum: [over_limit, overdue, on_hold] }
+
+    OrderRefDto:
+      type: object
+      required: [id, number_display]
+      properties:
+        id: { type: string, format: uuid }
+        number_display: { type: string, example: 'SO-1042' }
+
+    OrderShortageDto:
+      type: object
+      required: [choices]
+      properties:
+        choices: { type: array, items: { type: string, enum: [refuse, partial_backorder, partial_reduce] } }
+        default: { type: string, enum: [refuse, partial_backorder, partial_reduce], description: "The company's preselected choice; absent when it is not one of `choices`." }
+
+    ShortageChoiceRequest:
+      type: object
+      required: [choice]
+      properties:
+        choice: { type: string, enum: [refuse, partial_backorder, partial_reduce] }
+        reason: { type: string, maxLength: 300, description: 'Required for `partial_reduce`.' }
 
     OrderAdvanceDto:
       type: object

@@ -60,13 +60,13 @@ func NewSubscribers(p Platform, n Neighbours) []cqrs.EventHandler {
 		orderscommand.NewStartDispatchHandler(tx, ordersOrderRepo, ordersDispatchRequests, ordersAccounts, ordersadapters.NewGateFacts(pool, tx), ordersDispatchOutbox, now),
 		orderscommand.NewConfirmDispatchHandler(tx, ordersOrderRepo, ordersDispatchRequests, ordersDispatchOutbox, now),
 		orderscommand.NewReverseDispatchHandler(tx, ordersOrderRepo, ordersDispatchRequests, ordersDispatchOutbox, now))
-	ordersAutoInvoiceSub := orderssubscribers.NewAutoInvoiceSubscriber(ordersInvoiceOrder)
 	ordersConsignmentCreatedSub := orderssubscribers.NewConsignmentCreatedSubscriber(ordersAttach, logger)
 	ordersConsignmentDeliveredSub := orderssubscribers.NewConsignmentDeliveredSubscriber(ordersAttach, ordersDeliver, logger)
 	ordersDeliveryCorrectedSub := orderssubscribers.NewConsignmentDeliveryCorrectedSubscriber(orderscommand.NewUndoOrderDeliveryHandler(ordersOrderRepo))
 	// companysettings.policy_changed.v1 -> Orders' replica of the company commerce
 	// policy (ADR 0070): stored only when the version is newer, so replay is harmless.
 	ordersPolicyReplica := ordersadapters.NewPolicyReplicaRepository(pool, tx)
+	ordersAutoInvoiceSub := orderssubscribers.NewAutoInvoiceSubscriber(ordersInvoiceOrder, ordersPolicyReplica)
 	ordersStandingSub := orderssubscribers.NewCustomerStandingSubscriber(orderscommand.NewCustomerStanding(
 		tx, ordersadapters.NewCustomerStandingRepository(pool, tx), ordersadapters.NewOutboxEnqueuer(), now))
 	ordersPolicyChangedSub := orderssubscribers.NewPolicyChangedSubscriber(

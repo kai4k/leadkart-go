@@ -273,6 +273,7 @@ func TestOrdersHTTP_WritesOutsideTheLeadScopeAreNotFound(t *testing.T) {
 		{"orders/%s/complete", ``, orderID, "order_not_found"},
 		{"orders/%s/payments", `{"kind":"refund","method":"upi","amount_paise":100}`, orderID, "order_not_found"},
 		{"orders/%s/credit-notes", `{"reason":"r","lines":[{"line":0,"taxable_value_paise":1}]}`, orderID, "order_not_found"},
+		{"orders/%s/shortage-choices", `{"choice":"refuse"}`, orderID, "order_not_found"},
 	}
 	for _, tc := range cases {
 		out := post("/api/v1/orders/"+fmt.Sprintf(tc.path, tc.known), tc.body)

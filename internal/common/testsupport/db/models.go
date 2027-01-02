@@ -1773,6 +1773,11 @@ type OrdersOrder struct {
 	StockGap                           []byte
 	Version                            int64
 	DeliveryCorrectedAt                pgtype.Timestamptz
+	BackorderOfOrderID                 *uuid.UUID
+	ReducedByMembershipID              *uuid.UUID
+	ReductionReason                    *string
+	ReducedAt                          pgtype.Timestamptz
+	StockReleaseReason                 *string
 }
 
 // The batches Inventory holds for an order, one row per batch of a reservation request. A later reservation supersedes the earlier rows; never deleted.

@@ -46,6 +46,7 @@ type Commands struct {
 	ResendRestock command.ResendRestockHandler
 	// RetryReservation asks Inventory again for the stock of an order it answered short.
 	RetryReservation     command.RetryReservationHandler
+	ApplyShortageChoice  command.ApplyShortageChoiceHandler
 	ResendTokenReceipt   command.ResendTokenReceiptHandler
 	ResendReceiptCancel  command.ResendReceiptCancelHandler
 	DismissReceiptEffect command.DismissReceiptEffectHandler
