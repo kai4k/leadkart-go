@@ -156,6 +156,15 @@ func (s *Series) Pause(by string, now time.Time) bool {
 	return true
 }
 
+// PauseDeparted pauses a series that still names the people who could not be given an occurrence, so a
+// recurring task does not stop unseen. No member paused it.
+func (s *Series) PauseDeparted(assignee, reviewer string, now time.Time) bool {
+	if s.def.AssigneeID != assignee || s.def.ReviewerID != reviewer {
+		return false // edited since the occurrence was raised
+	}
+	return s.Pause("", now)
+}
+
 // Resume starts again from today: the days missed while paused are not raised.
 func (s *Series) Resume(by string, now, businessDay time.Time) bool {
 	if s.active {
