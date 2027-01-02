@@ -935,24 +935,27 @@ SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  (pending_owner_mobile = ANY($2::text[]) OR pending_owner_email = ANY($3::text[]))
-ORDER  BY created_at, id
-LIMIT  $4::int
+  AND  id > $4::uuid
+ORDER  BY id
+LIMIT  $5::int
 `
 
 type ListCrmLeadIDsByPendingOwnersParams struct {
 	TenantID pgtype.UUID
 	Mobiles  []string
 	Emails   []string
+	AfterID  pgtype.UUID
 	RowLimit int32
 }
 
-// The owner relink (lane OW): the company's customers waiting on one of the member keys, oldest first, at
-// most row_limit of them (the relink works in bounded batches). Served by the two partial indexes.
+// The owner relink (lane OW): the company's customers waiting on one of the member keys, in id order after
+// after_id, at most row_limit of them (the relink works in bounded batches). Served by the two partial indexes.
 func (q *Queries) ListCrmLeadIDsByPendingOwners(ctx context.Context, arg ListCrmLeadIDsByPendingOwnersParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listCrmLeadIDsByPendingOwners,
 		arg.TenantID,
 		arg.Mobiles,
 		arg.Emails,
+		arg.AfterID,
 		arg.RowLimit,
 	)
 	if err != nil {

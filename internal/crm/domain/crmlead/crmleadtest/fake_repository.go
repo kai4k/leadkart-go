@@ -39,7 +39,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 
@@ -379,29 +378,17 @@ func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenancy
 	return out, nil
 }
 
-// ListIDsByPendingOwners satisfies [crmlead.OwnerWaits]: oldest first (created, then id), at most limit.
-func (r *FakeRepository) ListIDsByPendingOwners(_ context.Context, tenantID tenancy.ID, keys crmlead.OwnerKeySet, limit int) ([]crmlead.ID, error) {
-	var hits []*crmlead.CrmLead
+// ListIDsByPendingOwners satisfies [crmlead.OwnerWaits]: in id order after `after`, at most limit.
+func (r *FakeRepository) ListIDsByPendingOwners(_ context.Context, tenantID tenancy.ID, keys crmlead.OwnerKeySet, after crmlead.ID, limit int) ([]crmlead.ID, error) {
+	var out []crmlead.ID
 	for _, l := range r.ByID {
 		k := l.PendingOwner()
-		if l.TenantID() == tenantID && ((k.Mobile != "" && slices.Contains(keys.Mobiles, k.Mobile)) || (k.Email != "" && slices.Contains(keys.Emails, k.Email))) {
-			hits = append(hits, l)
+		if l.TenantID() == tenantID && l.ID() > after && ((k.Mobile != "" && slices.Contains(keys.Mobiles, k.Mobile)) || (k.Email != "" && slices.Contains(keys.Emails, k.Email))) {
+			out = append(out, l.ID())
 		}
 	}
-	slices.SortFunc(hits, func(a, b *crmlead.CrmLead) int {
-		if c := a.CreatedAt().Compare(b.CreatedAt()); c != 0 {
-			return c
-		}
-		return strings.Compare(a.ID().String(), b.ID().String())
-	})
-	out := make([]crmlead.ID, 0, len(hits))
-	for _, l := range hits {
-		if len(out) == limit {
-			break
-		}
-		out = append(out, l.ID())
-	}
-	return out, nil
+	slices.Sort(out)
+	return out[:min(limit, len(out))], nil
 }
 
 // ListPendingOwners satisfies [crmlead.OwnerWaits].

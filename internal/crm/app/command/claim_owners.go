@@ -17,10 +17,6 @@ import (
 // claimBatch bounds one claim transaction: at most this many customers are locked and assigned at a time.
 const claimBatch = 500
 
-// claimRounds bounds the batches of one claim: every round ends the wait of every customer it locks, so
-// it stops long before unless a company holds more waiting customers of one member than this allows.
-const claimRounds = 1000
-
 // ClaimOwnersCommand asks to give the customers waiting on their owner to Members, who just joined the
 // company or changed their keys (Identity's member events).
 type ClaimOwnersCommand struct {
@@ -71,8 +67,8 @@ func NewClaimOwnersHandler(uow pg.TenantUnitOfWork, waits crmlead.OwnerWaits, ow
 // Handle gives every customer of the company waiting on a key one of the members holds to the member the
 // company's directory names for it. The members' keys only find the customers; who gets each is decided
 // once it is locked ([ClaimOwnersHandler.claim]), so the email's holder wins whichever member's event
-// asked, and a member who left meanwhile is given nothing. It stops when a round finds fewer than a batch,
-// or settles none of what it found (a customer whose key names nobody now keeps waiting).
+// asked, and a member who left meanwhile is given nothing. It walks every waiting customer once, by id: one
+// whose key names nobody now keeps waiting and is passed over.
 func (h ClaimOwnersHandler) Handle(ctx context.Context, cmd ClaimOwnersCommand) (ClaimOwnersResult, error) {
 	out := ClaimOwnersResult{Claimed: map[string][]crmlead.ID{}}
 	if len(cmd.Members) == 0 {
@@ -95,14 +91,15 @@ func (h ClaimOwnersHandler) Handle(ctx context.Context, cmd ClaimOwnersCommand) 
 		return out, nil
 	}
 	batch := h.newBatchID().String()
-	for range claimRounds {
+	var after crmlead.ID
+	for {
 		var (
 			ids   []crmlead.ID
 			round claimRound
 		)
 		err := h.uow.WithinTenantTx(ctx, tenancy.ID(cmd.TenantID), func(ctx context.Context) error {
 			var err error
-			if ids, err = h.waits.ListIDsByPendingOwners(ctx, cmd.TenantID, keys, claimBatch); err != nil || len(ids) == 0 {
+			if ids, err = h.waits.ListIDsByPendingOwners(ctx, cmd.TenantID, keys, after, claimBatch); err != nil || len(ids) == 0 {
 				return err
 			}
 			round, err = h.claim(ctx, cmd.TenantID, ids, batch)
@@ -112,11 +109,11 @@ func (h ClaimOwnersHandler) Handle(ctx context.Context, cmd ClaimOwnersCommand) 
 			return out, fmt.Errorf("claim owners: %w", err)
 		}
 		out.add(round.assigned)
-		if len(ids) < claimBatch || round.settled == 0 {
+		if len(ids) < claimBatch {
 			return out, nil
 		}
+		after = ids[len(ids)-1]
 	}
-	return out, nil
 }
 
 // ClaimWaiting gives the customers among LeadIDs still waiting on a key some current member holds to that
@@ -139,11 +136,9 @@ func (h ClaimOwnersHandler) ClaimWaiting(ctx context.Context, cmd ClaimWaitingCo
 	return out, nil
 }
 
-// claimRound is what one claim transaction did: the customers each member was given, and how many
-// customers it settled (given, or only ended the wait of one someone owned already).
+// claimRound is what one claim transaction did: the customers each member was given.
 type claimRound struct {
 	assigned map[string][]crmlead.ID
-	settled  int
 }
 
 // add merges a committed round into the result (never a round whose transaction may yet roll back).
@@ -190,7 +185,6 @@ func (h ClaimOwnersHandler) claim(ctx context.Context, tenantID tenancy.ID, ids 
 		if err != nil || !changed {
 			return changed, err
 		}
-		round.settled++
 		if owned {
 			return true, nil
 		}

@@ -100,9 +100,9 @@ func (s OwnerKeySet) IsEmpty() bool { return len(s.Mobiles) == 0 && len(s.Emails
 // OwnerWaits finds and settles the imported customers waiting on their owner (lane OW). It is apart from
 // [Repository] because only the owner relink asks it. Every method joins the ambient unit of work.
 type OwnerWaits interface {
-	// ListIDsByPendingOwners answers the customers of tenantID waiting on one of keys, oldest first, at
-	// most limit of them.
-	ListIDsByPendingOwners(ctx context.Context, tenantID tenancy.ID, keys OwnerKeySet, limit int) ([]ID, error)
+	// ListIDsByPendingOwners answers the customers of tenantID waiting on one of keys, in id order,
+	// those after `after` ("" from the start), at most limit of them.
+	ListIDsByPendingOwners(ctx context.Context, tenantID tenancy.ID, keys OwnerKeySet, after ID, limit int) ([]ID, error)
 	// ListPendingOwners locks the customers of tenantID among ids that still wait on an owner (in id order)
 	// and answers the keys each waits on; a customer that waits on nobody is absent.
 	ListPendingOwners(ctx context.Context, tenantID tenancy.ID, ids []ID) (map[ID]OwnerKeys, error)
