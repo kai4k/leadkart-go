@@ -507,5 +507,5 @@ type LeadHistoryEventDto struct {
 type ListLeadHistoryResponse struct {
 	Events     []LeadHistoryEventDto `json:"events"`
 	HasMore    bool                  `json:"has_more"`
-	NextCursor string                `json:"next_cursor"` //nolint:tagliatelle // the API names it so
+	NextCursor string                `json:"next_cursor,omitzero"`
 }

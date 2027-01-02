@@ -18,9 +18,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
+	"gopkg.in/yaml.v3"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -242,11 +244,37 @@ func TestCrmWrites_NULInTextIs422WithAFieldCode(t *testing.T) {
 	}
 }
 
-// The API description requires next_cursor on a lead's history: leaving it out of the last page broke the screen.
-func TestListLeadHistoryResponse_LastPageCarriesAnEmptyNextCursor(t *testing.T) {
+// The web refuses a response that lacks a field the API description requires, which left every lead's
+// history unreadable: a history row and a last page may only require what is always sent.
+func TestLeadHistoryResponse_SendsEveryFieldTheDescriptionRequires(t *testing.T) {
 	t.Parallel()
-	b, err := json.Marshal(ListLeadHistoryResponse{Events: []LeadHistoryEventDto{}})
-	if err != nil || !strings.Contains(string(b), `"next_cursor":""`) {
-		t.Fatalf("%s (%v), want an empty next_cursor", b, err)
+	raw, err := os.ReadFile("../../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Required []string `yaml:"required"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for schema, emptiest := range map[string]any{
+		"LeadHistoryEventDto":     LeadHistoryEventDto{},
+		"ListLeadHistoryResponse": ListLeadHistoryResponse{Events: []LeadHistoryEventDto{}},
+	} {
+		b, err := json.Marshal(emptiest)
+		var sent map[string]any
+		if err != nil || json.Unmarshal(b, &sent) != nil {
+			t.Fatalf("%s: %v", schema, err)
+		}
+		for _, field := range doc.Components.Schemas[schema].Required {
+			if _, ok := sent[field]; !ok {
+				t.Errorf("%s requires %q, which an answer may leave out", schema, field)
+			}
+		}
 	}
 }
