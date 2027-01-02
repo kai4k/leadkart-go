@@ -25224,8 +25224,10 @@ components:
         parent_id: { type: string, format: uuid, description: "The record to open where the hit has no page of its own: an invoice's order, a batch's product" }
     SearchResponse:
       type: object
-      required: [persons, tenants, has_partial]
+      required: [persons, tenants, has_partial, persons_has_more, tenants_has_more]
       properties:
+        persons_has_more: { type: boolean, description: 'More persons matched than `limit` returns; narrow the query.' }
+        tenants_has_more: { type: boolean, description: 'More companies matched than `limit` returns; narrow the query.' }
         persons:
           type: array
           items: { $ref: '#/components/schemas/SearchPersonHit' }
