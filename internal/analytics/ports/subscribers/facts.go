@@ -12,6 +12,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/analytics/app/command"
 	"github.com/leadkart/leadkart-go/internal/analytics/domain/activity"
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	crmevents "github.com/leadkart/leadkart-go/internal/crm/integrationevents"
@@ -213,11 +215,13 @@ func (s *FactsSubscriber) CreditNoteIssued(ctx context.Context, e *ordersevents.
 
 // ReceiptRecorded records money received, on the day it was received.
 func (s *FactsSubscriber) ReceiptRecorded(ctx context.Context, e *ordersevents.ReceiptRecordedV2) error {
-	when := e.OccurredAtUTC
-	if day, err := time.Parse(time.DateOnly, e.ReceivedOn); err == nil {
-		when = day.Add(12 * time.Hour) // noon UTC is that date at any Indian offset
+	day, err := time.Parse(time.DateOnly, e.ReceivedOn)
+	if err != nil {
+		return messaging.NonRetryable(fmt.Errorf("analytics: receipt %s received_on: %w", e.ReceiptID, err))
 	}
-	f := activity.Fact{Kind: activity.KindReceipt, Key: e.ReceiptID, At: when,
+	// A receipt has a date and no time: it counts at noon of that day in the company's zone.
+	at := expiry.DayStart(day, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes).Add(12 * time.Hour)
+	f := activity.Fact{Kind: activity.KindReceipt, Key: e.ReceiptID, At: at,
 		MemberID: e.ByMembershipID, RefID: e.OrderID, PartyID: e.CustomerLeadID, Amount: e.AmountPaise}
 	if e.FromOrderID != "" {
 		f.Detail = activity.DetailTransfer

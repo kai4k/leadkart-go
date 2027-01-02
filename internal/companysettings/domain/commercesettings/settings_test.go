@@ -350,9 +350,13 @@ func TestAddGSTRate_ConfirmationDateCannotBeInTheFuture(t *testing.T) {
 	if fe := commercepolicy.Fields(s.AddGSTRate(in)); fe["confirmed_on"][0] != commercesettings.CodeInFuture {
 		t.Fatalf("fe = %v", fe)
 	}
-	in.ConfirmedOn = "2026-11-02" // tomorrow UTC: today in IST, allowed
+	in.ConfirmedOn = "2026-11-02" // tomorrow in the company's zone
+	if fe := commercepolicy.Fields(s.AddGSTRate(in)); len(fe["confirmed_on"]) == 0 {
+		t.Fatalf("tomorrow must be refused, fe = %v", fe)
+	}
+	in.Now = time.Date(2026, 11, 1, 20, 0, 0, 0, time.UTC) // 01:30 on the 2nd for the company
 	if err := s.AddGSTRate(in); err != nil {
-		t.Fatalf("a date that is today somewhere ahead of UTC: %v", err)
+		t.Fatalf("the company's today: %v", err)
 	}
 }
 

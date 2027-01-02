@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -74,9 +75,6 @@ func (l *CrmLead) MergedAt() time.Time { return l.mergedAt }
 // conversionUndoDays is how many company days after the conversion it can still be undone.
 const conversionUndoDays = 7
 
-// shortcut: India Standard Time for every company; read the company's commerce policy offset when one outside India is onboarded.
-const companyOffsetMinutes = 330
-
 // The refusals of an undo, and why the books kept the customer.
 var (
 	ErrNotConverted          = errs.New(errs.KindConflict, "crm_lead", "lead is not converted")
@@ -99,7 +97,8 @@ func (l *CrmLead) RequestConversionUndo(by string, now time.Time) error {
 	if now.IsZero() {
 		return fmt.Errorf("%w: now required", ErrInvalid)
 	}
-	age := expiry.BusinessDay(now, companyOffsetMinutes).Sub(expiry.BusinessDay(l.convertedAt, companyOffsetMinutes))
+	off := commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes
+	age := expiry.BusinessDay(now, off).Sub(expiry.BusinessDay(l.convertedAt, off))
 	if age > conversionUndoDays*24*time.Hour {
 		return ErrConversionTooOld
 	}
