@@ -681,7 +681,7 @@ func (q *Queries) SetPendingRemindersResponsible(ctx context.Context, arg SetPen
 }
 
 const updateReminderState = `-- name: UpdateReminderState :exec
-UPDATE crm.reminders
+UPDATE crm.reminders AS r
 SET    state                       = $2,
        sent_at                     = $3,
        marked_sent_by_membership_id = $4,
@@ -691,11 +691,15 @@ SET    state                       = $2,
        assigned_to_membership_id   = $8,
        responsible_membership_id   = $9,
        lead_id                     = $13::uuid,
+       lead_owner_membership_id    = CASE WHEN r.lead_id = $13::uuid THEN r.lead_owner_membership_id
+                                          ELSE (SELECT l.assignee_membership_id FROM crm.crm_leads l
+                                                WHERE l.tenant_id = $14 AND l.id = $13::uuid)
+                                     END,
        due_at                      = $10,
        notes                       = $11,
        due_notified_at             = $12
 WHERE  tenant_id = $14
-  AND  id = $1
+  AND  r.id = $1
 `
 
 type UpdateReminderStateParams struct {
@@ -718,7 +722,8 @@ type UpdateReminderStateParams struct {
 // Rewrites the mutable columns: the lifecycle, the assignee (a pending
 // reminder follows its lead to the lead's new assignee, ADR 0076 W7), and what a
 // reschedule changes: the due time, the note and the due notice.
-// A merge of two leads also moves lead_id. tenant_id + created_by + source_call_log_id + type + created_at
+// A merge of two leads also moves lead_id, and with it lead_owner_membership_id becomes the new lead's owner (no
+// assignment event would ever say so). tenant_id + created_by + source_call_log_id + type + created_at
 // are aggregate-immutable — this query
 // intentionally does NOT write them.
 func (q *Queries) UpdateReminderState(ctx context.Context, arg UpdateReminderStateParams) error {

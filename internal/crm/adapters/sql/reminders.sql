@@ -62,10 +62,11 @@ FOR UPDATE;
 -- Rewrites the mutable columns: the lifecycle, the assignee (a pending
 -- reminder follows its lead to the lead's new assignee, ADR 0076 W7), and what a
 -- reschedule changes: the due time, the note and the due notice.
--- A merge of two leads also moves lead_id. tenant_id + created_by + source_call_log_id + type + created_at
+-- A merge of two leads also moves lead_id, and with it lead_owner_membership_id becomes the new lead's owner (no
+-- assignment event would ever say so). tenant_id + created_by + source_call_log_id + type + created_at
 -- are aggregate-immutable — this query
 -- intentionally does NOT write them.
-UPDATE crm.reminders
+UPDATE crm.reminders AS r
 SET    state                       = $2,
        sent_at                     = $3,
        marked_sent_by_membership_id = $4,
@@ -75,11 +76,15 @@ SET    state                       = $2,
        assigned_to_membership_id   = $8,
        responsible_membership_id   = $9,
        lead_id                     = sqlc.arg('lead_id')::uuid,
+       lead_owner_membership_id    = CASE WHEN r.lead_id = sqlc.arg('lead_id')::uuid THEN r.lead_owner_membership_id
+                                          ELSE (SELECT l.assignee_membership_id FROM crm.crm_leads l
+                                                WHERE l.tenant_id = sqlc.arg('tenant_id') AND l.id = sqlc.arg('lead_id')::uuid)
+                                     END,
        due_at                      = $10,
        notes                       = $11,
        due_notified_at             = $12
 WHERE  tenant_id = sqlc.arg('tenant_id')
-  AND  id = $1;
+  AND  r.id = $1;
 
 -- name: ListPendingReminderHolders :many
 -- Cross-tenant, for the custody sweep (ADR 0076 L4) under TxScopePlatform: every distinct
