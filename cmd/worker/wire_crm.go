@@ -36,7 +36,8 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 	if err := river.AddWorkerSafely(workers, crmjobs.NewMatureLeadScanWorker(
 		crmMatureScanner,
 		bridges.NewCrmLastOrders(ordersquery.NewLastOrderDatesHandler(ordersadapters.NewLastOrderDatesReader(pool, tx))),
-		crmCreateReminder, logger, time.Now,
+		crmCreateReminder, crmcommand.NewRepeatReminderHandler(crmReminders, time.Now),
+		bridges.NewCompanyAlertRecipients(tx), logger, time.Now,
 	).WithCustody(reminderTree)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register crm mature-lead scan worker: %w", err)
 	}

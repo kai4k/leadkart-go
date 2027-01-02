@@ -7,7 +7,8 @@
 //     a caller records callback_window_start_at on the call log
 //     ("contact was busy, call again at X").
 //   - [TypeMatureLead] — auto-created daily by [MatureLeadScan] (BRD §4.7)
-//     for converted leads with no reorder activity in the last 3 months.
+//     for converted leads with no order for the company's mature-lead days, and made due again each further
+//     interval.
 //   - [TypeManual]     — created via the HTTP surface by the assigned
 //     sales executive or their manager.
 //
@@ -169,7 +170,7 @@ func NewCallbackReminder(
 
 // NewMatureLeadReminder is the daily-scan factory used by the
 // MatureLeadScan river job (BRD §4.7) for converted leads with no
-// reorder activity in the configured window.
+// order in the company's mature-lead days.
 //
 // `createdBy` is empty — these are system-created reminders. The
 // assigned-to membership is the lead's current assignee.
@@ -573,6 +574,21 @@ func (r *Reminder) MarkDueNotified(now time.Time) bool {
 		AssignedTo: r.assignedToMembershipID, Responsible: r.responsibleMembershipID, Type: r.rtype, DueAt: r.dueAt, At: now.UTC(),
 	})
 	return true
+}
+
+// Repeat makes a PENDING reminder due again at now, so its due notice is raised once more. standIn is as for
+// [Reminder.StandInFor]. A sent or cancelled reminder returns [ErrConflict].
+func (r *Reminder) Repeat(notes, standIn string, now time.Time) error {
+	if err := textlimit.Chars("notes", notes, notesMaxLen); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if err := r.StandInFor(standIn); err != nil {
+		return err
+	}
+	r.notes = notes
+	r.dueAt = now.UTC()
+	r.dueNotifiedAt = time.Time{}
+	return nil
 }
 
 // requirePending refuses a change to a sent or cancelled reminder: history stays as it was.

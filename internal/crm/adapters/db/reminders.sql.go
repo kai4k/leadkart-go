@@ -316,17 +316,16 @@ func (q *Queries) ListClosedRemindersPageByLead(ctx context.Context, arg ListClo
 const listConvertedLeadsForMatureScanAllTenants = `-- name: ListConvertedLeadsForMatureScanAllTenants :many
 SELECT l.id, l.tenant_id, l.assignee_membership_id, l.contact_name, l.converted_at,
        COALESCE(s.mature_after_days, $1::int)::int AS mature_after_days,
-       (SELECT max(r.created_at) FROM crm.reminders r
-        WHERE r.tenant_id = l.tenant_id AND r.lead_id = l.id AND r.type = 'mature_lead')::timestamptz AS last_raised_at
+       (SELECT max(r.due_at) FROM crm.reminders r
+        WHERE r.tenant_id = l.tenant_id AND r.lead_id = l.id AND r.type = 'mature_lead')::timestamptz AS last_raised_at,
+       COALESCE((SELECT p.id::text FROM crm.reminders p
+                 WHERE p.tenant_id = l.tenant_id AND p.lead_id = l.id
+                   AND p.type = 'mature_lead' AND p.state = 'pending'), '')::text AS pending_reminder_id
 FROM   crm.crm_leads l
 LEFT   JOIN crm.lead_settings s ON s.tenant_id = l.tenant_id
 WHERE  l.stage       = 'converted'
   AND  l.converted_at IS NOT NULL
   AND  l.converted_at < $2::timestamptz - make_interval(days => COALESCE(s.mature_after_days, $1::int))
-  AND  l.assignee_membership_id IS NOT NULL
-  AND  NOT EXISTS (SELECT 1 FROM crm.reminders r
-                   WHERE r.tenant_id = l.tenant_id AND r.lead_id = l.id
-                     AND r.type = 'mature_lead' AND r.state = 'pending')
   AND  (l.tenant_id, l.converted_at, l.id) > ($3::uuid, $4::timestamptz, $5::uuid)
 ORDER  BY l.tenant_id, l.converted_at ASC, l.id ASC
 LIMIT  $6
@@ -349,17 +348,18 @@ type ListConvertedLeadsForMatureScanAllTenantsRow struct {
 	ConvertedAt          pgtype.Timestamptz
 	MatureAfterDays      int32
 	LastRaisedAt         pgtype.Timestamptz
+	PendingReminderID    string
 }
 
 // Cross-tenant variant for the daily scan running under TxScopePlatform.
-// Returns (tenant_id, lead_id, assignee, contact_name, converted_at, mature_after_days, last_raised_at)
-// for every converted lead older than its company's mature days. The river worker
-// runs once per day for the whole installation; using a single
-// platform-scoped query avoids a per-tenant tx round-trip when most
-// tenants have no qualifying leads.
-// A pending reorder reminder excludes the lead. last_raised_at (settled ones) lets the worker, which asks
-// Orders for the last order, raise one reminder per quiet spell. The caller pages by the
-// last row it read (tenant, converted_at, id), so one run reaches every candidate.
+// Returns (tenant_id, lead_id, assignee, contact_name, converted_at, mature_after_days, last_raised_at,
+// pending_reminder_id) for every converted lead older than its company's mature days, with or without an
+// assignee. The river worker runs once per day for the whole installation; using a single platform-scoped
+// query avoids a per-tenant tx round-trip when most tenants have no qualifying leads.
+// last_raised_at is when the latest reorder reminder last became due and pending_reminder_id the one still
+// open, so the worker, which asks Orders for the last order, reminds once per interval and repeats an
+// unsettled one. The caller pages by the last row it read (tenant, converted_at, id), so one run reaches
+// every candidate.
 func (q *Queries) ListConvertedLeadsForMatureScanAllTenants(ctx context.Context, arg ListConvertedLeadsForMatureScanAllTenantsParams) ([]ListConvertedLeadsForMatureScanAllTenantsRow, error) {
 	rows, err := q.db.Query(ctx, listConvertedLeadsForMatureScanAllTenants,
 		arg.DefaultDays,
@@ -384,6 +384,7 @@ func (q *Queries) ListConvertedLeadsForMatureScanAllTenants(ctx context.Context,
 			&i.ConvertedAt,
 			&i.MatureAfterDays,
 			&i.LastRaisedAt,
+			&i.PendingReminderID,
 		); err != nil {
 			return nil, err
 		}

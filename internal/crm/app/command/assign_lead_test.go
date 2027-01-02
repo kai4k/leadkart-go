@@ -290,6 +290,33 @@ func TestAssignLead_PendingRemindersFollowTheLead(t *testing.T) {
 	}
 }
 
+// A reorder reminder of a customer nobody owned follows the customer to the first owner.
+func TestAssignLead_TheReorderReminderFollowsAPoolCustomerToItsFirstOwner(t *testing.T) {
+	t.Parallel()
+	leads := newFakeLeads()
+	reminders := newFakeReminders()
+	id := seedLead(t, leads)
+	rid := newTestReminderID()
+	rem, err := reminder.NewMatureLeadReminder(rid, testTenantID, id, memActor, fixedTime(), "reorder follow-up", fixedTime())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reminders.Add(t.Context(), rem); err != nil {
+		t.Fatal(err)
+	}
+	h := command.NewAssignLeadHandler(leads, newFakeHistory(), reminders, fakeUoW{}, everyoneActive{}, fixedTime, newTestHistoryID)
+	if _, err := h.Handle(t.Context(), command.AssignLeadCommand{TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memHeir, AssignedByMembershipID: memActor, Scope: scopeAll}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := reminders.GetByID(t.Context(), testTenantID, rid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AssignedToMembershipID() != memHeir {
+		t.Fatalf("assignee %q, want the new owner", got.AssignedToMembershipID())
+	}
+}
+
 // staleListReminders serves the reminder list from a snapshot taken at the first call, as the
 // adapter did when it listed on a second connection that could not see the transaction's own
 // uncommitted moves. A loop that restarts from the first page on every pass would see the same
@@ -345,6 +372,7 @@ func TestAssignLead_MovesMoreRemindersThanOnePage(t *testing.T) {
 	if _, err := h.Handle(t.Context(), command.AssignLeadCommand{TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memLeaver, AssignedByMembershipID: memActor, Scope: scopeAll}); err != nil {
 		t.Fatal(err)
 	}
+	*reminders = staleListReminders{FakeRepository: fake} // count only the hand-over's list calls
 	create := command.NewCreateReminderHandler(leads, fake, crmleadtest.InlineTenantUoW{}, fixedTime, newTestReminderID)
 	const total = 2*pagination.MaxPageSize + 50
 	for range total {

@@ -35,7 +35,7 @@ func newDueSub(repo *notificationtest.FakeRepository, active ...memberid.ID) *su
 	for _, a := range active {
 		m.active[a] = true
 	}
-	return subscribers.NewReminderDueSubscriber(newCreate(repo, func() time.Time { return alertNow }), m, fakeOffset{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return subscribers.NewReminderDueSubscriber(newCreate(repo, func() time.Time { return alertNow }), m, fakeReorder(nil), fakeOffset{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 func due(tid, lead uuid.UUID, assigned, responsible memberid.ID, at time.Time) *crmevents.CrmReminderDueV1 {
@@ -88,7 +88,7 @@ func TestReminderDue_OneNoticePerDueTimeWhateverIsDeliveredTwice(t *testing.T) {
 	m := memberid.ID(ids.NewV7().String())
 	repo := notificationtest.NewFakeRepository()
 	clock := alertNow
-	sub := subscribers.NewReminderDueSubscriber(newCreate(repo, func() time.Time { return clock }), fakeMembers{active: map[memberid.ID]bool{m: true}}, fakeOffset{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sub := subscribers.NewReminderDueSubscriber(newCreate(repo, func() time.Time { return clock }), fakeMembers{active: map[memberid.ID]bool{m: true}}, fakeReorder(nil), fakeOffset{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	first := due(tid, lead, m, "", alertNow)
 	require.NoError(t, sub.Handle(t.Context(), first))
 	require.NoError(t, sub.Handle(t.Context(), first))
@@ -159,7 +159,34 @@ func TestReminderDue_TheNoticeNamesTheKindAndTheCompanysTime(t *testing.T) {
 
 	west := -300 // a company west of UTC: the day before
 	repo := notificationtest.NewFakeRepository()
-	sub := subscribers.NewReminderDueSubscriber(newCreate(repo, func() time.Time { return alertNow }), fakeMembers{active: map[memberid.ID]bool{m: true}}, fakeOffset{minutes: &west}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sub := subscribers.NewReminderDueSubscriber(newCreate(repo, func() time.Time { return alertNow }), fakeMembers{active: map[memberid.ID]bool{m: true}}, fakeReorder(nil), fakeOffset{minutes: &west}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	require.NoError(t, sub.Handle(t.Context(), due(tid, lead, m, "", time.Date(2026, 12, 18, 2, 0, 0, 0, time.UTC))))
 	require.Equal(t, "Follow-up due 17 Dec, 21:00 (UTC-05:00).", inbox(t, repo, tid, m)[0].Body())
+}
+
+// fakeReorder answers its members; a nil one answers the reminder's assignee alone.
+type fakeReorder []memberid.ID
+
+func (f fakeReorder) ReorderRecipients(_ context.Context, _ tenancy.ID, _ string, assignee, _ memberid.ID) ([]memberid.ID, error) {
+	if f == nil {
+		return []memberid.ID{assignee}, nil
+	}
+	return f, nil
+}
+
+func TestReminderDue_AReorderFollowUpTellsEveryResolvedActiveMember(t *testing.T) {
+	t.Parallel()
+	tid, lead := uuid.New(), uuid.New()
+	assignee, manager, gone := memberid.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
+	repo := notificationtest.NewFakeRepository()
+	sub := subscribers.NewReminderDueSubscriber(newCreate(repo, func() time.Time { return alertNow }),
+		fakeMembers{active: map[memberid.ID]bool{assignee: true, manager: true}}, fakeReorder{assignee, manager, gone}, fakeOffset{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	evt := due(tid, lead, assignee, "", alertNow)
+	evt.Type = "mature_lead"
+
+	require.NoError(t, sub.Handle(t.Context(), evt))
+
+	require.Len(t, inbox(t, repo, tid, assignee), 1)
+	require.Len(t, inbox(t, repo, tid, manager), 1)
+	require.Empty(t, inbox(t, repo, tid, gone))
 }

@@ -9,6 +9,11 @@ Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/
 - Public, no token, rate limited: `GET /api/v1/crm/web-forms/{formKey}`, `POST .../enquiries` (consent required). The BFF must forward the client IP or all visitors share one limit. `GET /api/v1/crm/web-enquiries` lists what arrived.
 - `/api/v1/crm/campaigns` (create, list, read with results, add up to 200 leads, list leads, close). Gate `crm.campaigns.manage` and `crm.leads.read_all`; 409 `campaign_closed`. Nothing is sent to anyone. A repeated create makes a second campaign: disable the button while it is in flight.
 
+## Reorder follow-up reminders (`mature_lead`)
+
+- Due and notified on the day it is raised: `lead-settings.mature_after_days` (default 30) without an order. While there is still no order it is made due again every such interval (same reminder, new `due_at`, a new notice).
+- The notice goes to the lead's assignee and their manager (while the assignee has left, to the stand-in). A customer with no assignee: the reminder is given to a member who distributes leads, every distributor is notified, and it follows the lead to its first assignee.
+
 ## Block (recall) a batch (PBI-95)
 
 - `POST /api/v1/inventory/batches/{batchId}/block` (gate `inventory.stock.block`) and `.../unblock` (gate `inventory.stock.unblock`), body `{reason}` (1-500), `X-Command-Id`. `200` the batch; `409 batch_blocked` / `batch_not_blocked` / `concurrency_conflict`; `422 validation_failed`.

@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadsettings"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
 
 // MatureLeadScannerPG is the pgx/sqlc-backed implementation of
@@ -81,6 +82,7 @@ func (s *MatureLeadScannerPG) MatureLeads(ctx context.Context, now time.Time, af
 				ConvertedAt:            pgconv.TimeFromPg(row.ConvertedAt),
 				MatureAfterDays:        int(row.MatureAfterDays),
 				LastRaisedAt:           pgconv.TimeFromPg(row.LastRaisedAt),
+				PendingReminderID:      reminder.ID(row.PendingReminderID),
 			})
 		}
 		return nil
