@@ -55,6 +55,13 @@ ALTER TABLE orders.customer_accounts
 ALTER TABLE orders.customer_account_history
     ADD COLUMN IF NOT EXISTS price_tier text NOT NULL DEFAULT 'ptr' CHECK (price_tier IN ('ptr','pts'));
 
+DROP TRIGGER IF EXISTS row_history ON orders.price_lists;
+CREATE TRIGGER row_history AFTER INSERT OR UPDATE OR DELETE ON orders.price_lists
+    FOR EACH ROW EXECUTE FUNCTION common.record_row_history('tenant_id,id', 'tenant_id', '');
+DROP TRIGGER IF EXISTS row_history ON orders.price_list_items;
+CREATE TRIGGER row_history AFTER INSERT OR UPDATE OR DELETE ON orders.price_list_items
+    FOR EACH ROW EXECUTE FUNCTION common.record_row_history('tenant_id,price_list_id,product_id', 'tenant_id', '');
+
 ALTER TABLE orders.price_lists ENABLE ROW LEVEL SECURITY;
 ALTER TABLE orders.price_lists FORCE ROW LEVEL SECURITY;
 ALTER TABLE orders.price_list_items ENABLE ROW LEVEL SECURITY;

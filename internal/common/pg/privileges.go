@@ -54,6 +54,7 @@ var privilegeRevokingMigrations = []string{
 	"20261231900507_identity_employee_documents_kept.sql",
 	"20261231901002_common_stored_files_kept.sql",
 	"20270102000108_common_row_history_kept.sql",
+	"20270106100001_orders_price_lists.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
