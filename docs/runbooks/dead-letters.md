@@ -492,7 +492,7 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `purchase.job_work_return_due.v1`, tells the job-work readers a challan's inputs are due back or overdue.
 - **Missed:** one notice. The scan raises the due-soon and the overdue alert once each per challan, so it does not repeat.
-- **Check:** `SELECT number_seq, status, challan_date, challan_date + 365 AS return_due_on FROM purchase.jobwork_challans WHERE tenant_id = '<tenant>' AND id = '<challan_id>';`
+- **Check:** `SELECT number_seq, status, challan_date, (challan_date + interval '1 year')::date AS return_due_on FROM purchase.jobwork_challans WHERE tenant_id = '<tenant>' AND id = '<challan_id>';`
 - **Remedy:** none if the challan is closed, or if the missed notice was due-soon (the overdue one still comes). For a missed overdue notice on an open challan, pass the number and date to the company.
 - **Tell:** the company's admin, only for a missed overdue notice.
 

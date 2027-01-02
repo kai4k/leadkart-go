@@ -298,10 +298,10 @@ func TestListChallans_ReturnDue(t *testing.T) {
 	require.NoError(t, list(""))
 	require.NoError(t, list("soon"))
 	require.NoError(t, list("overdue"))
-	lastDue := today.AddDate(0, 0, -365) // sent on this day, the inputs are due back today
+	lastDue := today.AddDate(-1, 0, 0) // sent on this day, the inputs are due back today
 	require.Equal(t, []query.ChallanFilter{
 		{},
-		{OpenOnly: true, SentAfter: lastDue, SentBy: lastDue.AddDate(0, 0, 30)},
+		{OpenOnly: true, SentAfter: lastDue, SentBy: today.AddDate(0, 0, 30).AddDate(-1, 0, 0)},
 		{OpenOnly: true, SentBy: lastDue},
 	}, asked)
 }

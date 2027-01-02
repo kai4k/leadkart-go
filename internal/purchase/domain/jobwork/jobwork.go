@@ -40,8 +40,18 @@ const (
 	MaxReceipts = 200
 )
 
-// ReturnWindowDays is the time a job worker has to return inputs (CGST Act s.143(1)): one year.
-const ReturnWindowDays = 365
+// ReturnDueOn is the date inputs sent on sent are due back: one calendar year later (CGST Act s.143(1)).
+func ReturnDueOn(sent time.Time) time.Time { return sent.AddDate(1, 0, 0) }
+
+// LastSentDueBy is the latest challan date whose inputs are due back on or before on.
+func LastSentDueBy(on time.Time) time.Time {
+	sent := on.AddDate(-1, 0, 0)
+	// from a 29 February the subtraction lands on 1 March, which is due a day after on
+	if ReturnDueOn(sent).After(on) {
+		return sent.AddDate(0, 0, -1)
+	}
+	return sent
+}
 
 // ReturnDueSoonDays is how far ahead job-work inputs due back are announced and listed as due soon.
 const ReturnDueSoonDays = 30
@@ -385,7 +395,7 @@ func (c *Challan) JobWorkerID() string { return c.jobWorkerID }
 func (c *Challan) ChallanDate() time.Time { return c.challanDate }
 
 // ReturnDueOn is the date the inputs are due back (CGST Act s.143).
-func (c *Challan) ReturnDueOn() time.Time { return c.challanDate.AddDate(0, 0, ReturnWindowDays) }
+func (c *Challan) ReturnDueOn() time.Time { return ReturnDueOn(c.challanDate) }
 
 // Purpose returns the free-text purpose.
 func (c *Challan) Purpose() string { return c.purpose }
