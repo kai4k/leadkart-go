@@ -31323,7 +31323,7 @@ components:
           type: array
           items:
             type: object
-            required: [job_worker_id, job_worker_name, material_id, description, uqc, qty_sent, qty_returned, qty_consumed, balance]
+            required: [job_worker_id, job_worker_name, material_id, description, uqc, qty_sent, qty_returned, qty_consumed, qty_lost, balance]
             properties:
               job_worker_id: { type: string, format: uuid }
               job_worker_name: { type: string }
@@ -31333,6 +31333,7 @@ components:
               qty_sent: { type: integer, format: int64 }
               qty_returned: { type: integer, format: int64 }
               qty_consumed: { type: integer, format: int64 }
+              qty_lost: { type: integer, format: int64 }
               balance: { type: integer, format: int64 }
               oldest_challan_date: { type: string, format: date }
 
