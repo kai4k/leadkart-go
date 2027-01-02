@@ -63,13 +63,18 @@ var commandIDRoutes = []string{
 	"POST /api/v1/purchase/credit-applications/{applicationId}/reversals",
 	"POST /api/v1/purchase/goods-receipts",
 	"POST /api/v1/purchase/goods-receipts/{receiptId}/retry",
+	"POST /api/v1/purchase/goods-receipts/{receiptId}/abandonments",
 	"POST /api/v1/purchase/goods-receipts/{receiptId}/cancellations",
 	"POST /api/v1/purchase/goods-receipts/{receiptId}/cancellations/retry",
 	"POST /api/v1/purchase/debit-notes",
 	"POST /api/v1/purchase/debit-notes/{noteId}/credit-notes",
 	"POST /api/v1/purchase/debit-notes/{noteId}/retry",
+	"POST /api/v1/purchase/debit-notes/{noteId}/abandonments",
+	"POST /api/v1/purchase/debit-notes/{noteId}/cancellations",
 	"POST /api/v1/purchase/job-work-challans",
 	"POST /api/v1/purchase/job-work-challans/{challanId}/receipts",
+	"POST /api/v1/purchase/job-work-challans/{challanId}/cancellations",
+	"POST /api/v1/purchase/job-work-challans/{challanId}/receipts/{receiptId}/cancellations",
 	"POST /api/v1/purchase/materials/{materialId}/adjustments",
 }
 

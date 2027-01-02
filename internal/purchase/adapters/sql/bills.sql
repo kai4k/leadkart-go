@@ -449,11 +449,11 @@ debit_note_walk AS (
     FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT y.supplier_id, 'debit_note'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
-                    ((y.created_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('business_day_offset_minutes')::int))::date AS doc_date,
+                    y.note_date AS doc_date,
                     y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.debit_notes y
              WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id
-             AND    (y.status = 'issued' OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
+             AND    (y.status IN ('issued', 'cancelled') OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -462,18 +462,18 @@ debit_note_walk AS (
     FROM   debit_note_walk w
     CROSS  JOIN LATERAL (
              SELECT y.supplier_id, 'debit_note'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
-                    ((y.created_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('business_day_offset_minutes')::int))::date AS doc_date,
+                    y.note_date AS doc_date,
                     y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.debit_notes y
              WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id
-             AND    (y.status = 'issued' OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
+             AND    (y.status IN ('issued', 'cancelled') OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
              AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
     WHERE  w.n < sqlc.arg('row_limit')::integer
 )
 ,
--- a cancelled bill or payment stays in the ledger and is reversed on the day it was cancelled
+-- a cancelled bill, payment or debit note stays in the ledger and is reversed on the day it was cancelled
 bill_cancel_walk AS (
     SELECT x.*, 1 AS n
     FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
@@ -528,6 +528,33 @@ payment_cancel_walk AS (
     WHERE  w.n < sqlc.arg('row_limit')::integer
 )
 ,
+debit_note_cancel_walk AS (
+    SELECT x.*, 1 AS n
+    FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'debit_note_cancellation'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.cancelled_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('business_day_offset_minutes')::int))::date AS doc_date,
+                    0::bigint AS debit_paise, y.amount_paise AS credit_paise, y.cancelled_at AS created_at
+             FROM   purchase.debit_notes y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id AND y.status = 'cancelled'
+             AND    (y.cancelled_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.cancelled_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.*, w.n + 1
+    FROM   debit_note_cancel_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'debit_note_cancellation'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.cancelled_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('business_day_offset_minutes')::int))::date AS doc_date,
+                    0::bigint AS debit_paise, y.amount_paise AS credit_paise, y.cancelled_at AS created_at
+             FROM   purchase.debit_notes y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id AND y.status = 'cancelled'
+             AND    (y.cancelled_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.cancelled_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+,
 opening_walk AS (
     SELECT x.*, 1 AS n
     FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
@@ -564,6 +591,8 @@ SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise
     SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM bill_cancel_walk
     UNION ALL
     SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM payment_cancel_walk
+    UNION ALL
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM debit_note_cancel_walk
     UNION ALL
     SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM opening_walk
 ) AS ledger

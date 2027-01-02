@@ -2476,16 +2476,23 @@ type PurchaseDebitNote struct {
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID string
 	// pending (Inventory has not answered) | issued | failed; saga of design X4E §4.
-	Status         string
-	FailureCode    string
-	FailureBatchID string
-	FailedAt       pgtype.Timestamptz
-	RequestedAt    pgtype.Timestamptz
-	UnappliedPaise int64
-	RoundOffPaise  int64
-	OverBillPaise  int64
-	Seller         json.RawMessage
-	Supplier       json.RawMessage
+	Status                  string
+	FailureCode             string
+	FailureBatchID          string
+	FailedAt                pgtype.Timestamptz
+	RequestedAt             pgtype.Timestamptz
+	UnappliedPaise          int64
+	RoundOffPaise           int64
+	OverBillPaise           int64
+	Seller                  json.RawMessage
+	Supplier                json.RawMessage
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            string
+	CancelledByMembershipID pgtype.UUID
+	NoteDate                pgtype.Date
+	ReasonText              string
+	SupplierCreditDate      pgtype.Date
+	SupplierCreditPaise     *int64
 }
 
 type PurchaseDocumentCounter struct {
@@ -2557,22 +2564,25 @@ type PurchaseItemLastPurchase struct {
 }
 
 type PurchaseJobworkChallan struct {
-	ID                    string
-	TenantID              string
-	NumberSeq             int64
-	JobWorkerID           string
-	ChallanDate           pgtype.Date
-	Purpose               string
-	State                 string
-	Lines                 json.RawMessage
-	Receipts              json.RawMessage
-	TotalValuePaise       int64
-	Version               int64
-	CreatedAt             pgtype.Timestamptz
-	UpdatedAt             pgtype.Timestamptz
-	CreatedByMembershipID string
-	Seller                json.RawMessage
-	JobWorker             json.RawMessage
+	ID                      string
+	TenantID                string
+	NumberSeq               int64
+	JobWorkerID             string
+	ChallanDate             pgtype.Date
+	Purpose                 string
+	State                   string
+	Lines                   json.RawMessage
+	Receipts                json.RawMessage
+	TotalValuePaise         int64
+	Version                 int64
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+	CreatedByMembershipID   string
+	Seller                  json.RawMessage
+	JobWorker               json.RawMessage
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            string
+	CancelledByMembershipID pgtype.UUID
 }
 
 type PurchaseMaterial struct {

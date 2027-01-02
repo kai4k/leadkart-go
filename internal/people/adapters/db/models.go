@@ -2474,16 +2474,23 @@ type PurchaseDebitNote struct {
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 	// pending (Inventory has not answered) | issued | failed; saga of design X4E §4.
-	Status         string
-	FailureCode    string
-	FailureBatchID string
-	FailedAt       pgtype.Timestamptz
-	RequestedAt    pgtype.Timestamptz
-	UnappliedPaise int64
-	RoundOffPaise  int64
-	OverBillPaise  int64
-	Seller         []byte
-	Supplier       []byte
+	Status                  string
+	FailureCode             string
+	FailureBatchID          string
+	FailedAt                pgtype.Timestamptz
+	RequestedAt             pgtype.Timestamptz
+	UnappliedPaise          int64
+	RoundOffPaise           int64
+	OverBillPaise           int64
+	Seller                  []byte
+	Supplier                []byte
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            string
+	CancelledByMembershipID pgtype.UUID
+	NoteDate                pgtype.Date
+	ReasonText              string
+	SupplierCreditDate      pgtype.Date
+	SupplierCreditPaise     *int64
 }
 
 type PurchaseDocumentCounter struct {
@@ -2555,22 +2562,25 @@ type PurchaseItemLastPurchase struct {
 }
 
 type PurchaseJobworkChallan struct {
-	ID                    pgtype.UUID
-	TenantID              pgtype.UUID
-	NumberSeq             int64
-	JobWorkerID           pgtype.UUID
-	ChallanDate           pgtype.Date
-	Purpose               string
-	State                 string
-	Lines                 []byte
-	Receipts              []byte
-	TotalValuePaise       int64
-	Version               int64
-	CreatedAt             pgtype.Timestamptz
-	UpdatedAt             pgtype.Timestamptz
-	CreatedByMembershipID pgtype.UUID
-	Seller                []byte
-	JobWorker             []byte
+	ID                      pgtype.UUID
+	TenantID                pgtype.UUID
+	NumberSeq               int64
+	JobWorkerID             pgtype.UUID
+	ChallanDate             pgtype.Date
+	Purpose                 string
+	State                   string
+	Lines                   []byte
+	Receipts                []byte
+	TotalValuePaise         int64
+	Version                 int64
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+	CreatedByMembershipID   pgtype.UUID
+	Seller                  []byte
+	JobWorker               []byte
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            string
+	CancelledByMembershipID pgtype.UUID
 }
 
 type PurchaseMaterial struct {

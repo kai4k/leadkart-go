@@ -69,6 +69,8 @@ func TestFromDomainEvent_MapsEveryFactToItsTopic(t *testing.T) {
 		{debitnote.CreditNoteRecorded{NoteID: debitnote.ID(newID()), TenantID: tid, SupplierID: sup, At: at}, "purchase.credit_note_recorded.v1"},
 		{jobwork.Sent{ChallanID: jobwork.ID(newID()), TenantID: tid, JobWorkerID: sup, At: at}, "purchase.job_work_sent.v1"},
 		{jobwork.Received{ChallanID: jobwork.ID(newID()), TenantID: tid, JobWorkerID: sup, At: at}, "purchase.job_work_received.v1"},
+		{jobwork.Cancelled{ChallanID: jobwork.ID(newID()), TenantID: tid, JobWorkerID: sup, At: at}, "purchase.job_work_cancelled.v1"},
+		{jobwork.ReceiptCancelled{ChallanID: jobwork.ID(newID()), TenantID: tid, JobWorkerID: sup, At: at}, "purchase.job_work_receipt_cancelled.v1"},
 	} {
 		e, err := integrationevents.FromDomainEvent(tc.event)
 		require.NoError(t, err, tc.want)
@@ -269,6 +271,16 @@ func TestMapping_GoodsReceiptCancelEvents(t *testing.T) {
 			integrationevents.GoodsReceiptCancelRequestedV1{RequestID: uuid.MustParse(attempt), ReceiptID: uuid.MustParse(rid), Number: "GRN-0007",
 				Batches:               []integrationevents.ReversedBatch{{BatchID: uuid.MustParse(batch), Quantity: 5, CostPaise: 900}},
 				RequestedByMembership: uuid.MustParse(member), TenantIDClaim: uuid.MustParse(tid), OccurredAtUTC: at},
+		},
+		{
+			goodsreceipt.Abandoned{ReceiptID: goodsreceipt.ID(rid), TenantID: tenancy.ID(tid), RequestID: attempt, Cancel: true, RequestedBy: memberid.ID(member), At: at},
+			integrationevents.StockRequestAbandonedV1{RequestID: uuid.MustParse(attempt), Kind: "purchase_reversal", SourceID: uuid.MustParse(rid),
+				AbandonedByMembership: uuid.MustParse(member), TenantIDClaim: uuid.MustParse(tid), OccurredAtUTC: at},
+		},
+		{
+			goodsreceipt.Abandoned{ReceiptID: goodsreceipt.ID(rid), TenantID: tenancy.ID(tid), RequestID: rid, RequestedBy: memberid.ID(member), At: at},
+			integrationevents.StockRequestAbandonedV1{RequestID: uuid.MustParse(rid), Kind: "purchase_receipt", SourceID: uuid.MustParse(rid),
+				AbandonedByMembership: uuid.MustParse(member), TenantIDClaim: uuid.MustParse(tid), OccurredAtUTC: at},
 		},
 		{
 			goodsreceipt.Cancelled{ReceiptID: goodsreceipt.ID(rid), TenantID: tenancy.ID(tid), NumberSeq: 7, Reason: "wrong supplier",

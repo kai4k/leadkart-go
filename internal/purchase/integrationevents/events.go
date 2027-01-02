@@ -551,6 +551,50 @@ var (
 	_              = register(JobWorkReceivedV1{})
 )
 
+// JobWorkCancelledV1 — a job-work challan was cancelled. Wire alias `purchase.job_work_cancelled.v1`.
+type JobWorkCancelledV1 struct {
+	ChallanID     uuid.UUID `json:"challan_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	JobWorkerID   uuid.UUID `json:"job_worker_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (JobWorkCancelledV1) Topic() string { return "purchase.job_work_cancelled.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e JobWorkCancelledV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e JobWorkCancelledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = JobWorkCancelledV1{}
+	_              = register(JobWorkCancelledV1{})
+)
+
+// JobWorkReceiptCancelledV1 — a job worker's receipt was cancelled. Wire alias `purchase.job_work_receipt_cancelled.v1`.
+type JobWorkReceiptCancelledV1 struct {
+	ChallanID     uuid.UUID `json:"challan_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	JobWorkerID   uuid.UUID `json:"job_worker_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (JobWorkReceiptCancelledV1) Topic() string { return "purchase.job_work_receipt_cancelled.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e JobWorkReceiptCancelledV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e JobWorkReceiptCancelledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = JobWorkReceiptCancelledV1{}
+	_              = register(JobWorkReceiptCancelledV1{})
+)
+
 // SupplierPaidV1 — a supplier payment was recorded. Wire alias `purchase.supplier_paid.v1`.
 type SupplierPaidV1 struct {
 	PaymentID     uuid.UUID `json:"payment_id"`

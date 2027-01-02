@@ -227,6 +227,27 @@ func (g *GoodsReceipt) FailCancel(attemptID, code, batchID, batchNumber string, 
 	return true, nil
 }
 
+// Abandon gives up on the answer a pending receipt or a cancellation waits for. The request that is with
+// Inventory is settled by Inventory's answer alone: it refuses it as abandoned if it has not decided it. A
+// cancellation still at the materials step has asked Inventory nothing, so it ends here. Anything else is
+// [ErrNotPending].
+func (g *GoodsReceipt) Abandon(by memberid.ID, now time.Time) error {
+	ev := Abandoned{ReceiptID: g.id, TenantID: g.tenantID, RequestID: g.id.String(), RequestedBy: by, At: now.UTC()}
+	switch {
+	case g.status == StatusPending:
+	case g.status == StatusCancelling && g.cancel.Step == CancelStepStock:
+		ev.RequestID, ev.Cancel = g.cancel.AttemptID, true
+	case g.status == StatusCancelling:
+		_, err := g.FailCancel(g.cancel.AttemptID, string(FailureAbandoned), "", "", 0, now)
+		return err
+	default:
+		return fmt.Errorf("%w: it is %s", ErrNotPending, g.status)
+	}
+	g.version++
+	g.recordEvent(ev)
+	return nil
+}
+
 // ResendCancel sends the step in hand again under the same attempt, so the answering module replays its
 // decision rather than acting twice.
 func (g *GoodsReceipt) ResendCancel(now time.Time) error {

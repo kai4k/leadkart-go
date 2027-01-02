@@ -123,8 +123,8 @@ func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 		          now() - (g || ' minutes')::interval, gen_random_uuid(),
 		          CASE WHEN g % 50 = 7 THEN now() END, CASE WHEN g % 50 = 7 THEN 'entered twice' ELSE '' END, CASE WHEN g % 50 = 7 THEN gen_random_uuid() END
 		   FROM generate_series(1, 30000) g`,
-		`INSERT INTO purchase.debit_notes (seller, supplier, id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id, status, requested_at)
-		   SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, ` + supplier + `, 'short', '[]'::jsonb, 100, 100,
+		`INSERT INTO purchase.debit_notes (note_date, seller, supplier, id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id, status, requested_at)
+		   SELECT current_date - (g / 1440)::int, '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, ` + supplier + `, 'short', '[]'::jsonb, 100, 100,
 		          now() - (g || ' minutes')::interval, gen_random_uuid(), 'issued', now()
 		   FROM generate_series(1, 30000) g`,
 		`INSERT INTO purchase.jobwork_challans (seller, job_worker, id, tenant_id, number_seq, job_worker_id, challan_date, state, lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
@@ -593,11 +593,13 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 		          CASE WHEN g % 7 = 4 THEN ` + at + ` + interval '1 day' END, CASE WHEN g % 7 = 4 THEN 'entered twice' ELSE '' END, CASE WHEN g % 7 = 4 THEN gen_random_uuid() END
 		   FROM generate_series(1, 150) g`,
 		// every status: issued, pending against a bill, pending without one, failed (the statement keeps the first two)
-		`INSERT INTO purchase.debit_notes (seller, supplier, id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id,
-		        status, bill_id, failure_code, failed_at, requested_at)
-		   SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, 'short', '[]'::jsonb, 100, 100, ` + at + `, gen_random_uuid(),
-		          (ARRAY['issued','pending','pending','failed'])[1 + (g / 3) % 4], CASE WHEN (g / 3) % 4 = 1 THEN gen_random_uuid() END,
-		          CASE WHEN (g / 3) % 4 = 3 THEN 'stock' ELSE '' END, CASE WHEN (g / 3) % 4 = 3 THEN ` + at + ` END, ` + at + `
+		`INSERT INTO purchase.debit_notes (note_date, seller, supplier, id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id,
+		        status, bill_id, failure_code, failed_at, requested_at, cancelled_at, cancel_reason, cancelled_by_membership_id)
+		   SELECT current_date - (g / 1440)::int, '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, 'short', '[]'::jsonb, 100, 100, ` + at + `, gen_random_uuid(),
+		          CASE WHEN g % 7 = 0 AND (g / 3) % 4 = 0 THEN 'cancelled' ELSE (ARRAY['issued','pending','pending','failed'])[1 + (g / 3) % 4] END, CASE WHEN (g / 3) % 4 = 1 THEN gen_random_uuid() END,
+		          CASE WHEN (g / 3) % 4 = 3 THEN 'stock' ELSE '' END, CASE WHEN (g / 3) % 4 = 3 THEN ` + at + ` END, ` + at + `,
+		          CASE WHEN g % 7 = 0 AND (g / 3) % 4 = 0 THEN ` + at + ` + interval '1 day' END,
+		          CASE WHEN g % 7 = 0 AND (g / 3) % 4 = 0 THEN 'entered twice' ELSE '' END, CASE WHEN g % 7 = 0 AND (g / 3) % 4 = 0 THEN gen_random_uuid() END
 		   FROM generate_series(1, 150) g`,
 		// every status (received twice as often) and every billing
 		`INSERT INTO purchase.goods_receipts (id, tenant_id, number_seq, supplier_id, supplier_ref, received_on, billing, lines, version, created_at, created_by_membership_id,
@@ -686,7 +688,8 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 		    UNION ALL SELECT id, cancelled_at FROM purchase.supplier_payments WHERE tenant_id = $1 AND supplier_id = $2 AND cancelled_at IS NOT NULL
 		    UNION ALL SELECT id, cancelled_at FROM purchase.bills WHERE tenant_id = $1 AND supplier_id = $2 AND status = 'cancelled'
 		    UNION ALL SELECT id, created_at FROM purchase.debit_notes WHERE tenant_id = $1 AND supplier_id = $2
-		              AND (status = 'issued' OR (status = 'pending' AND bill_id IS NOT NULL))
+		              AND (status IN ('issued','cancelled') OR (status = 'pending' AND bill_id IS NOT NULL))
+		    UNION ALL SELECT id, cancelled_at FROM purchase.debit_notes WHERE tenant_id = $1 AND supplier_id = $2 AND status = 'cancelled'
 		    UNION ALL SELECT id, created_at FROM purchase.opening_payables WHERE tenant_id = $1 AND supplier_id = $2) d`+newest, tidS, a),
 		statement, "one supplier's statement")
 
@@ -793,8 +796,10 @@ func TestPurchaseSupplierSeeks_WalkAtDenserEstimates(t *testing.T) {
 		        cancelled_at, cancel_reason, cancelled_by_membership_id)
 		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 100, 'neft', ` + day + `, CASE WHEN ` + half + ` THEN 100 ELSE 0 END, ` + at + `, gen_random_uuid(),
 		          CASE WHEN ` + half + ` THEN ` + at + ` + interval '1 day' END, CASE WHEN ` + half + ` THEN 'entered twice' ELSE '' END, CASE WHEN ` + half + ` THEN gen_random_uuid() END` + docs,
-		`INSERT INTO purchase.debit_notes (seller, supplier, id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id, status, requested_at)
-		   SELECT '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 'short', '[]'::jsonb, 100, 100, ` + at + `, gen_random_uuid(), 'issued', ` + at + docs,
+		`INSERT INTO purchase.debit_notes (note_date, seller, supplier, id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id, status, requested_at, cancelled_at, cancel_reason, cancelled_by_membership_id)
+		   SELECT current_date - (g / 1440)::int, '{}'::jsonb, '{}'::jsonb, gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 'short', '[]'::jsonb, 100, 100, ` + at + `, gen_random_uuid(),
+		          CASE WHEN ` + half + ` THEN 'cancelled' ELSE 'issued' END, ` + at + `,
+		          CASE WHEN ` + half + ` THEN ` + at + ` + interval '1 day' END, CASE WHEN ` + half + ` THEN 'entered twice' ELSE '' END, CASE WHEN ` + half + ` THEN gen_random_uuid() END` + docs,
 		`INSERT INTO purchase.goods_receipts (id, tenant_id, number_seq, supplier_id, supplier_ref, received_on, billing, lines, version, created_at, created_by_membership_id, status, requested_at)
 		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 'CH-' || g, ` + day + `, CASE WHEN ` + half + ` THEN 'unbilled' ELSE 'billed' END,
 		          jsonb_build_array(jsonb_build_object('item_id', md5('item' || g)::uuid::text, 'kind', 'product', 'rate_paise', 100)), 0, ` + at + `, gen_random_uuid(),
@@ -939,6 +944,7 @@ func supplierSeekCases(tid string, today time.Time, name, id string) []listCase 
 		listCase{"the statement of the " + name, "sql/bills.sql", "SupplierStatement", page(map[string]any{"supplier_id": id, "business_day_offset_minutes": company.BusinessDayOffsetMinutes()}),
 			reads{"idx_purchase_bills_tenant_supplier_created": {byTenant, bySup, keyset}, "idx_purchase_payments_tenant_supplier_created": {byTenant, bySup, keyset},
 				"idx_purchase_bills_supplier_cancelled": {byTenant, bySup, cancelledKeyset}, "idx_purchase_payments_supplier_cancelled": {byTenant, bySup, cancelledKeyset},
-				"idx_purchase_dn_supplier_statement": {byTenant, bySup, keyset}, "idx_purchase_opening_payables_supplier": {byTenant, bySup, keyset}}, seek},
+				"idx_purchase_dn_supplier_statement": {byTenant, bySup, keyset}, "idx_purchase_dn_supplier_cancelled": {byTenant, bySup, cancelledKeyset},
+				"idx_purchase_opening_payables_supplier": {byTenant, bySup, keyset}}, seek},
 	}
 }

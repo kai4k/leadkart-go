@@ -54,6 +54,9 @@ type IssueDebitNoteCommand struct {
 	BillID string
 	Reason debitnote.Reason
 	Lines  []DebitNoteLine
+	// NoteDate is the day the note is dated; zero for today.
+	NoteDate   time.Time
+	ReasonText string
 }
 
 // IssueDebitNoteResult carries the note's id, its number and its status: pending for a goods return (Inventory has
@@ -141,7 +144,11 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 		}
 		number := docnumber.Format(docnumber.KindDebitNote, seq)
 		over := overBill(b, lines, roundOff)
-		d, err := debitnote.New(debitnote.NewInput{ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor,
+		var billDate time.Time
+		if b != nil {
+			billDate = b.BillDate()
+		}
+		d, err := debitnote.New(debitnote.NewInput{NoteDate: cmd.NoteDate, BillDate: billDate, ReasonText: cmd.ReasonText, ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor,
 			SupplierID: cmd.SupplierID, BillID: cmd.BillID, Reason: cmd.Reason, Lines: lines, RoundOffPaise: roundOff, OverBillPaise: over,
 			Parties: company.Parties{Seller: seller, Supplier: supplierParty(sup.Details())}, Now: h.now()})
 		if err != nil {
@@ -485,15 +492,15 @@ func (h IssueDebitNoteHandler) precheckReturn(ctx context.Context, cmd IssueDebi
 
 // RecordCreditNoteCommand is the input of POST /debit-notes/{id}/credit-notes.
 type RecordCreditNoteCommand struct {
-	TenantID  tenancy.ID
-	NoteID    debitnote.ID
-	CreditRef string
+	TenantID   tenancy.ID
+	NoteID     debitnote.ID
+	CreditNote debitnote.CreditNote
 }
 
 // RecordCreditNoteResult is empty: the answer is the resource, read by the caller (ADR 0074).
 type RecordCreditNoteResult struct{}
 
-// RecordCreditNoteHandler records the supplier's GST credit-note number on a debit note.
+// RecordCreditNoteHandler records or corrects the supplier's GST credit note on a debit note.
 type RecordCreditNoteHandler struct {
 	notes debitnote.Repository
 	now   func() time.Time
@@ -507,8 +514,7 @@ func NewRecordCreditNoteHandler(notes debitnote.Repository, now func() time.Time
 	return RecordCreditNoteHandler{notes: notes, now: now}
 }
 
-// Handle records the reference under the note's row lock; another number than one already recorded is
-// debitnote.ErrCreditNoteRecorded.
+// Handle records the credit note under the note's row lock.
 func (h RecordCreditNoteHandler) Handle(ctx context.Context, cmd RecordCreditNoteCommand) (RecordCreditNoteResult, error) {
 	if err := requireTenant("record credit note", cmd.TenantID); err != nil {
 		return RecordCreditNoteResult{}, err
@@ -516,7 +522,7 @@ func (h RecordCreditNoteHandler) Handle(ctx context.Context, cmd RecordCreditNot
 	now := h.now()
 	err := h.notes.UpdateByID(ctx, cmd.TenantID, cmd.NoteID, func(d *debitnote.DebitNote) (bool, error) {
 		before := d.Version()
-		merr := d.RecordCreditNote(cmd.CreditRef, now)
+		merr := d.RecordCreditNote(cmd.CreditNote, now)
 		return merr == nil && d.Version() != before, merr
 	})
 	return RecordCreditNoteResult{}, err

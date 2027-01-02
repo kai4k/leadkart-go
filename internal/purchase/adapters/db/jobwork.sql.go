@@ -62,7 +62,8 @@ func (q *Queries) ChallanReturnAlertRows(ctx context.Context, arg ChallanReturnA
 
 const getJobworkChallanByID = `-- name: GetJobworkChallanByID :one
 SELECT id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
-       version, created_at, updated_at, created_by_membership_id, seller, job_worker
+       version, created_at, updated_at, created_by_membership_id, seller, job_worker, cancelled_at, cancel_reason,
+       cancelled_by_membership_id
 FROM   purchase.jobwork_challans
 WHERE  id = $1
 `
@@ -87,13 +88,17 @@ func (q *Queries) GetJobworkChallanByID(ctx context.Context, id pgtype.UUID) (Pu
 		&i.CreatedByMembershipID,
 		&i.Seller,
 		&i.JobWorker,
+		&i.CancelledAt,
+		&i.CancelReason,
+		&i.CancelledByMembershipID,
 	)
 	return i, err
 }
 
 const getJobworkChallanByIDForUpdate = `-- name: GetJobworkChallanByIDForUpdate :one
 SELECT id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
-       version, created_at, updated_at, created_by_membership_id, seller, job_worker
+       version, created_at, updated_at, created_by_membership_id, seller, job_worker, cancelled_at, cancel_reason,
+       cancelled_by_membership_id
 FROM   purchase.jobwork_challans
 WHERE  id = $1
 FOR UPDATE
@@ -119,6 +124,9 @@ func (q *Queries) GetJobworkChallanByIDForUpdate(ctx context.Context, id pgtype.
 		&i.CreatedByMembershipID,
 		&i.Seller,
 		&i.JobWorker,
+		&i.CancelledAt,
+		&i.CancelReason,
+		&i.CancelledByMembershipID,
 	)
 	return i, err
 }
@@ -195,6 +203,7 @@ FROM (
     WHERE  c.tenant_id = $1
     AND    c.challan_date <= $2::date
     AND    c.updated_at >= ($3::date - 1)::timestamptz
+    AND    r.e ->> 'cancelled_at' IS NULL
 ) AS x
 WHERE  x.received_on::date BETWEEN $3::date AND $2::date
 ORDER  BY x.received_on, x.number_seq, x.line_no
@@ -291,6 +300,7 @@ FROM   purchase.jobwork_challans c
 CROSS  JOIN LATERAL jsonb_array_elements(c.lines) AS l(e)
 WHERE  c.tenant_id = $1
 AND    c.challan_date BETWEEN $2::date AND $3::date
+AND    c.state <> 'cancelled'
 ORDER  BY c.challan_date, c.number_seq, line_no
 LIMIT  $4
 `
@@ -640,17 +650,21 @@ func (q *Queries) ListJobworkChallansPageOfSuppliers(ctx context.Context, arg Li
 }
 
 const updateJobworkChallan = `-- name: UpdateJobworkChallan :exec
-UPDATE purchase.jobwork_challans SET state = $2, lines = $3, receipts = $4, version = $5, updated_at = $6
+UPDATE purchase.jobwork_challans SET state = $2, lines = $3, receipts = $4, version = $5, updated_at = $6,
+    cancelled_at = $7, cancel_reason = $8, cancelled_by_membership_id = $9
 WHERE id = $1
 `
 
 type UpdateJobworkChallanParams struct {
-	ID        pgtype.UUID
-	State     string
-	Lines     []byte
-	Receipts  []byte
-	Version   int64
-	UpdatedAt pgtype.Timestamptz
+	ID                      pgtype.UUID
+	State                   string
+	Lines                   []byte
+	Receipts                []byte
+	Version                 int64
+	UpdatedAt               pgtype.Timestamptz
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            string
+	CancelledByMembershipID pgtype.UUID
 }
 
 func (q *Queries) UpdateJobworkChallan(ctx context.Context, arg UpdateJobworkChallanParams) error {
@@ -661,6 +675,9 @@ func (q *Queries) UpdateJobworkChallan(ctx context.Context, arg UpdateJobworkCha
 		arg.Receipts,
 		arg.Version,
 		arg.UpdatedAt,
+		arg.CancelledAt,
+		arg.CancelReason,
+		arg.CancelledByMembershipID,
 	)
 	return err
 }

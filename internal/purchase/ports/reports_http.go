@@ -285,8 +285,11 @@ func purchaseRegisterReport(s server) tablehttp.Report[query.PurchaseRegisterRow
 			return page.Items, err
 		},
 		Ref: func(v row) *tablehttp.Ref {
-			if v.Kind == query.RegisterBillCancellation {
+			switch v.Kind {
+			case query.RegisterBillCancellation:
 				return &tablehttp.Ref{Kind: query.RegisterBill, ID: v.ID}
+			case query.RegisterDebitNoteCancellation:
+				return &tablehttp.Ref{Kind: query.RegisterDebitNote, ID: v.ID}
 			}
 			return &tablehttp.Ref{Kind: v.Kind, ID: v.ID}
 		},
@@ -412,6 +415,8 @@ func documentLabel(kind string) string {
 		return "Debit note"
 	case query.RegisterBillCancellation:
 		return "Bill cancellation"
+	case query.RegisterDebitNoteCancellation:
+		return "Debit note cancellation"
 	}
 	return "Bill"
 }

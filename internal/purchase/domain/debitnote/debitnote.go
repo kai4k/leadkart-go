@@ -101,9 +101,6 @@ func (l Line) Total() int64 { return l.Taxable() + l.Tax() }
 // LineInput is the stamped line the handler passes in.
 type LineInput = Line
 
-// ErrCreditNoteRecorded — the supplier's credit note is already recorded with another number (409).
-var ErrCreditNoteRecorded = errors.New("debitnote: the supplier's credit note is already recorded")
-
 // NewInput is the constructor input.
 type NewInput struct {
 	ID         ID
@@ -119,47 +116,56 @@ type NewInput struct {
 	RoundOffPaise int64
 	// OverBillPaise is what the named bill no longer owes of the note's amount: it becomes credit.
 	OverBillPaise int64
-	Parties       company.Parties
-	Now           time.Time
+	// NoteDate is the day the note is dated; zero for today.
+	NoteDate time.Time
+	// BillDate is the named bill's date, which the note may not precede.
+	BillDate   time.Time
+	ReasonText string
+	Parties    company.Parties
+	Now        time.Time
 }
 
 // DebitNote is the aggregate root.
 type DebitNote struct {
-	parties           company.Parties
-	id                ID
-	tenantID          tenancy.ID
-	numberSeq         int64
-	supplierID        string
-	billID            string
-	reason            Reason
-	supplierCreditRef string
-	status            Status
-	failure           Failure
-	failedAt          time.Time
+	parties    company.Parties
+	noteDate   time.Time
+	reasonText string
+	id         ID
+	tenantID   tenancy.ID
+	numberSeq  int64
+	supplierID string
+	billID     string
+	reason     Reason
+	creditNote CreditNote
+	status     Status
+	failure    Failure
+	failedAt   time.Time
 	// requestedAt is when the request to Inventory was last sent: the issue, or a resend.
 	requestedAt time.Time
 	lines       []Line
 	// unapplied is the credit of an issued note not yet applied to the supplier's bills: that of a note which
 	// names no bill, or of the part its bill no longer owed.
-	unapplied int64
-	overBill  int64
-	roundOff  int64 // the bill's invoice round-off, on the note that debits its last units
-	version   int64
-	createdAt time.Time
-	createdBy memberid.ID
-	events    []Event
+	unapplied    int64
+	cancellation Cancellation
+	overBill     int64
+	roundOff     int64 // the bill's invoice round-off, on the note that debits its last units
+	version      int64
+	createdAt    time.Time
+	createdBy    memberid.ID
+	events       []Event
 }
 
 // Status is where the note stands in the debit-note return saga (design X4E §4).
 type Status string
 
 // The closed set of statuses; they match the CHECK of purchase.debit_notes.status. A goods return is pending
-// until Inventory sends the units back, then issued (final) or failed (final: it keeps its number and its
+// until Inventory sends the units back, then issued (cancellable, see [DebitNote.Cancel]) or failed (final: it keeps its number and its
 // reason, and the bill's outstanding is restored). A short or rate-difference note is issued at once.
 const (
-	StatusPending Status = "pending"
-	StatusIssued  Status = "issued"
-	StatusFailed  Status = "failed"
+	StatusPending   Status = "pending"
+	StatusIssued    Status = "issued"
+	StatusFailed    Status = "failed"
+	StatusCancelled Status = "cancelled"
 )
 
 // FailureCode is why Inventory refused a return: its closed list of reasons.
@@ -167,12 +173,16 @@ type FailureCode string
 
 // The reasons a pending note fails with (Inventory's codes, design X4E §4).
 const (
+	// FailureAbandoned: a member gave up waiting before Inventory decided.
+	FailureAbandoned      FailureCode = "abandoned"
 	FailureBatchNotFound  FailureCode = "batch_not_found"
 	FailureNotQuarantined FailureCode = "not_quarantined"
 )
 
 // IsValid reports whether c is in the closed list.
-func (c FailureCode) IsValid() bool { return c == FailureBatchNotFound || c == FailureNotQuarantined }
+func (c FailureCode) IsValid() bool {
+	return c == FailureBatchNotFound || c == FailureNotQuarantined || c == FailureAbandoned
+}
 
 // ParseFailureCode answers the code a wire reason names, or ErrInvalid for one outside the list.
 func ParseFailureCode(s string) (FailureCode, error) {
@@ -285,7 +295,15 @@ func New(in NewInput) (*DebitNote, error) {
 		return nil, err
 	}
 	now := in.Now.UTC()
-	d := &DebitNote{parties: in.Parties, id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, billID: in.BillID,
+	day, err := noteDay(in.NoteDate, in.BillDate, now)
+	if err != nil {
+		return nil, err
+	}
+	reasonText, err := fieldcheck.Text(ErrInvalid, "reason_text", in.ReasonText, 500, true)
+	if err != nil {
+		return nil, err
+	}
+	d := &DebitNote{noteDate: day, reasonText: reasonText, parties: in.Parties, id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, billID: in.BillID,
 		reason: in.Reason, status: StatusIssued, lines: lines, roundOff: in.RoundOffPaise, overBill: in.OverBillPaise, createdAt: now, createdBy: in.Actor, requestedAt: now}
 	if err := d.checkRoundOff(); err != nil {
 		return nil, err
@@ -408,55 +426,50 @@ func (d *DebitNote) Resend(now time.Time) error {
 	return nil
 }
 
-// RecordCreditNote notes the supplier's GST credit-note number against this debit note.
-func (d *DebitNote) RecordCreditNote(ref string, now time.Time) error {
-	if d.status == StatusFailed {
-		return fmt.Errorf("%w: a failed note takes no supplier credit note", ErrFailed)
+// Abandon asks Inventory to refuse the request of a pending note ([ErrNotPending] otherwise). The note stays
+// pending until Inventory answers: refused as abandoned, or as it had already decided.
+func (d *DebitNote) Abandon(by memberid.ID, now time.Time) error {
+	if d.status != StatusPending {
+		return fmt.Errorf("%w: it is %s", ErrNotPending, d.status)
 	}
-	r, err := fieldcheck.Text(ErrInvalid, "supplier_credit_ref", ref, 100, false)
-	if err != nil {
-		return err
-	}
-	// one credit note answers one debit note: an earlier number is never overwritten silently
-	if d.supplierCreditRef != "" && d.supplierCreditRef != r {
-		return fmt.Errorf("%w: %s", ErrCreditNoteRecorded, d.supplierCreditRef)
-	}
-	if d.supplierCreditRef == r {
-		return nil
-	}
-	d.supplierCreditRef = r
 	d.version++
-	d.recordEvent(CreditNoteRecorded{NoteID: d.id, TenantID: d.tenantID, SupplierID: d.supplierID, At: now.UTC()})
+	d.recordEvent(Abandoned{NoteID: d.id, TenantID: d.tenantID, RequestedBy: by, At: now.UTC()})
 	return nil
 }
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
-	ID                ID
-	TenantID          tenancy.ID
-	NumberSeq         int64
-	SupplierID        string
-	BillID            string
-	Reason            Reason
-	SupplierCreditRef string
-	Status            Status
-	Failure           Failure
-	FailedAt          time.Time
-	RequestedAt       time.Time
-	Lines             []Line
-	UnappliedPaise    int64
-	RoundOffPaise     int64
-	OverBillPaise     int64
-	Version           int64
-	CreatedAt         time.Time
-	CreatedBy         memberid.ID
-	Parties           company.Parties
+	ID                  ID
+	TenantID            tenancy.ID
+	NumberSeq           int64
+	SupplierID          string
+	BillID              string
+	Reason              Reason
+	SupplierCreditRef   string
+	SupplierCreditDate  time.Time
+	SupplierCreditPaise int64
+	NoteDate            time.Time
+	ReasonText          string
+	Status              Status
+	Failure             Failure
+	FailedAt            time.Time
+	RequestedAt         time.Time
+	Lines               []Line
+	UnappliedPaise      int64
+	RoundOffPaise       int64
+	OverBillPaise       int64
+	Version             int64
+	CreatedAt           time.Time
+	CreatedBy           memberid.ID
+	Parties             company.Parties
+	Cancellation        Cancellation
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *DebitNote {
 	return &DebitNote{parties: s.Parties, id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, billID: s.BillID,
-		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, roundOff: s.RoundOffPaise, unapplied: s.UnappliedPaise, overBill: s.OverBillPaise, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+		reason: s.Reason, noteDate: s.NoteDate, reasonText: s.ReasonText,
+		creditNote: CreditNote{Ref: s.SupplierCreditRef, Date: s.SupplierCreditDate, AmountPaise: s.SupplierCreditPaise}, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, roundOff: s.RoundOffPaise, unapplied: s.UnappliedPaise, overBill: s.OverBillPaise, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, cancellation: s.Cancellation}
 }
 
 // Parties are the company and supplier the note was issued with.
@@ -512,8 +525,11 @@ func (d *DebitNote) FailedAt() time.Time { return d.failedAt }
 // RequestedAt returns when the request to Inventory was last sent.
 func (d *DebitNote) RequestedAt() time.Time { return d.requestedAt }
 
-// SupplierCreditRef returns the supplier's credit-note number, or "".
-func (d *DebitNote) SupplierCreditRef() string { return d.supplierCreditRef }
+// NoteDate returns the day the note is dated.
+func (d *DebitNote) NoteDate() time.Time { return d.noteDate }
+
+// ReasonText returns what was written about the reason, or "".
+func (d *DebitNote) ReasonText() string { return d.reasonText }
 
 // Lines returns a copy of the lines.
 func (d *DebitNote) Lines() []Line { return append([]Line(nil), d.lines...) }
