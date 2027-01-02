@@ -57,14 +57,15 @@ type GetCreditNoteHandler struct {
 	notes    CreditNoteFinder
 	openings OpeningBillFinder
 	leads    LeadSource
+	now      func() time.Time
 }
 
 // NewGetCreditNoteHandler wires the handler.
-func NewGetCreditNoteHandler(orders OrderLoader, invoices InvoiceFinder, notes CreditNoteFinder, openings OpeningBillFinder, leads LeadSource) GetCreditNoteHandler {
+func NewGetCreditNoteHandler(orders OrderLoader, invoices InvoiceFinder, notes CreditNoteFinder, openings OpeningBillFinder, leads LeadSource, opts ...Option) GetCreditNoteHandler {
 	if orders == nil || invoices == nil || notes == nil || openings == nil || leads == nil {
 		panic("query: NewGetCreditNoteHandler orders, invoices, notes, openings and leads required")
 	}
-	return GetCreditNoteHandler{orders: orders, invoices: invoices, notes: notes, openings: openings, leads: leads}
+	return GetCreditNoteHandler{orders: orders, invoices: invoices, notes: notes, openings: openings, leads: leads, now: newSettings(opts).now}
 }
 
 // Handle returns the note, or [ErrCreditNoteNotFound] (no such note, or one outside the scope: the two are not told
@@ -91,7 +92,7 @@ func (h GetCreditNoteHandler) Handle(ctx context.Context, q GetCreditNoteQuery) 
 		return nil, fmt.Errorf("orders get_credit_note: %w", err)
 	}
 	return &CreditNoteDetailView{
-		CreditNoteView: creditNoteView(inv.OrderID(), cn),
+		CreditNoteView: creditNoteView(inv.OrderID(), cn, h.now()),
 		Against:        CreditNoteAgainstView{Kind: "invoice", ID: inv.ID().String(), Number: inv.Number().String(), Date: inv.IssuedAt()},
 	}, nil
 }
@@ -109,7 +110,7 @@ func (h GetCreditNoteHandler) ofOpeningBill(ctx context.Context, q GetCreditNote
 		return nil, ErrCreditNoteNotFound
 	}
 	return &CreditNoteDetailView{
-		CreditNoteView: creditNoteView("", cn),
+		CreditNoteView: creditNoteView("", cn, h.now()),
 		Against:        CreditNoteAgainstView{Kind: "opening_bill", ID: string(bill.ID()), Number: bill.Number(), Date: bill.BillDate()},
 		Parties:        cn.Parties(),
 	}, nil

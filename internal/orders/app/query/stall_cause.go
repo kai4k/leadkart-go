@@ -26,6 +26,8 @@ const (
 	StallStockRelease StallCause = "stock_release"
 	// StallStockReservation: a confirmed order whose reservation Inventory has not answered.
 	StallStockReservation StallCause = "stock_reservation"
+	// StallRestock: goods a credit note takes back that Inventory has not said it received.
+	StallRestock StallCause = "restock"
 )
 
 // stalled is [messaging.SagaStalled] for one cause: the only place the orders module asks it.

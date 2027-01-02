@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
+	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
 
 // conditionSaleable is the one return condition Orders sends that goes back to free stock.
@@ -40,7 +41,7 @@ type ReceiveCustomerReturnCommand struct {
 
 // ReceiveCustomerReturnHandler takes each returned line into its batch: saleable units into free stock, expired or
 // damaged ones (and any past their printed expiry) into quarantine. Orders has judged the lines, so nothing is
-// refused and nothing is answered.
+// refused; every request is answered with [integrationevents.CustomerReturnReceivedV1].
 //
 // Idempotent by dedup-ledger: the credit note id is the request id, kept in inventory.stock_requests in
 // the same transaction as the movements.
@@ -49,16 +50,17 @@ type ReceiveCustomerReturnHandler struct {
 	requests      stockrequest.Repository
 	batches       batch.Repository
 	movements     stockmovement.Repository
+	outbox        OutboxEnqueuer
 	now           func() time.Time
 	newMovementID func() stockmovement.ID
 }
 
 // NewReceiveCustomerReturnHandler wires the handler. Every argument is required.
-func NewReceiveCustomerReturnHandler(uow pg.TenantUnitOfWork, requests stockrequest.Repository, batches batch.Repository, movements stockmovement.Repository, now func() time.Time, newMovementID func() stockmovement.ID) ReceiveCustomerReturnHandler {
-	if uow == nil || requests == nil || batches == nil || movements == nil || now == nil || newMovementID == nil {
+func NewReceiveCustomerReturnHandler(uow pg.TenantUnitOfWork, requests stockrequest.Repository, batches batch.Repository, movements stockmovement.Repository, outbox OutboxEnqueuer, now func() time.Time, newMovementID func() stockmovement.ID) ReceiveCustomerReturnHandler {
+	if uow == nil || requests == nil || batches == nil || movements == nil || outbox == nil || now == nil || newMovementID == nil {
 		panic("command: NewReceiveCustomerReturnHandler requires every dependency")
 	}
-	return ReceiveCustomerReturnHandler{uow: uow, requests: requests, batches: batches, movements: movements, now: now, newMovementID: newMovementID}
+	return ReceiveCustomerReturnHandler{uow: uow, requests: requests, batches: batches, movements: movements, outbox: outbox, now: now, newMovementID: newMovementID}
 }
 
 // Handle takes the goods in once per credit note.
@@ -70,7 +72,7 @@ func (h ReceiveCustomerReturnHandler) Handle(ctx context.Context, cmd ReceiveCus
 		_, err := h.requests.GetByID(ctx, cmd.TenantID, id)
 		switch {
 		case err == nil:
-			return nil
+			return h.answer(ctx, cmd)
 		case !errors.Is(err, stockrequest.ErrNotFound):
 			return fmt.Errorf("customer return: read the ledger: %w", err)
 		}
@@ -87,8 +89,23 @@ func (h ReceiveCustomerReturnHandler) Handle(ctx context.Context, cmd ReceiveCus
 		if err := h.requests.Add(ctx, row); err != nil {
 			return fmt.Errorf("customer return: record the request: %w", err)
 		}
-		return nil
+		return h.answer(ctx, cmd)
 	})
+}
+
+// answer tells Orders the goods are back, in the transaction of the movements.
+func (h ReceiveCustomerReturnHandler) answer(ctx context.Context, cmd ReceiveCustomerReturnCommand) error {
+	tid, err := uuid.Parse(cmd.TenantID.String())
+	if err != nil {
+		return fmt.Errorf("customer return: parse the tenant id: %w", err)
+	}
+	err = h.outbox.EnqueueInTx(ctx, integrationevents.CustomerReturnReceivedV1{
+		CreditNoteID: cmd.CreditNoteID, TenantIDClaim: tid, OccurredAtUTC: h.now().UTC(),
+	})
+	if err != nil {
+		return fmt.Errorf("customer return: answer: %w", err)
+	}
+	return nil
 }
 
 func (h ReceiveCustomerReturnHandler) receive(ctx context.Context, cmd ReceiveCustomerReturnCommand, l CustomerReturnLine) error {

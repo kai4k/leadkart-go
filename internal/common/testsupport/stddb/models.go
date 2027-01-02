@@ -1449,6 +1449,14 @@ type OrdersCreditNote struct {
 	Buyer               json.RawMessage
 }
 
+// no-author: written with its credit note, which carries the author, then moved only by Inventory's answer. Tenant-scoped, FORCE RLS: the goods are asked of Inventory at requested_at and received at restocked_at.
+type OrdersCreditNoteRestock struct {
+	TenantID     string
+	CreditNoteID string
+	RequestedAt  pgtype.Timestamptz
+	RestockedAt  pgtype.Timestamptz
+}
+
 // Credit terms, limit and hold per customer lead. NULL = the company default; no row = all defaults.
 type OrdersCustomerAccount struct {
 	TenantID              string

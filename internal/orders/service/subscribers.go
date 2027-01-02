@@ -126,6 +126,9 @@ func NewSubscribers(p Platform, n Neighbours) []cqrs.EventHandler {
 	handlers = append(handlers, orderssubscribers.TokenSagaHandlers(ordersTokenSagaSub)...)
 	// An order sent back to quotation waits for Inventory to release its stock (apply credit plan 2 T8).
 	handlers = append(handlers, orderssubscribers.StockReleasedHandlers(orderssubscribers.NewStockReleasedSubscriber(orderscommand.NewStockReleasedHandler(ordersOrderRepo)))...)
+	// A credit note that takes goods back waits until Inventory says it received them.
+	handlers = append(handlers, orderssubscribers.CustomerReturnReceivedHandlers(orderssubscribers.NewCustomerReturnReceivedSubscriber(
+		orderscommand.NewMarkRestockedHandler(ordersadapters.NewCreditNoteRepository(pool, tx), now)))...)
 	// A confirmed order learns from Inventory whether its stock is held or short (W1 sales rules).
 	handlers = append(handlers, orderssubscribers.StockAnswersHandlers(orderssubscribers.NewStockAnswersSubscriber(
 		orderscommand.NewStockReservedHandler(tx, ordersOrderRepo, ordersadapters.NewBatchAllocations(pool, tx), now),

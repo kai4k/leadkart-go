@@ -1362,6 +1362,10 @@ inventory.batches_registered.v1 items[].product_id string required
 inventory.batches_registered.v1 occurred_at_utc string required
 inventory.batches_registered.v1 source string required
 inventory.batches_registered.v1 tenant_id string required
+inventory.customer_return_received.v1 $ object required
+inventory.customer_return_received.v1 credit_note_id string required
+inventory.customer_return_received.v1 occurred_at_utc string required
+inventory.customer_return_received.v1 tenant_id string required
 inventory.order_stock_released.v1 $ object required
 inventory.order_stock_released.v1 batch_count integer required
 inventory.order_stock_released.v1 occurred_at_utc string required

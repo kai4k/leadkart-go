@@ -957,6 +957,15 @@ type CreditNoteDto struct {
 	AmountPaise       int64               `json:"amount_paise"`
 	Lines             []CreditNoteLineDto `json:"lines"`
 	IssuedAt          time.Time           `json:"issued_at"`
+	// Restock is set on a note that takes goods back.
+	Restock *CreditNoteRestockDto `json:"restock,omitzero"`
+}
+
+// CreditNoteRestockDto is the wait for Inventory to receive a note's returned goods; Stalled offers "Try again".
+type CreditNoteRestockDto struct {
+	RequestedAt time.Time `json:"requested_at"`
+	RestockedAt time.Time `json:"restocked_at,omitzero"`
+	Stalled     bool      `json:"stalled"`
 }
 
 // CreditNoteDetailDto is one credit note read by id, with the document it is against.
