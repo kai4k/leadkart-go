@@ -25,10 +25,8 @@ const (
 	maxSignedInElsewhereNotice = 20
 )
 
-// Idempotent by dedup-window: each notice routes through CreateNotification →
-// repository.Add, whose time-windowed dedup probe (recipient, category, source module/type/id) suppresses
-// a re-delivered event (ErrDuplicateInDedupWindow → success); the source id is the member's membership and
-// the session, so a redelivery of one sign-in is one row and each sign-in its own.
+// The source id is the member's membership and the session, so a redelivery of one sign-in is one row and each
+// sign-in its own.
 
 // SignedInElsewhereSubscriber tells a company that one of its members signed in on another device
 // (one device per login, ADR 0079 amendment fix round 1, I1): a session start that ended the same
@@ -84,7 +82,7 @@ func (h *SignedInElsewhereSubscriber) Handle(ctx context.Context, evt *identitye
 
 // SignedInElsewhereHandlers registers the notice. Replay-safe: it says a sign-in happened, which does not
 // un-happen, and the resolver reads who is still current at delivery (a member marked Left since is not
-// reported); the dedup window keeps a double delivery to one row.
+// reported); one notice per source keeps a double delivery to one row.
 func SignedInElsewhereHandlers(s *SignedInElsewhereSubscriber) []cqrs.EventHandler {
 	if s == nil {
 		return nil

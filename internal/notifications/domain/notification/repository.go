@@ -13,12 +13,9 @@ import (
 // ErrNotFound — no row for the (tenantID, id) pair. Map to HTTP 404.
 var ErrNotFound = errors.New("notification: not found")
 
-// ErrDuplicateInDedupWindow — partial unique index caught a fresh
-// Add inside the 5-minute dedup window for the same
-// (recipient, source_entity_type, source_entity_id, category). The
-// subscriber treats this as success (the previous-emitted notification
-// is the one the recipient already has).
-var ErrDuplicateInDedupWindow = errors.New("notification: duplicate within dedup window")
+// ErrDuplicateNotice means the recipient already has this notice (same source, category and, for a notice that may
+// repeat, source event). A subscriber treats it as success.
+var ErrDuplicateNotice = errors.New("notification: duplicate notice")
 
 // ListFilter narrows a [Repository.ListPage] query. Empty fields are
 // no-filter; State filters on a single state when set.
@@ -41,8 +38,7 @@ func (f ListFilter) ShowsDismissed() bool {
 // Repository persists [Notification] aggregates.
 type Repository interface {
 	// Add persists a brand-new Notification. Returns
-	// [ErrDuplicateInDedupWindow] when the partial unique index
-	// catches a duplicate from the producer-side replay.
+	// [ErrDuplicateNotice] when the unique index already holds the notice.
 	Add(ctx context.Context, n *Notification) error
 
 	// GetByID returns the aggregate or [ErrNotFound].
@@ -85,19 +81,4 @@ type Repository interface {
 
 	// ListMuted returns the categories the member has switched off.
 	ListMuted(ctx context.Context, tenantID tenancy.ID, member memberid.ID) ([]Category, error)
-}
-
-// RepeatsAfterTheWindow reports whether a notice of this source type and category may legitimately reach the same
-// recipient with the same source id again later: a lead assigned to the same member a second time, a work item
-// assigned or overdue again, a cheque that bounces again. Those keep the 5-minute window against a redelivery. Every
-// other notice is one per recipient and source id, whatever is delivered twice and however late (a unique index holds
-// it): a source that is new is once-only until it is listed here on purpose.
-func RepeatsAfterTheWindow(sourceType string, c Category) bool {
-	switch sourceType {
-	case "work_item", "cheque_bounced":
-		return true
-	case "lead":
-		return c == CategoryLeadAssigned
-	}
-	return false
 }

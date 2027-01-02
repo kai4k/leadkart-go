@@ -30,13 +30,15 @@ type CreateNotificationCommand struct {
 	SourceModule          string
 	SourceEntityType      string
 	SourceEntityID        string
+	// SourceEventID is set by a source that may tell the same thing again: one notice per event, not per source.
+	SourceEventID         string
 	DeepLink              string
 	CreatedByMembershipID memberid.ID
 }
 
 // CreateNotificationResult reports the new id and whether a row was actually
-// written. Created=false is the idempotent dedup no-op (a same-source
-// notification to this recipient already exists) or a muted category.
+// written. Created=false is the idempotent no-op (the recipient already has
+// this notice) or a muted category.
 type CreateNotificationResult struct {
 	NotificationID notification.ID
 	Created        bool
@@ -61,8 +63,8 @@ func NewCreateNotificationHandler(repo notification.Repository, now func() time.
 	return CreateNotificationHandler{repo: repo, now: now, newID: newID}
 }
 
-// Handle creates the notification, treating a dedup-window collision as success. A category the recipient
-// muted writes nothing.
+// Handle creates the notification, treating a notice the recipient already has as success. A category the
+// recipient muted writes nothing.
 func (h CreateNotificationHandler) Handle(ctx context.Context, cmd CreateNotificationCommand) (CreateNotificationResult, error) {
 	n, err := notification.New(notification.NewInput{
 		ID:                    h.newID(),
@@ -75,6 +77,7 @@ func (h CreateNotificationHandler) Handle(ctx context.Context, cmd CreateNotific
 		SourceModule:          cmd.SourceModule,
 		SourceEntityType:      cmd.SourceEntityType,
 		SourceEntityID:        cmd.SourceEntityID,
+		SourceEventID:         cmd.SourceEventID,
 		DeepLink:              cmd.DeepLink,
 		CreatedByMembershipID: cmd.CreatedByMembershipID,
 		Now:                   h.now(),
@@ -90,7 +93,7 @@ func (h CreateNotificationHandler) Handle(ctx context.Context, cmd CreateNotific
 		return CreateNotificationResult{NotificationID: n.ID()}, nil
 	}
 	if aerr := h.repo.Add(ctx, n); aerr != nil {
-		if errors.Is(aerr, notification.ErrDuplicateInDedupWindow) {
+		if errors.Is(aerr, notification.ErrDuplicateNotice) {
 			return CreateNotificationResult{NotificationID: n.ID(), Created: false}, nil
 		}
 		return CreateNotificationResult{}, fmt.Errorf("create notification: %w", aerr)

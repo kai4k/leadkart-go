@@ -89,11 +89,12 @@ type Notification struct {
 
 	// Source-entity tracking (dedup key + click-through deep-link).
 	// SourceModule + SourceEntityType + SourceEntityID identify the
-	// "thing" this notification is about — used by the partial unique
-	// index for the 5-minute dedup window.
+	// "thing" this notification is about — the key of the unique index
+	// that holds one notice per source (and per sourceEventID, where set).
 	sourceModule     string
 	sourceEntityType string
 	sourceEntityID   string
+	sourceEventID    string
 
 	// Optional URL the recipient is sent to when they click the
 	// notification — relative path the BFF resolves against its origin.
@@ -124,6 +125,7 @@ type NewInput struct {
 	SourceModule          string
 	SourceEntityType      string
 	SourceEntityID        string
+	SourceEventID         string
 	DeepLink              string
 	CreatedByMembershipID memberid.ID // optional — zero for system/cron sources
 	Now                   time.Time
@@ -161,7 +163,7 @@ func New(in NewInput) (*Notification, error) {
 		return nil, fmt.Errorf("%w: now required", ErrInvalid)
 	}
 	// Source fields are an all-or-nothing tuple: either all three are
-	// set (dedup applies, deep-link resolves) or all three are empty
+	// set (one notice per source, deep-link resolves) or all three are empty
 	// (manual notification, no source row).
 	allSet := in.SourceModule != "" && in.SourceEntityType != "" && in.SourceEntityID != ""
 	allEmpty := in.SourceModule == "" && in.SourceEntityType == "" && in.SourceEntityID == ""
@@ -179,6 +181,7 @@ func New(in NewInput) (*Notification, error) {
 		sourceModule:          in.SourceModule,
 		sourceEntityType:      in.SourceEntityType,
 		sourceEntityID:        in.SourceEntityID,
+		sourceEventID:         in.SourceEventID,
 		deepLink:              strings.TrimSpace(in.DeepLink),
 		createdByMembershipID: in.CreatedByMembershipID,
 		createdAt:             in.Now,
@@ -258,6 +261,9 @@ func (n *Notification) Body() string { return n.body }
 
 // State returns the current lifecycle state.
 func (n *Notification) State() State { return n.state }
+
+// SourceEventID returns the id of the event behind a notice that may repeat (empty otherwise).
+func (n *Notification) SourceEventID() string { return n.sourceEventID }
 
 // SourceModule returns the source-bounded-context name (empty for
 // manual notifications).

@@ -1314,6 +1314,7 @@ type NotificationsNotification struct {
 	CreatedAt             pgtype.Timestamptz
 	ReadAt                pgtype.Timestamptz
 	DismissedAt           pgtype.Timestamptz
+	SourceEventID         string
 }
 
 // no-author: membership_id is the member who chose; only they write their own row

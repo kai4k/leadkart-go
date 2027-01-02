@@ -14,10 +14,6 @@ import (
 	tasksevents "github.com/leadkart/leadkart-go/internal/tasks/integrationevents"
 )
 
-// Idempotent by dedup-window: every handler routes through CreateNotification → repository.Add,
-// whose dedup probe (recipient, source, category) suppresses a re-delivered event. The source id carries the
-// event time, so a second submission or return of the same task is a new notice.
-
 // Handler names for the task review notices — CI-stable. DO NOT rename.
 const (
 	HandlerWorkItemSubmitted = "notifications.subscribers.WorkItemSubmitted"
@@ -77,7 +73,11 @@ func (s *TaskReviewSubscriber) HandleDueSoon(ctx context.Context, e *tasksevents
 }
 
 func (s *TaskReviewSubscriber) tell(ctx context.Context, cmd command.CreateNotificationCommand) error {
-	cmd.SourceModule, cmd.SourceEntityType = "tasks", SourceWorkItem
+	event, err := eventID(ctx)
+	if err != nil {
+		return err
+	}
+	cmd.SourceModule, cmd.SourceEntityType, cmd.SourceEventID = "tasks", SourceWorkItem, event
 	if _, err := s.create.Handle(ctx, cmd); err != nil {
 		return fmt.Errorf("notifications tasks %s: %w", cmd.Category, err)
 	}

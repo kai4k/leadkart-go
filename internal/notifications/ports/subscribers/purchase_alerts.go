@@ -16,10 +16,7 @@ import (
 	purchaseevents "github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
-// Idempotent by dedup-window: every notification routes through
-// CreateNotification → repository.Add, whose time-windowed dedup probe suppresses a
-// re-delivered alert (ErrDuplicateInDedupWindow → success); the purchase scan's own
-// ledger raises each alert at most once a business day.
+// The purchase scan's own ledger raises each alert at most once a business day.
 
 // Handler names for the purchase alerts — CI-stable. DO NOT rename.
 const (

@@ -94,7 +94,7 @@ func TestReceivableAlerts_ABouncedChequeGoesToTheOwnerOnly(t *testing.T) {
 	tid := uuid.New()
 	acct, owner := memberid.ID(ids.NewV7().String()), memberid.ID(ids.NewV7().String())
 	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []memberid.ID{acct}, owner: owner, hasOwner: true})
-	require.NoError(t, sub.HandleChequeBounced(t.Context(), &ordersevents.ChequeBouncedV1{
+	require.NoError(t, sub.HandleChequeBounced(delivery(t, uuid.NewString()), &ordersevents.ChequeBouncedV1{
 		ChequeID: uuid.NewString(), TenantIDClaim: tid, CustomerLeadID: uuid.NewString(), Reason: "insufficient_funds", AmountPaise: 500000, BouncedAtUTC: alertNow,
 	}))
 	require.Len(t, inbox(t, repo, tid, owner), 1)
@@ -105,7 +105,7 @@ func TestReceivableAlerts_NobodyToTellIsAcknowledged(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	sub := newReceivableSub(repo, fixedReceivableRecipients{})
-	require.NoError(t, sub.HandleChequeBounced(t.Context(), &ordersevents.ChequeBouncedV1{
+	require.NoError(t, sub.HandleChequeBounced(delivery(t, uuid.NewString()), &ordersevents.ChequeBouncedV1{
 		ChequeID: uuid.NewString(), TenantIDClaim: uuid.New(), CustomerLeadID: uuid.NewString(), Reason: "technical", AmountPaise: 1, BouncedAtUTC: alertNow,
 	}))
 }

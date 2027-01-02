@@ -34,7 +34,7 @@ func (q *Queries) CountUnreadForRecipient(ctx context.Context, arg CountUnreadFo
 const getNotificationByID = `-- name: GetNotificationByID :one
 SELECT id, tenant_id, recipient_membership_id, category, title, body, state,
        source_module, source_entity_type, source_entity_id, deep_link,
-       created_by_membership_id, created_at, read_at, dismissed_at
+       created_by_membership_id, created_at, read_at, dismissed_at, source_event_id
 FROM   notifications.notifications
 WHERE  id = $1
 `
@@ -58,6 +58,7 @@ func (q *Queries) GetNotificationByID(ctx context.Context, id pgtype.UUID) (Noti
 		&i.CreatedAt,
 		&i.ReadAt,
 		&i.DismissedAt,
+		&i.SourceEventID,
 	)
 	return i, err
 }
@@ -114,78 +115,13 @@ func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotification
 	return err
 }
 
-const insertNotificationDeduped = `-- name: InsertNotificationDeduped :execrows
-INSERT INTO notifications.notifications (
-    id, tenant_id, recipient_membership_id, category, title, body, state,
-    source_module, source_entity_type, source_entity_id, deep_link,
-    created_by_membership_id, created_at
-)
-SELECT $1, $2, $3, $4, $5, $6, $7,
-       $8, $9, $10, $11,
-       $12, $13
-WHERE NOT EXISTS (
-    SELECT 1
-    FROM   notifications.notifications d
-    WHERE  d.tenant_id               = $2
-    AND    d.recipient_membership_id = $3
-    AND    d.source_module           = $8
-    AND    d.source_entity_type      = $9
-    AND    d.source_entity_id        = $10
-    AND    d.category                = $4
-    AND    d.created_at > $14
-)
-`
-
-type InsertNotificationDedupedParams struct {
-	ID                    pgtype.UUID
-	TenantID              pgtype.UUID
-	RecipientMembershipID pgtype.UUID
-	Category              string
-	Title                 string
-	Body                  string
-	State                 string
-	SourceModule          string
-	SourceEntityType      string
-	SourceEntityID        string
-	DeepLink              string
-	CreatedByMembershipID pgtype.UUID
-	CreatedAt             pgtype.Timestamptz
-	DedupCutoff           pgtype.Timestamptz
-}
-
-// Sourced insert with a time-windowed dedup probe (at-least-once replay
-// safety): inserts only when no same-source notification to the same recipient
-// exists newer than dedup_cutoff. Returns rows-affected (1 inserted, 0 deduped).
-func (q *Queries) InsertNotificationDeduped(ctx context.Context, arg InsertNotificationDedupedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertNotificationDeduped,
-		arg.ID,
-		arg.TenantID,
-		arg.RecipientMembershipID,
-		arg.Category,
-		arg.Title,
-		arg.Body,
-		arg.State,
-		arg.SourceModule,
-		arg.SourceEntityType,
-		arg.SourceEntityID,
-		arg.DeepLink,
-		arg.CreatedByMembershipID,
-		arg.CreatedAt,
-		arg.DedupCutoff,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const insertNotificationOnce = `-- name: InsertNotificationOnce :execrows
 INSERT INTO notifications.notifications (
     id, tenant_id, recipient_membership_id, category, title, body, state,
     source_module, source_entity_type, source_entity_id, deep_link,
-    created_by_membership_id, created_at
+    created_by_membership_id, created_at, source_event_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT DO NOTHING
 `
 
@@ -203,11 +139,12 @@ type InsertNotificationOnceParams struct {
 	DeepLink              string
 	CreatedByMembershipID pgtype.UUID
 	CreatedAt             pgtype.Timestamptz
+	SourceEventID         string
 }
 
-// Sourced insert for a notice that is one per recipient and source id (notification.RepeatsAfterTheWindow is false):
-// the unique index uq_notifications_once_per_source holds it however late a redelivery comes. Returns rows-affected
-// (1 inserted, 0 already there).
+// Sourced insert: one notice per recipient, source and category (and source event, for a source that may tell the
+// same thing again), held by uq_notifications_once_per_source_event however late a redelivery comes. Returns
+// rows-affected (1 inserted, 0 already there).
 func (q *Queries) InsertNotificationOnce(ctx context.Context, arg InsertNotificationOnceParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertNotificationOnce,
 		arg.ID,
@@ -223,6 +160,7 @@ func (q *Queries) InsertNotificationOnce(ctx context.Context, arg InsertNotifica
 		arg.DeepLink,
 		arg.CreatedByMembershipID,
 		arg.CreatedAt,
+		arg.SourceEventID,
 	)
 	if err != nil {
 		return 0, err
@@ -233,7 +171,7 @@ func (q *Queries) InsertNotificationOnce(ctx context.Context, arg InsertNotifica
 const listLiveNotificationsForRecipientPage = `-- name: ListLiveNotificationsForRecipientPage :many
 SELECT id, tenant_id, recipient_membership_id, category, title, body, state,
        source_module, source_entity_type, source_entity_id, deep_link,
-       created_by_membership_id, created_at, read_at, dismissed_at
+       created_by_membership_id, created_at, read_at, dismissed_at, source_event_id
 FROM   notifications.notifications
 WHERE  tenant_id = $1
 AND    recipient_membership_id = $2
@@ -294,6 +232,7 @@ func (q *Queries) ListLiveNotificationsForRecipientPage(ctx context.Context, arg
 			&i.CreatedAt,
 			&i.ReadAt,
 			&i.DismissedAt,
+			&i.SourceEventID,
 		); err != nil {
 			return nil, err
 		}
@@ -339,7 +278,7 @@ func (q *Queries) ListMutedCategories(ctx context.Context, arg ListMutedCategori
 const listNotificationsForRecipientPage = `-- name: ListNotificationsForRecipientPage :many
 SELECT id, tenant_id, recipient_membership_id, category, title, body, state,
        source_module, source_entity_type, source_entity_id, deep_link,
-       created_by_membership_id, created_at, read_at, dismissed_at
+       created_by_membership_id, created_at, read_at, dismissed_at, source_event_id
 FROM   notifications.notifications
 WHERE  tenant_id = $1
 AND    recipient_membership_id = $2
@@ -396,6 +335,7 @@ func (q *Queries) ListNotificationsForRecipientPage(ctx context.Context, arg Lis
 			&i.CreatedAt,
 			&i.ReadAt,
 			&i.DismissedAt,
+			&i.SourceEventID,
 		); err != nil {
 			return nil, err
 		}

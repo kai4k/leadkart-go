@@ -14,46 +14,22 @@ INSERT INTO notifications.notifications (
     $12, $13
 );
 
--- name: InsertNotificationDeduped :execrows
--- Sourced insert with a time-windowed dedup probe (at-least-once replay
--- safety): inserts only when no same-source notification to the same recipient
--- exists newer than dedup_cutoff. Returns rows-affected (1 inserted, 0 deduped).
-INSERT INTO notifications.notifications (
-    id, tenant_id, recipient_membership_id, category, title, body, state,
-    source_module, source_entity_type, source_entity_id, deep_link,
-    created_by_membership_id, created_at
-)
-SELECT $1, $2, $3, $4, $5, $6, $7,
-       $8, $9, $10, $11,
-       $12, $13
-WHERE NOT EXISTS (
-    SELECT 1
-    FROM   notifications.notifications d
-    WHERE  d.tenant_id               = $2
-    AND    d.recipient_membership_id = $3
-    AND    d.source_module           = $8
-    AND    d.source_entity_type      = $9
-    AND    d.source_entity_id        = $10
-    AND    d.category                = $4
-    AND    d.created_at > sqlc.arg(dedup_cutoff)
-);
-
 -- name: InsertNotificationOnce :execrows
--- Sourced insert for a notice that is one per recipient and source id (notification.RepeatsAfterTheWindow is false):
--- the unique index uq_notifications_once_per_source holds it however late a redelivery comes. Returns rows-affected
--- (1 inserted, 0 already there).
+-- Sourced insert: one notice per recipient, source and category (and source event, for a source that may tell the
+-- same thing again), held by uq_notifications_once_per_source_event however late a redelivery comes. Returns
+-- rows-affected (1 inserted, 0 already there).
 INSERT INTO notifications.notifications (
     id, tenant_id, recipient_membership_id, category, title, body, state,
     source_module, source_entity_type, source_entity_id, deep_link,
-    created_by_membership_id, created_at
+    created_by_membership_id, created_at, source_event_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT DO NOTHING;
 
 -- name: GetNotificationByID :one
 SELECT id, tenant_id, recipient_membership_id, category, title, body, state,
        source_module, source_entity_type, source_entity_id, deep_link,
-       created_by_membership_id, created_at, read_at, dismissed_at
+       created_by_membership_id, created_at, read_at, dismissed_at, source_event_id
 FROM   notifications.notifications
 WHERE  id = $1;
 
@@ -73,7 +49,7 @@ WHERE  id = $1;
 -- ('' = none) narrow the walk.
 SELECT id, tenant_id, recipient_membership_id, category, title, body, state,
        source_module, source_entity_type, source_entity_id, deep_link,
-       created_by_membership_id, created_at, read_at, dismissed_at
+       created_by_membership_id, created_at, read_at, dismissed_at, source_event_id
 FROM   notifications.notifications
 WHERE  tenant_id = $1
 AND    recipient_membership_id = $2
@@ -90,7 +66,7 @@ LIMIT  sqlc.arg('limit');
 -- history view; the topbar's hot path is ListLiveNotificationsForRecipientPage.
 SELECT id, tenant_id, recipient_membership_id, category, title, body, state,
        source_module, source_entity_type, source_entity_id, deep_link,
-       created_by_membership_id, created_at, read_at, dismissed_at
+       created_by_membership_id, created_at, read_at, dismissed_at, source_event_id
 FROM   notifications.notifications
 WHERE  tenant_id = $1
 AND    recipient_membership_id = $2

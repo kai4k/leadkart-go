@@ -21,9 +21,7 @@ const (
 	HandlerExportFailed = "notifications.subscribers.ExportFailed"
 )
 
-// Idempotent by dedup-window: each notice routes through CreateNotification →
-// repository.Add, whose time-windowed dedup probe (recipient, category, source module/type/id)
-// suppresses a re-delivered event; an export becomes ready or fails once, so its id is the source id.
+// An export becomes ready or fails once, so its id is the source id.
 
 // ExportSubscriber tells the member who asked for an export that it is ready or failed, nobody else.
 type ExportSubscriber struct {

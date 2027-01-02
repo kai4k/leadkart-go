@@ -1,7 +1,17 @@
 package subscribers_test
 
 import (
+	"context"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/ThreeDotsLabs/watermill/components/cqrs"
+	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -12,11 +22,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification/notificationtest"
 	"github.com/leadkart/leadkart-go/internal/notifications/ports/subscribers"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
-	"github.com/stretchr/testify/require"
-	"io"
-	"log/slog"
-	"testing"
-	"time"
 )
 
 func newLeadSub(repo *notificationtest.FakeRepository) *subscribers.LeadAssignedSubscriber {
@@ -86,7 +91,7 @@ func TestLeadAssigned_ASingleAssignmentStillNotifiesPerLead(t *testing.T) {
 	tid, to, by := uuid.New(), uuid.New(), uuid.New()
 	for range 2 {
 		evt := &crmevents.CrmLeadAssignedV1{LeadID: uuid.New(), TenantIDClaim: tid, AssigneeMembershipID: to, AssignedByMembershipID: by, OccurredAtUTC: alertNow}
-		if err := sub.Handle(t.Context(), evt); err != nil {
+		if err := sub.Handle(delivery(t, uuid.NewString()), evt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -103,7 +108,7 @@ func TestLeadAssigned_StaffMoveHasNoActor(t *testing.T) {
 	sub := newLeadSub(repo)
 	tid, to := uuid.New(), uuid.New()
 	evt := &crmevents.CrmLeadAssignedV1{LeadID: uuid.New(), TenantIDClaim: tid, AssigneeMembershipID: to, OccurredAtUTC: alertNow}
-	if err := sub.Handle(t.Context(), evt); err != nil {
+	if err := sub.Handle(delivery(t, uuid.NewString()), evt); err != nil {
 		t.Fatal(err)
 	}
 	if n := countFor(t, repo, tid, to); n != 1 {
@@ -154,4 +159,30 @@ func TestTargetSet_TellsOnlyANewAmountToAnActiveMember(t *testing.T) {
 			require.Equal(t, tc.told, len(page.Items) == 1, "%d notifications", len(page.Items))
 		})
 	}
+}
+
+// delivery is the context the router hands a handler: eventID is the message's id, the same on every redelivery.
+func delivery(t *testing.T, eventID string) context.Context {
+	t.Helper()
+	return cqrs.CtxWithOriginalMessage(t.Context(), message.NewMessage(eventID, nil))
+}
+
+// A notice that may repeat is one per event: a redelivery a day later writes nothing, and the same lead
+// assigned to the same member again a second later is a new notice.
+func TestLeadAssigned_OneNoticePerEventNotPerTimeWindow(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	now := alertNow
+	create := command.NewCreateNotificationHandler(repo, func() time.Time { return now }, func() notification.ID { return notification.ID(ids.NewV7().String()) })
+	sub := subscribers.NewLeadAssignedSubscriber(create, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	evt := &crmevents.CrmLeadAssignedV1{LeadID: uuid.New(), TenantIDClaim: uuid.New(), AssigneeMembershipID: uuid.New(), OccurredAtUTC: alertNow}
+
+	require.NoError(t, sub.Handle(delivery(t, "event-1"), evt))
+	now = now.Add(24 * time.Hour)
+	require.NoError(t, sub.Handle(delivery(t, "event-1"), evt))
+	require.Equal(t, 1, countFor(t, repo, evt.TenantIDClaim, evt.AssigneeMembershipID), "a late redelivery is the same notice")
+
+	require.NoError(t, sub.Handle(delivery(t, "event-2"), evt))
+	require.NoError(t, sub.Handle(delivery(t, "event-3"), evt))
+	require.Equal(t, 3, countFor(t, repo, evt.TenantIDClaim, evt.AssigneeMembershipID), "each new assignment is told, however soon")
 }
