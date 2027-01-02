@@ -57,6 +57,8 @@ func NewApplication(pool *pgxpool.Pool, tx *pg.Transactor, now func() time.Time,
 			MarkFailed:            command.NewMarkFailedHandler(repo, now),
 			RecordEwayBill:        command.NewRecordEwayBillHandler(repo, now),
 			Redispatch:            command.NewRedispatchHandler(repo, n.Addresses, n.EwayRule, n.Shipments, now),
+			AmendShipment:         command.NewAmendShipmentHandler(repo),
+			CorrectStatus:         command.NewCorrectStatusHandler(repo, n.Shipments, now),
 		},
 		Queries: app.Queries{
 			GetConsignmentNote:        query.NewGetConsignmentNoteHandler(repo, noteReads...),

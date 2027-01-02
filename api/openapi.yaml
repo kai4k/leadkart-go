@@ -10119,6 +10119,74 @@ paths:
         '422': { description: "`reason_too_long` — over 1000 characters; otherwise `invalid_body`; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/dispatch/consignment-notes/{consignmentNoteId}/shipment-amendments:
+    post:
+      tags: [dispatch]
+      summary: Correct the carrier and docket number of a dispatched consignment
+      description: Requires `dispatch.consignment_notes.manage`.
+      parameters:
+        - { $ref: '#/components/parameters/ConsignmentNoteId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AmendShipmentRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The updated consignment note, as `GET /dispatch/consignment-notes/{consignmentNoteId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`invalid_status_transition` — the note was never dispatched."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { description: "`invalid_body` — a missing or invalid field", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/dispatch/consignment-notes/{consignmentNoteId}/status-corrections:
+    post:
+      tags: [dispatch]
+      summary: Take back one wrongly recorded delivery status step (in_transit, delivered or failed)
+      description: Requires `dispatch.consignment_notes.manage`.
+      parameters:
+        - { $ref: '#/components/parameters/ConsignmentNoteId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CorrectStatusRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The updated consignment note, as `GET /dispatch/consignment-notes/{consignmentNoteId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`invalid_status_transition` — the note is no longer in `from_status`, the status cannot be taken back, or the goods already came back on a credit note."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { description: "`invalid_body` — a missing or invalid field", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/schemes:
     post:
       tags: [orders]
@@ -27942,6 +28010,7 @@ components:
         delivered_at:             { type: string, format: date-time }
         failed_at:                { type: string, format: date-time }
         failure_reason:           { type: string }
+        correction_reason:        { type: string, description: 'Why the carrier, docket or status was last corrected; absent on a note never corrected' }
         dispatch_requested_at:    { type: string, format: date-time, description: 'When the last dispatch attempt was asked (the saga, design X4E, ADR 0086); absent on a note never asked' }
         stalled:                  { type: boolean, description: 'True while `dispatching` and no answer came within 5 minutes of `dispatch_requested_at`: the same press of Dispatch (same docket) sends the attempt again. Derived on read; absent when false' }
         dispatch_failure:
@@ -28050,6 +28119,21 @@ components:
       required: [docket_number]
       properties:
         docket_number: { type: string, minLength: 1 }
+
+    AmendShipmentRequest:
+      type: object
+      required: [carrier_name, docket_number, reason]
+      properties:
+        carrier_name:  { type: string, minLength: 1 }
+        docket_number: { type: string }
+        reason:        { type: string, minLength: 1, maxLength: 1000 }
+
+    CorrectStatusRequest:
+      type: object
+      required: [from_status, reason]
+      properties:
+        from_status: { type: string, enum: [in_transit, delivered, failed], description: 'The status the user is looking at; refused when the note has moved on' }
+        reason:      { type: string, minLength: 1, maxLength: 1000 }
 
     MarkFailedRequest:
       type: object

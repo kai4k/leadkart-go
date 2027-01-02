@@ -332,3 +332,36 @@ func TestComponent_AFailedDeliveryIsSentAgainUnlessGoodsCameBack(t *testing.T) {
 		t.Fatalf("redispatched note = %v, want dispatched on BDX-2", got)
 	}
 }
+
+func TestComponent_AWrongShipmentAndDeliveryAreCorrected(t *testing.T) {
+	t.Parallel()
+	c := newComponent(t)
+	orderID := ids.NewV7()
+	id, _ := c.call(t, http.MethodPost, "", map[string]any{
+		"order_id": orderID.String(), "carrier_name": "BlueDart", "box_count": 2, "weight_grams": 1500,
+	}, http.StatusCreated)["consignment_note_id"].(string)
+	c.call(t, http.MethodPost, "/"+id+"/dispatch", map[string]any{"docket_number": "BDX-1"}, http.StatusOK)
+	c.on(t, subscribers.HandlerOrderDispatched, &ordersevents.OrderDispatchedV1{
+		OrderID: orderID, ConsignmentNoteID: uuid.MustParse(id), AttemptID: c.attemptOf(t, id),
+		TenantIDClaim: c.tenantID, OccurredAtUTC: time.Now(),
+	})
+	c.call(t, http.MethodPost, "/"+id+"/delivered", nil, http.StatusOK)
+
+	amend := map[string]any{"carrier_name": "DTDC", "docket_number": "DT-9", "reason": ""}
+	c.call(t, http.MethodPost, "/"+id+"/shipment-amendments", amend, http.StatusUnprocessableEntity)
+	amend["reason"] = "typed wrong"
+	got := c.call(t, http.MethodPost, "/"+id+"/shipment-amendments", amend, http.StatusOK)
+	if got["carrier_name"] != "DTDC" || got["docket_number"] != "DT-9" || got["correction_reason"] != "typed wrong" {
+		t.Fatalf("amended note = %v", got)
+	}
+
+	correction := map[string]any{"from_status": "delivered", "reason": "not delivered"}
+	*c.shipment = command.Shipment{Returned: true}
+	c.call(t, http.MethodPost, "/"+id+"/status-corrections", correction, http.StatusConflict)
+	*c.shipment = command.Shipment{}
+	got = c.call(t, http.MethodPost, "/"+id+"/status-corrections", correction, http.StatusOK)
+	if got["status"] != "dispatched" || got["delivered_at"] != nil {
+		t.Fatalf("corrected note = %v, want dispatched", got)
+	}
+	c.call(t, http.MethodPost, "/"+id+"/status-corrections", correction, http.StatusConflict) // it moved since
+}

@@ -31,6 +31,8 @@ type ConsignmentNoteDto struct {
 	DeliveredAt        *time.Time `json:"delivered_at,omitzero"`
 	FailedAt           *time.Time `json:"failed_at,omitzero"`
 	FailureReason      string     `json:"failure_reason,omitzero"`
+	// CorrectionReason says why the note was last corrected by hand; absent when it never was.
+	CorrectionReason string `json:"correction_reason,omitzero"`
 	// the dispatch saga (design X4E §2): when the last attempt was asked, whether its answer is overdue (the
 	// same press sends it again), and, for dispatch_failed, the refusing module's code and when.
 	DispatchRequestedAt *time.Time          `json:"dispatch_requested_at,omitzero"`
@@ -127,6 +129,19 @@ type MarkDispatchedRequest struct {
 // MarkFailedRequest is the body for POST /{id}/failed.
 type MarkFailedRequest struct {
 	Reason string `json:"reason"`
+}
+
+// AmendShipmentRequest is the body for POST /{id}/shipment-amendments.
+type AmendShipmentRequest struct {
+	CarrierName  string `json:"carrier_name"`
+	DocketNumber string `json:"docket_number"`
+	Reason       string `json:"reason"`
+}
+
+// CorrectStatusRequest is the body for POST /{id}/status-corrections. FromStatus is the status the person saw.
+type CorrectStatusRequest struct {
+	FromStatus string `json:"from_status"`
+	Reason     string `json:"reason"`
 }
 
 // BulkDispatchRequest is the body of POST /consignment-notes/dispatches: up to 100 notes, each with the

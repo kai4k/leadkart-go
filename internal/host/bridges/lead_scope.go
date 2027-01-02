@@ -51,5 +51,6 @@ func (b OrderLeads) OrderShipment(ctx context.Context, tenantID tenancy.ID, orde
 	return dispatchcommand.Shipment{
 		AwaitsNote:       state == order.StatePacked || state == order.StateInvoiced,
 		OutAndUnreturned: state == order.StateDispatched && !r.GoodsReturned,
+		Returned:         r.GoodsReturned,
 	}, nil
 }

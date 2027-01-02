@@ -61,6 +61,8 @@ type Commands struct {
 	MarkFailed            command.MarkFailedHandler
 	RecordEwayBill        command.RecordEwayBillHandler
 	Redispatch            command.RedispatchHandler
+	AmendShipment         command.AmendShipmentHandler
+	CorrectStatus         command.CorrectStatusHandler
 }
 
 // Queries aggregates all Dispatch query handlers.

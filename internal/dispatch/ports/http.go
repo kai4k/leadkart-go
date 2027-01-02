@@ -39,6 +39,8 @@ import (
 //	POST /api/v1/dispatch/consignment-notes/{id}/delivered     → delivered (terminal)
 //	POST /api/v1/dispatch/consignment-notes/{id}/failed        → failed (terminal)
 //	POST /api/v1/dispatch/consignment-notes/{id}/redispatch    failed → dispatched, same invoice
+//	POST /api/v1/dispatch/consignment-notes/{id}/shipment-amendments correct the carrier and docket of sent goods
+//	POST /api/v1/dispatch/consignment-notes/{id}/status-corrections  take back the last recorded status
 //	PUT  /api/v1/dispatch/consignment-notes/{id}/eway-bills     record or replace the e-way bill
 //
 // Per-handler permission gates (ADR 0036 closed-set catalog):
@@ -63,6 +65,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/delivered", manage(handleMarkDelivered(log, a)))
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/failed", manage(handleMarkFailed(log, a)))
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/redispatch", manage(handleRedispatch(log, a)))
+	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/shipment-amendments", manage(handleAmendShipment(log, a)))
+	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/status-corrections", manage(handleCorrectStatus(log, a)))
 	mux.Handle("PUT /api/v1/dispatch/consignment-notes/{consignmentNoteId}/eway-bills", manage(handleRecordEwayBill(log, a)))
 }
 
@@ -519,6 +523,7 @@ func consignmentNoteToDto(v query.ConsignmentNoteView) ConsignmentNoteDto {
 		DeliveredAt:           v.DeliveredAt,
 		FailedAt:              v.FailedAt,
 		FailureReason:         v.FailureReason,
+		CorrectionReason:      v.CorrectionReason,
 		DispatchRequestedAt:   v.DispatchRequestedAt,
 		Stalled:               v.Stalled,
 		DispatchFailure:       dispatchFailureOf(v),

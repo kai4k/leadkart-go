@@ -26,6 +26,7 @@ func Handlers(
 	autoInvoice *AutoInvoiceSubscriber,
 	consignmentCreated *ConsignmentCreatedSubscriber,
 	consignmentDelivered *ConsignmentDeliveredSubscriber,
+	deliveryCorrected *ConsignmentDeliveryCorrectedSubscriber,
 	cancelCompensation *CancelCompensationSubscriber,
 	policyChanged *PolicyChangedSubscriber,
 	heldRowsReleased *HeldRowsReleasedSubscriber,
@@ -42,6 +43,11 @@ func Handlers(
 		// no-op that writes nothing, and the note re-links only to itself; an order not yet dispatched
 		// still refuses (a real conflict, not a step applied late).
 		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerConsignmentDelivered, consignmentDelivered.Handle)))
+	}
+	if deliveryCorrected != nil {
+		// Replay-safe: the order keeps the moment of its last correction, so a late or repeated one changes
+		// nothing, and a delivery recorded after it stands.
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerDeliveryCorrected, deliveryCorrected.Handle)))
 	}
 	if cancelCompensation != nil {
 		// Replay-safe (re-review N4): the order is cancelled for good, and orders.order_cancel_settlements holds one

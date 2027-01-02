@@ -493,6 +493,7 @@ type DispatchConsignmentNote struct {
 	EwayRecordedAt                  pgtype.Timestamptz
 	EwayRecordedBy                  pgtype.UUID
 	Version                         int64
+	CorrectionReason                string
 }
 
 // An order cancelled before its consignment note existed (apply credit plan 2 T8): a late create of that order's note lands failed. Recorded once under the order's note lock; never changed or deleted. Tenant-scoped, FORCE RLS.
@@ -1714,6 +1715,7 @@ type OrdersOrder struct {
 	StockShortfalls                    []byte
 	StockGap                           []byte
 	Version                            int64
+	DeliveryCorrectedAt                pgtype.Timestamptz
 }
 
 // The batches Inventory holds for an order, one row per batch of a reservation request. A later reservation supersedes the earlier rows; never deleted.

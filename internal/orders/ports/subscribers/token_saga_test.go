@@ -128,11 +128,11 @@ func TestHandlers_OnlyThePolicyReplicaTheDeliveryAndTheCancelSettlementAreReplay
 	t.Parallel()
 	handlers := subscribers.Handlers(
 		&subscribers.AutoInvoiceSubscriber{}, &subscribers.ConsignmentCreatedSubscriber{},
-		&subscribers.ConsignmentDeliveredSubscriber{}, &subscribers.CancelCompensationSubscriber{},
+		&subscribers.ConsignmentDeliveredSubscriber{}, &subscribers.ConsignmentDeliveryCorrectedSubscriber{}, &subscribers.CancelCompensationSubscriber{},
 		&subscribers.PolicyChangedSubscriber{}, &subscribers.HeldRowsReleasedSubscriber{})
 
 	require.ElementsMatch(t,
-		[]string{subscribers.HandlerCancelCompensation, subscribers.HandlerPolicyChanged, subscribers.HandlerPolicyRepublished, subscribers.HandlerConsignmentDelivered},
+		[]string{subscribers.HandlerCancelCompensation, subscribers.HandlerPolicyChanged, subscribers.HandlerPolicyRepublished, subscribers.HandlerConsignmentDelivered, subscribers.HandlerDeliveryCorrected},
 		messaging.ReplaySafeHandlerNames(handlers))
 }
 

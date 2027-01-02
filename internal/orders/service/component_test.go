@@ -108,6 +108,16 @@ func TestComponent_QuotationBecomesADeliveredAndPaidOrder(t *testing.T) {
 		DeliveredAtUTC: time.Now().UTC(), TransitionedByMembership: uuid.New(), OccurredAtUTC: time.Now().UTC(),
 	})
 	s.waitForOrder(t, owner, orderPath, "the order delivered", func(o ordersports.OrderDto) bool { return o.State == "delivered" })
+	publish(t, s, dispatchevents.Topic, dispatchevents.ConsignmentDeliveryCorrectedV1{
+		TenantIDClaim: s.tenant, OrderID: orderID, ConsignmentNoteID: note,
+		CorrectedByMembership: uuid.New(), OccurredAtUTC: time.Now().UTC(),
+	})
+	s.waitForOrder(t, owner, orderPath, "the delivery taken back", func(o ordersports.OrderDto) bool { return o.State == "dispatched" })
+	publish(t, s, dispatchevents.Topic, dispatchevents.ConsignmentDeliveredV1{
+		TenantIDClaim: s.tenant, OrderID: orderID, ConsignmentNoteID: note,
+		DeliveredAtUTC: time.Now().UTC(), TransitionedByMembership: uuid.New(), OccurredAtUTC: time.Now().UTC(),
+	})
+	s.waitForOrder(t, owner, orderPath, "the order delivered again", func(o ordersports.OrderDto) bool { return o.State == "delivered" })
 
 	receivable := "/api/v1/orders/receivables/" + invoiced.InvoiceID
 	var due ordersports.ReceivableDetailDto

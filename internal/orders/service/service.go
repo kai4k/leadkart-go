@@ -238,7 +238,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			PackOrder:                   orderscommand.NewPackOrderHandler(tx, orders, enqueuer, n.Stock, now),
 			InvoiceOrder:                orderscommand.NewInvoiceOrderHandler(tx, orders, invoices, allocator, invoiceGuards, now, newInvoiceID),
 			AttachConsignment:           orderscommand.NewAttachConsignmentHandler(orders),
-			MarkOrderDelivered:          orderscommand.NewMarkOrderDeliveredHandler(orders, now),
+			MarkOrderDelivered:          orderscommand.NewMarkOrderDeliveredHandler(orders),
 			CompleteOrder:               orderscommand.NewCompleteOrderHandler(orders, now),
 			CancelOrder:                 orderscommand.NewCancelOrderHandler(tx, orders, customerAccounts, orderMoney, policyReplica, now),
 			ResendOrderCancellation:     orderscommand.NewResendOrderCancellationHandler(orders, ordersadapters.NewCancelSettlementRepository(pool, tx), now),
