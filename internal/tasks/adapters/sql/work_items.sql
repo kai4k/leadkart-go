@@ -71,7 +71,7 @@ SELECT id, tenant_id, type, priority, state,
 FROM   tasks.work_items
 WHERE  source_entity_type = $1
   AND  source_entity_id   = $2
-  AND  state IN ('pending', 'in_progress', 'in_review')
+  AND  state IN ('pending', 'in_progress', 'in_review', 'overdue')
   AND  NOT is_deleted
 LIMIT  1;
 

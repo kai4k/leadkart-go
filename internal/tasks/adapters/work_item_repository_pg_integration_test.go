@@ -55,6 +55,14 @@ func TestWorkItemRepository_OneOpenTaskPerSource(t *testing.T) {
 	require.ErrorIs(t, err, workitem.ErrNotFound, "another tenant's source")
 
 	require.NoError(t, repo.UpdateByID(t.Context(), tid, first.ID(), func(w *workitem.WorkItem) (bool, error) {
+		return true, w.MarkOverdue(due.Add(time.Hour))
+	}))
+	got, err = repo.GetOpenBySource(t.Context(), tid, "call_log", source)
+	require.NoError(t, err, "a late task is still open")
+	require.Equal(t, first.ID(), got.ID())
+	require.ErrorIs(t, repo.Add(t.Context(), sourced(t, tid, source, due)), workitem.ErrAlreadyExistsForSource, "a late task keeps its source")
+
+	require.NoError(t, repo.UpdateByID(t.Context(), tid, first.ID(), func(w *workitem.WorkItem) (bool, error) {
 		return true, w.Complete(w.AssignedToMembershipID(), due)
 	}))
 	_, err = repo.GetOpenBySource(t.Context(), tid, "call_log", source)

@@ -1,6 +1,8 @@
 package command_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -40,4 +42,27 @@ func TestAutoCreateChequeFollowUpHandler_CreatesOnceAndRefusesIncompleteCommands
 		_, err := h.Handle(t.Context(), bad)
 		require.Error(t, err, name)
 	}
+}
+
+type unreadableSources struct{ *workitemtest.FakeRepository }
+
+var errSourceRead = errors.New("read failed")
+
+func (unreadableSources) GetOpenBySource(context.Context, tenancy.ID, string, string) (*workitem.WorkItem, error) {
+	return nil, errSourceRead
+}
+
+func TestAutoCreateChequeFollowUpHandler_AFailedLookupIsReturned(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	repo := unreadableSources{workitemtest.NewFakeRepository()}
+	h := command.NewAutoCreateChequeFollowUpHandler(repo, func() time.Time { return at }, func() workitem.ID { return workitem.ID(uuid.NewString()) })
+	cmd := command.AutoCreateChequeFollowUpCommand{
+		TenantID: tenancy.ID(uuid.NewString()), SourceEntityType: "cheque_demand_notice", ChequeID: uuid.NewString(), LeadID: uuid.NewString(),
+		AssignedTo: uuid.NewString(), Title: "Send the demand notice", DueAt: at.AddDate(0, 0, 30),
+	}
+	_, err := h.Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	_, err = h.Handle(t.Context(), cmd)
+	require.ErrorIs(t, err, errSourceRead, "the event must be redelivered, not dropped")
 }
