@@ -54,8 +54,8 @@ func NewRedispatchHandler(notes consignmentnote.Repository, address CustomerAddr
 }
 
 // Handle refuses once any goods are back (the credit note is then the way to end the sale).
-// shortcut: a credit note committing between this read and the note's update is not seen; lock the
-// order through a saga step if that happens.
+// A credit note committing between this read and the note's update is not seen. Accepted: no lock
+// spans modules (ADR 0085), and closing it takes a saga across Orders and Dispatch (ADR 0086).
 func (h RedispatchHandler) Handle(ctx context.Context, cmd RedispatchCommand) error {
 	if err := consignmentnote.ValidateDocketNumber(cmd.DocketNumber); err != nil {
 		return fmt.Errorf("redispatch: %w", err)
