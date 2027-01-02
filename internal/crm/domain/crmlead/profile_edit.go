@@ -112,6 +112,7 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 		next.CustomFields = mergeCustomFields(next.CustomFields, *patch.CustomFields)
 	}
 	next = next.trimmed() // the one normalisation of New and the edit (trim; GSTIN upper case)
+	unsetRemovedRegistrations(&next, l.profile)
 	if err := settleBilling(&next, patch); err != nil {
 		return false, err
 	}
@@ -153,6 +154,16 @@ func settleBilling(next *Profile, patch ProfilePatch) error {
 		return nil
 	}
 	return fixByGSTIN(next, patch.StateCode != nil, patch.PanNumber != nil)
+}
+
+// unsetRemovedRegistrations takes a removed number's flag with it ([Profile.trimmed] only ever sets one).
+func unsetRemovedRegistrations(next *Profile, was Profile) {
+	if next.GSTIN == "" && was.GSTIN != "" {
+		next.HasGst = false
+	}
+	if next.DrugLicenceNumbers == "" && was.DrugLicenceNumbers != "" {
+		next.HasDrugLicence = false
+	}
 }
 
 // sameProfile compares the fields a patch can touch.
