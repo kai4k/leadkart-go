@@ -28,6 +28,7 @@ package bill
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
@@ -41,7 +42,7 @@ import (
 var (
 	// ErrInvalid is the sentinel for constructor and mutator invariant violations (422).
 	ErrInvalid = errors.New("bill: invalid")
-	// ErrNeedsReview — the bill is held for review of a rate variance and takes no payment (409).
+	// ErrNeedsReview — the bill is held for review of a rate variance and takes no payment or debit note (409).
 	ErrNeedsReview = errors.New("bill: held for review of a rate variance")
 	// ErrExceedsOutstanding — a payment or debit larger than what is still owed (409).
 	ErrExceedsOutstanding = errors.New("bill: more than the outstanding amount")
@@ -117,6 +118,8 @@ type Line struct {
 	CGSTPaise           int64 `json:"cgst_paise"`
 	SGSTPaise           int64 `json:"sgst_paise"`
 	IGSTPaise           int64 `json:"igst_paise"`
+	// ReferenceRatePaise is [LineInput.ReferenceRatePaise], kept so an edit judges the rate against it again.
+	ReferenceRatePaise int64 `json:"reference_rate_paise"`
 }
 
 // LineInput is what the caller states of a line; the handler stamps the rest from the receipt.
@@ -227,6 +230,7 @@ type Bill struct {
 	createdAt          time.Time
 	updatedAt          time.Time
 	createdBy          memberid.ID
+	revisedBy          []memberid.ID
 	status             Status
 	cancellation       Cancellation
 	events             []Event
@@ -269,7 +273,7 @@ func checkLine(pre string, l LineInput) error {
 	if err := validate.Qty(ErrInvalid, pre+" qty", l.Qty, 1); err != nil {
 		return err
 	}
-	if err := validate.Rate(ErrInvalid, pre+" rate_paise", l.RatePaise); err != nil {
+	if err := validate.PaidRate(ErrInvalid, pre+" rate_paise", l.RatePaise); err != nil {
 		return err
 	}
 	if l.GRNLineNo < 1 {
@@ -316,7 +320,7 @@ func buildLines(in []LineInput, t Terms) (lines []Line, tax Tax, taxable int64, 
 		lines = append(lines, Line{GRNID: l.GRNID, GRNLineNo: l.GRNLineNo, Kind: l.Kind, ItemID: l.ItemID, Description: l.Description,
 			HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: base,
 			GrossPaise: gross, TradeDiscountBps: l.TradeDiscountBps, SchemeDiscountPaise: l.SchemeDiscountPaise, CashDiscountBps: l.CashDiscountBps, DiscountPaise: discount,
-			CGSTPaise: sp.CGST, SGSTPaise: sp.SGST, IGSTPaise: sp.IGST})
+			CGSTPaise: sp.CGST, SGSTPaise: sp.SGST, IGSTPaise: sp.IGST, ReferenceRatePaise: l.ReferenceRatePaise})
 	}
 	return lines, tax, taxable, held, nil
 }
@@ -425,7 +429,7 @@ func (b *Bill) AcceptVariance(by memberid.ID, now time.Time) error {
 	if err := fieldcheck.UUID(ErrInvalid, "actor", by.String()); err != nil {
 		return err
 	}
-	if by == b.createdBy {
+	if by == b.createdBy || slices.Contains(b.revisedBy, by) {
 		return ErrOwnBill
 	}
 	b.review = ReviewOK
@@ -453,10 +457,13 @@ func (b *Bill) ApplyPayment(amount int64, now time.Time) error {
 	return nil
 }
 
-// ApplyDebit takes the amount of a debit note off what is owed.
+// ApplyDebit takes the amount of a debit note off what is owed. A held bill takes none.
 func (b *Bill) ApplyDebit(amount int64, now time.Time) error {
 	if b.status == StatusCancelled {
 		return ErrCancelled
+	}
+	if b.review == ReviewNeedsReview {
+		return ErrNeedsReview
 	}
 	if err := b.take(amount); err != nil {
 		return err
@@ -574,11 +581,12 @@ type Snapshot struct {
 	Status             Status
 	Cancellation       Cancellation
 	Supplier           company.Supplier
+	RevisedBy          []memberid.ID
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *Bill {
-	return &Bill{supplier: s.Supplier, id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, invoiceNo: s.InvoiceNo,
+	return &Bill{revisedBy: s.RevisedBy, supplier: s.Supplier, id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, invoiceNo: s.InvoiceNo,
 		invoiceKey: s.InvoiceKey, fiscalYear: s.FiscalYear, billDate: s.BillDate, dueOn: s.DueOn, review: s.Review,
 		itcEligible: s.ITCEligible, supplierState: s.SupplierState, companyState: s.CompanyState, lines: s.Lines, tax: s.Tax,
 		taxable: s.Taxable, roundOff: s.RoundOff, charges: s.Charges, discount: s.Discount, chargesTaxable: s.ChargesTaxable, chargesExempt: s.ChargesExempt, tcs: s.TCS, paid: s.Paid, debited: s.Debited, outstanding: s.Outstanding,

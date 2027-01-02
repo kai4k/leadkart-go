@@ -86,13 +86,11 @@ func handleGstr3b(log *slog.Logger, a app.Application, exporter *tablehttp.Expor
 			return
 		}
 		out := view.Return.Outward3B()
-		meta := tablehttp.ReportMeta{Key: "gstr-3b", Title: "GSTR-3B: 3.1 Outward supplies", Period: q.Period.Period, GeneratedAt: exporter.Now().UTC()}
 		if section == section32 {
-			meta.Title = "GSTR-3B: 3.2 Inter-state supplies to unregistered persons"
-			tablehttp.WriteReport(w, meta, row32Columns(), out.Rows32, nil)
+			returnScreen(log, exporter, gstr3bSpec, "GSTR-3B: 3.2 Inter-state supplies to unregistered persons", row32Columns(), out.Rows32).ServeHTTP(w, r)
 			return
 		}
-		tablehttp.WriteReport(w, meta, row31Columns(), out.Rows31, nil)
+		returnScreen(log, exporter, gstr3bSpec, "GSTR-3B: 3.1 Outward supplies", row31Columns(), out.Rows31).ServeHTTP(w, r)
 	})
 }
 

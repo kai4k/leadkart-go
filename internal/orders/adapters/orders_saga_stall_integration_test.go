@@ -14,11 +14,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/orderstest/seeddb"
 )
 
@@ -79,10 +82,21 @@ func TestOrderRepository_StallCounters_CountOnlyWaitsPastTheCutoff(t *testing.T)
 		require.NoError(t, seed.SeedOrderCancelled(t.Context(), seeddb.SeedOrderCancelledParams{At: stamp, MemberID: member, ID: orderID()}))
 		require.NoError(t, seed.SeedOrderStockRelease(t.Context(), seeddb.SeedOrderStockReleaseParams{At: stamp, MemberID: member, ID: orderID()}))
 		require.NoError(t, seed.SeedOrderAwaitingStock(t.Context(), seeddb.SeedOrderAwaitingStockParams{At: stamp, MemberID: member, ID: orderID()}))
+
+		notes := adapters.NewCreditNoteRepository(pool, tx)
+		invID := seedInvoiceGraph(t, tx, tid, memberid.ID(uuid.NewString()))
+		credit := creditOf(5000)
+		credit.Lines[0].Returns = []creditnote.Return{{BatchID: uuid.NewString(), Qty: 1, Condition: creditnote.ConditionSaleable}}
+		require.NoError(t, mintCredit(t, tx, notes, tid, invID, invoicenumber.KindCreditNote, credit))
+		minted, err := notes.ListByInvoice(t.Context(), tid, invID)
+		require.NoError(t, err)
+		require.NoError(t, notes.UpdateByID(t.Context(), tid, minted[0].ID(), func(r *creditnote.Restock) (bool, error) {
+			return true, r.Resend(at)
+		}))
 	}
 
 	after := counts()
-	require.Len(t, after, 6)
+	require.Len(t, after, 7)
 	for name, n := range after {
 		require.Equal(t, int64(1), n-before[name], "%s: the one waiting 6 minutes only", name)
 	}

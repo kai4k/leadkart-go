@@ -20,10 +20,7 @@ const HandlerMembersRegistered = "notifications.subscribers.MembersRegistered"
 
 const membersRegisteredDeepLink = "/settings/users"
 
-// Idempotent by dedup-window: each notice routes through CreateNotification →
-// repository.Add, whose time-windowed dedup probe (recipient, category, source module/type/id) suppresses
-// a re-delivered event (ErrDuplicateInDedupWindow → success); the source id is the manager's first new
-// report in the event, which a redelivery does not change.
+// The source id is the manager's first new report in the event, which a redelivery does not change.
 
 // MembersRegisteredSubscriber tells each manager how many people were added to report to them: one
 // summary per manager and event, never one per person, on both paths (a manual add and a team import
@@ -99,7 +96,7 @@ func membersRegisteredBody(source string, n int) string {
 }
 
 // MembersRegisteredHandlers registers the summary. Replay-safe: it says people joined, which does not
-// un-happen; the dedup window keeps a double delivery to one row.
+// un-happen; one notice per source keeps a double delivery to one row.
 func MembersRegisteredHandlers(s *MembersRegisteredSubscriber) []cqrs.EventHandler {
 	if s == nil {
 		return nil

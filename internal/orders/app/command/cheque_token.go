@@ -3,7 +3,6 @@ package command
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -62,9 +61,7 @@ func (h TakeChequeTokenHandler) Handle(ctx context.Context, cmd TakeChequeTokenC
 			if err != nil {
 				return false, fmt.Errorf("read the order's payments: %w", err)
 			}
-			if slices.ContainsFunc(paid, func(p *payment.Payment) bool {
-				return p.Kind() == payment.KindChequeReturn && p.ChequeID() == cmd.ChequeID && p.ChequePresentation() == cmd.Presentation
-			}) {
+			if payment.ChequeLineTakenBack(paid, cmd.PaymentID, cmd.ChequeID, cmd.Presentation) {
 				return false, nil // the line was taken back before the order saw it
 			}
 			return true, o.RecordToken(ref, cmd.By, h.now().UTC())
@@ -130,22 +127,12 @@ func (h ReturnChequeTokenHandler) Handle(ctx context.Context, cmd ReturnChequeTo
 	return nil
 }
 
-// oldestLiveChequePayment is the order's oldest cleared cheque payment (a full payment with a cheque) that no
-// cheque_return of the same cheque and presentation reverses, other than except, by its time then its id.
+// oldestLiveChequePayment is the order's oldest cleared cheque payment (a full payment with a cheque) not taken back,
+// other than except, by its time then its id.
 func oldestLiveChequePayment(paid []*payment.Payment, except payment.ID) (payment.ID, bool) {
-	type line struct {
-		cheque       string
-		presentation int
-	}
-	returned := map[line]bool{}
-	for _, p := range paid {
-		if p.Kind() == payment.KindChequeReturn {
-			returned[line{p.ChequeID(), p.ChequePresentation()}] = true
-		}
-	}
 	var best *payment.Payment
 	for _, p := range paid {
-		if p.Kind() != payment.KindFull || p.ChequeID() == "" || p.ID() == except || returned[line{p.ChequeID(), p.ChequePresentation()}] {
+		if p.Kind() != payment.KindFull || p.ChequeID() == "" || p.ID() == except || payment.ChequeLineTakenBack(paid, p.ID(), p.ChequeID(), p.ChequePresentation()) {
 			continue
 		}
 		if best == nil || p.ReceivedAt().Before(best.ReceivedAt()) || (p.ReceivedAt().Equal(best.ReceivedAt()) && p.ID() < best.ID()) {

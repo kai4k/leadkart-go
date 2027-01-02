@@ -250,6 +250,78 @@ func (h PostWriteOffHandler) Handle(ctx context.Context, cmd PostWriteOffCommand
 	return out, nil
 }
 
+// ----- ReverseWriteOff ------------------------------------------------------------
+
+// ReverseWriteOffCommand takes back a write-off posted by mistake.
+type ReverseWriteOffCommand struct {
+	TenantID   tenancy.ID
+	OrderID    order.ID
+	WriteOffID writeoff.ID
+	Reason     string
+	By         Caller
+}
+
+// ReverseWriteOffHandler adds the reversing row under the customer's money lock, so the invoice owes the amount again.
+type ReverseWriteOffHandler struct {
+	uow       pg.UnitOfWork
+	money     MoneyLocker
+	orders    order.Repository
+	writeOffs writeoff.Repository
+	numbers   documentnumber.Allocator
+	now       func() time.Time
+	newID     func() writeoff.ID
+}
+
+// NewReverseWriteOffHandler wires the handler.
+func NewReverseWriteOffHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.Repository, writeOffs writeoff.Repository,
+	numbers documentnumber.Allocator, now func() time.Time, newID func() writeoff.ID) ReverseWriteOffHandler {
+	if uow == nil || money == nil || orders == nil || writeOffs == nil || numbers == nil || now == nil || newID == nil {
+		panic("command: NewReverseWriteOffHandler: every dependency is required")
+	}
+	return ReverseWriteOffHandler{uow: uow, money: money, orders: orders, writeOffs: writeOffs, numbers: numbers, now: now, newID: newID}
+}
+
+// Handle reverses the write-off and names the reversing row. A write-off of another order is writeoff.ErrNotFound; a
+// second reversal is writeoff.ErrAlreadyReversed, with the unique key on reverses_id as the backstop.
+func (h ReverseWriteOffHandler) Handle(ctx context.Context, cmd ReverseWriteOffCommand) (writeoff.ID, error) {
+	if cmd.By.Impersonating {
+		return "", fmt.Errorf("orders reverse_write_off: %w", impersonationrefusal.Err)
+	}
+	var id writeoff.ID
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		o, err := h.orders.GetByID(ctx, cmd.TenantID, cmd.OrderID)
+		if err != nil {
+			return fmt.Errorf("read order: %w", err)
+		}
+		if err := h.money.LockMoney(ctx, cmd.TenantID, o.CustomerLeadID().String()); err != nil {
+			return fmt.Errorf("lock the customer's money: %w", err)
+		}
+		of, err := h.writeOffs.GetByID(ctx, cmd.TenantID, cmd.WriteOffID)
+		if err != nil {
+			return err
+		}
+		if of.OrderID() != cmd.OrderID.String() {
+			return writeoff.ErrNotFound
+		}
+		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, documentnumber.KindWriteOff)
+		if err != nil {
+			return fmt.Errorf("allocate number: %w", err)
+		}
+		reversal, err := writeoff.NewReversal(of, writeoff.ReversalInput{
+			ID: h.newID(), NumberSeq: seq, Reason: cmd.Reason, By: cmd.By.MembershipID, At: h.now().UTC(),
+		})
+		if err != nil {
+			return err
+		}
+		id = reversal.ID()
+		return h.writeOffs.Add(ctx, reversal)
+	})
+	if err != nil {
+		return "", fmt.Errorf("orders reverse_write_off: %w", err)
+	}
+	return id, nil
+}
+
 // lockedOutstanding reads the order unlocked (its number and customer never change), takes the customer's money lock
 // (every payment, credit note and write-off of the customer queues there; the order's row is never locked) and checks
 // amount against what its invoice still owes. An order with an invoice whose receivable has not opened yet answers

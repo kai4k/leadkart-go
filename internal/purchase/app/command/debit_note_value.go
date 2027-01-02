@@ -9,31 +9,30 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
-	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
-// valueClaims stamps the taxable value and the tax by head of each short or rate-difference line (common/gsttax
-// between the supplier's and the company's state; none for a supplier without a GSTIN, which charged none).
+// valueClaims stamps the taxable value, the tax by head and the credit eligibility of each short or
+// rate-difference line, all from the bill: its states, and no tax if the supplier had no GSTIN when it billed.
 //
 // Units of a bill line are worth their pro-rata share of the line's exact taxable value, counted
 // cumulatively over the live notes, so the notes of every unit reverse the line to the paisa, whatever
 // the unit rate rounds to. A short note takes no more units than are still billed. Every note's tax is the tax
 // of all the value debited so far less what earlier notes took, so its input credit is reversed to the paisa
 // too. A rate difference is at most what is left of the line's value.
-func valueClaims(lines []debitnote.LineInput, reason debitnote.Reason, b *bill.Bill, ledger *debitnote.Ledger, d supplier.Details, companyState string) error {
+func valueClaims(lines []debitnote.LineInput, reason debitnote.Reason, b *bill.Bill, ledger *debitnote.Ledger) error {
 	for n := range lines {
 		l := &lines[n]
 		if l.Qty < 1 || l.Qty > validate.MaxQty || l.RatePaise < 0 || l.RatePaise > validate.MaxRatePaise {
 			continue // the note refuses the line's bounds itself
 		}
-		l.TaxablePaise = l.Qty * l.RatePaise
+		l.TaxablePaise, l.ITCIneligible = l.Qty*l.RatePaise, !b.ITCEligible()
 		before := ledger.Taken(b.ID().String(), l.BillLineNo)
 		if err := valueBilled(l, reason, b.Lines()[l.BillLineNo-1], before); err != nil {
 			return fmt.Errorf("%w: line %d: %w", debitnote.ErrInvalid, n+1, err)
 		}
-		if d.GSTIN != "" {
-			if err := taxLine(l, before, d.StateCode, companyState); err != nil {
+		if b.Supplier().GSTIN != "" {
+			if err := taxLine(l, before, b.SupplierState(), b.CompanyState()); err != nil {
 				return fmt.Errorf("%w: line %d: %w", debitnote.ErrInvalid, n+1, err)
 			}
 		}

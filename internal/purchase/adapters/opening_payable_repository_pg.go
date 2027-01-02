@@ -242,6 +242,37 @@ func openingPayableFromRow(row db.PurchaseOpeningPayable) *openingpayable.Openin
 	})
 }
 
+// ListBillKeys satisfies [openingpayable.Repository].
+func (r *OpeningPayableRepository) ListBillKeys(ctx context.Context, tenantID tenancy.ID, supplierIDs []string) ([]openingpayable.Key, error) {
+	var out []openingpayable.Key
+	if len(supplierIDs) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	sups, err := pgconv.ParseUUIDs("supplier id", supplierIDs)
+	if err != nil {
+		return nil, err
+	}
+	err = runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListOpeningBillKeys(ctx, db.ListOpeningBillKeysParams{TenantID: tid, SupplierIds: sups})
+		if qerr != nil {
+			return fmt.Errorf("opening payable repo: list bill keys: %w", qerr)
+		}
+		for _, row := range rows {
+			out = append(out, openingpayable.KeyOf(pgconv.UUIDFromPg(row.SupplierID).String(), openingpayable.KindBill, row.Number,
+				pgconv.TimeFromPgDate(row.BillDate)))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ListIDsByKey satisfies [openingpayable.Repository]: one read of every key, in the ambient transaction
 // or a tenant-scoped read of its own.
 func (r *OpeningPayableRepository) ListIDsByKey(ctx context.Context, tenantID tenancy.ID, keys []openingpayable.Key) (map[openingpayable.Key]openingpayable.ID, error) {

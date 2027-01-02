@@ -42,6 +42,22 @@ func TestReverseGoodsReceipt_TakesEveryBatchDown(t *testing.T) {
 	require.Equal(t, stockrequest.OutcomeDone, r.decided(t, cmd.RequestID).Outcome())
 }
 
+// Two lines of one receipt in one batch leave with their summed value.
+func TestReverseGoodsReceipt_TakesTheReceiptsValueOut(t *testing.T) {
+	t.Parallel()
+	r := newRequestRig(t)
+	p := seedProduct(t, r.products, r.tid, r.actor, "RV-COST")
+	a := seedBatchWithStock(t, r.batches, p, r.actor, "LOT-A", 0)
+	require.NoError(t, a.ReceivePurchase(10, 100, fixedClock(), fixedClock()))
+	require.NoError(t, a.ReceivePurchase(10, 200, fixedClock(), fixedClock()))
+	half := command.BatchQuantity{BatchID: a.ID(), Quantity: 5, CostPaise: 1000}
+
+	require.NoError(t, r.reverse().Handle(t.Context(), reversalCmd(r, half, half)))
+
+	cost, _ := a.PurchasePricePaise()
+	require.EqualValues(t, 100, cost)
+}
+
 func TestReverseGoodsReceipt_RefusesAndMovesNothingWhenStockWasUsed(t *testing.T) {
 	t.Parallel()
 	r := newRequestRig(t)

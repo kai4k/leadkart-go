@@ -177,7 +177,7 @@ func buildLines(in []LineInput) ([]Line, error) {
 		if err := validate.Qty(ErrInvalid, fmt.Sprintf("line %d free_qty", i+1), l.FreeQty, 0); err != nil {
 			return nil, err
 		}
-		if err := validate.Rate(ErrInvalid, fmt.Sprintf("line %d rate_paise", i+1), l.RatePaise); err != nil {
+		if err := validate.PaidRate(ErrInvalid, fmt.Sprintf("line %d rate_paise", i+1), l.RatePaise); err != nil {
 			return nil, err
 		}
 		if !commercepolicy.IsGSTSlab(l.GSTRateBps) {

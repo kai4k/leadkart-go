@@ -13,11 +13,13 @@ package subscribers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"time"
 
+	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
@@ -38,10 +40,17 @@ const (
 	HandlerOrderConfirmed  = "notifications.subscribers.OrderConfirmed"
 )
 
-// Idempotent by dedup-window: every subscriber routes through
-// CreateNotification → repository.Add, whose time-windowed dedup probe
-// suppresses a re-delivered source event (ErrDuplicateInDedupWindow → success).
-// The router IdempotencyMiddleware is the primary dedup; this is the safety net.
+// A re-delivered source event writes no second notice: a unique index holds one notice per recipient and source
+// (ErrDuplicateNotice → success). A source that may tell the same thing again adds the event's id to the key.
+
+// eventID is the id of the message the event arrived in: the same on every redelivery and replay.
+func eventID(ctx context.Context) (string, error) {
+	msg := cqrs.OriginalMessageFromCtx(ctx)
+	if msg == nil || msg.UUID == "" {
+		return "", errors.New("notifications: the event arrived without a message id")
+	}
+	return msg.UUID, nil
+}
 
 // midString maps a uuid to its string form, or "" for the nil uuid (so the
 // optional created_by maps to NULL and a missing recipient is detectable).
@@ -80,7 +89,7 @@ func (h *LeadAssignedSubscriber) Handle(ctx context.Context, evt *crmevents.CrmL
 			return nil
 		}
 		// One notice per batch and recipient, never one per lead (ADR 0077): the batch is the source
-		// entity, so the dedup window drops the batch's other leads.
+		// entity, so the batch's other leads are duplicates.
 		batch := evt.BatchID.String()
 		_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
 			TenantID:              tenancy.ID(evt.TenantID().String()),
@@ -98,7 +107,12 @@ func (h *LeadAssignedSubscriber) Handle(ctx context.Context, evt *crmevents.CrmL
 		}
 		return nil
 	}
-	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
+	event, err := eventID(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = h.create.Handle(ctx, command.CreateNotificationCommand{
+		SourceEventID:         event,
 		TenantID:              tenancy.ID(evt.TenantID().String()),
 		RecipientMembershipID: memberid.ID(recipient),
 		Category:              notification.CategoryLeadAssigned,
@@ -140,7 +154,12 @@ func (h *WorkItemCreatedSubscriber) Handle(ctx context.Context, evt *tasksevents
 	if evt.Title != "" {
 		title = "New task: " + evt.Title
 	}
-	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
+	event, err := eventID(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = h.create.Handle(ctx, command.CreateNotificationCommand{
+		SourceEventID:         event,
 		TenantID:              tenancy.ID(evt.TenantID().String()),
 		RecipientMembershipID: memberid.ID(recipient),
 		Category:              notification.CategoryWorkItemAssigned,
@@ -179,7 +198,12 @@ func (h *WorkItemOverdueSubscriber) Handle(ctx context.Context, evt *tasksevents
 		return nil
 	}
 	workItemID := evt.WorkItemID.String()
-	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
+	event, err := eventID(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = h.create.Handle(ctx, command.CreateNotificationCommand{
+		SourceEventID:         event,
 		TenantID:              tenancy.ID(evt.TenantID().String()),
 		RecipientMembershipID: memberid.ID(recipient),
 		Category:              notification.CategoryWorkItemOverdue,

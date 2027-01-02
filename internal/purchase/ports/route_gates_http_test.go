@@ -122,3 +122,16 @@ func TestPurchaseHTTP_MoneyIsShownOnlyToWhoReadsIt(t *testing.T) {
 	get("/summary", pu.Orders.Read)
 	require.Equal(t, query.SummarySections{Orders: true}, sections)
 }
+
+// A release or an edit of a held bill names the version it was read at.
+func TestPurchaseHTTP_AHeldBillStepNamesTheVersionRead(t *testing.T) {
+	t.Parallel()
+	pu := permission.IdentityPermissions.Purchase
+	holder := rankedVerifier{rank: int(authority.RankAdmin), perms: []string{pu.Bills.Manage, pu.Bills.AcceptVariance}}
+	id := uuid.NewString()
+	for method, path := range map[string]string{http.MethodPost: "/bills/" + id + "/variance-acceptances", http.MethodPut: "/bills/" + id} {
+		rec := gateCall(t, app.Application{}, holder, method, path, `{}`)
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), `"version"`)
+	}
+}

@@ -4,12 +4,8 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,8 +30,6 @@ const (
 	itcSummaryExportName        = "ITC summary"
 	msmeExportRoute             = "POST /api/v1/purchase/reports/msme-outstandings/export"
 )
-
-var itcSummaryFormats = []tablehttp.Format{tablehttp.FormatCSV, tablehttp.FormatXLSX}
 
 // purchaseRegisterRequest parses the register's filters; the export replays it.
 func (s server) purchaseRegisterRequest(w http.ResponseWriter, r *http.Request) (query.PurchaseRegisterQuery, bool) {
@@ -147,7 +141,7 @@ func purchaseRegisterColumns(int) []tablehttp.Column[query.PurchaseRegisterRow] 
 	}
 }
 
-func itcSummaryColumns() []tablehttp.Column[query.CreditSummaryRow] {
+func itcSummaryColumns(int) []tablehttp.Column[query.CreditSummaryRow] {
 	type row = query.CreditSummaryRow
 	money := func(key, label string, priority int, value func(row) int64) tablehttp.Column[row] {
 		return summed(moneyCol(key, label, priority, value))
@@ -162,12 +156,8 @@ func itcSummaryColumns() []tablehttp.Column[query.CreditSummaryRow] {
 		money("reversed_sgst", "ITC reversed SGST", 3, func(v row) int64 { return v.ReversedSGST }),
 		money("reversed_igst", "ITC reversed IGST", 3, func(v row) int64 { return v.ReversedIGST }),
 		money("net_itc", "Net ITC", 1, func(v row) int64 { return v.NetITCPaise }),
+		money("held_itc", "ITC held for review", 2, func(v row) int64 { return v.HeldITCPaise }),
 	}
-}
-
-// reportMeta is a purchase report's envelope.
-func (s server) reportMeta(key, title string, period reportperiod.Period) tablehttp.ReportMeta {
-	return tablehttp.ReportMeta{Key: key, Title: title, Period: period, GeneratedAt: s.exporter.Now().UTC()}
 }
 
 func purchaseRegisterExport(s server) tablehttp.ListExport[query.PurchaseRegisterRow, query.PurchaseRegisterQuery] {
@@ -294,7 +284,15 @@ func purchaseRegisterReport(s server) tablehttp.Report[query.PurchaseRegisterRow
 			page, err := s.a.Queries.PurchaseRegister.Handle(ctx, q)
 			return page.Items, err
 		},
-		Ref:  func(v row) *tablehttp.Ref { return &tablehttp.Ref{Kind: v.Kind, ID: v.ID} },
+		Ref: func(v row) *tablehttp.Ref {
+			switch v.Kind {
+			case query.RegisterBillCancellation:
+				return &tablehttp.Ref{Kind: query.RegisterBill, ID: v.ID}
+			case query.RegisterDebitNoteCancellation:
+				return &tablehttp.Ref{Kind: query.RegisterDebitNote, ID: v.ID}
+			}
+			return &tablehttp.Ref{Kind: v.Kind, ID: v.ID}
+		},
 		Fail: func(w http.ResponseWriter, r *http.Request, err error) { s.fail(w, r, err, "purchase register") },
 		Dimensions: []tablehttp.Dimension[row]{
 			{Key: "supplier", Label: "Supplier", IDName: "supplier_id", Value: func(v row) (string, string) { return v.SupplierID, v.SupplierName }},
@@ -412,25 +410,34 @@ func msmeReport(s server) tablehttp.Report[query.MSMEOutstandingRow, query.MSMEO
 }
 
 func documentLabel(kind string) string {
-	if kind == query.RegisterDebitNote {
+	switch kind {
+	case query.RegisterDebitNote:
 		return "Debit note"
+	case query.RegisterBillCancellation:
+		return "Bill cancellation"
+	case query.RegisterDebitNoteCancellation:
+		return "Debit note cancellation"
 	}
 	return "Bill"
 }
 
 func rateLabel(bps int) string { return fmt.Sprintf("%g%%", float64(bps)/100) }
 
-func (s server) itcSummary(w http.ResponseWriter, r *http.Request) {
-	q, ok := itcSummaryRequest(w, r)
-	if !ok {
-		return
-	}
-	rows, err := s.a.Queries.ITCSummary.Handle(r.Context(), q)
-	if err != nil {
-		s.fail(w, r, err, "itc summary")
-		return
-	}
-	tablehttp.WriteReport(w, s.reportMeta("itc-summary", itcSummaryExportName, q.Period), itcSummaryColumns(), rows, nil)
+// itcSummaryReport is the input tax credit month by month.
+func itcSummaryReport(s server) tablehttp.Report[query.CreditSummaryRow, query.CreditSummaryQuery] {
+	type row = query.CreditSummaryRow
+	p := permission.IdentityPermissions.Reports.GST
+	return tablehttp.Report[row, query.CreditSummaryQuery]{
+		ListExport: tablehttp.ListExport[row, query.CreditSummaryQuery]{
+			Route: itcSummaryExportRoute, Name: itcSummaryExportName, Stem: "itc-summary", Permissions: []string{p.Export, p.View},
+			Spec: itcSummarySpec, Columns: itcSummaryColumns, Note: noteExport, Request: itcSummaryRequest,
+			Offset: func(context.Context) (int, error) { return company.BusinessDayOffsetMinutes(), nil },
+		},
+		Fail: func(w http.ResponseWriter, r *http.Request, err error) { s.fail(w, r, err, "itc summary") },
+	}.Whole(func(ctx context.Context, q query.CreditSummaryQuery, _ int) ([]row, error) {
+		// a row a month: far under any cap
+		return s.a.Queries.ITCSummary.Handle(ctx, q)
+	})
 }
 
 func itcSummaryRequest(w http.ResponseWriter, r *http.Request) (query.CreditSummaryQuery, bool) {
@@ -447,57 +454,13 @@ func itcSummaryRequest(w http.ResponseWriter, r *http.Request) (query.CreditSumm
 	return query.CreditSummaryQuery{TenantID: tid, Period: period}, true
 }
 
-// itcSummaryExport records an ask for the summary's file; the export job builds it (ADR 0094).
-func (s server) itcSummaryExport(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	params := tablehttp.AuditFilters(q, []string{"from", "to"}, nil)
-	note := func(ctx context.Context, o tablehttp.Outcome) {
-		authn.NoteExport(ctx, authn.ExportRecord{Format: string(o.Format), Rows: o.Rows, Params: params})
-	}
-	if _, ok := itcSummaryRequest(w, r); !ok {
-		format, _ := tablehttp.ParseFormat(q.Get("format"), itcSummaryFormats...)
-		note(r.Context(), tablehttp.Outcome{Format: format, Refused: true})
-		return
-	}
-	s.exporter.Accept(w, r, s.requests, tablehttp.AcceptSpec{
-		Route: itcSummaryExportRoute, Name: itcSummaryExportName, Formats: itcSummaryFormats, Note: note,
-		// a row a month: never over a file's cap
-		Probe: func(context.Context, int) (int, error) { return 0, nil },
-	})
-}
-
-func (s server) buildITCSummaryFile(ctx context.Context, format tablehttp.Format, q url.Values, w io.Writer) (tablehttp.Built, error) {
-	var none tablehttp.Built
-	tid, _, ok := authn.ExportCaller(ctx)
-	period, refusal := tablehttp.ParsePeriod(q)
-	if !ok || refusal != nil {
-		return none, errors.New("itc summary: the ask has no caller or period")
-	}
-	months, err := s.a.Queries.ITCSummary.Handle(ctx, query.CreditSummaryQuery{TenantID: tid, Period: period})
-	if err != nil {
-		return none, fmt.Errorf("itc summary: %w", err)
-	}
-	rows, err := tablehttp.WriteList(ctx, w, format,
-		tablehttp.Export[query.CreditSummaryRow]{Sheet: itcSummaryExportName, Columns: itcSummaryColumns(), Totals: true},
-		func(_ context.Context, yield func(query.CreditSummaryRow) bool) error {
-			slices.Values(months)(yield)
-			return nil
-		})
-	if err != nil {
-		return none, fmt.Errorf("itc summary: write: %w", err)
-	}
-	name := "itc-summary-" + period.From.Format(time.DateOnly) + "-to-" + period.To.Format(time.DateOnly)
-	return tablehttp.Built{FileName: name + "." + string(format), ContentType: tablehttp.ContentType(format), Rows: rows}, nil
-}
-
 // reportBuilders are the builders of the purchase reports' files.
 func reportBuilders(s server) []tablehttp.Builder {
-	p := permission.IdentityPermissions.Reports.GST
 	return []tablehttp.Builder{
 		purchaseRegisterReport(s).Builder(s.exporter),
 		purchaseLinesReport(s).Builder(s.exporter),
 		msmeReport(s).Builder(s.exporter),
-		{Name: itcSummaryExportName, Route: itcSummaryExportRoute, Permissions: []string{p.Export, p.View}, Build: s.buildITCSummaryFile},
+		itcSummaryReport(s).Builder(s.exporter),
 	}
 }
 
@@ -518,7 +481,7 @@ func (s server) reportRoutes(mux *http.ServeMux, verifier authn.Verifier, stampV
 	mux.Handle("GET /api/v1/purchase/reports/msme-outstandings", authn.RejectTenantScope(view(msmeReport(s).Screen(s.exporter))))
 	mux.Handle("POST /api/v1/purchase/reports/msme-outstandings/export",
 		authn.RejectTenantScope(view(export(msmeReport(s).ExportHandler(s.exporter, s.requests)))))
-	mux.Handle("GET /api/v1/purchase/reports/itc-summaries", authn.RejectTenantScope(gstView(http.HandlerFunc(s.itcSummary))))
+	mux.Handle("GET /api/v1/purchase/reports/itc-summaries", authn.RejectTenantScope(gstView(itcSummaryReport(s).Screen(s.exporter))))
 	mux.Handle("POST /api/v1/purchase/reports/itc-summaries/export",
-		authn.RejectTenantScope(gstView(gstExport(http.HandlerFunc(s.itcSummaryExport)))))
+		authn.RejectTenantScope(gstView(gstExport(itcSummaryReport(s).ExportHandler(s.exporter, s.requests)))))
 }

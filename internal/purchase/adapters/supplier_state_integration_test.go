@@ -105,12 +105,12 @@ func TestSupplierWithoutAState_LandsAndCannotPurchaseUntilSet(t *testing.T) {
 	now := func() time.Time { return supplierImportedAt }
 	numbers := adapters.NewDocumentNumberAllocator(pool)
 	bills, receipts := adapters.NewBillRepository(pool, tx), adapters.NewGoodsReceiptRepository(pool, tx)
-	_, err = command.NewPostBillHandler(tx, adapters.NewSupplierMoneyLock(pool), bills, adapters.NewDebitNoteRepository(pool, tx), receipts, adapters.NewPurchaseOrderRepository(pool, tx), repo, companyIn29{}, numbers,
+	_, err = command.NewPostBillHandler(tx, adapters.NewSupplierMoneyLock(pool), bills, adapters.NewOpeningPayableRepository(pool, tx), adapters.NewDebitNoteRepository(pool, tx), receipts, adapters.NewPurchaseOrderRepository(pool, tx), repo, companyIn29{}, numbers,
 		adapters.NewPolicyReplicaRepository(pool, tx), now, func() bill.ID { return bill.ID(ids.NewV7().String()) }).
 		Handle(ctx, command.PostBillCommand{TenantID: tid, Actor: member, SupplierID: sid.String(), InvoiceNo: "QC-1", BillDate: supplierImportedAt,
 			InvoiceTotalPaise: 100, Lines: []command.BillLine{{GRNID: uuid.NewString(), GRNLineNo: 1, Qty: 1}}})
 	requireGap(err)
-	_, err = command.NewIssueDebitNoteHandler(tx, adapters.NewSupplierMoneyLock(pool), adapters.NewDebitNoteRepository(pool, tx), bills, receipts, repo, companyIn29{}, quarantineAll{}, numbers, noSeller{}, now,
+	_, err = command.NewIssueDebitNoteHandler(tx, adapters.NewSupplierMoneyLock(pool), adapters.NewDebitNoteRepository(pool, tx), bills, receipts, repo, quarantineAll{}, numbers, noSeller{}, now,
 		func() debitnote.ID { return debitnote.ID(ids.NewV7().String()) }).
 		Handle(ctx, command.IssueDebitNoteCommand{TenantID: tid, Actor: member, SupplierID: sid.String(), Reason: debitnote.ReasonDamaged,
 			Lines: []command.DebitNoteLine{{BatchID: uuid.NewString(), Qty: 1}}})

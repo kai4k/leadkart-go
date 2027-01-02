@@ -17,9 +17,6 @@ import (
 	peopleevents "github.com/leadkart/leadkart-go/internal/people/integrationevents"
 )
 
-// Idempotent by dedup-window: every handler routes through CreateNotification → repository.Add,
-// whose dedup probe (recipient, source, category) suppresses a re-delivered event.
-
 // Handler names for the People notices — CI-stable. DO NOT rename.
 const (
 	HandlerLeaveRequested          = "notifications.subscribers.LeaveRequested"

@@ -12,11 +12,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 )
 
-// Idempotent by dedup-window: every notification routes through
-// CreateNotification → repository.Add, whose time-windowed dedup probe suppresses a
-// re-delivered alert (ErrDuplicateInDedupWindow → success); the router
-// IdempotencyMiddleware is the primary dedup.
-
 // Handler names for the stock alerts — CI-stable. DO NOT rename.
 const (
 	HandlerBatchExpiringSoon  = "notifications.subscribers.BatchExpiringSoon"

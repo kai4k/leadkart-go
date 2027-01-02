@@ -14,11 +14,12 @@ import (
 
 // Handler names for the cheque subscribers — CI-stable. DO NOT rename.
 const (
-	HandlerChequeBounced        = "tasks.subscribers.ChequeBounced"
-	HandlerChequeNoticeSent     = "tasks.subscribers.ChequeNoticeSent"
-	HandlerChequeSettled        = "tasks.subscribers.ChequeSettled"
-	HandlerChequeComplaintFiled = "tasks.subscribers.ChequeComplaintFiled"
-	HandlerChequeRepresented    = "tasks.subscribers.ChequeRepresented"
+	HandlerChequeBounced          = "tasks.subscribers.ChequeBounced"
+	HandlerChequeNoticeSent       = "tasks.subscribers.ChequeNoticeSent"
+	HandlerChequeSettled          = "tasks.subscribers.ChequeSettled"
+	HandlerChequeComplaintFiled   = "tasks.subscribers.ChequeComplaintFiled"
+	HandlerChequeRepresented      = "tasks.subscribers.ChequeRepresented"
+	HandlerChequeSettlementUndone = "tasks.subscribers.ChequeSettlementUndone"
 )
 
 // Idempotent by natural-key-precheck: dedup happens one call-frame down:
@@ -155,6 +156,26 @@ func (h *ChequeSubscriber) HandleRepresented(ctx context.Context, evt *orderseve
 	return nil
 }
 
+// HandleSettlementUndone is the typed cqrs handler for orders.cheque_settlement_undone.v1: the bounce is unpaid again,
+// so the follow-up its state calls for opens again. Idempotent as [ChequeSubscriber.HandleBounced] and
+// [ChequeSubscriber.HandleNoticeSent], which it hands the facts to.
+func (h *ChequeSubscriber) HandleSettlementUndone(ctx context.Context, evt *ordersevents.ChequeSettlementUndoneV1) error {
+	switch {
+	case evt.ComplaintFiled:
+		return nil
+	case evt.NoticeSentOn == nil:
+		return h.HandleBounced(ctx, &ordersevents.ChequeBouncedV1{
+			ChequeID: evt.ChequeID, TenantIDClaim: evt.TenantIDClaim, CustomerLeadID: evt.CustomerLeadID, Presentation: evt.Presentation,
+			Reason: evt.Reason, S138Eligible: evt.S138Eligible, MemoReceivedOn: evt.MemoReceivedOn, RecordedByMembershipID: evt.RecordedByMembershipID,
+		})
+	default:
+		return h.HandleNoticeSent(ctx, &ordersevents.ChequeNoticeSentV1{
+			ChequeID: evt.ChequeID, TenantIDClaim: evt.TenantIDClaim, CustomerLeadID: evt.CustomerLeadID, Presentation: evt.Presentation,
+			SentOn: *evt.NoticeSentOn, ServedOn: evt.NoticeServedOn, RecordedByMembershipID: evt.RecordedByMembershipID,
+		})
+	}
+}
+
 // ChequeHandlers registers the cheque subscribers.
 func ChequeHandlers(s *ChequeSubscriber) []cqrs.EventHandler {
 	if s == nil {
@@ -166,5 +187,6 @@ func ChequeHandlers(s *ChequeSubscriber) []cqrs.EventHandler {
 		cqrs.NewEventHandler(HandlerChequeSettled, s.HandleSettled),
 		cqrs.NewEventHandler(HandlerChequeComplaintFiled, s.HandleComplaintFiled),
 		cqrs.NewEventHandler(HandlerChequeRepresented, s.HandleRepresented),
+		cqrs.NewEventHandler(HandlerChequeSettlementUndone, s.HandleSettlementUndone),
 	}
 }

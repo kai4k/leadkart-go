@@ -17,9 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 )
 
-// Idempotent by dedup-window: every notice routes through CreateNotification → repository.Add, whose
-// dedup probe suppresses a re-delivered event; the router's IdempotencyMiddleware (by message id, durable) is the
-// primary dedup. A due notice's source id carries its due time, so a rescheduled reminder is a new notice.
+// A due notice's source id carries its due time, so a rescheduled reminder is a new notice.
 
 // Handler names for the CRM follow-up notices — CI-stable. DO NOT rename.
 const (

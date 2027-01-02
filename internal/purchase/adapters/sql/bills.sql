@@ -21,9 +21,19 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
        variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
        status, cancel_reason, cancelled_at, cancelled_by_membership_id,
-       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier, revised_by_membership_ids
 FROM   purchase.bills
 WHERE  id = $1 AND tenant_id = $2;
+
+-- name: ListBilledInvoices :many
+-- Which of the suppliers' invoices with one of the keys have a live bill. Served by the unique key
+-- (tenant_id, invoice_key, fiscal_year, supplier_id) over live bills.
+SELECT supplier_id, invoice_key, fiscal_year
+FROM   purchase.bills
+WHERE  tenant_id   = sqlc.arg('tenant_id')
+AND    invoice_key = ANY(sqlc.arg('invoice_keys')::text[])
+AND    supplier_id = ANY(sqlc.arg('supplier_ids')::uuid[])
+AND    status      = 'live';
 
 -- name: BillInvoiceExists :one
 -- Is the supplier's invoice already entered in the fiscal year? Served by the unique key
@@ -45,7 +55,7 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
        variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
        status, cancel_reason, cancelled_at, cancelled_by_membership_id,
-       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier, revised_by_membership_ids
 FROM   purchase.bills
 WHERE  tenant_id = sqlc.arg('tenant_id') AND supplier_id = sqlc.arg('supplier_id') AND status <> 'cancelled'
 AND    lines @> ANY (ARRAY(SELECT jsonb_build_array(jsonb_build_object('grn_id', g)) FROM unnest(sqlc.arg('grn_ids')::text[]) AS g))
@@ -57,7 +67,7 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
        variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
        status, cancel_reason, cancelled_at, cancelled_by_membership_id,
-       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier, revised_by_membership_ids
 FROM   purchase.bills
 WHERE  id = $1 AND tenant_id = $2
 FOR UPDATE;
@@ -68,6 +78,15 @@ UPDATE purchase.bills SET review = $2, paid_paise = $3, debited_paise = $4, outs
        variance_accepted_by_membership_id = $8, variance_accepted_at = $9, status = $10, cancel_reason = $11,
        cancelled_at = $12, cancelled_by_membership_id = $13
 WHERE id = $1 AND tenant_id = $14;
+
+-- name: ReviseBill :exec
+-- A held bill entered again: what was typed and what is computed from it. The total and what is owed move together
+-- (bills_check), so this runs before UpdateBillState, which writes the rest.
+UPDATE purchase.bills SET invoice_no = $2, invoice_key = $3, fiscal_year = $4, bill_date = $5, due_on = $6, itc_eligible = $7,
+       supplier_state = $8, company_state = $9, lines = $10, taxable_paise = $11, cgst_paise = $12, sgst_paise = $13, igst_paise = $14,
+       round_off_paise = $15, total_paise = $16, outstanding_paise = $16 - paid_paise - debited_paise, charges = $17, discount_paise = $18, charges_taxable_paise = $19,
+       charges_exempt_paise = $20, tcs_paise = $21, supplier = $22, revised_by_membership_ids = $23
+WHERE id = $1 AND tenant_id = $24;
 
 -- name: ListBillsPage :many
 -- The bill list of the company, newest first, keyset on (created_at, id) DESC: the page walks
@@ -360,17 +379,16 @@ LIMIT  sqlc.arg('row_limit');
 -- cut-over (`opening_bill`, migration 20261210040002: what was owed is a credit, an advance paid a debit;
 -- `opening_on_account`, an on-account payment of the old books, migration 20261214210001: a debit;
 -- doc_number is the old books' bill or voucher number, empty for the other documents), newest first, keyset
--- on (created_at, id) DESC. Each of the four documents is a recursive walk down its (tenant, supplier,
+-- on (created_at, id) DESC. Each of the documents is a recursive walk down its (tenant, supplier,
 -- created_at) index, every step a LIMIT 1 seek after the previous document (the first after the cursor), at
--- most a page of steps a document; the page is the newest of those four walks (one sort of at most four
--- pages). Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's documents at its table
+-- most a page of steps a document; the page is the newest of those walks (one sort of at most a page a walk). Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's documents at its table
 -- frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
 -- and sorts them.
 -- A LIMIT 1 seek walks: every seek binds the supplier and its bound as parameters of a LATERAL (the
 -- cursor behind OFFSET 0), so every supplier shares one parameterised plan, priced at the average
 -- supplier's per-seek estimate. That plan is gated at the seed's estimate (1 row a seek) and at a denser
 -- seed's (3 to 6 rows, fix round 1d); a higher estimate favours the walk (the LIMIT discounts it).
--- A page reads at most four pages, never the supplier's ledger.
+-- A page reads at most one a walk of pages, never the supplier's ledger.
 WITH RECURSIVE
 bill_walk AS (
     SELECT x.*, 1 AS n
@@ -380,7 +398,6 @@ bill_walk AS (
                     0::bigint AS debit_paise, y.total_paise AS credit_paise, y.created_at
              FROM   purchase.bills y
              WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id
-             AND    y.status = 'live' -- a cancelled bill leaves the ledger (status is the index's last key: skipped unread)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -392,16 +409,12 @@ bill_walk AS (
                     0::bigint AS debit_paise, y.total_paise AS credit_paise, y.created_at
              FROM   purchase.bills y
              WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id
-             AND    y.status = 'live' -- a cancelled bill leaves the ledger (status is the index's last key: skipped unread)
              AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
     WHERE  w.n < sqlc.arg('row_limit')::integer
 )
 ,
--- a cancelled payment is kept on the payment list but leaves the ledger (its money no longer counted); the
--- walk seeks idx_purchase_payments_supplier_statement, whose predicate is that condition, so a seek never
--- reads past a payment the ledger skips (as the debit notes below)
 payment_walk AS (
     SELECT x.*, 1 AS n
     FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
@@ -410,7 +423,6 @@ payment_walk AS (
                     y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id
-             AND    y.cancelled_at IS NULL
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -422,7 +434,6 @@ payment_walk AS (
                     y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id
-             AND    y.cancelled_at IS NULL
              AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -438,11 +449,11 @@ debit_note_walk AS (
     FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT y.supplier_id, 'debit_note'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
-                    ((y.created_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('business_day_offset_minutes')::int))::date AS doc_date,
+                    y.note_date AS doc_date,
                     y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.debit_notes y
              WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id
-             AND    (y.status = 'issued' OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
+             AND    (y.status IN ('issued', 'cancelled') OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -451,13 +462,95 @@ debit_note_walk AS (
     FROM   debit_note_walk w
     CROSS  JOIN LATERAL (
              SELECT y.supplier_id, 'debit_note'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
-                    ((y.created_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('business_day_offset_minutes')::int))::date AS doc_date,
+                    y.note_date AS doc_date,
                     y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.debit_notes y
              WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id
-             AND    (y.status = 'issued' OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
+             AND    (y.status IN ('issued', 'cancelled') OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
              AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
              ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+,
+-- a cancelled bill, payment or debit note stays in the ledger and is reversed on the day it was cancelled
+bill_cancel_walk AS (
+    SELECT x.*, 1 AS n
+    FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'bill_cancellation'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.cancelled_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('business_day_offset_minutes')::int))::date AS doc_date,
+                    y.total_paise AS debit_paise, 0::bigint AS credit_paise, y.cancelled_at AS created_at
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id AND y.status = 'cancelled'
+             AND    (y.cancelled_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.cancelled_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.*, w.n + 1
+    FROM   bill_cancel_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'bill_cancellation'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.cancelled_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('business_day_offset_minutes')::int))::date AS doc_date,
+                    y.total_paise AS debit_paise, 0::bigint AS credit_paise, y.cancelled_at AS created_at
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id AND y.status = 'cancelled'
+             AND    (y.cancelled_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.cancelled_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+,
+payment_cancel_walk AS (
+    SELECT x.*, 1 AS n
+    FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'payment_cancellation'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.cancelled_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('business_day_offset_minutes')::int))::date AS doc_date,
+                    0::bigint AS debit_paise, y.amount_paise AS credit_paise, y.cancelled_at AS created_at
+             FROM   purchase.supplier_payments y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id AND y.cancelled_at IS NOT NULL
+             AND    (y.cancelled_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.cancelled_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.*, w.n + 1
+    FROM   payment_cancel_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'payment_cancellation'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.cancelled_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('business_day_offset_minutes')::int))::date AS doc_date,
+                    0::bigint AS debit_paise, y.amount_paise AS credit_paise, y.cancelled_at AS created_at
+             FROM   purchase.supplier_payments y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id AND y.cancelled_at IS NOT NULL
+             AND    (y.cancelled_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.cancelled_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+,
+debit_note_cancel_walk AS (
+    SELECT x.*, 1 AS n
+    FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'debit_note_cancellation'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.cancelled_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('business_day_offset_minutes')::int))::date AS doc_date,
+                    0::bigint AS debit_paise, y.amount_paise AS credit_paise, y.cancelled_at AS created_at
+             FROM   purchase.debit_notes y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id AND y.status = 'cancelled'
+             AND    (y.cancelled_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.cancelled_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.*, w.n + 1
+    FROM   debit_note_cancel_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'debit_note_cancellation'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.cancelled_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('business_day_offset_minutes')::int))::date AS doc_date,
+                    0::bigint AS debit_paise, y.amount_paise AS credit_paise, y.cancelled_at AS created_at
+             FROM   purchase.debit_notes y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id AND y.status = 'cancelled'
+             AND    (y.cancelled_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.cancelled_at DESC, y.id DESC
              LIMIT  1) x
     WHERE  w.n < sqlc.arg('row_limit')::integer
 )
@@ -494,6 +587,12 @@ SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise
     SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM payment_walk
     UNION ALL
     SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM debit_note_walk
+    UNION ALL
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM bill_cancel_walk
+    UNION ALL
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM payment_cancel_walk
+    UNION ALL
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM debit_note_cancel_walk
     UNION ALL
     SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM opening_walk
 ) AS ledger

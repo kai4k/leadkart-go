@@ -63,3 +63,20 @@ func TestGetCustomerStatement_RefusesMoreOpenBillsThanItHolds(t *testing.T) {
 	_, err := h.Handle(t.Context(), query.GetCustomerStatementQuery{TenantID: tenancy.ID("t"), CustomerLeadID: "lead-1", Scope: leadscope.All(), To: day})
 	require.ErrorIs(t, err, query.ErrStatementTooManyBills)
 }
+
+// A reversed payment is named for what it takes back: a refund, or a cheque clearing recorded by mistake.
+func TestGetCustomerStatement_NamesReversedPayments(t *testing.T) {
+	t.Parallel()
+	day := time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC)
+	h := query.NewGetCustomerStatementHandler(statementFake{query.StatementFacts{Lines: []query.StatementLine{
+		{Day: day, Kind: "refund_reversal", Reference: "SO-1", CreditPaise: 100},
+		{Day: day, Kind: "cheque_clearing_undone", Reference: "SO-1", DebitPaise: 100},
+	}}}, &leadsFake{assignee: map[string]string{"lead-1": "rep"}}, query.WithPolicy(initialPolicy{}))
+
+	got, err := h.Handle(t.Context(), query.GetCustomerStatementQuery{TenantID: tenancy.ID("t"), CustomerLeadID: "lead-1", Scope: leadscope.All(), To: day})
+
+	require.NoError(t, err)
+	require.Len(t, got.Entries, 2)
+	assert.Equal(t, "Refund reversed on SO-1", got.Entries[0].Narration)
+	assert.Equal(t, "Cheque clearing undone on SO-1", got.Entries[1].Narration)
+}

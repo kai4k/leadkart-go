@@ -127,3 +127,17 @@ func (b base) Customer() string { return b.CustomerLeadID }
 func (b base) OccurredAt() time.Time { return b.At }
 
 func (c *Cheque) recordEvent(e Event) { c.events = append(c.events, e) }
+
+// DepositUndoneEvent fires when a deposit recorded by mistake is taken back.
+type DepositUndoneEvent struct{ base }
+
+// ClearanceUndoneEvent fires when a clearance recorded by mistake is taken back.
+type ClearanceUndoneEvent struct{ base }
+
+// SettlementUndoneEvent fires when a settlement recorded by mistake is taken back: the bounce of Return is
+// open again.
+type SettlementUndoneEvent struct {
+	base
+	Return Return
+	By     memberid.ID
+}

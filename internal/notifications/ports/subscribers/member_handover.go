@@ -17,7 +17,7 @@ import (
 // HandlerMemberHandover is the CI-stable handler name.
 const HandlerMemberHandover = "notifications.subscribers.MemberHandover"
 
-// The source-entity types of the digests: one per kind of recipient, so the dedup window that keeps a
+// The source-entity types of the digests: one per kind of recipient, so the key that keeps a
 // redelivery to one notice never merges two different digests to the same person (the team lead is both
 // "the work went elsewhere" and "the new approver", and may receive the work too).
 // The types themselves are in sources.go with every other source type.
@@ -29,9 +29,7 @@ const (
 	handoverDeepLinkRequest = "/permission-requests"
 )
 
-// Idempotent by dedup-window: every digest routes through CreateNotification → repository.Add, whose
-// time-windowed dedup probe (recipient, category, source module/type/id) suppresses a re-delivered event
-// (ErrDuplicateInDedupWindow → success); each digest has its own source type, so none is merged with another.
+// Each digest has its own source type, so none is merged with another.
 
 // MemberHandoverSubscriber sends the digests of a finished handover (ADR 0077), one notice per recipient
 // and kind of digest, never one per record: the admin who deactivated the member (what moved and what is

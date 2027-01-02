@@ -57,6 +57,14 @@ func Qty(base error, name string, v, minQty int64) error {
 	return nil
 }
 
+// PaidRate refuses what [Rate] does and zero: a unit that is paid for has a price.
+func PaidRate(base error, name string, v int64) error {
+	if v == 0 {
+		return fmt.Errorf("%w: %s is required", fieldcheck.Or(base), name)
+	}
+	return Rate(base, name, v)
+}
+
 // Rate refuses a negative unit rate or one above [MaxRatePaise].
 func Rate(base error, name string, v int64) error {
 	if v < 0 || v > MaxRatePaise {

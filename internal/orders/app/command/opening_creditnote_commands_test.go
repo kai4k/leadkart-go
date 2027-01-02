@@ -54,7 +54,7 @@ func TestMintOpeningCreditNote(t *testing.T) {
 		_, err := h.Handle(t.Context(), command.MintOpeningCreditNoteCommand{
 			TenantID: tid, OpeningReceivableID: bill, Reason: "goods came back", IssuedByMembership: memberid.ID(uuid.NewString()),
 			Lines: []command.OpeningReturnLine{{
-				ProductID: product, UnitTaxablePaise: unit,
+				ProductID: product, UnitTaxablePaise: unit, GSTRateBps: 1800,
 				Return: creditnote.Return{BatchID: uuid.NewString(), Qty: qty, Condition: creditnote.ConditionSaleable},
 			}},
 		})
@@ -62,10 +62,18 @@ func TestMintOpeningCreditNote(t *testing.T) {
 	}
 
 	bill := post(openingreceivable.KindBill, 40_000)
-	require.NoError(t, mint(bill, 9, 10_000))
-	require.Len(t, events.events, 1)
-	require.IsType(t, integrationevents.SalesReturnRequestedV1{}, events.events[0])
-	require.ErrorIs(t, mint(bill, 1, 10_000), creditnote.ErrExceedsInvoice, "90,000 + tax noted, 10,500 more passes 100,000")
+	require.NoError(t, mint(bill, 9, 8_000))
+	require.Len(t, events.events, 2, "analytics hears of the note, stock of the goods")
+	issued, ok := events.events[0].(integrationevents.CreditNoteIssuedV1)
+	require.True(t, ok)
+	require.Equal(t, int64(72_000), issued.TaxableValuePaise)
+	require.NotEmpty(t, issued.CustomerLeadID)
+	note, err := notes.GetByID(t.Context(), tid, creditnote.ID(issued.CreditNoteID))
+	require.NoError(t, err)
+	require.Equal(t, int32(1800), note.Lines()[0].GSTRateBps, "the bill's own rate, not the product's rate today")
+	require.Empty(t, issued.InvoiceID)
+	require.IsType(t, integrationevents.SalesReturnRequestedV1{}, events.events[1])
+	require.ErrorIs(t, mint(bill, 1, 20_000), creditnote.ErrExceedsInvoice, "84,960 noted with tax, 23,600 more passes 100,000")
 	require.ErrorIs(t, mint(post(openingreceivable.KindDifference, 40_000), 1, 100), command.ErrOpeningNotBill)
 }
 
@@ -104,7 +112,7 @@ func TestMintOpeningCreditNote_ACancelledBillIsRefused(t *testing.T) {
 		_, err = h.Handle(t.Context(), command.MintOpeningCreditNoteCommand{
 			TenantID: tid, OpeningReceivableID: bill.ID(), Reason: "goods came back", IssuedByMembership: memberid.ID(uuid.NewString()),
 			Lines: []command.OpeningReturnLine{{
-				ProductID: product, UnitTaxablePaise: 100,
+				ProductID: product, UnitTaxablePaise: 100, GSTRateBps: 1800,
 				Return: creditnote.Return{BatchID: uuid.NewString(), Qty: 1, Condition: creditnote.ConditionSaleable},
 			}},
 		})

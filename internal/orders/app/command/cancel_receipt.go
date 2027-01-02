@@ -62,7 +62,7 @@ type OrderMoneyReader interface {
 	// ListChequesInHandForOrder reads the cheques allocated to the order in hand or deposited, in id order.
 	ListChequesInHandForOrder(ctx context.Context, tid tenancy.ID, orderID string) ([]order.ChequeRef, error)
 	// PaymentReferenceTaken reports whether a payment of the company has the reference already, compared as stored (a
-	// payment's reference is the company's once: uq_orders_payments_external_reference).
+	// payment's reference is the company's once: uq_orders_payments_reference_round).
 	PaymentReferenceTaken(ctx context.Context, tid tenancy.ID, reference string) (bool, error)
 	// ChequeReturnedSincePaise is the cheque money the bank returned on the order (cheque_return payments) recorded after
 	// since: what an order_transfer receipt's cancel undoes ([receipt.Receipt.CheckTransferCancel]).

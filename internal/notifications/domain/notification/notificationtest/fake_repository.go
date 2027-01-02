@@ -14,17 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 )
 
-// DedupWindow is the in-memory mirror of the partial unique index
-// behaviour: a duplicate Add inside this window for the same
-// (recipient, source_entity_type, source_entity_id, category) returns
-// [notification.ErrDuplicateInDedupWindow]. Tests pin the window
-// behaviour via the Now() function — control time, control dedup.
-//
-// Production migration sets this via index expression
-// `WHERE created_at > now() - interval '5 minutes'`; the fake
-// honours the same semantic.
-var DedupWindow = 5 * time.Minute
-
 // FakeRepository is an in-memory [notification.Repository].
 type FakeRepository struct {
 	Store         map[notification.ID]*notification.Notification
@@ -46,23 +35,18 @@ func NewFakeRepository() *FakeRepository {
 // Compile-time interface conformance.
 var _ notification.Repository = (*FakeRepository)(nil)
 
-// Add satisfies [notification.Repository]. Enforces the partial-unique
-// dedup invariant.
+// Add satisfies [notification.Repository]. One sourced notice per recipient, source, category and source event.
 func (r *FakeRepository) Add(_ context.Context, n *notification.Notification) error {
-	if n.SourceEntityType() != "" && n.SourceEntityID() != "" {
-		// Walk existing rows for the same recipient + source + category
-		// within the dedup window. Inefficient O(N) — fine for tests.
-		newWindow := n.CreatedAt().Add(-DedupWindow)
+	if n.SourceEntityID() != "" {
 		for _, existing := range r.Store {
-			if existing.TenantID() != n.TenantID() ||
-				existing.RecipientMembershipID() != n.RecipientMembershipID() ||
-				existing.Category() != n.Category() ||
-				existing.SourceEntityType() != n.SourceEntityType() ||
-				existing.SourceEntityID() != n.SourceEntityID() {
-				continue
-			}
-			if !notification.RepeatsAfterTheWindow(n.SourceEntityType(), n.Category()) || existing.CreatedAt().After(newWindow) {
-				return notification.ErrDuplicateInDedupWindow
+			if existing.TenantID() == n.TenantID() &&
+				existing.RecipientMembershipID() == n.RecipientMembershipID() &&
+				existing.Category() == n.Category() &&
+				existing.SourceModule() == n.SourceModule() &&
+				existing.SourceEntityType() == n.SourceEntityType() &&
+				existing.SourceEntityID() == n.SourceEntityID() &&
+				existing.SourceEventID() == n.SourceEventID() {
+				return notification.ErrDuplicateNotice
 			}
 		}
 	}

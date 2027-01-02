@@ -95,7 +95,7 @@ func TestTaskSubmitted_NotifiesTheReviewer(t *testing.T) {
 	evt := &tasksevents.WorkItemSubmittedV1{
 		WorkItemID: uuid.New(), TenantIDClaim: uuid.New(), AssignedToMembershipID: uuid.New(), ReviewerMembershipID: uuid.New(), OccurredAtUTC: alertNow,
 	}
-	require.NoError(t, sub.HandleSubmitted(t.Context(), evt))
+	require.NoError(t, sub.HandleSubmitted(delivery(t, uuid.NewString()), evt))
 	requireOneNotice(t, repo, evt.TenantIDClaim, evt.ReviewerMembershipID, notification.CategoryWorkItemReview,
 		notification.Target{Kind: notification.TargetWorkItem, ID: evt.WorkItemID.String()})
 }

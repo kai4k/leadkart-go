@@ -205,12 +205,11 @@ func (r *ReportReader) Gstr1Source(ctx context.Context, tid tenancy.ID, start, e
 		}
 	}
 	for i, v := range notes {
-		// a note line records no returned quantity yet, so it takes none off the HSN summary
 		out.Notes[i] = query.GSTNoteLine{
 			NoteID: stringFromPgUUID(v.ID), Number: v.NumberDisplay, Day: v.IssuedAt.Time, OriginalNumber: v.OriginalNumber,
 			InvoiceDay: v.InvoiceIssuedAt.Time, InvoiceValuePaise: v.GrandTotalPaise, BuyerGSTIN: v.BuyerGstin,
 			BuyerName: v.BuyerName, PlaceOfSupply: v.PlaceOfSupply, CompanyState: v.CompanyStateCode,
-			NoteValuePaise: v.AmountPaise, HSN: v.Hsn, UQC: invoice.UQCPacks, RateBps: int(v.RateBps),
+			NoteValuePaise: v.AmountPaise, HSN: v.Hsn, UQC: invoice.UQCPacks, Quantity: v.Units, RateBps: int(v.RateBps),
 			TaxablePaise: v.TaxablePaise, CGSTPaise: v.CgstPaise, SGSTPaise: v.SgstPaise, IGSTPaise: v.IgstPaise,
 		}
 	}

@@ -7,6 +7,7 @@
 package adapters_test
 
 import (
+	"cmp"
 	"context"
 	"testing"
 	"time"
@@ -28,14 +29,14 @@ import (
 func importedSupplier(t *testing.T, tid tenancy.ID, name, gstin string, inactive bool) *supplier.Supplier {
 	t.Helper()
 	s, err := supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: uuid.New(),
-		Details: supplier.Details{Name: name, Kind: supplier.KindPacking, GSTIN: gstin, StateCode: "27"}, Now: supplierImportedAt, Inactive: inactive}, anOrigin())
+		Details: supplier.Details{Name: name, Kind: supplier.KindPacking, GSTIN: gstin, StateCode: cmp.Or(gstin, "27")[:2]}, Now: supplierImportedAt, Inactive: inactive}, anOrigin())
 	require.NoError(t, err)
 	return s
 }
 
-// A chunk's suppliers go in as one statement: an inactive one may share a live one's GSTIN, a second
-// live one may not (and then nothing of the chunk is written), and the live GSTINs read back by id.
-func TestSupplierRepository_AddManyAndTheLiveGSTINs(t *testing.T) {
+// A chunk's suppliers go in as one statement: a second supplier of a GSTIN refuses it (and then nothing of
+// the chunk is written), and the GSTINs read back by id, an inactive holder's too.
+func TestSupplierRepository_AddManyAndTheGSTINHolders(t *testing.T) {
 	t.Parallel()
 	pool := purchasePool(t)
 	repo := adapters.NewSupplierRepository(pool, pg.NewTransactor(pool))
@@ -44,23 +45,23 @@ func TestSupplierRepository_AddManyAndTheLiveGSTINs(t *testing.T) {
 	const g = "27AAACM1234C1Z5"
 
 	live := importedSupplier(t, tid, "Live Co", g, false)
-	asleep := importedSupplier(t, tid, "Asleep Co", g, true)
+	asleep := importedSupplier(t, tid, "Asleep Co", "29AAACP1234C1Z5", true)
 	require.NoError(t, repo.AddMany(ctx, tid, []*supplier.Supplier{live, asleep}))
 	got, err := repo.GetByID(ctx, tid, asleep.ID())
 	require.NoError(t, err)
 	require.False(t, got.IsActive())
 	require.Equal(t, asleep.OperatorPersonID(), got.OperatorPersonID())
-	require.Equal(t, "AAACM1234C", got.Details().PAN)
+	require.Equal(t, "AAACP1234C", got.Details().PAN)
 
-	byGSTIN, err := repo.ListLiveGSTINs(ctx, tid, []string{g, "29AAACP1234C1Z5"})
+	byGSTIN, err := repo.ListGSTINHolders(ctx, tid, []string{g, "29AAACP1234C1Z5"})
 	require.NoError(t, err)
-	require.Equal(t, map[string]supplier.ID{g: live.ID()}, byGSTIN)
-	other, err := repo.ListLiveGSTINs(ctx, tenancy.ID(ids.NewV7().String()), []string{g})
+	require.Equal(t, map[string]supplier.ID{g: live.ID(), "29AAACP1234C1Z5": asleep.ID()}, byGSTIN)
+	other, err := repo.ListGSTINHolders(ctx, tenancy.ID(ids.NewV7().String()), []string{g})
 	require.NoError(t, err)
 	require.Empty(t, other, "another company's suppliers are not this one's")
 
 	fresh := importedSupplier(t, tid, "Fresh Co", "", false)
-	twin := importedSupplier(t, tid, "Twin Co", g, false)
+	twin := importedSupplier(t, tid, "Twin Co", "29AAACP1234C1Z5", false)
 	require.ErrorIs(t, repo.AddMany(ctx, tid, []*supplier.Supplier{fresh, twin}), supplier.ErrGSTINTaken)
 	_, err = repo.GetByID(ctx, tid, fresh.ID())
 	require.ErrorIs(t, err, supplier.ErrNotFound, "one statement: nothing of the chunk is written")

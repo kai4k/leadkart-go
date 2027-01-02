@@ -206,12 +206,3 @@ func TestParseState_AndCategory(t *testing.T) {
 		t.Errorf("ParseCategory bad: got %v want ErrInvalid", err)
 	}
 }
-
-func TestRepeatsAfterTheWindow(t *testing.T) {
-	t.Parallel()
-	require.False(t, notification.RepeatsAfterTheWindow("reminder", notification.CategoryReminder))
-	require.True(t, notification.RepeatsAfterTheWindow("lead", notification.CategoryLeadAssigned))
-	require.False(t, notification.RepeatsAfterTheWindow("lead", notification.CategoryLeadConverted), "a lead converts once")
-	require.True(t, notification.RepeatsAfterTheWindow("work_item", notification.CategoryWorkItemOverdue))
-	require.True(t, notification.RepeatsAfterTheWindow("cheque_bounced", notification.CategoryReminder))
-}

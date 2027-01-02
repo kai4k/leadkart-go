@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -36,6 +37,7 @@ func (s server) billRoutes(mux *http.ServeMux, verifier authn.Verifier, validato
 	mux.Handle("POST /api/v1/purchase/bill-previews", manage(http.HandlerFunc(s.postBillPreview)))
 	mux.Handle("GET /api/v1/purchase/bills", read(http.HandlerFunc(s.listBills)))
 	mux.Handle("GET /api/v1/purchase/bills/{billId}", read(http.HandlerFunc(s.getBill)))
+	mux.Handle("PUT /api/v1/purchase/bills/{billId}", manage(http.HandlerFunc(s.reviseBill)))
 	mux.Handle("POST /api/v1/purchase/bills/{billId}/variance-acceptances", release(http.HandlerFunc(s.acceptVariance)))
 	mux.Handle("POST /api/v1/purchase/bills/{billId}/cancellations", manage(http.HandlerFunc(s.cancelBill)))
 }
@@ -57,30 +59,78 @@ func (s server) postBill(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	billDate, ok := dateField(w, "bill_date", req.BillDate)
-	if !ok || !s.notAfterToday(w, "bill_date", billDate) {
-		return
-	}
-	if req.InvoiceTotalPaise == nil {
-		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, "invalid_bill", map[string][]string{"invoice_total_paise": {"required"}})
-		return
-	}
 	supplierID, ok := bodyID(w, "supplier_id", req.SupplierID)
 	if !ok {
 		return
 	}
-	lines, ok := billLines(w, req.Lines, false)
+	cmd, ok := s.billCommand(w, req)
 	if !ok {
 		return
 	}
-	out, err := s.a.Commands.PostBill.Handle(r.Context(), command.PostBillCommand{TenantID: tid, Actor: actor, SupplierID: supplierID,
-		InvoiceNo: req.InvoiceNo, BillDate: billDate, ITCEligible: itcEligible(req), InvoiceTotalPaise: *req.InvoiceTotalPaise, Lines: lines,
-		Charges: billCharges(req.Charges), TCSPaise: req.TCSPaise})
+	cmd.TenantID, cmd.Actor, cmd.SupplierID = tid, actor, supplierID
+	out, err := s.a.Commands.PostBill.Handle(r.Context(), cmd)
 	if err != nil {
 		s.fail(w, r, err, "post bill")
 		return
 	}
 	created(w, out.BillID.String(), out.Number, nil)
+}
+
+// billVersion is the version the caller read: without it an approval or an edit could land on a bill they never saw.
+func billVersion(w http.ResponseWriter, req BillVersionRequest) (int64, bool) {
+	if req.Version == nil {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidationFailed, map[string][]string{"version": {bulkimport.CodeRequired}})
+		return 0, false
+	}
+	return *req.Version, true
+}
+
+// reviseBill takes the body of postBill and the version edited; supplier_id is not read, a bill never changes supplier.
+func (s server) reviseBill(w http.ResponseWriter, r *http.Request) {
+	actor, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "billId")
+	if !ok {
+		return
+	}
+	var req ReviseBillRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	version, ok := billVersion(w, req.BillVersionRequest)
+	if !ok {
+		return
+	}
+	cmd, ok := s.billCommand(w, req.BillRequest)
+	if !ok {
+		return
+	}
+	cmd.TenantID, cmd.Actor = tid, actor
+	_, err := s.a.Commands.ReviseBill.Handle(r.Context(), command.ReviseBillCommand{PostBillCommand: cmd, BillID: bill.ID(id), Version: version})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Bills.Read, "revise bill", err, func(ctx context.Context) (BillDto, error) {
+		return s.readBill(ctx, tid, id)
+	})
+}
+
+// billCommand reads what the member typed of a bill.
+func (s server) billCommand(w http.ResponseWriter, req BillRequest) (command.PostBillCommand, bool) {
+	var none command.PostBillCommand
+	billDate, ok := dateField(w, "bill_date", req.BillDate)
+	if !ok || !s.notAfterToday(w, "bill_date", billDate) {
+		return none, false
+	}
+	if req.InvoiceTotalPaise == nil {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, "invalid_bill", map[string][]string{"invoice_total_paise": {"required"}})
+		return none, false
+	}
+	lines, ok := billLines(w, req.Lines, false)
+	if !ok {
+		return none, false
+	}
+	return command.PostBillCommand{InvoiceNo: req.InvoiceNo, BillDate: billDate, ITCEligible: itcEligible(req),
+		InvoiceTotalPaise: *req.InvoiceTotalPaise, Lines: lines, Charges: billCharges(req.Charges), TCSPaise: req.TCSPaise}, true
 }
 
 // postBillPreview computes an unsaved bill from the body of postBill; invoice_no and bill_date are not
@@ -166,7 +216,15 @@ func (s server) acceptVariance(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, err := s.a.Commands.AcceptBillVariance.Handle(r.Context(), command.AcceptBillVarianceCommand{TenantID: tid, Actor: actor, BillID: bill.ID(id)})
+	var req BillVersionRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	version, ok := billVersion(w, req)
+	if !ok {
+		return
+	}
+	_, err := s.a.Commands.AcceptBillVariance.Handle(r.Context(), command.AcceptBillVarianceCommand{TenantID: tid, Actor: actor, BillID: bill.ID(id), Version: version})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Bills.Read, "accept bill variance", err, func(ctx context.Context) (BillDto, error) {
 		return s.readBill(ctx, tid, id)
 	})

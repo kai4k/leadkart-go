@@ -1167,7 +1167,8 @@ func TestViewPermissionRequest_TheViewerIsReReadToo(t *testing.T) {
 	c := w.cast(t)
 	r := w.pending(t, c.exec, p.Crm.Leads.Read, 0)
 	view := func(a authority.Actor) error {
-		return w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r.ID(), Actor: a})
+		_, err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r.ID(), Actor: a})
+		return err
 	}
 	if err := view(actorAs(t, c.tl.ID(), authority.RankTeamLead, p.Roles.Approve)); err != nil {
 		t.Fatalf("control: the team lead sees their report's request: %v", err)
@@ -1180,12 +1181,12 @@ func TestViewPermissionRequest_TheViewerIsReReadToo(t *testing.T) {
 	reportOfDemoted := w.memberReporting(t, demoted.ID(), w.exec)
 	r3 := w.pending(t, reportOfDemoted, p.Crm.Leads.Read, 0)
 	stale := actorAs(t, demoted.ID(), authority.RankTeamLead, p.Roles.Approve)
-	if err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r3.ID(), Actor: stale}); !errors.Is(err, command.ErrPermissionRequestNotFound) {
+	if _, err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r3.ID(), Actor: stale}); !errors.Is(err, command.ErrPermissionRequestNotFound) {
 		t.Errorf("a demoted viewer: err = %v, want not found", err)
 	}
 	gone := w.memberSnap(t, membership.Snapshot{Status: membership.StatusLeft, LeftAt: testNow, RoleAssignments: []role.ID{w.exec.ID()}})
 	r2 := w.pending(t, gone, p.Crm.Leads.Read, 0)
-	if err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r2.ID(), Actor: actorAs(t, gone.ID(), authority.RankUser)}); !errors.Is(err, command.ErrPermissionRequestNotFound) {
+	if _, err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r2.ID(), Actor: actorAs(t, gone.ID(), authority.RankUser)}); !errors.Is(err, command.ErrPermissionRequestNotFound) {
 		t.Errorf("a deactivated requester viewing their own request: err = %v, want not found", err)
 	}
 }
@@ -1882,7 +1883,7 @@ func TestPermissionRequest_ZeroActorDeniedBeforeLock(t *testing.T) {
 	if _, err := w.queue.Handle(t.Context(), command.ListDecidablePermissionRequestsQuery{TenantID: awTenant}); !errors.Is(err, authority.ErrNoAuthority) {
 		t.Errorf("queue: %v, want ErrNoAuthority", err)
 	}
-	if err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r.ID()}); !errors.Is(err, command.ErrPermissionRequestNotFound) {
+	if _, err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r.ID()}); !errors.Is(err, command.ErrPermissionRequestNotFound) {
 		t.Errorf("view: %v, want ErrPermissionRequestNotFound", err)
 	}
 	if w.lock.calls != 0 {
@@ -2190,7 +2191,7 @@ func TestPermissionRequestVisibilityAndQueue(t *testing.T) {
 	admin := actorAs(t, c.admin.ID(), authority.RankAdmin)
 	other := actorAs(t, c.other.ID(), authority.RankUser, p.Roles.Approve)
 	canSee := func(a authority.Actor, r *permissionrequest.Request) bool {
-		err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r.ID(), Actor: a})
+		_, err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r.ID(), Actor: a})
 		if err != nil && !errors.Is(err, command.ErrPermissionRequestNotFound) {
 			t.Fatalf("view: %v", err)
 		}
@@ -2213,7 +2214,7 @@ func TestPermissionRequestVisibilityAndQueue(t *testing.T) {
 			t.Errorf("%s: visible=%v, want %v", name, got, want.see)
 		}
 	}
-	if err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: permissionrequest.ID(awID(3777)), Actor: admin}); !errors.Is(err, command.ErrPermissionRequestNotFound) {
+	if _, err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: permissionrequest.ID(awID(3777)), Actor: admin}); !errors.Is(err, command.ErrPermissionRequestNotFound) {
 		t.Errorf("missing id: %v, want not found (same answer as a hidden request)", err)
 	}
 

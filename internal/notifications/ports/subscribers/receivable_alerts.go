@@ -17,11 +17,6 @@ import (
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
-// Idempotent by dedup-window: every notification routes through
-// CreateNotification → repository.Add, whose time-windowed dedup probe suppresses a
-// re-delivered alert (ErrDuplicateInDedupWindow → success); the router
-// IdempotencyMiddleware is the primary dedup.
-
 // Handler names for the receivable alerts — CI-stable. DO NOT rename.
 const (
 	HandlerInvoiceDueSoon  = "notifications.subscribers.InvoiceDueSoon"
@@ -146,11 +141,16 @@ func (h *ReceivableAlertSubscriber) HandleOverdue(ctx context.Context, evt *orde
 
 // HandleChequeBounced is the typed cqrs handler for orders.cheque_bounced.v1: the rep who owns the customer.
 func (h *ReceivableAlertSubscriber) HandleChequeBounced(ctx context.Context, evt *ordersevents.ChequeBouncedV1) error {
+	event, err := eventID(ctx)
+	if err != nil {
+		return err
+	}
 	return h.notify(ctx, tenancy.ID(evt.TenantIDClaim.String()), evt.CustomerLeadID, false, command.CreateNotificationCommand{
-		Category:     notification.CategoryChequeBounced,
-		Title:        fmt.Sprintf("A cheque of %s bounced", rupees(evt.AmountPaise)),
-		Body:         "The bank returned a customer's cheque (" + evt.Reason + "). Follow up with the customer.",
-		SourceModule: "orders", SourceEntityType: SourceChequeBounced, SourceEntityID: evt.ChequeID,
+		SourceEventID: event,
+		Category:      notification.CategoryChequeBounced,
+		Title:         fmt.Sprintf("A cheque of %s bounced", rupees(evt.AmountPaise)),
+		Body:          "The bank returned a customer's cheque (" + evt.Reason + "). Follow up with the customer.",
+		SourceModule:  "orders", SourceEntityType: SourceChequeBounced, SourceEntityID: evt.ChequeID,
 		DeepLink: "/payments/bounced/" + evt.ChequeID,
 	})
 }

@@ -1,6 +1,7 @@
 # Mutating routes that take no command claim: they move no money or stock, or a resend is safe without one.
 # The bulk imports require X-Command-Id already, but dedupe by their rows' source keys, not by the command id.
 # PUT /orders/cheques/{chequeId}/allocations moves money in one transaction; a repeat of it adds no lines.
+# PUT /purchase/bills/{billId} names the bill version read, so a repeat of it is refused 409 version_conflict.
 #
 # Safe to resend by state (ADR 0031). Each writes one transaction per item, so it cannot take the claim; a call that
 # stopped half way is sent again and finishes the rest (a *Resend* test beside each handler):
@@ -42,6 +43,7 @@ PATCH /api/v1/purchase/materials/{materialId}
 PATCH /api/v1/purchase/opening-payables/{openingPayableId}
 PATCH /api/v1/purchase/orders/{orderId}
 PATCH /api/v1/purchase/suppliers/{supplierId}
+PUT /api/v1/purchase/bills/{billId}
 PATCH /api/v1/roles/{roleId}
 PATCH /api/v1/roles/{roleId}/parent
 PATCH /api/v1/saved-views/{viewId}

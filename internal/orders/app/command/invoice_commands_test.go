@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
@@ -97,6 +98,12 @@ func TestInvoiceOrder_RefusalsTakeNoNumber(t *testing.T) {
 		"held without batches": {func(d *command.InvoiceOrderDeps, r *reopenRig) {
 			d.Batches = invoicetest.Batches{Orders: r.orders, None: true}
 		}, "fewer units allocated"},
+		"the company's state is not the quoted one": {func(d *command.InvoiceOrderDeps, _ *reopenRig) {
+			d.Parties = quotationtest.SupplyStates{Company: "27"}
+		}, "changed since the quotation was approved"},
+		"the customer's state is not the quoted one": {func(d *command.InvoiceOrderDeps, _ *reopenRig) {
+			d.Parties = quotationtest.SupplyStates{Customer: "27"}
+		}, "changed since the quotation was approved"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

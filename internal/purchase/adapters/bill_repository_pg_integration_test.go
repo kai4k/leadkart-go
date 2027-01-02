@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
@@ -75,6 +76,16 @@ func TestBillRepository_SameInvoiceAfterCancelIsAccepted(t *testing.T) {
 		Handle(t.Context(), command.CancelBillCommand{TenantID: b.tid, Bill: first, Reason: "entered twice", Actor: b.actor})
 	require.NoError(t, err)
 	require.NoError(t, again(3))
+
+	// SQL-contract: the two reads behind "the same supplier invoice refused twice".
+	key := bill.InvoiceKey(taken.InvoiceNo())
+	billed, err := repo.ListInvoices(t.Context(), b.tid, []string{b.supplier.String()}, []string{key, "NOSUCH"})
+	require.NoError(t, err)
+	require.Equal(t, []bill.Invoice{{SupplierID: b.supplier.String(), Key: key, FiscalYear: taken.FiscalYear()}}, billed)
+	b.openingBillOn("SB-9", listDay(1), 1_000)
+	openings, err := adapters.NewOpeningPayableRepository(purchasePool(t), b.tx).ListBillKeys(t.Context(), b.tid, []string{b.supplier.String()})
+	require.NoError(t, err)
+	require.Contains(t, openings, openingpayable.KeyOf(b.supplier.String(), openingpayable.KindBill, "SB-9", listDay(1)))
 }
 
 // SQL-contract: every money column of a bill and its charges round trips.

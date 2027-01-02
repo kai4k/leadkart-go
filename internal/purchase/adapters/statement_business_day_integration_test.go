@@ -67,14 +67,20 @@ func TestSupplierStatement_DatesANoteOnTheBusinessDayGoGivesIt(t *testing.T) {
 	require.Equal(t, noteDay.Format(time.DateOnly), dates[at.ID().String()], "made as the day begins")
 }
 
-// The statement dates a note at the offset Go passes it and at no zone of its own: the note made as the company's
-// business day begins is of the day before at offset 0 (UTC) and of that day at the company's offset.
-func TestSupplierStatement_DatesANoteAtTheOffsetItIsPassed(t *testing.T) {
+// The statement dates a cancellation at the offset Go passes it and at no zone of its own: a note cancelled as the
+// company's business day begins is reversed the day before at offset 0 (UTC) and that day at the company's offset.
+func TestSupplierStatement_DatesACancellationAtTheOffsetItIsPassed(t *testing.T) {
 	t.Parallel()
 	b := newOpeningBooks(t)
 	offset := company.BusinessDayOffsetMinutes()
 	require.NotZero(t, offset, "the test needs a company offset other than UTC's")
-	b.issuedNoteAt(1, expiry.DayStart(noteDay, offset))
+	at := expiry.DayStart(noteDay, offset)
+	note := b.issuedNoteAt(1, at)
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		return adapters.NewDebitNoteRepository(purchasePool(t), b.tx).UpdateByID(ctx, b.tid, note.ID(), func(d *debitnote.DebitNote) (bool, error) {
+			return true, d.Cancel("raised twice", b.actor, at)
+		})
+	}))
 
 	dateAt := func(minutes int) string {
 		var got time.Time
@@ -92,7 +98,7 @@ func TestSupplierStatement_DatesANoteAtTheOffsetItIsPassed(t *testing.T) {
 				return err
 			}
 			for _, r := range rows {
-				if r.Kind == "debit_note" {
+				if r.Kind == "debit_note_cancellation" {
 					got = r.DocDate.Time
 				}
 			}
@@ -101,6 +107,6 @@ func TestSupplierStatement_DatesANoteAtTheOffsetItIsPassed(t *testing.T) {
 		return got.Format(time.DateOnly)
 	}
 
-	require.Equal(t, noteDay.AddDate(0, 0, -1).Format(time.DateOnly), dateAt(0), "at offset 0 the note is of the UTC day")
-	require.Equal(t, noteDay.Format(time.DateOnly), dateAt(offset), "at the company's offset the note is of its business day")
+	require.Equal(t, noteDay.AddDate(0, 0, -1).Format(time.DateOnly), dateAt(0), "at offset 0 the cancellation is of the UTC day")
+	require.Equal(t, noteDay.Format(time.DateOnly), dateAt(offset), "at the company's offset the cancellation is of its business day")
 }

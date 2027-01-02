@@ -18,6 +18,7 @@ SELECT COALESCE((SELECT p.amount_paise
                                       FROM   orders.payments x
                                       WHERE  x.tenant_id = p.tenant_id AND x.cheque_id = p.cheque_id AND x.order_id = p.order_id
                                       AND    x.kind = 'cheque_return' AND x.cheque_presentation = p.cheque_presentation
+                                      AND    x.correction_round = p.correction_round
                                       LIMIT  1) r ON TRUE
                  WHERE  p.tenant_id = $1 AND p.id = $2
                  AND    p.kind = 'full' AND p.cheque_id IS NOT NULL
@@ -31,7 +32,7 @@ type ChequeTokenLivePaiseParams struct {
 
 // What a cleared cheque line still pays of its order's token, as a confirm reads it under the customer's money lock:
 // its full payment's amount while no cheque_return of the same cheque, order and presentation (the bounce after
-// clearance) reverses it. A probe of the payment's key, then one of uq_orders_payments_cheque_order for that line
+// clearance) reverses it. A probe of the payment's key, then one of uq_orders_payments_cheque_line_round for that line
 // (LIMIT 1: a lateral the planner keeps per line, never a scan of the company's returns). 0 when the payment is not a
 // cleared cheque line.
 func (q *Queries) ChequeTokenLivePaise(ctx context.Context, arg ChequeTokenLivePaiseParams) (int64, error) {
@@ -179,7 +180,9 @@ SELECT EXISTS (SELECT 1
                FROM   orders.payments p
                WHERE  p.tenant_id = $1
                AND    p.external_reference = $2::text
-               AND    p.external_reference <> '')::boolean AS taken
+               AND    p.external_reference <> ''
+               AND    NOT EXISTS (SELECT 1 FROM orders.payments v
+                                  WHERE  v.tenant_id = p.tenant_id AND v.reverses_payment_id = p.id))::boolean AS taken
 `
 
 type IsPaymentReferenceTakenParams struct {
@@ -188,7 +191,8 @@ type IsPaymentReferenceTakenParams struct {
 }
 
 // Whether a payment of the company has the reference already, compared as stored (a cancel's refund reads it before any
-// lock, ruling C2): a probe of uq_orders_payments_external_reference, whose predicate the non-empty reference matches.
+// lock, ruling C2): a probe of uq_orders_payments_reference_round, whose predicate the non-empty reference matches. A
+// reversed payment leaves its reference free.
 func (q *Queries) IsPaymentReferenceTaken(ctx context.Context, arg IsPaymentReferenceTakenParams) (bool, error) {
 	row := q.db.QueryRow(ctx, isPaymentReferenceTaken, arg.TenantID, arg.Reference)
 	var taken bool

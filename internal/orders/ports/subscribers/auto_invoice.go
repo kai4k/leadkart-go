@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -63,6 +64,9 @@ func (h *AutoInvoiceSubscriber) Handle(ctx context.Context, evt *integrationeven
 		// Inventory holds nothing for this order, which a retry of this delivery cannot change: the order was packed held,
 		// so its stock was since asked for again. A person invoices it on the manual route once it is held.
 		return nil
+	case errors.Is(err, quotation.ErrTaxBasisChanged):
+		// A person decides what to do with the order: a retry cannot change the states.
+		return messaging.NonRetryable(fmt.Errorf("orders auto-invoice: %w", err))
 	case errors.Is(err, order.ErrStockExpired):
 		// The held stock may no longer be sold: retrying cannot change that. The order stays packed (other batches can be
 		// asked for, or it is cancelled) and this stays in the dead letters for a person.

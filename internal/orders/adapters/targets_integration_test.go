@@ -61,6 +61,22 @@ func TestSalesLedger_FollowsTheInvoiceAndTheCreditNote(t *testing.T) {
 	credited := (float64(grand/2) * float64(sub)) / float64(grand)
 	require.InDelta(t, float64(sub)-credited, float64(got[seller.String()]), 1)
 
+	item := inv.LineItems()[0]
+	noted := creditOf(grand / 2).Lines[0].ProductID
+	period := targetplan.Period("2026-06")
+	require.NoError(t, adapters.NewTargetPlanRepository(pool, tx).UpdateByPeriod(t.Context(), tid, period, []memberid.ID{seller}, func(plans map[memberid.ID]*targetplan.Plan) (bool, error) {
+		_, err := plans[seller].Set(targetplan.SetInput{Lines: []targetplan.Line{{ProductID: item.ProductID, Quantity: 40}, {ProductID: noted, Quantity: 1}}, Change: targetplan.Change{Actor: seller}, Now: nowUTC()})
+		return true, err
+	}))
+	board, err := adapters.NewTargetReader(pool, tx).Board(t.Context(), tid, query.BoardRequest{
+		Basis: billed, PeriodFrom: period.String(), PeriodTo: period.String(), From: from, To: to, Members: []string{seller.String()},
+	})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []query.MemberProductQty{
+		{MembershipID: seller.String(), ProductID: item.ProductID, Quantity: int64(item.Quantity)},
+		{MembershipID: seller.String(), ProductID: noted, Quantity: -2},
+	}, board.Products, "the billed packs the note took back come off its line's product")
+
 	mine, err := facts.MemberSales(t.Context(), tenancy.ID(tid), homefacts.MemberRestriction{Members: []string{bystander.String()}}, billed, from, to)
 	require.NoError(t, err)
 	require.Empty(t, mine, "a member in scope who sold nothing is absent")

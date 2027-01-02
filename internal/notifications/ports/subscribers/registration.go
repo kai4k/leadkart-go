@@ -6,11 +6,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 )
 
-// Idempotent by dedup-window: every handler routes through
-// CreateNotification → repository.Add, whose time-windowed dedup probe
-// suppresses a re-delivered source event (ErrDuplicateInDedupWindow → success);
-// the router IdempotencyMiddleware is the primary dedup.
-
 // Handlers returns the Notifications in-module cqrs handlers — all cross-module
 // consumers (subscriber-decides fan-out). Each arg may be nil in test fixtures
 // that opt out; nils are skipped.
@@ -31,8 +26,8 @@ func Handlers(
 ) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
 	if emailChange != nil {
-		// Replay-safe: each notice says a change or a refusal that does not un-happen; the dedup
-		// window keeps a double delivery to one row.
+		// Replay-safe: each notice says a change or a refusal that does not un-happen; one notice
+		// per source keeps a double delivery to one row.
 		handlers = append(handlers,
 			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerEmailChanged, emailChange.HandleEmailChanged)),
 			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerEmailChangeDenied, emailChange.HandleDenied)),
@@ -47,15 +42,15 @@ func Handlers(
 		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMemberHandover, memberHandover.Handle)))
 	}
 	if targetSet != nil {
-		// Replay-safe: one inbox line saying a target was set; the dedup window keeps a double
-		// delivery to one row.
+		// Replay-safe: one inbox line saying a target was set; one notice per source keeps a
+		// double delivery to one row.
 		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerTargetSet, targetSet.Handle)))
 	}
 	if leadAssigned != nil {
 		// Replay-safe (also the next two and order-confirmed): the handler only writes one
 		// inbox notification saying something happened, and the happening does not
 		// un-happen. A late "lead assigned" or "order confirmed" is still true, and the
-		// notification's dedup window keeps a double delivery to one row.
+		// notification's key keeps a double delivery to one row.
 		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadAssigned, leadAssigned.Handle)))
 	}
 	if workItemCreated != nil {

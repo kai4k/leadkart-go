@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/impersonationrefusal"
@@ -67,6 +69,9 @@ func approvalRefusalOf(err error) (approvalAnswer, bool) {
 		{quotation.ErrInvalidTransition, approvalAnswer{http.StatusConflict, errCodeInvalidTransition}},
 		{approval.ErrInvalid, approvalAnswer{http.StatusUnprocessableEntity, errCodeApprovalInvalid}},
 		{writeoff.ErrInvalid, approvalAnswer{http.StatusUnprocessableEntity, errCodeWriteOffInvalid}},
+		{writeoff.ErrNotFound, approvalAnswer{http.StatusNotFound, errCodeWriteOffNotFound}},
+		{writeoff.ErrAlreadyReversed, approvalAnswer{http.StatusConflict, errCodeWriteOffReversed}},
+		{writeoff.ErrNotReversible, approvalAnswer{http.StatusConflict, errCodeWriteOffNotReversible}},
 	} {
 		if errors.Is(err, c.target) {
 			return c.answer, true
@@ -148,6 +153,35 @@ func handlePostWriteOff(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
+func handleReverseWriteOff(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, tid, orderID, ok := actorTenantOrder(w, r)
+		if !ok {
+			return
+		}
+		writeOffID, err := uuid.Parse(r.PathValue("writeOffId"))
+		if err != nil {
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeWriteOffNotFound, "")
+			return
+		}
+		var req ReverseWriteOffRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		if !requireOrderInScope(w, log, r, a, tid, orderID, "reverse write-off") {
+			return
+		}
+		id, err := a.Commands.ReverseWriteOff.Handle(r.Context(), command.ReverseWriteOffCommand{
+			TenantID: tid, OrderID: orderID, WriteOffID: writeoff.ID(writeOffID.String()), Reason: req.Reason, By: CallerOf(r),
+		})
+		if err != nil {
+			mapApproval(w, log, r, err, "reverse write-off")
+			return
+		}
+		answerOrderChildWrite(w, log, r, a, tid, orderID, "reverse write-off", http.StatusCreated, CreatedIDResponse{ID: id.String()})
+	})
+}
+
 func handleListWriteOffs(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
@@ -190,6 +224,7 @@ func handleListWriteOffs(log *slog.Logger, a app.Application) http.Handler {
 			out.Items = append(out.Items, WriteOffDto{
 				ID: v.ID, OrderID: v.OrderID, InvoiceID: v.InvoiceID, NumberDisplay: v.NumberDisplay,
 				AmountPaise: v.AmountPaise, Reason: v.Reason, ApprovalRequestID: v.ApprovalRequestID, IssuedAt: v.IssuedAt,
+				ReversesID: v.ReversesID, ReversedByID: v.ReversedByID,
 			})
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)

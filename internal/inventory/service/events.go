@@ -27,7 +27,7 @@ import (
 //
 // and the three saga requests, each answered by event: orders.order_dispatch_started.v1 ships the hold,
 // purchase.goods_receipt_recorded.v1 takes the receipt's stock in, purchase.debit_note_recorded.v1 returns the
-// note's units to the maker.
+// note's units to the maker (purchase.debit_note_cancelled.v1 takes them back).
 //
 // The hold is shipped (release + outbound) by Inventory's saga step when Orders starts the dispatch, not by
 // the pack (ADR 0086); the pack no longer touches stock. The StockMovementRepository doubles as the
@@ -57,10 +57,14 @@ func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours, resca
 		tx, inventoryRequests, inventoryProducts, inventoryBatchRepo, inventoryMovementRepo, inventoryPolicyReplica, inventoryOutbox, now, newBatchID, newStockMovementID))
 	inventoryNoteRecordedSub := subscribers.NewDebitNoteRecordedSubscriber(command.NewReturnDebitNoteGoodsHandler(
 		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, inventoryPolicyReplica, inventoryOutbox, now, newStockMovementID))
+	inventoryNoteCancelledSub := subscribers.NewDebitNoteCancelledSubscriber(command.NewRestoreMakerReturnHandler(
+		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, now, newStockMovementID))
 	inventoryCancelRequestedSub := subscribers.NewGoodsReceiptCancelRequestedSubscriber(command.NewReverseGoodsReceiptHandler(
 		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, inventoryOutbox, now, newStockMovementID))
 	inventorySalesReturnSub := subscribers.NewSalesReturnRequestedSubscriber(command.NewReceiveCustomerReturnHandler(
-		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, now, newStockMovementID))
+		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, inventoryOutbox, now, newStockMovementID))
+	inventoryAbandonedSub := subscribers.NewStockRequestAbandonedSubscriber(command.NewAbandonStockRequestHandler(
+		tx, inventoryRequests, inventoryOutbox, now))
 	inventoryReserveSub := subscribers.NewReserveStockSubscriber(inventoryReserve, logger)
 	inventoryReleaseSub := subscribers.NewReleaseStockSubscriber(inventoryRelease, inventoryReleaseReopened, logger)
 	// companysettings.policy_changed.v1 -> Inventory's replica of the company
@@ -86,7 +90,7 @@ func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours, resca
 	inventoryStockFactsSub := subscribers.NewStockFactsSubscriber(
 		command.NewRecomputeStockFactsHandler(adapters.NewStockFacts(pool, tx)))
 
-	return slices.Concat(subscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub, inventoryDispatchStartedSub, inventoryReceiptRecordedSub, inventoryNoteRecordedSub, inventoryCancelRequestedSub, inventorySalesReturnSub),
+	return slices.Concat(subscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub, inventoryDispatchStartedSub, inventoryReceiptRecordedSub, inventoryNoteRecordedSub, inventoryNoteCancelledSub, inventoryCancelRequestedSub, inventorySalesReturnSub, inventoryAbandonedSub),
 		subscribers.MakerRelinkHandlers(inventoryMakerRelinkSub),
 		subscribers.StockFactsHandlers(inventoryStockFactsSub))
 }
