@@ -71,7 +71,7 @@ func (r *Reader) PurchaseRegisterBills(ctx context.Context, tid tenancy.ID, f qu
 				TaxablePaise: v.TaxablePaise, CGSTPaise: v.CgstPaise, SGSTPaise: v.SgstPaise, IGSTPaise: v.IgstPaise,
 				TaxPaise: v.CgstPaise + v.SgstPaise + v.IgstPaise, ITCEligible: v.ItcEligible, Held: v.Held,
 			}
-			if v.ItcEligible {
+			if v.ItcEligible && !v.Held {
 				row.ITCPaise = row.TaxPaise
 			}
 			if v.FirstRow {

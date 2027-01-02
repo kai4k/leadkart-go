@@ -18,6 +18,7 @@ type CreditSummaryRow struct {
 	EligibleCGST, EligibleSGST, EligibleIGST int64
 	ReversedCGST, ReversedSGST, ReversedIGST int64
 	NetITCPaise                              int64
+	HeldITCPaise                             int64 // of held bills; in no other credit figure
 }
 
 // CreditSummaryQuery asks for the credit of a period, month by month.
@@ -68,7 +69,10 @@ func (m *CreditSummaryRow) add(v PurchaseRegisterRow) {
 	if v.Kind == RegisterBill {
 		m.TaxablePaise += v.TaxablePaise
 	}
-	if !v.ITCEligible {
+	if v.Held && v.ITCEligible {
+		m.HeldITCPaise += v.TaxPaise
+	}
+	if !v.ITCEligible || v.Held {
 		return
 	}
 	if v.Kind == RegisterBill {

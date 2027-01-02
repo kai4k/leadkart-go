@@ -162,6 +162,7 @@ func itcSummaryColumns() []tablehttp.Column[query.CreditSummaryRow] {
 		money("reversed_sgst", "ITC reversed SGST", 3, func(v row) int64 { return v.ReversedSGST }),
 		money("reversed_igst", "ITC reversed IGST", 3, func(v row) int64 { return v.ReversedIGST }),
 		money("net_itc", "Net ITC", 1, func(v row) int64 { return v.NetITCPaise }),
+		money("held_itc", "ITC held for review", 2, func(v row) int64 { return v.HeldITCPaise }),
 	}
 }
 

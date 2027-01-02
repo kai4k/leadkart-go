@@ -47,12 +47,19 @@ func registerRow(kind string, month time.Month, day int, tax int64, eligible boo
 	return v
 }
 
+// a held bill's tax is not claimable until the bill is accepted
+func heldRow(month time.Month, day int, tax int64) query.PurchaseRegisterRow {
+	v := registerRow(query.RegisterBill, month, day, tax, true)
+	v.Held, v.ITCPaise = true, 0
+	return v
+}
+
 func TestPurchaseRegister_NotesNetAndITCFollowsEligibility(t *testing.T) {
 	t.Parallel()
 	reader := registerRows{
 		bills: []query.PurchaseRegisterRow{
 			registerRow(query.RegisterBill, 11, 1, 100, true), registerRow(query.RegisterBill, 11, 3, 40, false),
-			registerRow(query.RegisterBill, 12, 1, 60, true),
+			registerRow(query.RegisterBill, 12, 1, 60, true), heldRow(12, 2, 70),
 		},
 		notes: []query.PurchaseRegisterRow{registerRow(query.RegisterDebitNote, 11, 2, -20, true), registerRow(query.RegisterDebitNote, 11, 4, -8, false)},
 	}
@@ -68,6 +75,6 @@ func TestPurchaseRegister_NotesNetAndITCFollowsEligibility(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []query.CreditSummaryRow{
 		{Month: "2026-11", TaxablePaise: 1400, EligibleCGST: 50, EligibleSGST: 50, ReversedCGST: 10, ReversedSGST: 10, NetITCPaise: 80},
-		{Month: "2026-12", TaxablePaise: 600, EligibleCGST: 30, EligibleSGST: 30, NetITCPaise: 60},
+		{Month: "2026-12", TaxablePaise: 1300, EligibleCGST: 30, EligibleSGST: 30, NetITCPaise: 60, HeldITCPaise: 70},
 	}, months)
 }
