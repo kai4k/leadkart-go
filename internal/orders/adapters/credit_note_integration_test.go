@@ -88,7 +88,7 @@ func creditOf(amount int64) creditnote.Credit {
 	taxable := amount - 2*head
 	return creditnote.Credit{
 		Lines: []creditnote.Line{{Line: 0, ProductID: "0190a000-0000-7000-8000-0000000000f1", HSN: "30049099", GSTRateBps: 500,
-			TaxablePaise: taxable, Tax: quotation.Tax{CGST: head, SGST: head}}},
+			TaxablePaise: taxable, Tax: quotation.Tax{CGST: head, SGST: head}, Units: 3, BilledUnits: 2}},
 		TaxablePaise: taxable, Tax: quotation.Tax{CGST: head, SGST: head}, AmountPaise: amount,
 	}
 }

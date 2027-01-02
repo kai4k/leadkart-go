@@ -63,8 +63,13 @@ func TestMintOpeningCreditNote(t *testing.T) {
 
 	bill := post(openingreceivable.KindBill, 40_000)
 	require.NoError(t, mint(bill, 9, 10_000))
-	require.Len(t, events.events, 1)
-	require.IsType(t, integrationevents.SalesReturnRequestedV1{}, events.events[0])
+	require.Len(t, events.events, 2, "analytics hears of the note, stock of the goods")
+	issued, ok := events.events[0].(integrationevents.CreditNoteIssuedV1)
+	require.True(t, ok)
+	require.Equal(t, int64(90_000), issued.TaxableValuePaise)
+	require.NotEmpty(t, issued.CustomerLeadID)
+	require.Empty(t, issued.InvoiceID)
+	require.IsType(t, integrationevents.SalesReturnRequestedV1{}, events.events[1])
 	require.ErrorIs(t, mint(bill, 1, 10_000), creditnote.ErrExceedsInvoice, "90,000 + tax noted, 10,500 more passes 100,000")
 	require.ErrorIs(t, mint(post(openingreceivable.KindDifference, 40_000), 1, 100), command.ErrOpeningNotBill)
 }

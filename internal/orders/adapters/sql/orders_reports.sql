@@ -19,20 +19,22 @@ ORDER  BY i.issued_at, i.id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListSalesRegisterNotes :many
-SELECT c.id, i.order_id, c.number_kind, c.number_display, c.issued_at, i.customer_lead_id, i.buyer_name, i.buyer_gstin,
-       i.place_of_supply, o.seller_membership_id, c.taxable_value_paise, c.cgst_paise, c.sgst_paise, c.igst_paise,
+SELECT c.id, i.order_id, c.number_kind, c.number_display, c.issued_at, coalesce(i.customer_lead_id, ob.customer_lead_id)::uuid AS customer_lead_id,
+       coalesce(i.buyer_name, c.buyer->>'name')::text AS buyer_name, coalesce(i.buyer_gstin, c.buyer->>'gstin')::text AS buyer_gstin,
+       coalesce(i.place_of_supply, c.buyer->>'state_code')::text AS place_of_supply, o.seller_membership_id, c.taxable_value_paise, c.cgst_paise, c.sgst_paise, c.igst_paise,
        c.round_off_paise, c.amount_paise
 FROM   orders.credit_notes c
-JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
-JOIN   orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+LEFT   JOIN orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+LEFT   JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+LEFT   JOIN orders.opening_receivables ob ON ob.tenant_id = c.tenant_id AND ob.id = c.opening_receivable_id
 WHERE  c.tenant_id = sqlc.arg('tenant_id')
 AND    c.issued_at >= sqlc.arg('period_start')::timestamptz AND c.issued_at < sqlc.arg('period_end')::timestamptz
 AND    (c.issued_at, c.id) > (sqlc.arg('after_at')::timestamptz, sqlc.arg('after_id')::uuid)
-AND    (NOT sqlc.arg('restrict_leads')::boolean OR i.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
-AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR i.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR coalesce(i.customer_lead_id, ob.customer_lead_id) = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR coalesce(i.customer_lead_id, ob.customer_lead_id) = sqlc.narg('customer_lead_id')::uuid)
 AND    (sqlc.narg('seller_id')::uuid IS NULL OR o.seller_membership_id = sqlc.narg('seller_id')::uuid)
-AND    (sqlc.narg('place_of_supply')::text IS NULL OR i.place_of_supply = sqlc.narg('place_of_supply')::text)
-AND    (sqlc.narg('registered')::boolean IS NULL OR (i.buyer_gstin <> '') = sqlc.narg('registered')::boolean)
+AND    (sqlc.narg('place_of_supply')::text IS NULL OR coalesce(i.place_of_supply, c.buyer->>'state_code')::text = sqlc.narg('place_of_supply')::text)
+AND    (sqlc.narg('registered')::boolean IS NULL OR (coalesce(i.buyer_gstin, c.buyer->>'gstin')::text <> '') = sqlc.narg('registered')::boolean)
 ORDER  BY c.issued_at, c.id
 LIMIT  sqlc.arg('row_limit');
 
@@ -50,15 +52,16 @@ SELECT (SELECT count(*) FROM (
             LIMIT  sqlc.arg('row_cap')) invoices)
      + (SELECT count(*) FROM (
             SELECT 1 FROM orders.credit_notes c
-            JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
-            JOIN   orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+            LEFT   JOIN orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+            LEFT   JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+            LEFT   JOIN orders.opening_receivables ob ON ob.tenant_id = c.tenant_id AND ob.id = c.opening_receivable_id
             WHERE  sqlc.arg('with_notes')::boolean AND c.tenant_id = sqlc.arg('tenant_id')
             AND    c.issued_at >= sqlc.arg('period_start')::timestamptz AND c.issued_at < sqlc.arg('period_end')::timestamptz
-            AND    (NOT sqlc.arg('restrict_leads')::boolean OR i.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
-            AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR i.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+            AND    (NOT sqlc.arg('restrict_leads')::boolean OR coalesce(i.customer_lead_id, ob.customer_lead_id) = ANY(sqlc.arg('lead_ids')::uuid[]))
+            AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR coalesce(i.customer_lead_id, ob.customer_lead_id) = sqlc.narg('customer_lead_id')::uuid)
             AND    (sqlc.narg('seller_id')::uuid IS NULL OR o.seller_membership_id = sqlc.narg('seller_id')::uuid)
-            AND    (sqlc.narg('place_of_supply')::text IS NULL OR i.place_of_supply = sqlc.narg('place_of_supply')::text)
-            AND    (sqlc.narg('registered')::boolean IS NULL OR (i.buyer_gstin <> '') = sqlc.narg('registered')::boolean)
+            AND    (sqlc.narg('place_of_supply')::text IS NULL OR coalesce(i.place_of_supply, c.buyer->>'state_code')::text = sqlc.narg('place_of_supply')::text)
+            AND    (sqlc.narg('registered')::boolean IS NULL OR (coalesce(i.buyer_gstin, c.buyer->>'gstin')::text <> '') = sqlc.narg('registered')::boolean)
             LIMIT  sqlc.arg('row_cap')) notes) AS row_count;
 
 -- The GSTR-1 sources: the period's tax lines, note lines and document series, by the issued indexes.
@@ -79,13 +82,19 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: ListGSTNoteLines :many
 SELECT c.id, c.number_display, c.issued_at, c.amount_paise,
-       i.number_display AS original_number, i.issued_at AS invoice_issued_at, i.grand_total_paise,
-       i.buyer_gstin, i.buyer_name, i.place_of_supply, i.company_state_code,
+       -- an opening bill's date is a day: noon keeps it that day in any business zone
+       coalesce(i.number_display, ob.number)::text AS original_number,
+       coalesce(i.issued_at, (ob.bill_date + time '12:00') AT TIME ZONE 'UTC')::timestamptz AS invoice_issued_at,
+       coalesce(i.grand_total_paise, ob.bill_amount_paise, ob.open_paise)::bigint AS grand_total_paise,
+       coalesce(i.buyer_gstin, c.buyer->>'gstin')::text AS buyer_gstin, coalesce(i.buyer_name, c.buyer->>'name')::text AS buyer_name,
+       coalesce(i.place_of_supply, c.buyer->>'state_code')::text AS place_of_supply, coalesce(i.company_state_code, left(c.seller->>'gstin', 2))::text AS company_state_code,
        (l.line->>'hsn_code')::text AS hsn, (l.line->>'gst_rate_bps')::bigint AS rate_bps,
        (l.line->>'taxable_value_paise')::bigint AS taxable_paise, (l.line->>'cgst_paise')::bigint AS cgst_paise,
-       (l.line->>'sgst_paise')::bigint AS sgst_paise, (l.line->>'igst_paise')::bigint AS igst_paise
+       (l.line->>'sgst_paise')::bigint AS sgst_paise, (l.line->>'igst_paise')::bigint AS igst_paise,
+       coalesce((l.line->>'units')::bigint, 0)::bigint AS units
 FROM   orders.credit_notes c
-JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+LEFT   JOIN orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+LEFT   JOIN orders.opening_receivables ob ON ob.tenant_id = c.tenant_id AND ob.id = c.opening_receivable_id
 CROSS  JOIN LATERAL jsonb_array_elements(c.lines) AS l(line)
 WHERE  c.tenant_id = sqlc.arg('tenant_id')
 AND    c.issued_at >= sqlc.arg('period_start')::timestamptz AND c.issued_at < sqlc.arg('period_end')::timestamptz
@@ -111,11 +120,16 @@ FROM (
 GROUP  BY number_kind, number_financial_year;
 
 -- name: ListGSTSellerGSTINs :many
-SELECT DISTINCT i.seller_gstin
+SELECT i.seller_gstin::text AS seller_gstin
 FROM   orders.invoices i
 WHERE  i.tenant_id = sqlc.arg('tenant_id')
 AND    i.issued_at >= sqlc.arg('period_start')::timestamptz AND i.issued_at < sqlc.arg('period_end')::timestamptz
-ORDER  BY i.seller_gstin;
+UNION
+SELECT (c.seller->>'gstin')::text
+FROM   orders.credit_notes c
+WHERE  c.tenant_id = sqlc.arg('tenant_id') AND c.opening_receivable_id IS NOT NULL
+AND    c.issued_at >= sqlc.arg('period_start')::timestamptz AND c.issued_at < sqlc.arg('period_end')::timestamptz
+ORDER  BY seller_gstin;
 
 -- name: ListReportInvoices :many
 SELECT i.id, i.order_id, i.number_display, i.issued_at, i.customer_lead_id, i.buyer_name, i.buyer,
@@ -133,15 +147,18 @@ ORDER  BY i.issued_at, i.id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListReportNotes :many
-SELECT c.id, i.order_id, c.number_kind, c.number_display, c.issued_at, c.lines, i.customer_lead_id, i.buyer_name,
-       i.buyer, i.company_state_code, i.place_of_supply, i.line_items, o.seller_membership_id
+SELECT c.id, i.order_id, c.number_kind, c.number_display, c.issued_at, c.lines, coalesce(i.customer_lead_id, ob.customer_lead_id)::uuid AS customer_lead_id,
+       coalesce(i.buyer_name, c.buyer->>'name')::text AS buyer_name, coalesce(i.buyer, c.buyer)::jsonb AS buyer,
+       coalesce(i.company_state_code, left(c.seller->>'gstin', 2))::text AS company_state_code, coalesce(i.place_of_supply, c.buyer->>'state_code')::text AS place_of_supply,
+       coalesce(i.line_items, '[]')::jsonb AS line_items, o.seller_membership_id
 FROM   orders.credit_notes c
-JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
-JOIN   orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+LEFT   JOIN orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+LEFT   JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+LEFT   JOIN orders.opening_receivables ob ON ob.tenant_id = c.tenant_id AND ob.id = c.opening_receivable_id
 WHERE  c.tenant_id = sqlc.arg('tenant_id')
 AND    c.issued_at >= sqlc.arg('period_start')::timestamptz AND c.issued_at < sqlc.arg('period_end')::timestamptz
-AND    (NOT sqlc.arg('restrict_leads')::boolean OR i.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
-AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR i.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR coalesce(i.customer_lead_id, ob.customer_lead_id) = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR coalesce(i.customer_lead_id, ob.customer_lead_id) = sqlc.narg('customer_lead_id')::uuid)
 AND    (sqlc.narg('seller_id')::uuid IS NULL OR o.seller_membership_id = sqlc.narg('seller_id')::uuid)
 ORDER  BY c.issued_at, c.id
 LIMIT  sqlc.arg('row_limit');

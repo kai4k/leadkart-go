@@ -23,7 +23,7 @@ ON CONFLICT (tenant_id, source_id, line_no) DO NOTHING;
 
 -- name: InsertSalesLedgerForCreditNote :exec
 -- One negative row per credited line: its product and its exact taxable value (GOR-I6: a credit
--- note carries its lines), credited to the seller of the invoice's order.
+-- note carries its lines) and the billed packs it took back, credited to the seller of the invoice's order.
 INSERT INTO orders.sales_ledger (
     tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id,
     product_id, occurred_at, paise, quantity, created_by_membership_id
@@ -31,7 +31,7 @@ INSERT INTO orders.sales_ledger (
 SELECT c.tenant_id, c.id, (l.n - 1)::int, 'credit_note', o.seller_membership_id, o.customer_lead_id,
        (l.line->>'product_id')::uuid, c.issued_at,
        -((l.line->>'taxable_value_paise')::bigint),
-       0, c.issued_by_membership_id
+       -coalesce((l.line->>'billed_units')::bigint, 0), c.issued_by_membership_id
 FROM   orders.credit_notes c
 JOIN   orders.invoices     i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
 JOIN   orders.orders       o ON o.tenant_id = i.tenant_id AND o.id = i.order_id

@@ -138,7 +138,7 @@ func PriceOpening(asks []OpeningReturn, basis quotation.TaxBasis, rule quotation
 		tax := quotation.Tax{CGST: c, SGST: s, IGST: g}
 		out.Lines = append(out.Lines, Line{
 			Line: i, ProductID: a.ProductID, Description: a.Description, HSN: strings.TrimSpace(a.HSN), GSTRateBps: a.GSTRateBps,
-			TaxablePaise: taxable, Tax: tax, Returns: []Return{r},
+			TaxablePaise: taxable, Tax: tax, Returns: []Return{r}, Units: r.Qty, BilledUnits: r.Qty,
 		})
 		out.TaxablePaise += taxable // each line is bounded by the tax rule, so the sum cannot wrap
 		out.Tax = out.Tax.Add(tax)
