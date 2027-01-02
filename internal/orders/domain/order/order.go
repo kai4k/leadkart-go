@@ -230,9 +230,6 @@ func New(in NewInput) (*Order, error) {
 	if in.CustomerLeadID.IsZero() {
 		return nil, fmt.Errorf("%w: customer_lead_id required", ErrInvalid)
 	}
-	if len(in.ConfirmedItems) == 0 {
-		return nil, fmt.Errorf("%w: confirmed_items must be non-empty", ErrInvalid)
-	}
 	if in.CreatedByMembershipID == "" {
 		return nil, fmt.Errorf("%w: created_by_membership_id required", ErrInvalid)
 	}
@@ -242,10 +239,8 @@ func New(in NewInput) (*Order, error) {
 	if in.NumberSeq <= 0 {
 		return nil, fmt.Errorf("%w: number_seq required (allocate via documentnumber.Allocator)", ErrInvalid)
 	}
-	for i := range in.ConfirmedItems {
-		if err := in.ConfirmedItems[i].Validate(); err != nil {
-			return nil, fmt.Errorf("%w: item[%d]: %w", ErrInvalid, i, err)
-		}
+	if err := validateLines(in.ConfirmedItems); err != nil {
+		return nil, err
 	}
 
 	itemsCopy := make([]quotation.LineItem, len(in.ConfirmedItems))

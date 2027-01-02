@@ -162,6 +162,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/credit-notes/{creditNoteId}/restocks/retry", orderManage(handleRetryRestock(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/stock-reservations", orderManage(handleRetryReservation(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/shortage-choices", orderManage(handleShortageChoice(log, a)))
+	mux.Handle("POST /api/v1/orders/orders/{orderId}/amendments", orderManage(handleAmendOrder(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/complete", orderManage(handleCompleteOrder(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/invoice", invoiceRead(handleGetInvoice(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/payments", orderRead(handleListPayments(log, a)))
@@ -558,6 +559,50 @@ func handleReviseQuotation(log *slog.Logger, a app.Application) http.Handler {
 		})
 		writeQuotationResult(w, log, r, a, tid, id, "revise quotation", err)
 	})
+}
+
+// handleAmendOrder is POST /orders/orders/{orderId}/amendments: replace the lines of an order not yet packed, priced
+// from the catalogue again; 200 the order as its GET. A confirmed order goes back to be confirmed, so stock is held anew.
+func handleAmendOrder(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor, tid, id, ok := actorTenantOrder(w, r)
+		if !ok {
+			return
+		}
+		var req AmendOrderRequest
+		if !decodeQuotationBody(w, r, &req) {
+			return
+		}
+		items, ok := toCmdItems(w, req.Items)
+		if !ok {
+			return
+		}
+		if !requireOrderInScope(w, log, r, a, tid, id, "amend order") {
+			return
+		}
+		err := a.Commands.AmendOrder.Handle(r.Context(), command.AmendOrderCommand{
+			TenantID: tid, OrderID: id, Items: items, By: actor, ApproverRank: CallerOf(r).Rank,
+			MayOverrideRate: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Quotations.OverrideRate),
+		})
+		if writeAmendRefusal(w, err) {
+			return
+		}
+		writeOrderResult(w, log, r, a, tid, id, "amend order", err)
+	})
+}
+
+// writeAmendRefusal answers an amendment its new lines are refused for, and reports whether err was that.
+func writeAmendRefusal(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, quotation.ErrDiscountApprovalRequired):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeDiscountApprovalRequired, "the discount is above your limit: have someone whose limit covers it amend the order")
+	case mapPricing(w, err):
+	case errors.Is(err, quotation.ErrInvalid):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
+	default:
+		return false
+	}
+	return true
 }
 
 func handleApproveQuotation(log *slog.Logger, a app.Application) http.Handler {
