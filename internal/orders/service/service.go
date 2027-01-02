@@ -249,6 +249,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			ResendReceiptCancel:         orderscommand.NewResendReceiptCancelHandler(tx, customerAccounts, receipts, orders, receiptEffects, now),
 			DismissReceiptEffect:        orderscommand.NewDismissReceiptEffectHandler(tx, receiptEffects, ordersadapters.NewReceiptEffectDismissalRepository(pool), now),
 			RecordPayment:               orderscommand.NewRecordPaymentHandler(tx, customerAccounts, orders, payments, orderMoney, now, policyReplica, newPaymentID),
+			ReverseRefund:               orderscommand.NewReverseRefundHandler(tx, customerAccounts, orders, payments, now, newPaymentID),
 			RecordReceipt:               orderscommand.NewRecordReceiptHandler(tx, customerAccounts, orders, receipts, creditApplications, creditBalances, documentNumbers, n.InvoiceParties, policyReplica, now, newReceiptID, newCreditApplicationID),
 			ApplyCredit:                 applyCredit,
 			ApplyImportCredits:          orderscommand.NewApplyImportCreditsHandler(applyCredit, importCredits, n.Customers, p.Log),

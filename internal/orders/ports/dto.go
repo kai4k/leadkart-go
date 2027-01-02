@@ -534,6 +534,8 @@ type PaymentDto struct {
 	AmountPaise       int64     `json:"amount_paise"`
 	ExternalReference string    `json:"external_reference,omitzero"`
 	ReceivedAt        time.Time `json:"received_at"`
+	// ReversesPaymentID is the payment this one takes back.
+	ReversesPaymentID string `json:"reverses_payment_id,omitzero"`
 }
 
 // ListPaymentsResponse wraps the payments list.

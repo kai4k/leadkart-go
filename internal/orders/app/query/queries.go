@@ -251,6 +251,7 @@ type PaymentView struct {
 	AmountPaise       int64
 	ExternalReference string
 	ReceivedAt        time.Time
+	ReversesPaymentID string
 }
 
 func lineItemsView(items []quotation.LineItem) []LineItemView {
@@ -569,6 +570,7 @@ func paymentViewOf(p *payment.Payment) PaymentView {
 		ID: p.ID().String(), OrderID: p.OrderID().String(),
 		Kind: p.Kind().String(), Method: p.Method().String(), AmountPaise: p.AmountPaise(),
 		ExternalReference: p.ExternalReference(), ReceivedAt: p.ReceivedAt(),
+		ReversesPaymentID: p.ReversesPaymentID().String(),
 	}
 }
 

@@ -39,6 +39,7 @@ const (
 	errCodeInvoiceConflict = "invoice_already_exists"
 	errCodePaymentConflict = settlement.CodePaymentDuplicateReference
 	errCodeReasonRequired  = "reason_required"
+	errCodePaymentNotFound = "payment_not_found"
 	// errCodeNotPending: the step asked to try again, or the notice asked to dismiss, is not waiting (409).
 	errCodeNotPending          = "not_pending"
 	errCodeValidation          = "validation_failed"

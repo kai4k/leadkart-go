@@ -65,6 +65,7 @@ import (
 //	GET  invoices/{invoiceId}                 read one invoice (invoices.read)
 //	GET  orders/{orderId}/payments           list payments (orders.read)
 //	POST orders/{orderId}/payments           record payment (payments.record)
+//	POST orders/{orderId}/payments/{paymentId}/reversals  take a refund back (payments.record)
 //	POST credit-notes/{creditNoteId}/restocks/retry  asks Inventory again to receive a note's goods (orders.manage)
 //	POST orders/{orderId}/credit-notes       operator credit note / return (orders.manage)
 //	POST quotations/{quotationId}/discount-approvals ask for the tip's discount (quotations.manage)
@@ -149,6 +150,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/invoice", invoiceRead(handleGetInvoice(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/payments", orderRead(handleListPayments(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/payments", paymentRecord(handleRecordPayment(log, a)))
+	mux.Handle("POST /api/v1/orders/orders/{orderId}/payments/{paymentId}/reversals", paymentRecord(handleReverseRefund(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/credit-notes", orderManage(handleMintCreditNote(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/credit-notes", invoiceRead(handleListCreditNotes(log, a)))
 
@@ -899,6 +901,36 @@ func handleRecordPayment(log *slog.Logger, a app.Application) http.Handler {
 		default:
 			internal(w, log, r, "record payment", err)
 		}
+	})
+}
+
+// handleReverseRefund is POST /orders/orders/{orderId}/payments/{paymentId}/reversals {reason}: a refund recorded by
+// mistake is taken back by a second payment row.
+func handleReverseRefund(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor, tid, id, ok := actorTenantOrder(w, r)
+		if !ok {
+			return
+		}
+		paymentID, ok := httpanswer.PathID(w, r, "paymentId")
+		if !ok {
+			return
+		}
+		var req ReasonRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		if !requireOrderInScope(w, log, r, a, tid, id, "reverse refund") {
+			return
+		}
+		reversal, err := a.Commands.ReverseRefund.Handle(r.Context(), command.ReverseRefundCommand{
+			TenantID: tid, OrderID: id, PaymentID: payment.ID(paymentID), Reason: req.Reason, By: actor,
+		})
+		if err != nil {
+			mapCreditWrite(w, log, r, creditWrite{op: "reverse refund"}, err)
+			return
+		}
+		answerOrderChildWrite(w, log, r, a, tid, id, "reverse refund", http.StatusCreated, RecordPaymentResponse{PaymentID: reversal.String()})
 	})
 }
 

@@ -48,7 +48,8 @@ WITH inv AS (
     JOIN   orders.credit_notes c ON c.tenant_id = $1 AND c.opening_receivable_id = o.id
     UNION ALL
     SELECT ((p.received_at AT TIME ZONE 'UTC') + make_interval(mins => $3::int))::date, p.received_at,
-           CASE WHEN p.kind IN ('refund', 'cheque_return') THEN p.kind ELSE 'cheque_payment' END,
+           CASE WHEN p.kind = 'cheque_return' AND p.reverses_payment_id IS NOT NULL THEN 'cheque_clearing_undone'
+                WHEN p.kind IN ('refund', 'refund_reversal', 'cheque_return') THEN p.kind ELSE 'cheque_payment' END,
            'invoice', i.id, COALESCE(q.cheque_number, ''), 0, i.number_display,
            CASE WHEN p.kind IN ('refund', 'cheque_return') THEN p.amount_paise ELSE 0 END,
            CASE WHEN p.kind IN ('refund', 'cheque_return') THEN 0 ELSE p.amount_paise END, 0, p.id

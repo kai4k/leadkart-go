@@ -50,6 +50,8 @@ type Commands struct {
 	ResendReceiptCancel  command.ResendReceiptCancelHandler
 	DismissReceiptEffect command.DismissReceiptEffectHandler
 	RecordPayment        command.RecordPaymentHandler
+	// ReverseRefund takes back a refund recorded by mistake.
+	ReverseRefund command.ReverseRefundHandler
 	// RecordReceipt records customer money received, with or without bills (the rest an advance on account);
 	// ApplyCredit sets a customer's credit (a receipt on account, an opening credit, an overpaid invoice) against the
 	// customer's open bills. Both are money writes under the customer's money lock.

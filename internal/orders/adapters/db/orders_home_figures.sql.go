@@ -156,7 +156,7 @@ FROM (
            CASE WHEN p.kind = 'cheque_return' THEN -p.amount_paise ELSE p.amount_paise END AS paise
     FROM   orders.payments p
     WHERE  p.tenant_id = $2
-    AND    p.kind NOT IN ('refund', 'transfer_out')
+    AND    p.kind NOT IN ('refund', 'refund_reversal', 'transfer_out')
     AND    p.received_at >= $3::timestamptz
     AND    p.received_at <  $4::timestamptz
     AND    (NOT $5::boolean OR EXISTS (
@@ -863,7 +863,7 @@ FROM (
     FROM   (SELECT w.id, w.customer_lead_id, w.amount_paise, w.received_at
             FROM   orders.payments w
             WHERE  w.tenant_id = $2
-            AND    w.kind NOT IN ('refund', 'cheque_return', 'transfer_out')
+            AND    w.kind NOT IN ('refund', 'refund_reversal', 'cheque_return', 'transfer_out')
             ORDER  BY w.received_at DESC, w.id DESC
             LIMIT  $3) p
     UNION ALL
@@ -943,7 +943,7 @@ CROSS  JOIN LATERAL (
      FROM   orders.payments p
      WHERE  p.tenant_id = $3
      AND    p.customer_lead_id = l.id
-     AND    p.kind NOT IN ('refund', 'cheque_return', 'transfer_out')
+     AND    p.kind NOT IN ('refund', 'refund_reversal', 'cheque_return', 'transfer_out')
      ORDER  BY p.received_at DESC, p.id DESC
      LIMIT  $4)
     UNION ALL

@@ -1780,6 +1780,8 @@ type OrdersPayment struct {
 	ChequeID               pgtype.UUID
 	ChequePresentation     *int32
 	CustomerLeadID         pgtype.UUID
+	ReversesPaymentID      pgtype.UUID
+	CorrectionRound        int32
 }
 
 type OrdersPaymentReminderLog struct {

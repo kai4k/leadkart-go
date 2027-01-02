@@ -14933,6 +14933,41 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/orders/{orderId}/payments/{paymentId}/reversals:
+    post:
+      tags: [orders]
+      summary: Take back a refund recorded by mistake
+      description: |
+        Adds a second payment row (kind `refund_reversal`) that names the refund, so the order has the money again.
+        Neither row is edited; a refund is reversed once, and its reference may then be recorded again. Gate
+        `orders.payments.record`; the order's lead scope first (404 `order_not_found`).
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - { name: paymentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '201':
+          description: Reversed; `payment_id` is the reversing row
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordPaymentResponse' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`already_reversed`, `reversal_not_reversible`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (a reason is 10 to 1000 characters)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/orders/{orderId}/write-offs/{writeOffId}/reversals:
     post:
       x-impersonation-refused: true
@@ -29317,7 +29352,7 @@ components:
       required: [date, kind, document_kind, document_id, number, narration, debit_paise, credit_paise, balance_paise]
       properties:
         date: { type: string, format: date }
-        kind: { type: string, enum: [invoice, opening, credit_note, cancellation_note, cheque_payment, refund, cheque_return, bounce_charge, write_off, write_off_reversed, receipt, advance_refund, advance_refund_reversed, application, application_reversed] }
+        kind: { type: string, enum: [invoice, opening, credit_note, cancellation_note, cheque_payment, refund, refund_reversal, cheque_return, cheque_clearing_undone, bounce_charge, write_off, write_off_reversed, receipt, advance_refund, advance_refund_reversed, application, application_reversed] }
         document_kind: { type: string, enum: [invoice, opening, credit_note, receipt] }
         document_id: { type: string, format: uuid }
         number: { type: string, description: 'The line''s own number as people know it; maybe empty.' }
@@ -29625,11 +29660,12 @@ components:
       properties:
         id:                 { type: string, format: uuid }
         order_id:           { type: string, format: uuid }
-        kind:               { type: string, enum: [full, refund, cheque_return, transfer_out], description: 'A cleared cheque line is always `full`; an order waiting for its token takes it as its token a moment after the clearance (by event). `cheque_return` is a cleared cheque that came back late; it counts negative and is written by the cheque bounce, never recorded by hand. `transfer_out` (method `order_transfer`) is the cancel settlement''s, on a cancelled order that was never invoiced whose money the person kept as an advance: it counts negative and moves the order''s money to the customer''s account (a receipt of method `order_transfer` names the order); never a collection.' }
+        kind:               { type: string, enum: [full, refund, refund_reversal, cheque_return, transfer_out], description: '`refund_reversal` takes back a refund recorded by mistake and counts positive. A cleared cheque line is always `full`; an order waiting for its token takes it as its token a moment after the clearance (by event). `cheque_return` is a cleared cheque that came back late; it counts negative and is written by the cheque bounce, never recorded by hand. `transfer_out` (method `order_transfer`) is the cancel settlement''s, on a cancelled order that was never invoiced whose money the person kept as an advance: it counts negative and moves the order''s money to the customer''s account (a receipt of method `order_transfer` names the order); never a collection.' }
         method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline, order_transfer], description: '`order_transfer` only on a `transfer_out`.' }
         amount_paise:       { type: integer, format: int64 }
         external_reference: { type: string }
         received_at:        { type: string, format: date-time }
+        reverses_payment_id: { type: string, format: uuid, description: 'The payment this one takes back.' }
 
     ListPaymentsResponse:
       type: object
