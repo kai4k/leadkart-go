@@ -30,8 +30,8 @@ func NewSupplierRepository(pool *pgxpool.Pool, tx *pg.Transactor) *SupplierRepos
 
 var _ supplier.Repository = (*SupplierRepository)(nil)
 
-// uqLiveGSTIN is the unique index that allows one live supplier per GSTIN.
-const uqLiveGSTIN = "uq_purchase_suppliers_live_gstin"
+// uqGSTIN is the unique index that allows one supplier per GSTIN.
+const uqGSTIN = "uq_purchase_suppliers_gstin"
 
 // uqSourceKey is the unique index on the key an import landed a supplier under.
 const uqSourceKey = "uq_purchase_suppliers_source_key"
@@ -62,7 +62,7 @@ func (r *SupplierRepository) Add(ctx context.Context, s *supplier.Supplier) erro
 			ImportID:         importIDOf(s.Origin()), SourceKey: sourceKeyOf(s.Origin()),
 		})
 		if err != nil {
-			if isUnique(err, uqLiveGSTIN) {
+			if isUnique(err, uqGSTIN) {
 				return supplier.ErrGSTINTaken
 			}
 			if isUnique(err, uqSourceKey) {
@@ -118,7 +118,7 @@ func (r *SupplierRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID
 			UpdatedAt: pgconv.PgRequiredTimestamp(s.UpdatedAt()),
 		})
 		if err != nil {
-			if isUnique(err, uqLiveGSTIN) {
+			if isUnique(err, uqGSTIN) {
 				return supplier.ErrGSTINTaken
 			}
 			return fmt.Errorf("supplier repo: update: %w", err)
