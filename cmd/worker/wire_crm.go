@@ -16,6 +16,8 @@ import (
 	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
 	crmservice "github.com/leadkart/leadkart-go/internal/crm/service"
 	"github.com/leadkart/leadkart-go/internal/host/bridges"
+	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
+	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
 // wireCrm wires CRM's subscribers and jobs; handover is CRM's part of the leaver hand-over, built by
@@ -32,7 +34,9 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 	// CRM mature-lead daily scan (BRD §4.7) — flags converted leads
 	// with no reorder activity in the configured window.
 	if err := river.AddWorkerSafely(workers, crmjobs.NewMatureLeadScanWorker(
-		crmMatureScanner, crmCreateReminder, logger, time.Now,
+		crmMatureScanner,
+		bridges.NewCrmLastOrders(ordersquery.NewLastOrderDatesHandler(ordersadapters.NewLastOrderDatesReader(pool, tx))),
+		crmCreateReminder, logger, time.Now,
 	).WithCustody(reminderTree)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register crm mature-lead scan worker: %w", err)
 	}

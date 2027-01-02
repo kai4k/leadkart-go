@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"time"
 
 	"github.com/riverqueue/river"
@@ -22,14 +23,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
 
-// MatureLeadThreshold is the BRD §4.7 cutoff: converted leads with no
-// reorder activity within this window become mature-lead candidates.
-// Constant at v0.2 per the BRD ("Threshold fixed at 3 months").
-//
-// v0.2 approximation: because crmlead doesn't track reorders at slice
-// 1, the scanner uses crm.crm_leads.converted_at < (now - threshold)
-// as the rough proxy. v0.3 swaps in last_reorder_at when the Orders
-// module ships.
+// MatureLeadThreshold is the BRD §4.7 cutoff ("Threshold fixed at 3 months"): a converted lead whose
+// last order is older than this, or that never ordered and converted longer ago, is due a reorder follow-up.
 const MatureLeadThreshold = 90 * 24 * time.Hour
 
 // MatureLeadScanInterval is the periodic run cadence. Daily at 03:00
@@ -48,13 +43,21 @@ type MatureLeadCandidate struct {
 	LeadID                 crmlead.ID
 	AssignedToMembershipID string
 	ConvertedAt            time.Time
+	// LastRaisedAt is when the lead's latest reorder reminder was raised; zero when it never was.
+	LastRaisedAt time.Time
+}
+
+// LastOrderReader is the read of Orders this worker needs (ADR 0085), bound in the host.
+type LastOrderReader interface {
+	// LastOrderDates answers when each of the leads last ordered; a lead that never ordered is absent.
+	LastOrderDates(ctx context.Context, tenantID tenancy.ID, leadIDs []string) (map[string]time.Time, error)
 }
 
 // LeadScanner is the consumer-side interface the [MatureLeadScanJob]
 // depends on. The composition root wires a concrete pg-backed
 // implementation from internal/crm/adapters/ at boot.
 type LeadScanner interface {
-	// MatureLeads returns up to `limit` converted leads, never raised before, whose converted_at
+	// MatureLeads returns up to `limit` converted leads, without a pending reorder reminder, whose converted_at
 	// predates `cutoff` and which sort after `after` (the zero value starts from the beginning). Runs cross-tenant under
 	// TxScopePlatform so the scanner doesn't have to know the tenant
 	// list up-front. The returned slice carries the per-lead
@@ -80,6 +83,7 @@ func (MatureLeadScanJob) Kind() string { return "crm.mature_lead_scan" }
 type MatureLeadScanWorker struct {
 	river.WorkerDefaults[MatureLeadScanJob]
 	scanner LeadScanner
+	orders  LastOrderReader
 	create  command.CreateReminderHandler
 	log     *slog.Logger
 	now     func() time.Time
@@ -97,7 +101,10 @@ func (w *MatureLeadScanWorker) WithCustody(dir Directory) *MatureLeadScanWorker 
 // NewMatureLeadScanWorker wires the worker. All args required.
 // `now` is the injected clock per the clock-injection refactor; nil →
 // time.Now.
-func NewMatureLeadScanWorker(scanner LeadScanner, create command.CreateReminderHandler, log *slog.Logger, now func() time.Time) *MatureLeadScanWorker {
+func NewMatureLeadScanWorker(scanner LeadScanner, orders LastOrderReader, create command.CreateReminderHandler, log *slog.Logger, now func() time.Time) *MatureLeadScanWorker {
+	if orders == nil {
+		panic("jobs: NewMatureLeadScanWorker requires non-nil orders")
+	}
 	if scanner == nil {
 		panic("jobs: NewMatureLeadScanWorker scanner required")
 	}
@@ -109,6 +116,7 @@ func NewMatureLeadScanWorker(scanner LeadScanner, create command.CreateReminderH
 	}
 	return &MatureLeadScanWorker{
 		scanner: scanner,
+		orders:  orders,
 		create:  create,
 		log:     log,
 		now:     now,
@@ -139,7 +147,21 @@ func (w *MatureLeadScanWorker) Work(ctx context.Context, _ *river.Job[MatureLead
 			return fmt.Errorf("crm mature-lead scan: %w", err)
 		}
 		scanned += len(candidates)
+		lastOrders, err := w.lastOrderDates(ctx, candidates)
+		if err != nil {
+			return fmt.Errorf("crm mature-lead scan: last orders: %w", err)
+		}
 		for _, c := range candidates {
+			// The quiet spell starts at the last order, or at conversion for a customer who never ordered.
+			// One reminder per spell: a newer order starts the next.
+			lastOrder := lastOrders[c.LeadID.String()]
+			quietSince := c.ConvertedAt
+			if !lastOrder.IsZero() {
+				quietSince = lastOrder
+			}
+			if !quietSince.Before(cutoff) || (!c.LastRaisedAt.IsZero() && !c.LastRaisedAt.Before(quietSince)) {
+				continue
+			}
 			var responsible string
 			if cust != nil { // ADR 0076 L4: a leaver's reminder is written to their manager, on the row
 				if responsible, err = cust.responsible(ctx, c.TenantID, c.AssignedToMembershipID); err != nil {
@@ -156,7 +178,7 @@ func (w *MatureLeadScanWorker) Work(ctx context.Context, _ *river.Job[MatureLead
 				ResponsibleMembershipID: responsible,
 				Type:                    reminder.TypeMatureLead,
 				DueAt:                   due,
-				Notes:                   matureLeadNotes(c, cutoff),
+				Notes:                   reorderNotes(c.ConvertedAt, lastOrder),
 			})
 			switch {
 			case err == nil && out.AlreadyExisted:
@@ -191,9 +213,26 @@ func (w *MatureLeadScanWorker) Work(ctx context.Context, _ *river.Job[MatureLead
 	return nil
 }
 
-func matureLeadNotes(c MatureLeadCandidate, cutoff time.Time) string {
-	return fmt.Sprintf("mature-lead alert: converted %s; no reorder activity since cutoff %s",
-		c.ConvertedAt.Format("2006-01-02"),
-		cutoff.Format("2006-01-02"),
-	)
+// lastOrderDates asks Orders once per company in the batch.
+func (w *MatureLeadScanWorker) lastOrderDates(ctx context.Context, candidates []MatureLeadCandidate) (map[string]time.Time, error) {
+	byTenant := map[tenancy.ID][]string{}
+	for _, c := range candidates {
+		byTenant[c.TenantID] = append(byTenant[c.TenantID], c.LeadID.String())
+	}
+	out := map[string]time.Time{}
+	for tenantID, leadIDs := range byTenant {
+		dates, err := w.orders.LastOrderDates(ctx, tenantID, leadIDs)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(out, dates)
+	}
+	return out, nil
+}
+
+func reorderNotes(convertedAt, lastOrder time.Time) string {
+	if lastOrder.IsZero() {
+		return "reorder follow-up: converted " + convertedAt.Format(time.DateOnly) + "; no order yet"
+	}
+	return "reorder follow-up: last order " + lastOrder.Format(time.DateOnly) + "; none since"
 }
