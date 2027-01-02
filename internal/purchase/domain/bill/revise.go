@@ -11,8 +11,11 @@ import (
 // ErrNotHeld — only a bill held for a rate variance is entered again (409).
 var ErrNotHeld = errors.New("bill: only a held bill can be edited")
 
+// ErrStale — the bill changed since the caller read it (409).
+var ErrStale = errors.New("bill: the bill changed since it was read")
+
 // Revise enters a held bill again: its header and prices, over the same receipt lines and quantities. The id,
-// number and supplier stay. Who revised it cannot release it.
+// number and supplier stay. Nobody who ever revised it can release it.
 func (b *Bill) Revise(in NewInput) error {
 	if b.status == StatusCancelled {
 		return ErrCancelled
@@ -31,12 +34,15 @@ func (b *Bill) Revise(in NewInput) error {
 		return err
 	}
 	next.createdAt, next.createdBy, next.version, next.events = b.createdAt, b.createdBy, b.version, b.events
-	next.revisedBy = in.Actor
+	next.revisedBy = b.revisedBy
+	if !slices.Contains(next.revisedBy, in.Actor) {
+		next.revisedBy = append(slices.Clone(next.revisedBy), in.Actor)
+	}
 	next.touch(in.Now)
 	next.recordEvent(Revised{BillID: next.id, TenantID: next.tenantID, SupplierID: next.supplierID, At: next.updatedAt})
 	*b = *next
 	return nil
 }
 
-// RevisedBy is who last entered the held bill again; empty when nobody did.
-func (b *Bill) RevisedBy() memberid.ID { return b.revisedBy }
+// RevisedBy is everyone who entered the held bill again, each once, in the order of their first edit.
+func (b *Bill) RevisedBy() []memberid.ID { return slices.Clone(b.revisedBy) }

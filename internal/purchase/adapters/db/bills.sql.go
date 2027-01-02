@@ -104,7 +104,7 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
        variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
        status, cancel_reason, cancelled_at, cancelled_by_membership_id,
-       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier, revised_by_membership_id
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier, revised_by_membership_ids
 FROM   purchase.bills
 WHERE  id = $1 AND tenant_id = $2
 `
@@ -157,7 +157,7 @@ func (q *Queries) GetBillByID(ctx context.Context, arg GetBillByIDParams) (Purch
 		&i.ChargesExemptPaise,
 		&i.TcsPaise,
 		&i.Supplier,
-		&i.RevisedByMembershipID,
+		&i.RevisedByMembershipIds,
 	)
 	return i, err
 }
@@ -168,7 +168,7 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
        variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
        status, cancel_reason, cancelled_at, cancelled_by_membership_id,
-       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier, revised_by_membership_id
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier, revised_by_membership_ids
 FROM   purchase.bills
 WHERE  id = $1 AND tenant_id = $2
 FOR UPDATE
@@ -222,7 +222,7 @@ func (q *Queries) GetBillByIDForUpdate(ctx context.Context, arg GetBillByIDForUp
 		&i.ChargesExemptPaise,
 		&i.TcsPaise,
 		&i.Supplier,
-		&i.RevisedByMembershipID,
+		&i.RevisedByMembershipIds,
 	)
 	return i, err
 }
@@ -649,7 +649,7 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
        variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
        status, cancel_reason, cancelled_at, cancelled_by_membership_id,
-       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier, revised_by_membership_id
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, supplier, revised_by_membership_ids
 FROM   purchase.bills
 WHERE  tenant_id = $1 AND supplier_id = $2 AND status <> 'cancelled'
 AND    lines @> ANY (ARRAY(SELECT jsonb_build_array(jsonb_build_object('grn_id', g)) FROM unnest($3::text[]) AS g))
@@ -712,7 +712,7 @@ func (q *Queries) ListLiveBillsByReceipts(ctx context.Context, arg ListLiveBills
 			&i.ChargesExemptPaise,
 			&i.TcsPaise,
 			&i.Supplier,
-			&i.RevisedByMembershipID,
+			&i.RevisedByMembershipIds,
 		); err != nil {
 			return nil, err
 		}
@@ -1073,35 +1073,35 @@ const reviseBill = `-- name: ReviseBill :exec
 UPDATE purchase.bills SET invoice_no = $2, invoice_key = $3, fiscal_year = $4, bill_date = $5, due_on = $6, itc_eligible = $7,
        supplier_state = $8, company_state = $9, lines = $10, taxable_paise = $11, cgst_paise = $12, sgst_paise = $13, igst_paise = $14,
        round_off_paise = $15, total_paise = $16, outstanding_paise = $16 - paid_paise - debited_paise, charges = $17, discount_paise = $18, charges_taxable_paise = $19,
-       charges_exempt_paise = $20, tcs_paise = $21, supplier = $22, revised_by_membership_id = $23
+       charges_exempt_paise = $20, tcs_paise = $21, supplier = $22, revised_by_membership_ids = $23
 WHERE id = $1 AND tenant_id = $24
 `
 
 type ReviseBillParams struct {
-	ID                    pgtype.UUID
-	InvoiceNo             string
-	InvoiceKey            string
-	FiscalYear            string
-	BillDate              pgtype.Date
-	DueOn                 pgtype.Date
-	ItcEligible           bool
-	SupplierState         string
-	CompanyState          string
-	Lines                 []byte
-	TaxablePaise          int64
-	CgstPaise             int64
-	SgstPaise             int64
-	IgstPaise             int64
-	RoundOffPaise         int64
-	TotalPaise            int64
-	Charges               []byte
-	DiscountPaise         int64
-	ChargesTaxablePaise   int64
-	ChargesExemptPaise    int64
-	TcsPaise              int64
-	Supplier              []byte
-	RevisedByMembershipID pgtype.UUID
-	TenantID              pgtype.UUID
+	ID                     pgtype.UUID
+	InvoiceNo              string
+	InvoiceKey             string
+	FiscalYear             string
+	BillDate               pgtype.Date
+	DueOn                  pgtype.Date
+	ItcEligible            bool
+	SupplierState          string
+	CompanyState           string
+	Lines                  []byte
+	TaxablePaise           int64
+	CgstPaise              int64
+	SgstPaise              int64
+	IgstPaise              int64
+	RoundOffPaise          int64
+	TotalPaise             int64
+	Charges                []byte
+	DiscountPaise          int64
+	ChargesTaxablePaise    int64
+	ChargesExemptPaise     int64
+	TcsPaise               int64
+	Supplier               []byte
+	RevisedByMembershipIds []pgtype.UUID
+	TenantID               pgtype.UUID
 }
 
 // A held bill entered again: what was typed and what is computed from it. The total and what is owed move together
@@ -1130,7 +1130,7 @@ func (q *Queries) ReviseBill(ctx context.Context, arg ReviseBillParams) error {
 		arg.ChargesExemptPaise,
 		arg.TcsPaise,
 		arg.Supplier,
-		arg.RevisedByMembershipID,
+		arg.RevisedByMembershipIds,
 		arg.TenantID,
 	)
 	return err

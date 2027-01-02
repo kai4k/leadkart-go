@@ -13,6 +13,8 @@ import (
 type ReviseBillCommand struct {
 	PostBillCommand
 	BillID bill.ID
+	// Version is the bill's version as the editor read it.
+	Version int64
 }
 
 // ReviseBillResult is empty: the answer is the resource, read by the caller (ADR 0074).
@@ -29,7 +31,7 @@ func NewReviseBillHandler(post PostBillHandler) ReviseBillHandler {
 	return ReviseBillHandler{post: post}
 }
 
-// Handle revises the bill. Refusals: bill.ErrNotHeld, ErrCancelled, ErrHasSettlements, ErrDuplicate,
+// Handle revises the bill. Refusals: bill.ErrNotHeld, ErrStale, ErrCancelled, ErrHasSettlements, ErrDuplicate,
 // ErrInvalid, and the total mismatch of posting.
 func (h ReviseBillHandler) Handle(ctx context.Context, cmd ReviseBillCommand) (ReviseBillResult, error) {
 	if err := requireTenant("revise bill", cmd.TenantID); err != nil {
@@ -89,6 +91,9 @@ func (h ReviseBillHandler) revise(ctx context.Context, cmd ReviseBillCommand, b 
 	}
 	d := sup.Details()
 	return p.bills.UpdateByID(ctx, cmd.TenantID, cmd.BillID, func(b *bill.Bill) (bool, error) {
+		if b.Version() != cmd.Version {
+			return false, bill.ErrStale
+		}
 		err := b.Revise(bill.NewInput{Actor: cmd.Actor, InvoiceNo: cmd.InvoiceNo, BillDate: cmd.BillDate, ITCEligible: cmd.ITCEligible,
 			InvoiceTotalPaise: cmd.InvoiceTotalPaise, Lines: repriced(b.Lines(), cmd.Lines), Charges: cmd.Charges, TCSPaise: cmd.TCSPaise,
 			Supplier: supplierParty(d), Now: p.now(), Terms: billTerms(d, companyState, limits)})

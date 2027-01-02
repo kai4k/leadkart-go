@@ -281,6 +281,10 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 	if err := json.Unmarshal(row.Supplier, &supplierParty); err != nil {
 		return nil, fmt.Errorf("bill repo: supplier: %w", err)
 	}
+	var revisedBy []memberid.ID
+	for _, id := range row.RevisedByMembershipIds {
+		revisedBy = append(revisedBy, optionalMembership(id))
+	}
 	return bill.UnmarshalFromDB(bill.Snapshot{Supplier: supplierParty,
 		ID: bill.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), InvoiceNo: row.InvoiceNo,
@@ -291,7 +295,7 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 		Taxable: row.TaxablePaise, RoundOff: row.RoundOffPaise, Charges: charges, Discount: row.DiscountPaise,
 		ChargesTaxable: row.ChargesTaxablePaise, ChargesExempt: row.ChargesExemptPaise, TCS: row.TcsPaise, Paid: row.PaidPaise, Debited: row.DebitedPaise, Outstanding: row.OutstandingPaise,
 		VarianceAcceptedBy: optionalMembership(row.VarianceAcceptedByMembershipID), VarianceAcceptedAt: pgconv.TimeFromPg(row.VarianceAcceptedAt),
-		RevisedBy: optionalMembership(row.RevisedByMembershipID),
+		RevisedBy: revisedBy,
 		Version:   row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		Status:    bill.Status(row.Status), Cancellation: bill.Cancellation{Reason: row.CancelReason,
@@ -301,9 +305,13 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 
 // revise writes what a held bill entered again changed.
 func (r *BillRepository) revise(ctx context.Context, tx pgx.Tx, id, tid uuid.UUID, b *bill.Bill) error {
-	by, err := parseID("revised_by", b.RevisedBy().String())
-	if err != nil {
-		return err
+	by := []pgtype.UUID{} // not nil: the column is NOT NULL
+	for _, m := range b.RevisedBy() {
+		id, err := parseID("revised_by", m.String())
+		if err != nil {
+			return err
+		}
+		by = append(by, pgconv.PgUUID(id))
 	}
 	lines, err := marshalJSON(b.Lines())
 	if err != nil {
@@ -324,7 +332,7 @@ func (r *BillRepository) revise(ctx context.Context, tx pgx.Tx, id, tid uuid.UUI
 		SupplierState: b.SupplierState(), CompanyState: b.CompanyState(), Lines: lines, TaxablePaise: b.Taxable(),
 		CgstPaise: tax.CGST, SgstPaise: tax.SGST, IgstPaise: tax.IGST, RoundOffPaise: b.RoundOff(), TotalPaise: b.Total(),
 		Charges: charges, DiscountPaise: b.Discount(), ChargesTaxablePaise: b.ChargesTaxable(), ChargesExemptPaise: b.ChargesExempt(), TcsPaise: b.TCS(),
-		Supplier: supplierParty, RevisedByMembershipID: pgconv.PgUUID(by),
+		Supplier: supplierParty, RevisedByMembershipIds: by,
 	})
 	if isUnique(err, uqBillInvoice) {
 		return bill.ErrDuplicate

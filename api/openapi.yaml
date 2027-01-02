@@ -19006,8 +19006,9 @@ paths:
         Gate `purchase.bills.manage`. Only a bill held as `needs_review` can be edited (409 `bill_not_held`); it
         keeps its number, supplier, receipt lines and quantities (`supplier_id` is not read), and every line states its
         `rate_paise` (422 without it). The totals are
-        checked as when posting, and the bill stays held only if a rate still varies. Who edited it cannot release
-        it (403 `own_bill`). To reject a held bill, cancel it.
+        checked as when posting, and the bill stays held only if a rate still varies. Nobody who ever edited it can
+        release it (403 `own_bill`). `version` is the bill's version as read: a bill changed since is refused 409
+        `version_conflict`. To reject a held bill, cancel it.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
         - { name: billId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -19016,7 +19017,10 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/PurchaseBillRequest' }
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/PurchaseBillRequest' }
+                - { $ref: '#/components/schemas/PurchaseBillVersionRequest' }
       responses:
         '200': { description: The bill as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseBill' } } } }
         '204': { description: Written; the caller may not read bills }
@@ -19034,12 +19038,16 @@ paths:
       summary: Accept a bill's rate variance
       description: |
         Releases a bill held as `needs_review`; a held bill takes no payment. Maker-checker: gate
-        `purchase.bills.accept_variance` (seeded to managers only), and the member who entered the bill is
-        refused 403 `own_bill`.
+        `purchase.bills.accept_variance` (seeded to managers only), and whoever entered or edited the bill is
+        refused 403 `own_bill`. `version` is the bill's version as read: a bill changed since is refused 409
+        `version_conflict`.
       parameters:
         - { $ref: '#/components/parameters/XCommandIdRequired' }
         - { name: billId, in: path, required: true, schema: { type: string, format: uuid } }
         - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseBillVersionRequest' } } }
       responses:
         '200': { description: The bill as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseBill' } } } }
         '204': { description: Written; the caller may not read bills }
@@ -19047,7 +19055,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`no_variance_to_accept`, `bill_cancelled`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`no_variance_to_accept`, `bill_cancelled`, `version_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/bills/{billId}/cancellations:
@@ -30488,6 +30497,12 @@ components:
               occurred_at: { type: string, format: date-time }
         has_more: { type: boolean }
         next_cursor: { type: string }
+
+    PurchaseBillVersionRequest:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer, format: int64, description: The bill's `version` as read. }
 
     PurchaseReasonRequest:
       type: object

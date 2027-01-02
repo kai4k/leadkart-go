@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/authn"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -75,7 +76,16 @@ func (s server) postBill(w http.ResponseWriter, r *http.Request) {
 	created(w, out.BillID.String(), out.Number, nil)
 }
 
-// reviseBill takes the body of postBill; supplier_id is not read, a bill never changes supplier.
+// billVersion is the version the caller read: without it an approval or an edit could land on a bill they never saw.
+func billVersion(w http.ResponseWriter, req BillVersionRequest) (int64, bool) {
+	if req.Version == nil {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidationFailed, map[string][]string{"version": {bulkimport.CodeRequired}})
+		return 0, false
+	}
+	return *req.Version, true
+}
+
+// reviseBill takes the body of postBill and the version edited; supplier_id is not read, a bill never changes supplier.
 func (s server) reviseBill(w http.ResponseWriter, r *http.Request) {
 	actor, tid, ok := actorTenant(w, r)
 	if !ok {
@@ -85,16 +95,20 @@ func (s server) reviseBill(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req BillRequest
+	var req ReviseBillRequest
 	if !decode(w, r, &req) {
 		return
 	}
-	cmd, ok := s.billCommand(w, req)
+	version, ok := billVersion(w, req.BillVersionRequest)
+	if !ok {
+		return
+	}
+	cmd, ok := s.billCommand(w, req.BillRequest)
 	if !ok {
 		return
 	}
 	cmd.TenantID, cmd.Actor = tid, actor
-	_, err := s.a.Commands.ReviseBill.Handle(r.Context(), command.ReviseBillCommand{PostBillCommand: cmd, BillID: bill.ID(id)})
+	_, err := s.a.Commands.ReviseBill.Handle(r.Context(), command.ReviseBillCommand{PostBillCommand: cmd, BillID: bill.ID(id), Version: version})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Bills.Read, "revise bill", err, func(ctx context.Context) (BillDto, error) {
 		return s.readBill(ctx, tid, id)
 	})
@@ -202,7 +216,15 @@ func (s server) acceptVariance(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, err := s.a.Commands.AcceptBillVariance.Handle(r.Context(), command.AcceptBillVarianceCommand{TenantID: tid, Actor: actor, BillID: bill.ID(id)})
+	var req BillVersionRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	version, ok := billVersion(w, req)
+	if !ok {
+		return
+	}
+	_, err := s.a.Commands.AcceptBillVariance.Handle(r.Context(), command.AcceptBillVarianceCommand{TenantID: tid, Actor: actor, BillID: bill.ID(id), Version: version})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Bills.Read, "accept bill variance", err, func(ctx context.Context) (BillDto, error) {
 		return s.readBill(ctx, tid, id)
 	})

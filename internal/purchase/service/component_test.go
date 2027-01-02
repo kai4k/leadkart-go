@@ -246,18 +246,22 @@ func TestComponent_AHeldBillIsEdited(t *testing.T) {
 		Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 40, RatePaise: &dear}}}
 	bill := s.create(t, "/bills", req)
 	number := s.get(t, "/bills/"+bill)["number"]
+	version := int64(s.get(t, "/bills/"+bill)["version"].(float64))
+	put := func() purchaseports.ReviseBillRequest {
+		return purchaseports.ReviseBillRequest{BillRequest: req, BillVersionRequest: purchaseports.BillVersionRequest{Version: &version}}
+	}
 
 	agreed := int64(5000)
 	total = 210000
 	req.InvoiceNo, req.Lines[0].RatePaise = "INV/10", nil
-	s.call(t, http.MethodPut, "/bills/"+bill, req, http.StatusUnprocessableEntity, nil) // an edit states its rates
+	s.call(t, http.MethodPut, "/bills/"+bill, put(), http.StatusUnprocessableEntity, nil) // an edit states its rates
 	req.Lines[0].RatePaise = &agreed
-	s.call(t, http.MethodPut, "/bills/"+bill, req, http.StatusOK, nil)
+	s.call(t, http.MethodPut, "/bills/"+bill, put(), http.StatusOK, nil)
 	b := s.get(t, "/bills/"+bill)
 	if b["review"] != "ok" || b["invoice_no"] != "INV/10" || b["total_paise"] != 210000.0 || b["outstanding_paise"] != 210000.0 || b["number"] != number {
 		t.Fatalf("edited bill: %v", b)
 	}
-	s.call(t, http.MethodPut, "/bills/"+bill, req, http.StatusConflict, nil)
+	s.call(t, http.MethodPut, "/bills/"+bill, put(), http.StatusConflict, nil)
 }
 
 // Packing material sent for job work comes back or is consumed, and the period's ITC-04 file says so.

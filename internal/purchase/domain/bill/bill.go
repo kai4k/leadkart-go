@@ -28,6 +28,7 @@ package bill
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
@@ -229,7 +230,7 @@ type Bill struct {
 	createdAt          time.Time
 	updatedAt          time.Time
 	createdBy          memberid.ID
-	revisedBy          memberid.ID
+	revisedBy          []memberid.ID
 	status             Status
 	cancellation       Cancellation
 	events             []Event
@@ -428,7 +429,7 @@ func (b *Bill) AcceptVariance(by memberid.ID, now time.Time) error {
 	if err := fieldcheck.UUID(ErrInvalid, "actor", by.String()); err != nil {
 		return err
 	}
-	if by == b.createdBy || by == b.revisedBy {
+	if by == b.createdBy || slices.Contains(b.revisedBy, by) {
 		return ErrOwnBill
 	}
 	b.review = ReviewOK
@@ -580,7 +581,7 @@ type Snapshot struct {
 	Status             Status
 	Cancellation       Cancellation
 	Supplier           company.Supplier
-	RevisedBy          memberid.ID
+	RevisedBy          []memberid.ID
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.

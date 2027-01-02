@@ -301,6 +301,8 @@ type AcceptBillVarianceCommand struct {
 	TenantID tenancy.ID
 	Actor    memberid.ID
 	BillID   bill.ID
+	// Version is the bill's version as the approver read it.
+	Version int64
 }
 
 // AcceptBillVarianceResult is empty: the answer is the resource, read by the caller (ADR 0074).
@@ -321,13 +323,16 @@ func NewAcceptBillVarianceHandler(bills bill.Repository, now func() time.Time) A
 }
 
 // Handle accepts the variance under the bill's row lock. bill.ErrNothingToAccept when the bill is not
-// held; bill.ErrOwnBill when the caller entered the bill.
+// held; bill.ErrOwnBill when the caller entered or edited the bill; bill.ErrStale when it changed since.
 func (h AcceptBillVarianceHandler) Handle(ctx context.Context, cmd AcceptBillVarianceCommand) (AcceptBillVarianceResult, error) {
 	if err := requireTenant("accept bill variance", cmd.TenantID); err != nil {
 		return AcceptBillVarianceResult{}, err
 	}
 	now := h.now()
 	err := h.bills.UpdateByID(ctx, cmd.TenantID, cmd.BillID, func(b *bill.Bill) (bool, error) {
+		if b.Version() != cmd.Version {
+			return false, bill.ErrStale
+		}
 		merr := b.AcceptVariance(cmd.Actor, now)
 		return merr == nil, merr
 	})

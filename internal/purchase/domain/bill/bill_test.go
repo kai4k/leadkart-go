@@ -328,7 +328,7 @@ func TestRevise_AHeldBillIsEnteredAgain(t *testing.T) {
 	require.Equal(t, in.ID, held.ID())
 	require.Equal(t, in.NumberSeq, held.NumberSeq())
 	require.Equal(t, in.Actor, held.CreatedBy())
-	require.Equal(t, reviser, held.RevisedBy())
+	require.Equal(t, []memberid.ID{reviser}, held.RevisedBy())
 	require.Equal(t, "INV/0043", held.InvoiceNo())
 	require.EqualValues(t, 556500, held.Outstanding())
 	require.Equal(t, bill.ReviewNeedsReview, held.Review())
@@ -339,6 +339,16 @@ func TestRevise_AHeldBillIsEnteredAgain(t *testing.T) {
 
 	require.ErrorIs(t, held.AcceptVariance(reviser, now), bill.ErrOwnBill, "who revised it cannot release it")
 	require.ErrorIs(t, held.AcceptVariance(in.Actor, now), bill.ErrOwnBill)
+
+	// a second editor takes nothing from the first: neither can release it
+	second := memberid.ID(ids.NewV7().String())
+	again.Actor = second
+	require.NoError(t, held.Revise(again))
+	require.Equal(t, []memberid.ID{reviser, second}, held.RevisedBy())
+	require.ErrorIs(t, held.AcceptVariance(reviser, now), bill.ErrOwnBill)
+	require.ErrorIs(t, held.AcceptVariance(second, now), bill.ErrOwnBill)
+	require.NoError(t, held.Revise(again))
+	require.Len(t, held.RevisedBy(), 2, "an editor is named once")
 
 	l.RatePaise = 5000
 	right := input(inState, 525000, l)
