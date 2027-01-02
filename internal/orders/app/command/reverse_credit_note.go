@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -232,13 +233,18 @@ func (h ReverseCreditNoteHandler) askForTheGoods(ctx context.Context, cmd Revers
 	if err != nil {
 		return err
 	}
-	tid, err := uuid.Parse(cmd.TenantID.String())
+	return enqueueSalesReturnReversal(ctx, h.d.Notes.Events, n, requestID, cmd.ReversedBy, now)
+}
+
+// enqueueSalesReturnReversal asks Inventory to take a note's goods out again, as one attempt.
+func enqueueSalesReturnReversal(ctx context.Context, events OutboxEnqueuer, n *creditnote.CreditNote, requestID string, by memberid.ID, at time.Time) error {
+	tid, err := uuid.Parse(n.TenantID().String())
 	if err != nil {
 		return fmt.Errorf("parse the tenant id: %w", err)
 	}
-	err = h.d.Notes.Events.EnqueueInTx(ctx, integrationevents.SalesReturnReversalRequestedV1{
+	err = events.EnqueueInTx(ctx, integrationevents.SalesReturnReversalRequestedV1{
 		TenantIDClaim: tid, RequestID: requestID, CreditNoteID: n.ID().String(), Number: n.Number().String(),
-		Lines: salesReturnLines(n), RequestedByMembershipID: cmd.ReversedBy.String(), OccurredAtUTC: now,
+		Lines: salesReturnLines(n), RequestedByMembershipID: by.String(), OccurredAtUTC: at,
 	})
 	if err != nil {
 		return fmt.Errorf("enqueue sales return reversal requested: %w", err)

@@ -100,7 +100,7 @@ var reasonsOf = map[Kind][]Reason{
 	KindOrderRelease:           {},
 	KindCustomerReturn:         {},
 	KindMakerReturnReversal:    {},
-	KindCustomerReturnReversal: {ReasonStockMoved, ReasonBatchNotFound},
+	KindCustomerReturnReversal: {ReasonStockMoved, ReasonBatchNotFound, ReasonAbandoned},
 }
 
 // ReasonsOf is the closed list of refusal reasons of a kind (a copy). It is the one source of the list: the

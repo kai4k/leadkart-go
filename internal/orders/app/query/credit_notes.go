@@ -46,6 +46,7 @@ type CreditNoteRestockView struct {
 	// ReversalRequestedAt is set while Inventory is asked for the goods back, and kept with ReversalRefusal if it says no.
 	ReversalRequestedAt time.Time
 	ReversalRefusal     string
+	ReversalStalled     bool
 }
 
 // CreditNoteLineView is one credited invoice line.
@@ -88,7 +89,8 @@ func creditNoteView(orderID order.ID, n *creditnote.CreditNote, siblings []*cred
 	var restock *CreditNoteRestockView
 	if r := n.Restock(); r != nil {
 		restock = &CreditNoteRestockView{RequestedAt: r.RequestedAt(), RestockedAt: r.RestockedAt(), Stalled: stalled(StallRestock, !r.Done(), r.RequestedAt(), now),
-			ReversalRequestedAt: r.Reversal().RequestedAt, ReversalRefusal: r.Reversal().Refusal}
+			ReversalRequestedAt: r.Reversal().RequestedAt, ReversalRefusal: r.Reversal().Refusal,
+			ReversalStalled: stalled(StallReversal, r.Reversal().Waiting(), r.Reversal().RequestedAt, now)}
 	}
 	return CreditNoteView{
 		Restock: restock, ReversesCreditNoteID: n.ReversesID().String(), Reversed: creditnote.IsReversed(siblings, n.ID()),

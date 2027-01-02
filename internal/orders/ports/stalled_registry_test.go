@@ -49,7 +49,7 @@ func stalledProducers(t *testing.T) []string {
 					continue
 				}
 				name, _, _ := strings.Cut(reflect.StructTag(strings.Trim(fld.Tag.Value, "`")).Get("json"), ",")
-				if name == "stalled" || name == "stalled_receipts" {
+				if name == "stalled" || name == "stalled_receipts" || name == "reversal_stalled" {
 					out = append(out, ts.Name.Name+"."+fld.Names[0].Name)
 				}
 			}

@@ -198,3 +198,29 @@ func TestGetCreditNote_SaysWhatInventoryAnsweredToAReversal(t *testing.T) {
 	require.Equal(t, asked.Add(time.Hour), got.Restock.ReversalRequestedAt)
 	require.Equal(t, "sold since", got.Restock.ReversalRefusal)
 }
+
+// A reversal Inventory has not answered past the stall time reads stalled; a refused one does not wait.
+func TestGetCreditNote_AnUnansweredReversalReadsStalled(t *testing.T) {
+	t.Parallel()
+	orders, orderID := newScopedOrder(t, cnLead)
+	leads := &leadsFake{assignee: map[string]string{cnLead: scopeReport}}
+	invoices, notes := invoiceWithNotes(t, orderID, 1000)
+	var id creditnote.ID
+	for k := range notes.Store {
+		id = k
+	}
+	asked := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
+	note := notes.Store[id]
+	for refusal, want := range map[string]bool{"": true, "sold since": false} {
+		notes.Store[id] = creditnote.UnmarshalFromDB(creditnote.Snapshot{
+			ID: note.ID(), TenantID: note.TenantID(), InvoiceID: note.InvoiceID(), Number: note.Number(), Kind: note.Kind(), Reason: note.Reason(), IssuedAt: note.IssuedAt(),
+			Restock: creditnote.RestockFromDB(asked, asked, creditnote.Reversal{RequestID: "r1", RequestedAt: asked, Refusal: refusal}),
+		})
+
+		got, err := query.NewGetCreditNoteHandler(orders, invoices, notes, openingreceivabletest.NewFakeRepository(), leads).
+			Handle(t.Context(), query.GetCreditNoteQuery{TenantID: scopeTenant, Scope: scopeOf(t, leadscope.Input{MembershipID: scopeReport}), CreditNoteID: id})
+
+		require.NoError(t, err)
+		require.Equal(t, want, got.Restock.ReversalStalled, "refusal %q", refusal)
+	}
+}

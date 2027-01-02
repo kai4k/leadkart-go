@@ -1020,6 +1020,8 @@ type CreditNoteRestockDto struct {
 	// ReversalRequestedAt is set while Inventory is asked for the goods back, and kept with ReversalRefusal if it says no.
 	ReversalRequestedAt time.Time `json:"reversal_requested_at,omitzero"`
 	ReversalRefusal     string    `json:"reversal_refusal,omitzero"`
+	// ReversalStalled offers "Try again" and "Stop waiting".
+	ReversalStalled bool `json:"reversal_stalled,omitzero"`
 }
 
 // CreditNoteDetailDto is one credit note read by id, with the document it is against.

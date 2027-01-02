@@ -152,6 +152,9 @@ func (r *ReceivableScanRepository) StallCounters() map[string]messaging.StallCou
 		query.StallRestock: func(q *db.Queries, ctx context.Context, at pgtype.Timestamptz) (int64, error) {
 			return q.CountStalledRestocks(ctx, at)
 		},
+		query.StallReversal: func(q *db.Queries, ctx context.Context, at pgtype.Timestamptz) (int64, error) {
+			return q.CountStalledReversals(ctx, at)
+		},
 		query.StallStockReservation: func(q *db.Queries, ctx context.Context, at pgtype.Timestamptz) (int64, error) {
 			return q.CountStalledStockReservations(ctx, at)
 		},

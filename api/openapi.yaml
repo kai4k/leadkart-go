@@ -15024,6 +15024,58 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/credit-notes/{creditNoteId}/reversals/retry:
+    post:
+      tags: [orders]
+      summary: Ask again for the goods a credit note reversal takes out of stock
+      description: |
+        A reversal waiting past the stall time reads `restock.reversal_stalled`. The same attempt is asked again, so the
+        goods leave stock once.
+      x-required-permissions: [orders.write_offs.approve]
+      parameters:
+        - { name: creditNoteId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The credit note, as `GET /orders/credit-notes/{creditNoteId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreditNoteDetailDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/credit-notes/{creditNoteId}/reversals/abandonments:
+    post:
+      tags: [orders]
+      summary: Stop waiting for the goods a credit note reversal takes out of stock
+      description: |
+        Inventory's ledger decides: an attempt it has not answered is refused (`restock.reversal_refusal` reads
+        `abandoned` and the credit note stands), one it has answered is answered again.
+      x-required-permissions: [orders.write_offs.approve]
+      parameters:
+        - { name: creditNoteId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The credit note, as `GET /orders/credit-notes/{creditNoteId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreditNoteDetailDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/orders/{orderId}/complete:
     post:
       tags: [orders]
@@ -31415,6 +31467,7 @@ components:
         stalled:      { type: boolean, description: 'waited past the stall time: POST /orders/credit-notes/{creditNoteId}/restocks/retry' }
         reversal_requested_at: { type: string, format: date-time, description: 'present while a reversal waits for the goods to leave stock' }
         reversal_refusal: { type: string, description: 'why Inventory would not take the goods out again; the reversal can be asked for once more' }
+        reversal_stalled: { type: boolean, description: 'the reversal waited past the stall time: retry it or stop waiting' }
 
     CreditNoteDetailDto:
       allOf:

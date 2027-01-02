@@ -67,6 +67,8 @@ func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours, resca
 		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, inventoryOutbox, now, newStockMovementID))
 	inventoryAbandonedSub := subscribers.NewStockRequestAbandonedSubscriber(command.NewAbandonStockRequestHandler(
 		tx, inventoryRequests, inventoryOutbox, now))
+	inventoryReversalAbandonedSub := subscribers.NewSalesReturnReversalAbandonedSubscriber(command.NewAbandonStockRequestHandler(
+		tx, inventoryRequests, inventoryOutbox, now))
 	inventoryReserveSub := subscribers.NewReserveStockSubscriber(inventoryReserve, logger)
 	inventoryReleaseSub := subscribers.NewReleaseStockSubscriber(inventoryRelease, inventoryReleaseReopened, logger)
 	// companysettings.policy_changed.v1 -> Inventory's replica of the company
@@ -92,7 +94,7 @@ func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours, resca
 	inventoryStockFactsSub := subscribers.NewStockFactsSubscriber(
 		command.NewRecomputeStockFactsHandler(adapters.NewStockFacts(pool, tx)))
 
-	return slices.Concat(subscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub, inventoryDispatchStartedSub, inventoryReceiptRecordedSub, inventoryNoteRecordedSub, inventoryNoteCancelledSub, inventoryCancelRequestedSub, inventorySalesReturnSub, inventoryReturnReversalSub, inventoryAbandonedSub),
+	return slices.Concat(subscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub, inventoryDispatchStartedSub, inventoryReceiptRecordedSub, inventoryNoteRecordedSub, inventoryNoteCancelledSub, inventoryCancelRequestedSub, inventorySalesReturnSub, inventoryReturnReversalSub, inventoryAbandonedSub, inventoryReversalAbandonedSub),
 		subscribers.MakerRelinkHandlers(inventoryMakerRelinkSub),
 		subscribers.StockFactsHandlers(inventoryStockFactsSub))
 }

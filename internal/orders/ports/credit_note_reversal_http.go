@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -61,6 +62,44 @@ func handleReverseCreditNote(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteJSON(w, http.StatusAccepted, ReverseCreditNoteResponse{Waiting: true})
 		default:
 			httpanswer.WriteJSON(w, http.StatusCreated, ReverseCreditNoteResponse{DebitNoteID: res.DebitNoteID.String(), NumberDisplay: res.NumberDisplay})
+		}
+	})
+}
+
+func handleRetryCreditNoteReversal(log *slog.Logger, a app.Application) http.Handler {
+	return actOnWaitingReversal(log, a, "retry credit note reversal", func(ctx context.Context, c command.ReversalWaitCommand) error {
+		return a.Commands.ResendCreditNoteReversal.Handle(ctx, c)
+	})
+}
+
+func handleAbandonCreditNoteReversal(log *slog.Logger, a app.Application) http.Handler {
+	return actOnWaitingReversal(log, a, "abandon credit note reversal", func(ctx context.Context, c command.ReversalWaitCommand) error {
+		return a.Commands.AbandonCreditNoteReversal.Handle(ctx, c)
+	})
+}
+
+// actOnWaitingReversal runs one way out of a reversal's wait and answers the note as it reads afterwards.
+func actOnWaitingReversal(log *slog.Logger, a app.Application, op string, act func(context.Context, command.ReversalWaitCommand) error) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, id, _, ok := visibleCreditNote(w, log, r, a, op)
+		if !ok {
+			return
+		}
+		by, _, ok := actorTenant(w, r)
+		if !ok {
+			return
+		}
+		err := act(r.Context(), command.ReversalWaitCommand{TenantID: tid, CreditNoteID: id, By: by})
+		switch {
+		case errors.Is(err, command.ErrNothingPending):
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeNotPending, "the note is not waiting for its goods to leave stock")
+			return
+		case err != nil:
+			internal(w, log, r, op, err)
+			return
+		}
+		if _, _, v, ok := visibleCreditNote(w, log, r, a, op); ok {
+			httpanswer.WriteJSON(w, http.StatusOK, creditNoteDetailToDto(v))
 		}
 	})
 }

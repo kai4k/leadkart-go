@@ -16,6 +16,9 @@ var ErrRestockPending = errors.New("creditnote: the returned goods are not yet r
 // ErrReversalPending refuses a second request while Inventory has not answered the first.
 var ErrReversalPending = errors.New("creditnote: a reversal of this note is already waiting")
 
+// ErrNoReversalPending refuses to retry or abandon a reversal that waits for nothing.
+var ErrNoReversalPending = errors.New("creditnote: no reversal is waiting")
+
 // Reversal is the request to take a note's goods out of stock again so the note can be reversed. Refusal is
 // Inventory's answer when the stock has moved on; zero when never asked.
 type Reversal struct {
@@ -28,6 +31,9 @@ type Reversal struct {
 	RequestedAt      time.Time
 	Refusal          string
 }
+
+// Waiting reports a request Inventory has not answered.
+func (rv Reversal) Waiting() bool { return !rv.RequestedAt.IsZero() && rv.Refusal == "" }
 
 // Restock tracks the goods a note takes back until inventory answers.
 type Restock struct {
@@ -52,7 +58,7 @@ func (r *Restock) RequestReversal(ask Reversal) error {
 	switch {
 	case !r.Done():
 		return ErrRestockPending
-	case !r.reversal.RequestedAt.IsZero() && r.reversal.Refusal == "":
+	case r.reversal.Waiting():
 		return ErrReversalPending
 	}
 	r.reversal = ask
@@ -61,7 +67,7 @@ func (r *Restock) RequestReversal(ask Reversal) error {
 
 // RefuseReversal records that Inventory kept the goods; false means no request was waiting.
 func (r *Restock) RefuseReversal(requestID, refusal string) bool {
-	if r.reversal.RequestID != requestID || r.reversal.RequestedAt.IsZero() || r.reversal.Refusal != "" {
+	if r.reversal.RequestID != requestID || !r.reversal.Waiting() {
 		return false
 	}
 	r.reversal.Refusal = refusal
@@ -95,9 +101,18 @@ func (r *Restock) Resend(at time.Time) error {
 	return nil
 }
 
+// ResendReversal restarts the stall clock of a waiting request.
+func (r *Restock) ResendReversal(at time.Time) error {
+	if !r.reversal.Waiting() {
+		return ErrNoReversalPending
+	}
+	r.reversal.RequestedAt = at
+	return nil
+}
+
 // FinishReversal ends the waiting request once the goods are out; false means requestID is not the one waiting.
 func (r *Restock) FinishReversal(requestID string) bool {
-	if r.reversal.RequestID != requestID || r.reversal.RequestedAt.IsZero() || r.reversal.Refusal != "" {
+	if r.reversal.RequestID != requestID || !r.reversal.Waiting() {
 		return false
 	}
 	r.reversal = Reversal{}

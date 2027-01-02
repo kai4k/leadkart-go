@@ -2122,6 +2122,12 @@ orders.sales_return_requested.v1 occurred_at_utc string required
 orders.sales_return_requested.v1 order_id string optional
 orders.sales_return_requested.v1 requested_by_membership_id string required
 orders.sales_return_requested.v1 tenant_id string required
+orders.sales_return_reversal_abandoned.v1 $ object required
+orders.sales_return_reversal_abandoned.v1 abandoned_by_membership_id string required
+orders.sales_return_reversal_abandoned.v1 credit_note_id string required
+orders.sales_return_reversal_abandoned.v1 occurred_at_utc string required
+orders.sales_return_reversal_abandoned.v1 request_id string required
+orders.sales_return_reversal_abandoned.v1 tenant_id string required
 orders.sales_return_reversal_requested.v1 $ object required
 orders.sales_return_reversal_requested.v1 credit_note_id string required
 orders.sales_return_reversal_requested.v1 lines array required

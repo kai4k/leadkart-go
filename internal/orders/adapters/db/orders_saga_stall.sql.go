@@ -54,6 +54,18 @@ func (q *Queries) CountStalledRestocks(ctx context.Context, cutoff pgtype.Timest
 	return stalled, err
 }
 
+const countStalledReversals = `-- name: CountStalledReversals :one
+SELECT count(*)::bigint AS stalled FROM orders.credit_note_restocks
+WHERE  reversal_refusal IS NULL AND reversal_requested_at <= $1::timestamptz
+`
+
+func (q *Queries) CountStalledReversals(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error) {
+	row := q.db.QueryRow(ctx, countStalledReversals, cutoff)
+	var stalled int64
+	err := row.Scan(&stalled)
+	return stalled, err
+}
+
 const countStalledStockReleases = `-- name: CountStalledStockReleases :one
 SELECT count(*)::bigint AS stalled FROM orders.orders
 WHERE  stock_release_requested_at <= $1::timestamptz

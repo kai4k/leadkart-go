@@ -56,3 +56,18 @@ func TestAbandonStockRequest_AnswersInTheShapeOfItsKind(t *testing.T) {
 	require.Equal(t, attempt, got.RequestID)
 	require.Equal(t, source, got.ReceiptID)
 }
+
+func TestAbandonStockRequest_ACustomerReturnReversalIsAnsweredRefused(t *testing.T) {
+	t.Parallel()
+	r := newRequestRig(t)
+	attempt, note := uuid.New(), uuid.New()
+	base := returnCmd(r)
+
+	require.NoError(t, r.abandon().Handle(t.Context(), command.AbandonStockRequestCommand{TenantID: base.TenantID,
+		RequestID: attempt, Kind: stockrequest.KindCustomerReturnReversal, SourceID: note.String(), Actor: base.Actor}))
+
+	got := only[integrationevents.CustomerReturnReversalRefusedV1](t, r)
+	require.Equal(t, attempt, got.RequestID)
+	require.Equal(t, note, got.CreditNoteID)
+	require.Equal(t, "abandoned", got.Reason)
+}

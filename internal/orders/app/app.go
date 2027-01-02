@@ -82,6 +82,9 @@ type Commands struct {
 	PostWriteOff command.PostWriteOffHandler
 	// ReverseCreditNote takes a wrong credit note back with a customer debit note.
 	ReverseCreditNote command.ReverseCreditNoteHandler
+	// ResendCreditNoteReversal is "Try again" of a reversal Inventory has not answered; AbandonCreditNoteReversal stops waiting.
+	ResendCreditNoteReversal  command.ResendCreditNoteReversalHandler
+	AbandonCreditNoteReversal command.AbandonCreditNoteReversalHandler
 	// ReverseWriteOff takes back a write-off posted by mistake.
 	ReverseWriteOff command.ReverseWriteOffHandler
 	// DecideApproval approves, rejects or withdraws a discount or write-off request.
