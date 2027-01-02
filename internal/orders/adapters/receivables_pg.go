@@ -59,6 +59,20 @@ func refreshOpeningReceivables(ctx context.Context, tx pgx.Tx, tenantID pgtype.U
 	return requireMoneyLocks(ctx, tx, tenantID, leads)
 }
 
+// oweBounceCharges posts, once, a receivable for each customer bounce charge on the order orderID when no bill
+// can carry it (the order is cancelled and was never billed), and computes it.
+func oweBounceCharges(ctx context.Context, tx pgx.Tx, tenantID, orderID pgtype.UUID) error {
+	ids, err := db.New(tx).InsertBounceChargeReceivables(ctx,
+		db.InsertBounceChargeReceivablesParams{TenantID: tenantID, OrderID: orderID})
+	if err != nil {
+		return fmt.Errorf("orders repo: post bounce charge receivable: %w", err)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return refreshOpeningReceivables(ctx, tx, tenantID, ids)
+}
+
 // requireMoneyLocks answers [ErrMoneyLockNotHeld] unless the transaction tx holds the money lock of every customer
 // named. A lock the MoneyLocker took is known from the transaction's record ([moneyLocksOf]); any other customer is
 // asked of Postgres (MoneyLockHeld, pg_locks) and a yes is recorded, so pg_locks is read at most once per transaction

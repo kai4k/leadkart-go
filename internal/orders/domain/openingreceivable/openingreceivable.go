@@ -67,10 +67,15 @@ const (
 	// a bill (MARG's `*` bill of invoice type O; owner 2026-12-14). It is a credit on the customer's
 	// account, never a bill: never due, never aged, never paid. Its number is the voucher's, optional.
 	KindOnAccount Kind = "on_account"
+	// KindBounceCharge is the customer's bounce charge on an order cancelled without a bill: owed like a bill,
+	// posted by the cheque return, never imported or typed in.
+	KindBounceCharge Kind = "bounce_charge"
 )
 
 // IsValid reports whether k is in the closed set.
-func (k Kind) IsValid() bool { return k == KindBill || k == KindDifference || k == KindOnAccount }
+func (k Kind) IsValid() bool {
+	return k == KindBill || k == KindDifference || k == KindOnAccount || k == KindBounceCharge
+}
 
 // NewInput is the constructor input.
 type NewInput struct {
