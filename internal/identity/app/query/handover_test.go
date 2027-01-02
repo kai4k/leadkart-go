@@ -30,15 +30,18 @@ type fixedRequests struct {
 func (f fixedRequests) GetPendingForMembership(context.Context, tenancy.ID, memberid.ID) ([]*permissionrequest.Request, error) {
 	return f.raised, nil
 }
-func (f fixedRequests) ListOldestPending(context.Context, tenancy.ID, permissionrequest.PendingFilter, int, int) (permissionrequest.OldestPending, error) {
+func (f fixedRequests) ListOldestPending(_ context.Context, _ tenancy.ID, _ permissionrequest.PendingFilter, _, window int) (permissionrequest.OldestPending, error) {
+	if window > 0 { // a window cuts the count, as the store does
+		return permissionrequest.OldestPending{Waiting: min(f.waiting, window)}, nil
+	}
 	return permissionrequest.OldestPending{Waiting: f.waiting}, nil
 }
 
 func TestHandoverPreview_CountsWhatWaitsOnTheLeaver(t *testing.T) {
 	t.Parallel()
-	h := query.NewHandoverPreviewHandler(fixedPlanner{}, fixedRequests{waiting: 4})
+	h := query.NewHandoverPreviewHandler(fixedPlanner{}, fixedRequests{waiting: 1200})
 	got, err := h.Handle(t.Context(), query.HandoverPreviewQuery{TenantID: testTenantID, MembershipID: testMembershipID})
-	if err != nil || got.RequestsWaitingOnThem != 4 || got.PendingRequestsRaised != 0 {
+	if err != nil || got.RequestsWaitingOnThem != 1200 || got.PendingRequestsRaised != 0 {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }

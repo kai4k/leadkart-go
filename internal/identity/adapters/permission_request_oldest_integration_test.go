@@ -73,6 +73,7 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 		all := read(t, admin, 5000, 5000)
 		require.Len(t, all.Requests, all.Waiting, "the rows are the counted set")
 		require.Equal(t, all.Requests[:5], whole.Requests, "the oldest of the same set")
+		require.Equal(t, all.Waiting, read(t, admin, 0, 0).Waiting, "window 0 counts every one")
 		none := read(t, admin, 0, 101)
 		require.Equal(t, 101, none.Waiting, "counted even when no row is wanted")
 		require.Empty(t, none.Requests)

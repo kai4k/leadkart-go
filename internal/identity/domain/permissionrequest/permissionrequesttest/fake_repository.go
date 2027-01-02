@@ -246,7 +246,9 @@ func (f *FakeRepository) ListOldestPending(_ context.Context, tenantID tenancy.I
 	slices.SortFunc(items, func(a, b *permissionrequest.Request) int {
 		return cmp.Or(a.CreatedAt().Compare(b.CreatedAt()), cmp.Compare(a.ID().String(), b.ID().String()))
 	})
-	items = items[:min(window, len(items))]
+	if window > 0 {
+		items = items[:min(window, len(items))]
+	}
 	return permissionrequest.OldestPending{Waiting: len(items), Requests: items[:min(max(rows, 0), len(items))]}, nil
 }
 
