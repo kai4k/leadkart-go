@@ -211,6 +211,10 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/credit-notes/{creditNoteId}", invoiceRead(handleGetCreditNoteByID(log, a)))
 	mux.Handle("POST /api/v1/orders/credit-notes/{creditNoteId}/reversals",
 		authn.RequirePermission(verifier, stampValidator, p.WriteOffs.Approve)(handleReverseCreditNote(log, a)))
+	mux.Handle("POST /api/v1/orders/credit-notes/{creditNoteId}/reversals/retry",
+		authn.RequirePermission(verifier, stampValidator, p.WriteOffs.Approve)(handleRetryCreditNoteReversal(log, a)))
+	mux.Handle("POST /api/v1/orders/credit-notes/{creditNoteId}/reversals/abandonments",
+		authn.RequirePermission(verifier, stampValidator, p.WriteOffs.Approve)(handleAbandonCreditNoteReversal(log, a)))
 	mux.Handle("GET /api/v1/orders/receivables", paymentRead(handleListReceivables(log, a)))
 	mux.Handle("GET /api/v1/orders/receivables/{invoiceId}", paymentRead(handleGetReceivable(log, a)))
 	// opening receivables (workbook importer): what a customer owed at the cut-over

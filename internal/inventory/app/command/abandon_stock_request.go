@@ -15,7 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
 
-// AbandonStockRequestCommand is Purchase giving up on a request Inventory has not answered. RequestID and
+// AbandonStockRequestCommand is Purchase or Orders giving up on a request Inventory has not answered. RequestID and
 // SourceID are those of the request given up on.
 type AbandonStockRequestCommand struct {
 	TenantID  tenancy.ID
@@ -53,6 +53,9 @@ func (h AbandonStockRequestHandler) Handle(ctx context.Context, cmd AbandonStock
 		case stockrequest.KindPurchaseReversal:
 			return decision{reason: reason, answer: integrationevents.PurchaseReversalRefusedV1{RequestID: cmd.RequestID,
 				ReceiptID: uuidOf(cmd.SourceID), Reason: string(reason), TenantIDClaim: tid, OccurredAtUTC: at}}, nil
+		case stockrequest.KindCustomerReturnReversal:
+			return decision{reason: reason, answer: integrationevents.CustomerReturnReversalRefusedV1{RequestID: cmd.RequestID,
+				CreditNoteID: uuidOf(cmd.SourceID), Reason: string(reason), TenantIDClaim: tid, OccurredAtUTC: at}}, nil
 		}
 		return decision{}, fmt.Errorf("%w: a %q request cannot be abandoned", batch.ErrInvalid, cmd.Kind)
 	})

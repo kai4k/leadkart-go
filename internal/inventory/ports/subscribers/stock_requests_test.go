@@ -122,6 +122,27 @@ func TestStockRequestAbandoned_MapsTheEventToTheAbandonCommand(t *testing.T) {
 	require.Equal(t, evt.AbandonedByMembership.String(), got.Actor.String())
 }
 
+func TestSalesReturnReversalAbandoned_MapsTheEventToTheAbandonCommand(t *testing.T) {
+	t.Parallel()
+	rec := &recorder[command.AbandonStockRequestCommand]{}
+	sub := subscribers.NewSalesReturnReversalAbandonedSubscriber(rec)
+	evt := &ordersevents.SalesReturnReversalAbandonedV1{
+		TenantIDClaim: uuid.New(), RequestID: uuid.NewString(), CreditNoteID: uuid.NewString(), AbandonedByMembershipID: uuid.NewString(),
+	}
+
+	require.NoError(t, sub.Handle(t.Context(), evt))
+
+	require.Len(t, rec.got, 1)
+	got := rec.got[0]
+	require.Equal(t, evt.TenantIDClaim.String(), got.TenantID.String())
+	require.Equal(t, evt.RequestID, got.RequestID.String())
+	require.Equal(t, stockrequest.KindCustomerReturnReversal, got.Kind)
+	require.Equal(t, evt.CreditNoteID, got.SourceID)
+	require.Equal(t, evt.AbandonedByMembershipID, got.Actor.String())
+	err := sub.Handle(t.Context(), &ordersevents.SalesReturnReversalAbandonedV1{TenantIDClaim: uuid.New(), RequestID: "x"})
+	require.True(t, messaging.IsNonRetryable(err), "a request id that is no id cannot be retried into one")
+}
+
 func TestStockRequestSubscribers_AFaultIsReturnedForRetry(t *testing.T) {
 	t.Parallel()
 	boom := context.DeadlineExceeded
@@ -172,13 +193,14 @@ func TestHandlers_OnlyThePolicyReplicaTheReleasesTheReleasedRowsAndTheSagaReques
 	t.Parallel()
 	handlers := subscribers.Handlers(
 		&subscribers.ReserveStockSubscriber{}, &subscribers.ReleaseStockSubscriber{}, &subscribers.PolicyChangedSubscriber{}, &subscribers.HeldRowsReleasedSubscriber{},
-		&subscribers.OrderDispatchStartedSubscriber{}, &subscribers.GoodsReceiptRecordedSubscriber{}, &subscribers.DebitNoteRecordedSubscriber{}, &subscribers.DebitNoteCancelledSubscriber{}, &subscribers.GoodsReceiptCancelRequestedSubscriber{}, &subscribers.SalesReturnRequestedSubscriber{}, &subscribers.SalesReturnReversalRequestedSubscriber{}, &subscribers.StockRequestAbandonedSubscriber{})
+		&subscribers.OrderDispatchStartedSubscriber{}, &subscribers.GoodsReceiptRecordedSubscriber{}, &subscribers.DebitNoteRecordedSubscriber{}, &subscribers.DebitNoteCancelledSubscriber{}, &subscribers.GoodsReceiptCancelRequestedSubscriber{}, &subscribers.SalesReturnRequestedSubscriber{}, &subscribers.SalesReturnReversalRequestedSubscriber{}, &subscribers.StockRequestAbandonedSubscriber{}, &subscribers.SalesReturnReversalAbandonedSubscriber{})
 
 	require.ElementsMatch(t,
 		[]string{subscribers.HandlerPolicyChanged, subscribers.HandlerPolicyRepublished, subscribers.HandlerReleaseStock, subscribers.HandlerReleaseOnOrderReopened,
 			subscribers.HandlerHeldRowsReleased, subscribers.HandlerOrderDispatchStarted, subscribers.HandlerGoodsReceiptRecorded, subscribers.HandlerDebitNoteRecorded,
 			subscribers.HandlerDebitNoteCancelled,
-			subscribers.HandlerGoodsReceiptCancelRequested, subscribers.HandlerSalesReturnRequested, subscribers.HandlerSalesReturnReversalRequested, subscribers.HandlerStockRequestAbandoned},
+			subscribers.HandlerGoodsReceiptCancelRequested, subscribers.HandlerSalesReturnRequested, subscribers.HandlerSalesReturnReversalRequested, subscribers.HandlerStockRequestAbandoned,
+			subscribers.HandlerSalesReturnReversalAbandoned},
 		messaging.ReplaySafeHandlerNames(handlers))
 	require.Equal(t, "inventory.subscribers.ReleaseOnOrderReopened", subscribers.HandlerReleaseOnOrderReopened)
 }

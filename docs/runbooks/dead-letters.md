@@ -172,6 +172,16 @@ module answers from its ledger and nothing moves twice.
   AND requested_at < now() - interval '5 minutes';`
 - **If it stays stuck:** Inventory is not answering: check the worker and the dead letters of its credit-note handler.
 
+#### `orders.reversal`
+
+- **The person sees:** a credit note being taken back whose returned goods Inventory has not taken out of stock past 5
+  minutes, with **Try again** and **Stop waiting**.
+- **Action:** **Try again** (`POST /v1/orders/credit-notes/{creditNoteId}/reversals/retry`); **Stop waiting**
+  (`.../reversals/abandonments`) leaves the note as it was when Inventory has not decided.
+- **Check:** `SELECT credit_note_id, tenant_id, reversal_requested_at FROM orders.credit_note_restocks WHERE
+  reversal_refusal IS NULL AND reversal_requested_at < now() - interval '5 minutes';`
+- **If it stays stuck:** Inventory is not answering: check the worker and the dead letters of its stock-request handlers.
+
 #### `orders.stock_release`
 
 - **The person sees:** an order whose stock release Inventory has not answered past 5 minutes, with **Try again**.

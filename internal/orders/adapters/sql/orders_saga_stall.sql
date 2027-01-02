@@ -37,6 +37,10 @@ WHERE  stock_release_requested_at <= sqlc.arg(cutoff)::timestamptz;
 SELECT count(*)::bigint AS stalled FROM orders.orders
 WHERE  stock_state = 'awaiting' AND stock_requested_at <= sqlc.arg(cutoff)::timestamptz;
 
+-- name: CountStalledReversals :one
+SELECT count(*)::bigint AS stalled FROM orders.credit_note_restocks
+WHERE  reversal_refusal IS NULL AND reversal_requested_at <= sqlc.arg(cutoff)::timestamptz;
+
 -- name: CountStalledRestocks :one
 SELECT count(*)::bigint AS stalled FROM orders.credit_note_restocks
 WHERE  restocked_at IS NULL AND requested_at <= sqlc.arg(cutoff)::timestamptz;

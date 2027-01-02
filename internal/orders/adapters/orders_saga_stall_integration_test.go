@@ -6,6 +6,7 @@
 package adapters_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -93,10 +94,18 @@ func TestOrderRepository_StallCounters_CountOnlyWaitsPastTheCutoff(t *testing.T)
 		require.NoError(t, notes.UpdateByID(t.Context(), tid, minted[0].ID(), func(r *creditnote.Restock) (bool, error) {
 			return true, r.Resend(at)
 		}))
+		require.NoError(t, mintCredit(t, tx, notes, tid, invID, invoicenumber.KindCreditNote, credit))
+		both, err := notes.ListByInvoice(t.Context(), tid, invID)
+		require.NoError(t, err)
+		reversing := both[slices.IndexFunc(both, func(n *creditnote.CreditNote) bool { return n.ID() != minted[0].ID() })]
+		require.NoError(t, notes.UpdateByID(t.Context(), tid, reversing.ID(), func(r *creditnote.Restock) (bool, error) {
+			r.MarkRestocked(at)
+			return true, r.RequestReversal(creditnote.Reversal{RequestID: uuid.NewString(), RequestedBy: memberid.ID(uuid.NewString()), Reason: "keyed twice", RequestedAt: at})
+		}))
 	}
 
 	after := counts()
-	require.Len(t, after, 7)
+	require.Len(t, after, 8)
 	for name, n := range after {
 		require.Equal(t, int64(1), n-before[name], "%s: the one waiting 6 minutes only", name)
 	}

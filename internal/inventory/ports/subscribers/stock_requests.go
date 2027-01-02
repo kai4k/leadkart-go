@@ -36,6 +36,8 @@ const (
 	HandlerSalesReturnReversalRequested = "inventory.subscribers.SalesReturnReversalRequested"
 	// HandlerStockRequestAbandoned settles a Purchase request nobody wants to wait for any more.
 	HandlerStockRequestAbandoned = "inventory.subscribers.StockRequestAbandoned"
+	// HandlerSalesReturnReversalAbandoned settles a credit note's stock reversal nobody wants to wait for any more.
+	HandlerSalesReturnReversalAbandoned = "inventory.subscribers.SalesReturnReversalAbandoned"
 )
 
 // wellFormed refuses what no retry can mend: a request without its id, its company or the member it ran for
@@ -338,6 +340,39 @@ func (s *SalesReturnReversalRequestedSubscriber) Handle(ctx context.Context, evt
 		return fmt.Errorf("inventory reverse-customer-return: %w", err)
 	}
 	return nil
+}
+
+// SalesReturnReversalAbandonedSubscriber settles a credit note's stock reversal Orders stopped waiting for
+// (orders.sales_return_reversal_abandoned.v1): undecided it is refused, decided it is answered again.
+//
+// Idempotent by dedup-ledger: the attempt id is the request id, decided once in inventory.stock_requests.
+type SalesReturnReversalAbandonedSubscriber struct{ abandon requestAbandoner }
+
+// NewSalesReturnReversalAbandonedSubscriber wires the subscriber.
+func NewSalesReturnReversalAbandonedSubscriber(abandon requestAbandoner) *SalesReturnReversalAbandonedSubscriber {
+	if abandon == nil {
+		panic("subscribers: NewSalesReturnReversalAbandonedSubscriber handler required")
+	}
+	return &SalesReturnReversalAbandonedSubscriber{abandon: abandon}
+}
+
+// Handle is the typed cqrs handler for orders.sales_return_reversal_abandoned.v1.
+func (s *SalesReturnReversalAbandonedSubscriber) Handle(ctx context.Context, evt *ordersevents.SalesReturnReversalAbandonedV1) error {
+	var ids [3]uuid.UUID
+	for i, v := range []string{evt.RequestID, evt.CreditNoteID, evt.AbandonedByMembershipID} {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			return messaging.NonRetryable(fmt.Errorf("inventory abandon-customer-return-reversal: id: %w", err))
+		}
+		ids[i] = id
+	}
+	if err := wellFormed("inventory abandon-customer-return-reversal", ids[0], evt.TenantIDClaim, ids[2]); err != nil {
+		return err
+	}
+	return s.abandon.Handle(ctx, command.AbandonStockRequestCommand{
+		TenantID: tenancy.ID(evt.TenantIDClaim.String()), RequestID: ids[0], Kind: stockrequest.KindCustomerReturnReversal,
+		SourceID: evt.CreditNoteID, Actor: memberid.ID(evt.AbandonedByMembershipID),
+	})
 }
 
 // requestAbandoner is the handler of an abandoned request.

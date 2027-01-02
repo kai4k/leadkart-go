@@ -28,6 +28,8 @@ const (
 	StallStockReservation StallCause = "stock_reservation"
 	// StallRestock: goods a credit note takes back that Inventory has not said it received.
 	StallRestock StallCause = "restock"
+	// StallReversal: a reversed credit note's goods that Inventory has not said it took out again.
+	StallReversal StallCause = "reversal"
 )
 
 // stalled is [messaging.SagaStalled] for one cause: the only place the orders module asks it.

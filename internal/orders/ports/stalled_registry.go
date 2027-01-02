@@ -65,4 +65,10 @@ var StalledStates = []StalledState{
 		Producers: []string{"CreditNoteRestockDto.Stalled"},
 		Retry:     "POST /api/v1/orders/credit-notes/{creditNoteId}/restocks/retry",
 	},
+	{
+		Cause:     query.StallReversal,
+		Name:      "returned goods Inventory has not taken out again",
+		Producers: []string{"CreditNoteRestockDto.ReversalStalled"},
+		Retry:     "POST /api/v1/orders/credit-notes/{creditNoteId}/reversals/retry",
+	},
 }
