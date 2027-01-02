@@ -940,11 +940,11 @@ func NewListChallansHandler(r JobWorkReader) ListChallansHandler { return ListCh
 func (q ListChallansQuery) Filter() (ChallanFilter, error) {
 	f := ChallanFilter{OpenOnly: q.OpenOnly, JobWorker: q.JobWorker}
 	// inputs sent on lastDue are due back today
-	lastDue := q.Today.AddDate(0, 0, -jobwork.ReturnWindowDays)
+	lastDue := jobwork.LastSentDueBy(q.Today)
 	switch q.ReturnDue {
 	case "":
 	case ReturnDueSoon:
-		f.OpenOnly, f.SentAfter, f.SentBy = true, lastDue, lastDue.AddDate(0, 0, jobwork.ReturnDueSoonDays)
+		f.OpenOnly, f.SentAfter, f.SentBy = true, lastDue, jobwork.LastSentDueBy(q.Today.AddDate(0, 0, jobwork.ReturnDueSoonDays))
 	case ReturnDueOverdue:
 		f.OpenOnly, f.SentBy = true, lastDue
 	default:
