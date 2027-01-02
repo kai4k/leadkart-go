@@ -254,7 +254,7 @@ func TestNewImported_IsVersionOneWithItsImportChange(t *testing.T) {
 	require.EqualValues(t, importMember, a.UpdatedBy())
 	require.Equal(t, now, a.UpdatedAt())
 	require.Equal(t, []customeraccount.Change{{
-		Version: 1, TermsDays: ptr(30), LimitPaise: ptr(int64(5000000)), Hold: customeraccount.HoldAuto,
+		Version: 1, TermsDays: ptr(30), LimitPaise: ptr(int64(5000000)), Hold: customeraccount.HoldAuto, PriceTier: "ptr",
 		Reason: customeraccount.ImportedReason, By: importMember, At: now,
 	}}, a.PullChanges())
 }
@@ -338,4 +338,27 @@ func TestFactories_RecordRegistered(t *testing.T) {
 	imported, err := customeraccount.NewImported(importTenant, importLead, ptr(30), nil, importOrigin(t), importMember, uuid.Nil, day("2026-12-10"))
 	require.NoError(t, err)
 	require.Equal(t, []customeraccount.Registered{{TenantID: importTenant, LeadID: importLead, Source: customeraccount.SourceImport, Origin: importOrigin(t)}}, imported.PullEvents())
+}
+
+func TestAccount_PriceTier(t *testing.T) {
+	t.Parallel()
+	a, err := customeraccount.NewAccount("tenant", "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := func(tier string) error {
+		return a.Change(customeraccount.ChangeInput{Hold: customeraccount.HoldAuto, PriceTier: tier, Reason: "r", By: "m", Now: time.Unix(1, 0)})
+	}
+	if a.PriceTier() != "ptr" {
+		t.Fatalf("default tier %q", a.PriceTier())
+	}
+	if err := change("pts"); err != nil || a.PriceTier() != "pts" {
+		t.Fatalf("set pts: %v %q", err, a.PriceTier())
+	}
+	if err := change(""); err != nil || a.PriceTier() != "pts" {
+		t.Fatalf("empty keeps: %v %q", err, a.PriceTier())
+	}
+	if err := change("mrp"); err == nil {
+		t.Fatal("unknown tier accepted")
+	}
 }

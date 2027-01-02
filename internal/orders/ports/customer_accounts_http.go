@@ -50,6 +50,8 @@ type CustomerAccountDto struct {
 	OverduePaise       int64   `json:"overdue_paise"`
 	OldestDueOn        *string `json:"oldest_due_on"`
 	State              string  `json:"state"`
+	// PriceTier is the rate the customer buys at (ptr or pts).
+	PriceTier string `json:"price_tier"`
 }
 
 // CustomerAccountRowDto is one row of GET /orders/customer-accounts: what the customer owes on open
@@ -90,6 +92,8 @@ type SetCustomerAccountRequest struct {
 	HoldReason      string `json:"hold_reason,omitzero"`
 	Reason          string `json:"reason"`
 	ExpectedVersion int64  `json:"expected_version"`
+	// PriceTier is ptr or pts; left out, the account keeps its tier.
+	PriceTier string `json:"price_tier,omitzero"`
 }
 
 func customerAccountToDto(v query.CustomerAccountView) CustomerAccountDto {
@@ -101,6 +105,7 @@ func customerAccountToDto(v query.CustomerAccountView) CustomerAccountDto {
 		Version: a.Version(), ExposurePaise: v.ExposurePaise, CreditToApplyPaise: v.CreditToApplyPaise, OverduePaise: v.OverduePaise,
 		OldestDueOn: dateStr(v.OldestDueOn),
 		State:       string(v.State),
+		PriceTier:   a.PriceTier(),
 	}
 }
 
@@ -229,7 +234,7 @@ func handleSetCustomerAccount(log *slog.Logger, a app.Application) http.Handler 
 		err = a.Commands.SetCustomerAccount.Handle(r.Context(), command.SetCustomerAccountCommand{
 			TenantID: tid, CustomerLeadID: leadID, TermsDays: req.TermsDays, LimitPaise: req.LimitPaise,
 			Hold: customeraccount.Hold(req.Hold), HoldReason: req.HoldReason, Reason: req.Reason,
-			ExpectedVersion: req.ExpectedVersion, By: actor,
+			ExpectedVersion: req.ExpectedVersion, By: actor, PriceTier: req.PriceTier,
 		})
 		httpanswer.Answer(w, r, httpanswer.Mutation[CustomerAccountDto]{
 			Log: log, What: "orders: read customer account after change", Status: http.StatusOK, Err: err,

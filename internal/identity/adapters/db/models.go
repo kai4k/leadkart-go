@@ -1537,6 +1537,7 @@ type OrdersCustomerAccount struct {
 	ImportID pgtype.UUID
 	// The workbook row key the account landed from (an import); NULL for an account made by hand. One per company.
 	SourceKey *string
+	PriceTier string
 }
 
 type OrdersCustomerAccountHistory struct {
@@ -1553,6 +1554,7 @@ type OrdersCustomerAccountHistory struct {
 	ChangedAt             pgtype.Timestamptz
 	// The LeadKart staff person who made the change inside operator scope (an import, ADR 0080); NULL otherwise.
 	OperatorPersonID pgtype.UUID
+	PriceTier        string
 }
 
 // no-author: projection of CRM events
@@ -1844,6 +1846,32 @@ type OrdersPolicyReplica struct {
 	Version   int64
 	Policy    []byte
 	UpdatedAt pgtype.Timestamptz
+}
+
+type OrdersPriceList struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	Name                  string
+	Tier                  string
+	LeadID                pgtype.UUID
+	ValidFrom             pgtype.Date
+	ValidTo               pgtype.Date
+	Status                string
+	Version               int64
+	CreatedByMembershipID pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+	UpdatedByMembershipID pgtype.UUID
+	UpdatedAt             pgtype.Timestamptz
+}
+
+// no-author: the price list row carries who changed its items
+type OrdersPriceListItem struct {
+	TenantID    pgtype.UUID
+	PriceListID pgtype.UUID
+	ProductID   pgtype.UUID
+	Sku         string
+	ProductName string
+	RatePaise   int64
 }
 
 // Quotation aggregate per BRD §6.4. Revisions stored as JSONB; state machine draft → approved | rejected, superseded on revise-after-approve.
@@ -2559,6 +2587,7 @@ type PurchaseDebitNote struct {
 	ReasonText              string
 	SupplierCreditDate      pgtype.Date
 	SupplierCreditPaise     *int64
+	SupplierCreditTax       []byte
 }
 
 type PurchaseDocumentCounter struct {

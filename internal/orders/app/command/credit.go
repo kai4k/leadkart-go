@@ -130,6 +130,8 @@ type SetCustomerAccountCommand struct {
 	Reason          string
 	ExpectedVersion int64
 	By              memberid.ID
+	// PriceTier is ptr or pts; "" keeps what the account has.
+	PriceTier string
 }
 
 // SetCustomerAccountHandler changes an account with a history row.
@@ -157,7 +159,7 @@ func (h SetCustomerAccountHandler) Handle(ctx context.Context, cmd SetCustomerAc
 		return h.accounts.UpdateByID(ctx, cmd.TenantID, cmd.CustomerLeadID, cmd.ExpectedVersion, func(a *customeraccount.Account) (bool, error) {
 			if err := a.Change(customeraccount.ChangeInput{
 				TermsDays: cmd.TermsDays, LimitPaise: cmd.LimitPaise, Hold: cmd.Hold, HoldReason: cmd.HoldReason,
-				Reason: cmd.Reason, By: cmd.By, Now: h.now().UTC(),
+				Reason: cmd.Reason, By: cmd.By, Now: h.now().UTC(), PriceTier: cmd.PriceTier,
 			}); err != nil {
 				return false, err
 			}

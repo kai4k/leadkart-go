@@ -170,11 +170,19 @@ func (r *DebitNoteRepository) UpdateByID(ctx context.Context, tenantID tenancy.I
 				}
 				cancelledBy = pgconv.PgUUID(parsed)
 			}
+			var creditTax []byte // null until the supplier's credit note is recorded
+			if !d.SupplierCreditDate().IsZero() {
+				encoded, merr := marshalJSON(d.SupplierCreditTax())
+				if merr != nil {
+					return merr
+				}
+				creditTax = encoded
+			}
 			if perr := r.q.WithTx(tx).UpdateDebitNote(ctx, db.UpdateDebitNoteParams{
 				ID: pgconv.PgUUID(uid), SupplierCreditRef: d.SupplierCreditRef(), Version: d.Version(), Status: string(d.Status()),
 				FailureCode: string(d.Failure().Code), FailureBatchID: d.Failure().BatchID, FailedAt: pgconv.PgTimestamp(d.FailedAt()),
 				RequestedAt: pgconv.PgRequiredTimestamp(d.RequestedAt()), UnappliedPaise: d.UnappliedPaise(),
-				SupplierCreditDate: pgconv.PgDate(d.SupplierCreditDate()), SupplierCreditPaise: pgconv.ZeroToNil(d.SupplierCreditPaise()),
+				SupplierCreditDate: pgconv.PgDate(d.SupplierCreditDate()), SupplierCreditPaise: pgconv.ZeroToNil(d.SupplierCreditPaise()), SupplierCreditTax: creditTax,
 				CancelledAt: pgconv.PgTimestamp(d.Cancellation().At), CancelReason: d.Cancellation().Reason, CancelledByMembershipID: cancelledBy,
 			}); perr != nil {
 				return fmt.Errorf("debit note repo: update: %w", perr)
@@ -202,6 +210,12 @@ func rowToDebitNote(row db.PurchaseDebitNote) (*debitnote.DebitNote, error) {
 	if err := json.Unmarshal(row.Lines, &lines); err != nil {
 		return nil, fmt.Errorf("debit note repo: lines: %w", err)
 	}
+	var creditTax []debitnote.CreditNoteTax
+	if row.SupplierCreditTax != nil {
+		if err := json.Unmarshal(row.SupplierCreditTax, &creditTax); err != nil {
+			return nil, fmt.Errorf("debit note repo: supplier credit tax: %w", err)
+		}
+	}
 	parties, err := partiesFrom(row.Seller, row.Supplier)
 	if err != nil {
 		return nil, fmt.Errorf("debit note repo: %w", err)
@@ -214,7 +228,7 @@ func rowToDebitNote(row db.PurchaseDebitNote) (*debitnote.DebitNote, error) {
 		ID: debitnote.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), BillID: billID,
 		Reason: debitnote.Reason(row.Reason), SupplierCreditRef: row.SupplierCreditRef, SupplierCreditDate: pgconv.TimeFromPgDate(row.SupplierCreditDate),
-		SupplierCreditPaise: paiseOrZero(row.SupplierCreditPaise), NoteDate: pgconv.TimeFromPgDate(row.NoteDate), ReasonText: row.ReasonText, Status: debitnote.Status(row.Status),
+		SupplierCreditPaise: paiseOrZero(row.SupplierCreditPaise), SupplierCreditTax: creditTax, NoteDate: pgconv.TimeFromPgDate(row.NoteDate), ReasonText: row.ReasonText, Status: debitnote.Status(row.Status),
 		Failure: debitnote.Failure{Code: debitnote.FailureCode(row.FailureCode), BatchID: row.FailureBatchID}, FailedAt: pgconv.TimeFromPg(row.FailedAt),
 		RequestedAt: pgconv.TimeFromPg(row.RequestedAt), Lines: lines, RoundOffPaise: row.RoundOffPaise, OverBillPaise: row.OverBillPaise, UnappliedPaise: row.UnappliedPaise, Version: row.Version,
 		Cancellation: debitnote.Cancellation{Reason: row.CancelReason, By: optionalMembership(row.CancelledByMembershipID), At: pgconv.TimeFromPg(row.CancelledAt)},

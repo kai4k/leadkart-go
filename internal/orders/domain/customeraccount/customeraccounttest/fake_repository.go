@@ -110,7 +110,7 @@ func (r *FakeRepository) ListTermsDays(_ context.Context, tid tenancy.ID, leadID
 func snapshotOf(tid tenancy.ID, a *customeraccount.Account) customeraccount.Snapshot {
 	return customeraccount.Snapshot{
 		TenantID: tid, LeadID: a.LeadID(), TermsDays: a.TermsDays(), LimitPaise: a.LimitPaise(), Hold: a.Hold(),
-		HoldReason: a.HoldReason(), Version: a.Version(), UpdatedBy: a.UpdatedBy(), UpdatedAt: a.UpdatedAt(), Origin: a.Origin(),
+		HoldReason: a.HoldReason(), PriceTier: a.PriceTier(), Version: a.Version(), UpdatedBy: a.UpdatedBy(), UpdatedAt: a.UpdatedAt(), Origin: a.Origin(),
 	}
 }
 

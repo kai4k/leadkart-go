@@ -291,7 +291,7 @@ SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
        status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier,
        cancelled_at, cancel_reason, cancelled_by_membership_id,
-       note_date, reason_text, supplier_credit_date, supplier_credit_paise
+       note_date, reason_text, supplier_credit_date, supplier_credit_paise, supplier_credit_tax
 FROM   purchase.debit_notes
 WHERE  id = $1;
 
@@ -302,7 +302,7 @@ SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
        status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier,
        cancelled_at, cancel_reason, cancelled_by_membership_id,
-       note_date, reason_text, supplier_credit_date, supplier_credit_paise
+       note_date, reason_text, supplier_credit_date, supplier_credit_paise, supplier_credit_tax
 FROM   purchase.debit_notes
 WHERE  tenant_id = $1 AND supplier_id = $2 AND status NOT IN ('failed', 'cancelled')
 ORDER  BY created_at, id;
@@ -312,7 +312,7 @@ SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
        status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise, over_bill_paise, seller, supplier,
        cancelled_at, cancel_reason, cancelled_by_membership_id,
-       note_date, reason_text, supplier_credit_date, supplier_credit_paise
+       note_date, reason_text, supplier_credit_date, supplier_credit_paise, supplier_credit_tax
 FROM   purchase.debit_notes
 WHERE  id = $1
 FOR UPDATE;
@@ -322,7 +322,7 @@ FOR UPDATE;
 -- the credit a bill-less issued note still holds to apply (unapplied_paise) and its cancellation.
 UPDATE purchase.debit_notes SET supplier_credit_ref = $2, version = $3, status = $4, failure_code = $5, failure_batch_id = $6,
        failed_at = $7, requested_at = $8, unapplied_paise = $9, cancelled_at = $10, cancel_reason = $11, cancelled_by_membership_id = $12,
-       supplier_credit_date = $13, supplier_credit_paise = $14
+       supplier_credit_date = $13, supplier_credit_paise = $14, supplier_credit_tax = $15
 WHERE id = $1;
 
 -- name: ListDebitNotesPage :many

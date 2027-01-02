@@ -194,6 +194,11 @@ POST /api/v1/orders/reports/scheduled-drug-sales/export
 POST /api/v1/orders/schemes
 POST /api/v1/orders/schemes/{schemeId}/activations
 POST /api/v1/orders/schemes/{schemeId}/deactivations
+PATCH /api/v1/orders/price-lists/{priceListId}
+POST /api/v1/orders/price-lists
+POST /api/v1/orders/price-lists/{priceListId}/activations
+POST /api/v1/orders/price-lists/{priceListId}/withdrawals
+PUT /api/v1/orders/price-lists/{priceListId}/items
 POST /api/v1/people/attendance-corrections
 POST /api/v1/people/attendance-corrections/{correctionId}/approve
 POST /api/v1/people/attendance-corrections/{correctionId}/cancel

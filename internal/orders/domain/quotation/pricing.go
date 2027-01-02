@@ -76,6 +76,12 @@ type CatalogPrice struct {
 	HSN string
 	// Schedule is the product's drug schedule; empty when it has none that restricts a sale.
 	Schedule drugschedule.Schedule
+	// PriceListRatePaise and PriceListID are the rate the customer's price list gives on the quotation's
+	// day, 0 and "" when no list names the product. PTSRateMissing: a PTS customer with no such rate, so
+	// the line takes the product's own (PTR).
+	PriceListRatePaise int64
+	PriceListID        string
+	PTSRateMissing     bool
 }
 
 // missing is the gap of field on this product that stops quoting it.
@@ -107,8 +113,27 @@ func (p CatalogPrice) requireComplete() error {
 	return nil
 }
 
+// Where a line's list rate came from when no price list named the product.
+const (
+	PriceFromProduct = "product"
+	PriceFromMRP     = "mrp"
+)
+
+func (p CatalogPrice) priceSource() string {
+	switch {
+	case p.PriceListRatePaise > 0:
+		return p.PriceListID
+	case p.DefaultSaleRatePaise > 0:
+		return PriceFromProduct
+	}
+	return PriceFromMRP
+}
+
 // ListRatePaise is the rate a discount is measured against: the sale rate, else the MRP.
 func (p CatalogPrice) ListRatePaise() int64 {
+	if p.PriceListRatePaise > 0 {
+		return p.PriceListRatePaise
+	}
 	if p.DefaultSaleRatePaise > 0 {
 		return p.DefaultSaleRatePaise
 	}
@@ -168,17 +193,18 @@ func PriceLine(req LineRequest, price CatalogPrice) (LineItem, error) {
 		}
 	}
 	li := LineItem{
-		ProductID:      req.ProductID,
-		SKU:            price.SKU,
-		Description:    price.Name,
-		Quantity:       req.Quantity,
-		UnitMrpPaise:   price.MrpPaise,
-		ListRatePaise:  list,
-		DiscountBps:    bps,
-		UnitSalePaise:  sale,
-		GstRateBps:     price.GstRateBps,
-		HSN:            price.HSN,
-		Schedule:       price.Schedule,
+		ProductID:     req.ProductID,
+		SKU:           price.SKU,
+		Description:   price.Name,
+		Quantity:      req.Quantity,
+		UnitMrpPaise:  price.MrpPaise,
+		ListRatePaise: list,
+		DiscountBps:   bps,
+		UnitSalePaise: sale,
+		GstRateBps:    price.GstRateBps,
+		HSN:           price.HSN,
+		Schedule:      price.Schedule,
+		PriceSource:   price.priceSource(), PTSRateMissing: price.PTSRateMissing,
 		RateOverridden: req.RatePaise != 0,
 	}
 	if price.MrpPaise > 0 && list > price.MrpPaise {

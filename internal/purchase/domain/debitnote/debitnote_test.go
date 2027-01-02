@@ -108,11 +108,56 @@ func TestRecordCreditNote(t *testing.T) {
 	require.EqualValues(t, 1, d.Version())
 	require.NoError(t, d.RecordCreditNote(cn, now))
 	require.Empty(t, d.PullEvents())
-	cn.Ref, cn.AmountPaise = "CN/23", cn.AmountPaise-500
+	cn.Ref, cn.AmountPaise = "CN/23", cn.AmountPaise-50
 	require.NoError(t, d.RecordCreditNote(cn, now))
 	require.Equal(t, "CN/23", d.SupplierCreditRef())
 	require.Equal(t, cn.AmountPaise, d.SupplierCreditPaise())
 	require.Len(t, d.PullEvents(), 1)
+}
+
+// The supplier's credit note keeps its tax by rate, which the register and the ITC reversal read. The rows add up
+// to its total within a rupee and take only the note's own rates, so goods keep the rate they were billed at.
+func TestRecordCreditNote_KeepsItsTaxByRate(t *testing.T) {
+	t.Parallel()
+	d, err := debitnote.New(input(debitnote.ReasonExpired, goods()))
+	require.NoError(t, err)
+	row := debitnote.CreditNoteTax{GSTRateBps: 500, TaxablePaise: 80000, CGSTPaise: 2000, SGSTPaise: 2000}
+	with := func(rows ...debitnote.CreditNoteTax) debitnote.CreditNote {
+		cn := creditNote("CN/1")
+		cn.Tax = rows
+		return cn
+	}
+	other, mixed, high, negative, short := row, row, row, row, row
+	other.GSTRateBps = 1800
+	mixed.IGSTPaise, mixed.TaxablePaise = 100, 79900
+	high.CGSTPaise, high.TaxablePaise = 2200, 79800
+	negative.SGSTPaise, negative.TaxablePaise = -2000, 84000
+	short.TaxablePaise = 70000
+	half := debitnote.CreditNoteTax{GSTRateBps: 500, TaxablePaise: 40000, CGSTPaise: 1000, SGSTPaise: 1000}
+	for name, cn := range map[string]debitnote.CreditNote{"no rows": with(), "a rate not on the note": with(other),
+		"IGST with CGST": with(mixed), "tax above the rate": with(high), "a negative head": with(negative),
+		"rows short of the total": with(short), "a rate twice": with(half, half)} {
+		require.ErrorIs(t, d.RecordCreditNote(cn, now), debitnote.ErrInvalid, name)
+	}
+	require.NoError(t, d.RecordCreditNote(with(row), now))
+	require.Equal(t, []debitnote.CreditNoteTax{row}, d.SupplierCreditTax())
+}
+
+// Where the note's lines at a rate are partly ineligible, the supplier's tax at that rate splits by taxable value.
+func TestRecordCreditNote_SplitsTheIneligibleShare(t *testing.T) {
+	t.Parallel()
+	eligible, blocked := goods(), goods()
+	blocked.Qty, blocked.CGSTPaise, blocked.SGSTPaise, blocked.ITCIneligible = 10, 1000, 1000, true
+	d, err := debitnote.New(input(debitnote.ReasonExpired, eligible, blocked))
+	require.NoError(t, err)
+	cn := creditNote("CN/1")
+	cn.AmountPaise = 126000
+	cn.Tax = []debitnote.CreditNoteTax{{GSTRateBps: 500, TaxablePaise: 120000, CGSTPaise: 3000, SGSTPaise: 3000}}
+	require.NoError(t, d.RecordCreditNote(cn, now))
+	require.Equal(t, []debitnote.CreditNoteTax{
+		{GSTRateBps: 500, TaxablePaise: 80000, CGSTPaise: 2000, SGSTPaise: 2000},
+		{GSTRateBps: 500, TaxablePaise: 40000, CGSTPaise: 1000, SGSTPaise: 1000, ITCIneligible: true},
+	}, d.SupplierCreditTax())
 }
 
 // A note is dated today unless a day is given, which is never ahead of today nor before its bill.
@@ -139,7 +184,8 @@ func TestNew_NoteDate(t *testing.T) {
 }
 
 func creditNote(ref string) debitnote.CreditNote {
-	return debitnote.CreditNote{Ref: ref, Date: company.BusinessDay(now), AmountPaise: 84000}
+	return debitnote.CreditNote{Ref: ref, Date: company.BusinessDay(now), AmountPaise: 84000,
+		Tax: []debitnote.CreditNoteTax{{GSTRateBps: 500, TaxablePaise: 80000, CGSTPaise: 2000, SGSTPaise: 2000}}}
 }
 
 // A line's field refusal names its wire field (lines[i].<field>), so the port answers errors[that] = [code].
