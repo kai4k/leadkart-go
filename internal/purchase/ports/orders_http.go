@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"net/http"
 
@@ -115,15 +116,19 @@ func (s server) editOrder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req PurchaseOrderRequest
+	var req PurchaseOrderEditRequest
 	if !decode(w, r, &req) {
 		return
 	}
-	header, ok := poHeader(w, req)
+	if req.ExpectedVersion == nil {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "expected_version is required")
+		return
+	}
+	header, ok := poHeader(w, req.PurchaseOrderRequest)
 	if !ok {
 		return
 	}
-	_, err := s.a.Commands.ChangePurchaseOrder.Handle(r.Context(), command.ChangePurchaseOrderCommand{TenantID: tid, OrderID: purchaseorder.ID(id), Change: command.POEdit, Edit: header})
+	_, err := s.a.Commands.ChangePurchaseOrder.Handle(r.Context(), command.ChangePurchaseOrderCommand{TenantID: tid, OrderID: purchaseorder.ID(id), Change: command.POEdit, Edit: header, ExpectedVersion: *req.ExpectedVersion})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Orders.Read, "edit purchase order", err, func(ctx context.Context) (PurchaseOrderDto, error) {
 		return s.readOrder(ctx, tid, id)
 	})

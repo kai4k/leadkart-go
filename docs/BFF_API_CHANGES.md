@@ -2825,3 +2825,7 @@ All under `/api/v1/people`; see `api/openapi.yaml` for bodies.
 
 - `GET /api/v1/purchase/suppliers/options` and `.../materials/options` take `q` (2-100 characters, the start of the name; 400 `search_query_too_short` / `search_query_too_long`) and answer `truncated`. When `truncated` is true the picker must search with `q` as the user types, not filter the first 500 in the browser.
 
+
+## A purchase order edit names the version it was typed over (PBI-97)
+
+- `PATCH /api/v1/purchase/orders/{orderId}` requires `expected_version` (the order's `version` as read): 400 without it, 409 `order_changed` if the order was edited since. The web must send it before this ships.

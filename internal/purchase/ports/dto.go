@@ -263,12 +263,18 @@ type POLineRequest struct {
 	RatePaise  int64  `json:"rate_paise"`
 }
 
-// PurchaseOrderRequest is the body of POST /orders and PATCH /orders/{id} (a draft is edited whole).
+// PurchaseOrderRequest is the body of POST /orders.
 type PurchaseOrderRequest struct {
 	SupplierID string          `json:"supplier_id"`
 	ExpectedOn string          `json:"expected_on"`
 	Notes      string          `json:"notes"`
 	Lines      []POLineRequest `json:"lines"`
+}
+
+// PurchaseOrderEditRequest is the body of PATCH /orders/{id}: a draft is edited whole, over the version read.
+type PurchaseOrderEditRequest struct {
+	PurchaseOrderRequest
+	ExpectedVersion *int64 `json:"expected_version"`
 }
 
 // ReasonRequest is the body of the routes that take only why: an order's cancel and short-close, a credit

@@ -226,6 +226,8 @@ type ChangePurchaseOrderCommand struct {
 	Change   POChange
 	// Edit is the whole new draft for [POEdit].
 	Edit POHeader
+	// ExpectedVersion is the order's version the [POEdit] draft was typed over.
+	ExpectedVersion int64
 	// Reason names why for [POCancel] and [POShortClose].
 	Reason string
 }
@@ -277,6 +279,9 @@ func (h ChangePurchaseOrderHandler) Handle(ctx context.Context, cmd ChangePurcha
 func (h ChangePurchaseOrderHandler) apply(ctx context.Context, po *purchaseorder.PurchaseOrder, cmd ChangePurchaseOrderCommand, seller company.Seller, now time.Time) error {
 	switch cmd.Change {
 	case POEdit:
+		if err := po.ExpectVersion(cmd.ExpectedVersion); err != nil {
+			return err
+		}
 		sup, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.Edit.SupplierID)
 		if err != nil {
 			return err
