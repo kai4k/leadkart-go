@@ -39,7 +39,7 @@ SELECT
                   FROM orders.receipts r
                   WHERE r.tenant_id = o.tenant_id AND r.order_id = o.id AND r.earmark = 'held' AND r.cancelled_at IS NULL) held
               WHERE o.tenant_id = $1 AND o.customer_lead_id = $2
-              AND   o.state IN ('invoiced', 'dispatching', 'dispatched')
+              AND   o.state IN ('invoiced', 'dispatching', 'dispatched', 'delivered', 'complete')
               AND   NOT EXISTS (SELECT 1 FROM orders.receivables r
                                 WHERE r.tenant_id = o.tenant_id AND r.invoice_id = o.invoice_id)), 0)::bigint)::bigint AS unbilled_paise,
     orders.customer_credit_to_apply_paise($1, $2)::bigint AS credit_to_apply_paise
@@ -80,11 +80,8 @@ type CustomerExposureRow struct {
 // customer's credit to apply).
 // An invoice opens its receivable by event (orders.invoice_issued.v1, plan 2 Task 3, pre-flight F4): an order with an
 // invoice and no receivable row yet is still counted as unbilled (its own arm, through idx_orders_orders_customer_invoicing,
-// whose predicate bounds it to the open window: invoiced, dispatching or dispatched; migration 20261217010006), so it
-// is counted once, as unbilled and then as owed.
-// The arm never reads a customer's whole order history. Residual gap: a delivered (or completed) order whose
-// orders.invoice_issued.v1 dead-lettered is out of the exposure until the event is replayed (Task 7 makes
-// HandlerOpenInvoiceReceivable replay-safe, so a dead-lettered event replays automatically).
+// whose predicate is the arm's states: every billed one, delivered and complete too, since a dead-lettered
+// orders.invoice_issued.v1 must not take a bill out of the exposure), so it is counted once, as unbilled and then as owed.
 func (q *Queries) CustomerExposure(ctx context.Context, arg CustomerExposureParams) (CustomerExposureRow, error) {
 	row := q.db.QueryRow(ctx, customerExposure, arg.TenantID, arg.CustomerLeadID, arg.OverdueBefore)
 	var i CustomerExposureRow

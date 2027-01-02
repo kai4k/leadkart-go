@@ -321,8 +321,13 @@ func TestCreateUser_AFormerMemberOfTheCompanyIsToldToReactivate(t *testing.T) {
 	}
 	seedPassword(t, w.logins, former, memberPassword)
 	before := w.loginOf(t, former.ID())
-	if _, err := w.create(t).Handle(t.Context(), joinCmd(t, "former@example.test", w.admin)); !errors.Is(err, command.ErrUserAlreadyMember) {
+	_, err := w.create(t).Handle(t.Context(), joinCmd(t, "former@example.test", w.admin))
+	if !errors.Is(err, command.ErrUserAlreadyMember) {
 		t.Fatalf("a former member: %v, want ErrUserAlreadyMember", err)
+	}
+	var already *command.AlreadyMemberError
+	if !errors.As(err, &already) || already.Membership.ID != former.ID() || already.Membership.Status != membership.StatusInactive {
+		t.Fatalf("the refusal says %+v, want membership %s, inactive", already, former.ID())
 	}
 	if w.loginOf(t, former.ID()) != before {
 		t.Fatal("the refused add changed the former member's login")

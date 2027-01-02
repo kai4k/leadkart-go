@@ -64,3 +64,27 @@ type CreditNoteRecorded struct {
 }
 
 func (CreditNoteRecorded) isDebitNoteEvent() {}
+
+// Abandoned — a member gave up waiting: Inventory is asked to refuse the return it has not answered.
+type Abandoned struct {
+	NoteID      ID
+	TenantID    tenancy.ID
+	RequestedBy memberid.ID
+	At          time.Time
+}
+
+func (Abandoned) isDebitNoteEvent() {}
+
+// Cancelled — an issued debit note was cancelled. Returns are the units of a goods return that come back into
+// quarantine; none for a short or rate-difference note.
+type Cancelled struct {
+	NoteID      ID
+	TenantID    tenancy.ID
+	NumberSeq   int64
+	SupplierID  string
+	Returns     []Return
+	CancelledBy memberid.ID
+	At          time.Time
+}
+
+func (Cancelled) isDebitNoteEvent() {}

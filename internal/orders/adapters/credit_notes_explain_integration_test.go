@@ -55,7 +55,7 @@ func TestCreditNotesOfAnInvoice_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)
-		require.Equal(t, []string{"idx_orders_credit_notes_tenant_invoice"}, pgtest.IndexNames(got), "%s plan reads another index:\n%s", mode, got)
+		require.ElementsMatch(t, []string{"idx_orders_credit_notes_tenant_invoice", "credit_note_restocks_pkey"}, pgtest.IndexNames(got), "%s plan reads another index:\n%s", mode, got)
 		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans the table", mode)
 	}
 }

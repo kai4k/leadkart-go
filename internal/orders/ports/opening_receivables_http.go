@@ -245,8 +245,12 @@ func handleMintOpeningCreditNote(log *slog.Logger, a app.Application) http.Handl
 			if !ok {
 				return
 			}
+			rate := int32(-1) // a missing rate is refused like any other non-slab: nil (0%) is a real rate
+			if l.GSTRateBps != nil {
+				rate = *l.GSTRateBps
+			}
 			lines[i] = command.OpeningReturnLine{
-				ProductID: productID, UnitTaxablePaise: l.UnitTaxablePaise,
+				ProductID: productID, UnitTaxablePaise: l.UnitTaxablePaise, GSTRateBps: rate,
 				Return: creditnote.Return{BatchID: batchID, Qty: l.Qty, Condition: creditnote.Condition(l.Condition)},
 			}
 		}

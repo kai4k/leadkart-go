@@ -957,6 +957,15 @@ type CreditNoteDto struct {
 	AmountPaise       int64               `json:"amount_paise"`
 	Lines             []CreditNoteLineDto `json:"lines"`
 	IssuedAt          time.Time           `json:"issued_at"`
+	// Restock is set on a note that takes goods back.
+	Restock *CreditNoteRestockDto `json:"restock,omitzero"`
+}
+
+// CreditNoteRestockDto is the wait for Inventory to receive a note's returned goods; Stalled offers "Try again".
+type CreditNoteRestockDto struct {
+	RequestedAt time.Time `json:"requested_at"`
+	RestockedAt time.Time `json:"restocked_at,omitzero"`
+	Stalled     bool      `json:"stalled"`
 }
 
 // CreditNoteDetailDto is one credit note read by id, with the document it is against.
@@ -1027,13 +1036,15 @@ type MintOpeningCreditNoteRequest struct {
 	Lines  []MintOpeningCreditNoteLineRequest `json:"lines"`
 }
 
-// MintOpeningCreditNoteLineRequest is one batch taken back and the taxable value credited per unit.
+// MintOpeningCreditNoteLineRequest is one batch taken back, the taxable value credited per unit and the GST rate the
+// old bill charged.
 type MintOpeningCreditNoteLineRequest struct {
 	ProductID        string `json:"product_id"`
 	BatchID          string `json:"batch_id"`
 	Qty              int64  `json:"qty"`
 	Condition        string `json:"condition"`
 	UnitTaxablePaise int64  `json:"unit_taxable_paise"`
+	GSTRateBps       *int32 `json:"gst_rate_bps"`
 }
 
 // ----- Write-offs and approvals -----------------------------------------------

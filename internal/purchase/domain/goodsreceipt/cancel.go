@@ -68,6 +68,8 @@ type Cancellation struct {
 type ReversedBatch struct {
 	BatchID  string
 	Quantity int64
+	// CostPaise is the units' total landed cost: what Inventory costed them in at.
+	CostPaise int64
 }
 
 // MaterialQty is a quantity of one packing material.
@@ -90,7 +92,13 @@ func (g *GoodsReceipt) Cancellation() Cancellation { return g.cancel }
 func (g *GoodsReceipt) ReversedBatches() []ReversedBatch {
 	var out []ReversedBatch
 	for _, id := range sumByKey(g.lines, LineProduct, func(l Line) string { return l.BatchID }) {
-		out = append(out, ReversedBatch{BatchID: id.key, Quantity: id.qty})
+		var cost int64
+		for _, l := range g.lines {
+			if l.Kind == LineProduct && l.BatchID == id.key {
+				cost += l.LandedRatePaise() * (l.ReceivedQty + l.FreeQty)
+			}
+		}
+		out = append(out, ReversedBatch{BatchID: id.key, Quantity: id.qty, CostPaise: cost})
 	}
 	return out
 }
@@ -217,6 +225,27 @@ func (g *GoodsReceipt) FailCancel(attemptID, code, batchID, batchNumber string, 
 		Code: code, BatchID: batchID, BatchNumber: batchNumber, ShortQty: shortQty,
 		RestoreMaterials: restore, Materials: g.MaterialLines(), At: now.UTC()})
 	return true, nil
+}
+
+// Abandon gives up on the answer a pending receipt or a cancellation waits for. The request that is with
+// Inventory is settled by Inventory's answer alone: it refuses it as abandoned if it has not decided it. A
+// cancellation still at the materials step has asked Inventory nothing, so it ends here. Anything else is
+// [ErrNotPending].
+func (g *GoodsReceipt) Abandon(by memberid.ID, now time.Time) error {
+	ev := Abandoned{ReceiptID: g.id, TenantID: g.tenantID, RequestID: g.id.String(), RequestedBy: by, At: now.UTC()}
+	switch {
+	case g.status == StatusPending:
+	case g.status == StatusCancelling && g.cancel.Step == CancelStepStock:
+		ev.RequestID, ev.Cancel = g.cancel.AttemptID, true
+	case g.status == StatusCancelling:
+		_, err := g.FailCancel(g.cancel.AttemptID, string(FailureAbandoned), "", "", 0, now)
+		return err
+	default:
+		return fmt.Errorf("%w: it is %s", ErrNotPending, g.status)
+	}
+	g.version++
+	g.recordEvent(ev)
+	return nil
 }
 
 // ResendCancel sends the step in hand again under the same attempt, so the answering module replays its

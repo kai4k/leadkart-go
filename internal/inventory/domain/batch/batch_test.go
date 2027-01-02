@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/stretchr/testify/require"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -785,6 +786,29 @@ func TestApplyMovement_PurchaseReversalTakesOnlyFreeUnits(t *testing.T) {
 	}
 }
 
+// A cancelled receipt's units leave with the value they came in at, not at the blended average.
+func TestReversePurchase_TakesItsValueOutOfTheAverage(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ qty, value, wantCost int64 }{
+		"the second receipt":            {10, 2000, 100},
+		"part of it":                    {5, 1000, 133},
+		"free goods carried no value":   {10, 0, 300},
+		"more value than the stock has": {10, 3001, 150},
+		"every unit":                    {20, 3000, 150},
+	} {
+		b := freshBatch(t)
+		require.NoError(t, b.ReceivePurchase(10, 100, fixedNow, fixedNow))
+		require.NoError(t, b.ReceivePurchase(10, 200, fixedNow, fixedNow))
+		require.NoError(t, b.ReversePurchase(tc.qty, tc.value, fixedNow), name)
+		cost, known := b.PurchasePricePaise()
+		require.True(t, known, name)
+		require.Equal(t, tc.wantCost, cost, name)
+		require.Equal(t, 20-tc.qty, b.QuantityOnHand(), name)
+	}
+	b := freshBatch(t)
+	require.ErrorIs(t, b.ReversePurchase(1, 100, fixedNow), batch.ErrInsufficientStock)
+}
+
 // PBI-23: only free units leave in a re-batch, and units arriving past expiry are quarantined.
 func TestRebatch_OnlyFreeUnitsLeaveAndExpiredArrivalsAreQuarantined(t *testing.T) {
 	t.Parallel()
@@ -798,4 +822,21 @@ func TestRebatch_OnlyFreeUnitsLeaveAndExpiredArrivalsAreQuarantined(t *testing.T
 	require.NoError(t, err)
 	require.True(t, quarantined)
 	require.EqualValues(t, 6, to.QuantityQuarantined())
+}
+
+// A cancelled debit note's units come back set apart, past expiry too.
+func TestMakerReturnReversal_ComesBackQuarantined(t *testing.T) {
+	t.Parallel()
+	b := stocked(t, 30)
+	after := time.Date(2028, 2, 1, 0, 0, 0, 0, time.UTC)
+	if err := b.ApplyMovement(batch.MovementMakerReturnReversal, 7, after, after); err != nil {
+		t.Fatal(err)
+	}
+	if b.QuantityOnHand() != 37 || b.QuantityQuarantined() != 7 {
+		t.Fatalf("on-hand %d quarantined %d", b.QuantityOnHand(), b.QuantityQuarantined())
+	}
+	if !batch.MovementMakerReturnReversal.IsValid() || !batch.MovementMakerReturnReversal.IsMutating() ||
+		!slices.Contains(batch.LedgerReceived, batch.MovementMakerReturnReversal) {
+		t.Fatal("it is a receipt of the stock ledger")
+	}
 }

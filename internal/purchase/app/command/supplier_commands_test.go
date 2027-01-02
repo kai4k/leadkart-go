@@ -26,9 +26,9 @@ func (r *lockAware) UpdateByID(ctx context.Context, tid tenancy.ID, id supplier.
 	return r.FakeRepository.UpdateByID(ctx, tid, id, fn)
 }
 
-func (r *lockAware) ListLiveGSTINs(ctx context.Context, tid tenancy.ID, g []string) (map[string]supplier.ID, error) {
+func (r *lockAware) ListGSTINHolders(ctx context.Context, tid tenancy.ID, g []string) (map[string]supplier.ID, error) {
 	r.readInTx = r.readInTx || r.inFlight
-	return r.FakeRepository.ListLiveGSTINs(ctx, tid, g)
+	return r.FakeRepository.ListGSTINHolders(ctx, tid, g)
 }
 
 func (r *lockAware) GetByID(ctx context.Context, tid tenancy.ID, id supplier.ID) (*supplier.Supplier, error) {
@@ -36,29 +36,23 @@ func (r *lockAware) GetByID(ctx context.Context, tid tenancy.ID, id supplier.ID)
 	return r.FakeRepository.GetByID(ctx, tid, id)
 }
 
-// A supplier change reads the live GSTINs before it locks the supplier; under the lock it only judges.
-func TestChangeSupplier_ReadsTheLiveGSTINsBeforeTheLock(t *testing.T) {
+// A supplier change reads the GSTINs before it locks the supplier; under the lock it only judges.
+func TestChangeSupplier_ReadsTheGSTINsBeforeTheLock(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	old := w.manufacturer(takenGSTIN)
+	w.manufacturer(takenGSTIN)
 	repo := &lockAware{FakeRepository: w.suppliers}
 	h := command.NewChangeSupplierHandler(repo, clock)
 	ctx := t.Context()
 
-	_, err := h.Handle(ctx, command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: old, Change: command.SupplierDeactivate})
-	require.NoError(t, err)
-	w.manufacturer(takenGSTIN)
-	_, err = h.Handle(ctx, command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: old, Change: command.SupplierReactivate})
-	require.ErrorIs(t, err, supplier.ErrGSTINTaken)
-
 	other := w.manufacturer(validGSTIN27)
-	_, err = h.Handle(ctx, command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: other, Change: command.SupplierUpdate,
+	_, err := h.Handle(ctx, command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: other, Change: command.SupplierUpdate,
 		Edit: func(supplier.Details) supplier.Details {
 			return supplier.Details{Name: "Sun Remedies", Kind: supplier.KindManufacturer, GSTIN: " " + takenGSTIN + " ", PaymentTermsDays: 30,
 				DrugLicence: "KA-W-22B-12345", MfgLicence: "MFG/KA/123"}
 		}})
 	require.ErrorIs(t, err, supplier.ErrGSTINTaken, "the candidate GSTIN is judged as the aggregate would keep it")
-	require.False(t, repo.readInTx, "no read of the live GSTINs while the supplier's row is locked")
+	require.False(t, repo.readInTx, "no read of the GSTINs while the supplier's row is locked")
 }
 
 // A supplier is not its own clash: keeping its GSTIN on an update is fine.

@@ -12,41 +12,69 @@ import (
 )
 
 const getCreditNoteByID = `-- name: GetCreditNoteByID :one
-SELECT id, tenant_id, invoice_id,
-       number_kind, number_financial_year, number_seq, number_display,
-       reason, amount_paise,
-       issued_at, issued_by_membership_id,
-       taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
-       opening_receivable_id, seller, buyer
-FROM   orders.credit_notes
-WHERE  id = $1
+SELECT n.id, n.tenant_id, n.invoice_id, n.number_kind, n.number_financial_year, n.number_seq, n.number_display, n.reason, n.amount_paise, n.issued_at, n.issued_by_membership_id, n.taxable_value_paise, n.cgst_paise, n.sgst_paise, n.igst_paise, n.round_off_paise, n.lines, n.opening_receivable_id, n.seller, n.buyer, r.requested_at, r.restocked_at
+FROM   orders.credit_notes n
+LEFT   JOIN orders.credit_note_restocks r ON r.tenant_id = n.tenant_id AND r.credit_note_id = n.id
+WHERE  n.id = $1
 `
 
-func (q *Queries) GetCreditNoteByID(ctx context.Context, id pgtype.UUID) (OrdersCreditNote, error) {
+type GetCreditNoteByIDRow struct {
+	OrdersCreditNote OrdersCreditNote
+	RequestedAt      pgtype.Timestamptz
+	RestockedAt      pgtype.Timestamptz
+}
+
+func (q *Queries) GetCreditNoteByID(ctx context.Context, id pgtype.UUID) (GetCreditNoteByIDRow, error) {
 	row := q.db.QueryRow(ctx, getCreditNoteByID, id)
-	var i OrdersCreditNote
+	var i GetCreditNoteByIDRow
 	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.InvoiceID,
-		&i.NumberKind,
-		&i.NumberFinancialYear,
-		&i.NumberSeq,
-		&i.NumberDisplay,
-		&i.Reason,
-		&i.AmountPaise,
-		&i.IssuedAt,
-		&i.IssuedByMembershipID,
-		&i.TaxableValuePaise,
-		&i.CgstPaise,
-		&i.SgstPaise,
-		&i.IgstPaise,
-		&i.RoundOffPaise,
-		&i.Lines,
-		&i.OpeningReceivableID,
-		&i.Seller,
-		&i.Buyer,
+		&i.OrdersCreditNote.ID,
+		&i.OrdersCreditNote.TenantID,
+		&i.OrdersCreditNote.InvoiceID,
+		&i.OrdersCreditNote.NumberKind,
+		&i.OrdersCreditNote.NumberFinancialYear,
+		&i.OrdersCreditNote.NumberSeq,
+		&i.OrdersCreditNote.NumberDisplay,
+		&i.OrdersCreditNote.Reason,
+		&i.OrdersCreditNote.AmountPaise,
+		&i.OrdersCreditNote.IssuedAt,
+		&i.OrdersCreditNote.IssuedByMembershipID,
+		&i.OrdersCreditNote.TaxableValuePaise,
+		&i.OrdersCreditNote.CgstPaise,
+		&i.OrdersCreditNote.SgstPaise,
+		&i.OrdersCreditNote.IgstPaise,
+		&i.OrdersCreditNote.RoundOffPaise,
+		&i.OrdersCreditNote.Lines,
+		&i.OrdersCreditNote.OpeningReceivableID,
+		&i.OrdersCreditNote.Seller,
+		&i.OrdersCreditNote.Buyer,
+		&i.RequestedAt,
+		&i.RestockedAt,
 	)
+	return i, err
+}
+
+const getCreditNoteRestockForUpdate = `-- name: GetCreditNoteRestockForUpdate :one
+SELECT requested_at, restocked_at
+FROM   orders.credit_note_restocks
+WHERE  tenant_id = $1 AND credit_note_id = $2
+FOR    UPDATE
+`
+
+type GetCreditNoteRestockForUpdateParams struct {
+	TenantID     pgtype.UUID
+	CreditNoteID pgtype.UUID
+}
+
+type GetCreditNoteRestockForUpdateRow struct {
+	RequestedAt pgtype.Timestamptz
+	RestockedAt pgtype.Timestamptz
+}
+
+func (q *Queries) GetCreditNoteRestockForUpdate(ctx context.Context, arg GetCreditNoteRestockForUpdateParams) (GetCreditNoteRestockForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getCreditNoteRestockForUpdate, arg.TenantID, arg.CreditNoteID)
+	var i GetCreditNoteRestockForUpdateRow
+	err := row.Scan(&i.RequestedAt, &i.RestockedAt)
 	return i, err
 }
 
@@ -120,17 +148,29 @@ func (q *Queries) InsertCreditNote(ctx context.Context, arg InsertCreditNotePara
 	return err
 }
 
+const insertCreditNoteRestock = `-- name: InsertCreditNoteRestock :exec
+INSERT INTO orders.credit_note_restocks (tenant_id, credit_note_id, requested_at)
+VALUES ($1, $2, $3)
+`
+
+type InsertCreditNoteRestockParams struct {
+	TenantID     pgtype.UUID
+	CreditNoteID pgtype.UUID
+	RequestedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) InsertCreditNoteRestock(ctx context.Context, arg InsertCreditNoteRestockParams) error {
+	_, err := q.db.Exec(ctx, insertCreditNoteRestock, arg.TenantID, arg.CreditNoteID, arg.RequestedAt)
+	return err
+}
+
 const listCreditNotesByInvoice = `-- name: ListCreditNotesByInvoice :many
-SELECT id, tenant_id, invoice_id,
-       number_kind, number_financial_year, number_seq, number_display,
-       reason, amount_paise,
-       issued_at, issued_by_membership_id,
-       taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
-       opening_receivable_id, seller, buyer
-FROM   orders.credit_notes
-WHERE  tenant_id = $1
-  AND  invoice_id = $2
-ORDER  BY issued_at, id
+SELECT n.id, n.tenant_id, n.invoice_id, n.number_kind, n.number_financial_year, n.number_seq, n.number_display, n.reason, n.amount_paise, n.issued_at, n.issued_by_membership_id, n.taxable_value_paise, n.cgst_paise, n.sgst_paise, n.igst_paise, n.round_off_paise, n.lines, n.opening_receivable_id, n.seller, n.buyer, r.requested_at, r.restocked_at
+FROM   orders.credit_notes n
+LEFT   JOIN orders.credit_note_restocks r ON r.tenant_id = n.tenant_id AND r.credit_note_id = n.id
+WHERE  n.tenant_id = $1
+  AND  n.invoice_id = $2
+ORDER  BY n.issued_at, n.id
 `
 
 type ListCreditNotesByInvoiceParams struct {
@@ -138,39 +178,47 @@ type ListCreditNotesByInvoiceParams struct {
 	InvoiceID pgtype.UUID
 }
 
+type ListCreditNotesByInvoiceRow struct {
+	OrdersCreditNote OrdersCreditNote
+	RequestedAt      pgtype.Timestamptz
+	RestockedAt      pgtype.Timestamptz
+}
+
 // The notes of one invoice, oldest first (LB-9 and the mint's cap check): at most
 // creditnote.MaxCreditNotesPerInvoice credit notes plus one cancellation note. Names its company
 // (RG2-M11), served by idx_orders_credit_notes_tenant_invoice.
-func (q *Queries) ListCreditNotesByInvoice(ctx context.Context, arg ListCreditNotesByInvoiceParams) ([]OrdersCreditNote, error) {
+func (q *Queries) ListCreditNotesByInvoice(ctx context.Context, arg ListCreditNotesByInvoiceParams) ([]ListCreditNotesByInvoiceRow, error) {
 	rows, err := q.db.Query(ctx, listCreditNotesByInvoice, arg.TenantID, arg.InvoiceID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []OrdersCreditNote
+	var items []ListCreditNotesByInvoiceRow
 	for rows.Next() {
-		var i OrdersCreditNote
+		var i ListCreditNotesByInvoiceRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.InvoiceID,
-			&i.NumberKind,
-			&i.NumberFinancialYear,
-			&i.NumberSeq,
-			&i.NumberDisplay,
-			&i.Reason,
-			&i.AmountPaise,
-			&i.IssuedAt,
-			&i.IssuedByMembershipID,
-			&i.TaxableValuePaise,
-			&i.CgstPaise,
-			&i.SgstPaise,
-			&i.IgstPaise,
-			&i.RoundOffPaise,
-			&i.Lines,
-			&i.OpeningReceivableID,
-			&i.Seller,
-			&i.Buyer,
+			&i.OrdersCreditNote.ID,
+			&i.OrdersCreditNote.TenantID,
+			&i.OrdersCreditNote.InvoiceID,
+			&i.OrdersCreditNote.NumberKind,
+			&i.OrdersCreditNote.NumberFinancialYear,
+			&i.OrdersCreditNote.NumberSeq,
+			&i.OrdersCreditNote.NumberDisplay,
+			&i.OrdersCreditNote.Reason,
+			&i.OrdersCreditNote.AmountPaise,
+			&i.OrdersCreditNote.IssuedAt,
+			&i.OrdersCreditNote.IssuedByMembershipID,
+			&i.OrdersCreditNote.TaxableValuePaise,
+			&i.OrdersCreditNote.CgstPaise,
+			&i.OrdersCreditNote.SgstPaise,
+			&i.OrdersCreditNote.IgstPaise,
+			&i.OrdersCreditNote.RoundOffPaise,
+			&i.OrdersCreditNote.Lines,
+			&i.OrdersCreditNote.OpeningReceivableID,
+			&i.OrdersCreditNote.Seller,
+			&i.OrdersCreditNote.Buyer,
+			&i.RequestedAt,
+			&i.RestockedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -183,16 +231,12 @@ func (q *Queries) ListCreditNotesByInvoice(ctx context.Context, arg ListCreditNo
 }
 
 const listCreditNotesByOpening = `-- name: ListCreditNotesByOpening :many
-SELECT id, tenant_id, invoice_id,
-       number_kind, number_financial_year, number_seq, number_display,
-       reason, amount_paise,
-       issued_at, issued_by_membership_id,
-       taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
-       opening_receivable_id, seller, buyer
-FROM   orders.credit_notes
-WHERE  tenant_id = $1
-  AND  opening_receivable_id = $2::uuid
-ORDER  BY issued_at, id
+SELECT n.id, n.tenant_id, n.invoice_id, n.number_kind, n.number_financial_year, n.number_seq, n.number_display, n.reason, n.amount_paise, n.issued_at, n.issued_by_membership_id, n.taxable_value_paise, n.cgst_paise, n.sgst_paise, n.igst_paise, n.round_off_paise, n.lines, n.opening_receivable_id, n.seller, n.buyer, r.requested_at, r.restocked_at
+FROM   orders.credit_notes n
+LEFT   JOIN orders.credit_note_restocks r ON r.tenant_id = n.tenant_id AND r.credit_note_id = n.id
+WHERE  n.tenant_id = $1
+  AND  n.opening_receivable_id = $2::uuid
+ORDER  BY n.issued_at, n.id
 `
 
 type ListCreditNotesByOpeningParams struct {
@@ -200,37 +244,45 @@ type ListCreditNotesByOpeningParams struct {
 	OpeningReceivableID pgtype.UUID
 }
 
+type ListCreditNotesByOpeningRow struct {
+	OrdersCreditNote OrdersCreditNote
+	RequestedAt      pgtype.Timestamptz
+	RestockedAt      pgtype.Timestamptz
+}
+
 // The notes of one opening bill, oldest first, served by idx_orders_credit_notes_tenant_opening.
-func (q *Queries) ListCreditNotesByOpening(ctx context.Context, arg ListCreditNotesByOpeningParams) ([]OrdersCreditNote, error) {
+func (q *Queries) ListCreditNotesByOpening(ctx context.Context, arg ListCreditNotesByOpeningParams) ([]ListCreditNotesByOpeningRow, error) {
 	rows, err := q.db.Query(ctx, listCreditNotesByOpening, arg.TenantID, arg.OpeningReceivableID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []OrdersCreditNote
+	var items []ListCreditNotesByOpeningRow
 	for rows.Next() {
-		var i OrdersCreditNote
+		var i ListCreditNotesByOpeningRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.InvoiceID,
-			&i.NumberKind,
-			&i.NumberFinancialYear,
-			&i.NumberSeq,
-			&i.NumberDisplay,
-			&i.Reason,
-			&i.AmountPaise,
-			&i.IssuedAt,
-			&i.IssuedByMembershipID,
-			&i.TaxableValuePaise,
-			&i.CgstPaise,
-			&i.SgstPaise,
-			&i.IgstPaise,
-			&i.RoundOffPaise,
-			&i.Lines,
-			&i.OpeningReceivableID,
-			&i.Seller,
-			&i.Buyer,
+			&i.OrdersCreditNote.ID,
+			&i.OrdersCreditNote.TenantID,
+			&i.OrdersCreditNote.InvoiceID,
+			&i.OrdersCreditNote.NumberKind,
+			&i.OrdersCreditNote.NumberFinancialYear,
+			&i.OrdersCreditNote.NumberSeq,
+			&i.OrdersCreditNote.NumberDisplay,
+			&i.OrdersCreditNote.Reason,
+			&i.OrdersCreditNote.AmountPaise,
+			&i.OrdersCreditNote.IssuedAt,
+			&i.OrdersCreditNote.IssuedByMembershipID,
+			&i.OrdersCreditNote.TaxableValuePaise,
+			&i.OrdersCreditNote.CgstPaise,
+			&i.OrdersCreditNote.SgstPaise,
+			&i.OrdersCreditNote.IgstPaise,
+			&i.OrdersCreditNote.RoundOffPaise,
+			&i.OrdersCreditNote.Lines,
+			&i.OrdersCreditNote.OpeningReceivableID,
+			&i.OrdersCreditNote.Seller,
+			&i.OrdersCreditNote.Buyer,
+			&i.RequestedAt,
+			&i.RestockedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -240,4 +292,27 @@ func (q *Queries) ListCreditNotesByOpening(ctx context.Context, arg ListCreditNo
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateCreditNoteRestock = `-- name: UpdateCreditNoteRestock :exec
+UPDATE orders.credit_note_restocks
+SET    requested_at = $1, restocked_at = $2
+WHERE  tenant_id = $3 AND credit_note_id = $4
+`
+
+type UpdateCreditNoteRestockParams struct {
+	RequestedAt  pgtype.Timestamptz
+	RestockedAt  pgtype.Timestamptz
+	TenantID     pgtype.UUID
+	CreditNoteID pgtype.UUID
+}
+
+func (q *Queries) UpdateCreditNoteRestock(ctx context.Context, arg UpdateCreditNoteRestockParams) error {
+	_, err := q.db.Exec(ctx, updateCreditNoteRestock,
+		arg.RequestedAt,
+		arg.RestockedAt,
+		arg.TenantID,
+		arg.CreditNoteID,
+	)
+	return err
 }

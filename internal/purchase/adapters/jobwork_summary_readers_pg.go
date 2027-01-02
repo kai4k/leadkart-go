@@ -73,7 +73,7 @@ func (r JobWorkReader) Balances(ctx context.Context, tenantID tenancy.ID, jobWor
 		rows, qerr := q.JobworkBalances(ctx, db.JobworkBalancesParams{TenantID: tid, JobWorkerID: wid, RowLimit: int32(n)}) //nolint:gosec // bounded by query.BalancesLimit
 		for _, x := range rows {
 			out = append(out, query.BalanceRow{JobWorkerID: idStr(x.JobWorkerID), JobWorkerName: x.JobWorkerName, MaterialID: idStr(x.MaterialID),
-				Description: x.Description, UQC: x.Uqc, QtySent: x.QtySent, QtyReturned: x.QtyReturned, QtyConsumed: x.QtyConsumed,
+				Description: x.Description, UQC: x.Uqc, QtySent: x.QtySent, QtyReturned: x.QtyReturned, QtyConsumed: x.QtyConsumed, QtyLost: x.QtyLost,
 				Balance: x.Balance, OldestChallanDate: dateOrNil(x.OldestChallanDate)})
 		}
 		return qerr

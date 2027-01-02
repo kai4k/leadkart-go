@@ -6,7 +6,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// CreditNoteIssuedV1 signals a note of credit (credit_note or cancellation_note) was issued against an invoice, in the
+// CreditNoteIssuedV1 signals a note of credit (credit_note or cancellation_note) was issued against an invoice or an opening bill, in the
 // transaction that wrote it. The issuer is an author pair: the member, or the LeadKart operator's person (exactly one is
 // set). TenantScoped.
 type CreditNoteIssuedV1 struct {

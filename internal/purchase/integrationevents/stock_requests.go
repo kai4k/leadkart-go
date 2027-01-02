@@ -107,6 +107,32 @@ var (
 	_              = register(DebitNoteRecordedV1{})
 )
 
+// DebitNoteCancelledV1 — an issued debit note was cancelled. Returns are the units of a goods return, which
+// Inventory takes back into quarantine; empty for a note that moved no goods. Wire alias `purchase.debit_note_cancelled.v1`. Tenant-scoped.
+type DebitNoteCancelledV1 struct {
+	NoteID                uuid.UUID        `json:"note_id"`
+	Number                string           `json:"number"`
+	SupplierID            uuid.UUID        `json:"supplier_id"`
+	Returns               []RecordedReturn `json:"returns"`
+	CancelledByMembership uuid.UUID        `json:"cancelled_by_membership"`
+	TenantIDClaim         uuid.UUID        `json:"tenant_id"`
+	OccurredAtUTC         time.Time        `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (DebitNoteCancelledV1) Topic() string { return "purchase.debit_note_cancelled.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e DebitNoteCancelledV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e DebitNoteCancelledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = DebitNoteCancelledV1{}
+	_              = register(DebitNoteCancelledV1{})
+)
+
 // DebitNoteFailedV1 — a Pending debit note failed: Inventory refused and nothing was sent back. The note keeps its number and is final. Reason is Inventory's code; BatchID the batch it refused. Wire alias `purchase.debit_note_failed.v1`. Tenant-scoped.
 type DebitNoteFailedV1 struct {
 	NoteID                uuid.UUID `json:"note_id"`
@@ -179,4 +205,37 @@ func (e BillDebitReversedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 var (
 	_ TenantScoped = BillDebitReversedV1{}
 	_              = register(BillDebitReversedV1{})
+)
+
+// The kinds of request a [StockRequestAbandonedV1] names; Inventory's ledger spells them the same way.
+const (
+	AbandonedPurchaseReceipt  = "purchase_receipt"
+	AbandonedMakerReturn      = "maker_return"
+	AbandonedPurchaseReversal = "purchase_reversal"
+)
+
+// StockRequestAbandonedV1 — a member gave up waiting for Inventory's answer: Inventory refuses the request if it
+// has not decided it, and repeats its answer if it has. RequestID and SourceID are the request's own. Wire alias
+// `purchase.stock_request_abandoned.v1`. Tenant-scoped.
+type StockRequestAbandonedV1 struct {
+	RequestID             uuid.UUID `json:"request_id"`
+	Kind                  string    `json:"kind"`
+	SourceID              uuid.UUID `json:"source_id"`
+	AbandonedByMembership uuid.UUID `json:"abandoned_by_membership"`
+	TenantIDClaim         uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC         time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (StockRequestAbandonedV1) Topic() string { return "purchase.stock_request_abandoned.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e StockRequestAbandonedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e StockRequestAbandonedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = StockRequestAbandonedV1{}
+	_              = register(StockRequestAbandonedV1{})
 )

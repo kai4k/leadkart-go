@@ -54,6 +54,9 @@ type IssueDebitNoteCommand struct {
 	BillID string
 	Reason debitnote.Reason
 	Lines  []DebitNoteLine
+	// NoteDate is the day the note is dated; zero for today.
+	NoteDate   time.Time
+	ReasonText string
 }
 
 // IssueDebitNoteResult carries the note's id, its number and its status: pending for a goods return (Inventory has
@@ -78,7 +81,6 @@ type IssueDebitNoteHandler struct {
 	bills      bill.Repository
 	receipts   goodsreceipt.Repository
 	suppliers  supplier.Repository
-	company    CompanyStateResolver
 	quarantine QuarantineReader
 	numbers    docnumber.Allocator
 	seller     SellerReader
@@ -87,14 +89,14 @@ type IssueDebitNoteHandler struct {
 }
 
 // NewIssueDebitNoteHandler wires the handler; newID is required, now is required.
-func NewIssueDebitNoteHandler(uow pg.TenantUnitOfWork, money MoneyLocker, notes debitnote.Repository, bills bill.Repository, receipts goodsreceipt.Repository, suppliers supplier.Repository, company CompanyStateResolver, quarantine QuarantineReader, numbers docnumber.Allocator, seller SellerReader, now func() time.Time, newID func() debitnote.ID) IssueDebitNoteHandler {
+func NewIssueDebitNoteHandler(uow pg.TenantUnitOfWork, money MoneyLocker, notes debitnote.Repository, bills bill.Repository, receipts goodsreceipt.Repository, suppliers supplier.Repository, quarantine QuarantineReader, numbers docnumber.Allocator, seller SellerReader, now func() time.Time, newID func() debitnote.ID) IssueDebitNoteHandler {
 	if newID == nil {
 		panic("command: NewIssueDebitNoteHandler newID required")
 	}
 	if now == nil {
 		panic("purchase: now is required")
 	}
-	return IssueDebitNoteHandler{uow: uow, money: money, notes: notes, bills: bills, receipts: receipts, suppliers: suppliers, company: company,
+	return IssueDebitNoteHandler{uow: uow, money: money, notes: notes, bills: bills, receipts: receipts, suppliers: suppliers,
 		quarantine: quarantine, numbers: numbers, seller: seller, now: now, newID: newID}
 }
 
@@ -105,9 +107,10 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 	if err := requireTenant("issue debit note", cmd.TenantID); err != nil {
 		return IssueDebitNoteResult{}, err
 	}
-	companyState, seller, err := h.companyFacts(ctx, cmd.TenantID)
+	// the seller comes from Identity on a connection of its own, so it is read before the transaction
+	seller, err := h.seller.Seller(ctx, cmd.TenantID, company.BusinessDay(h.now()))
 	if err != nil {
-		return IssueDebitNoteResult{}, err
+		return IssueDebitNoteResult{}, fmt.Errorf("issue debit note: %w", err)
 	}
 	sources, err := h.checkReturn(ctx, cmd)
 	if err != nil {
@@ -127,17 +130,11 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 		}
 		var b *bill.Bill
 		if cmd.BillID != "" {
-			if b, err = h.bills.GetByID(ctx, cmd.TenantID, bill.ID(cmd.BillID)); err != nil {
+			if b, err = h.namedBill(ctx, cmd); err != nil {
 				return err
 			}
-			if b.SupplierID() != cmd.SupplierID {
-				return ErrBillNotOfSupplier
-			}
-			if b.Status() == bill.StatusCancelled {
-				return bill.ErrCancelled
-			}
 		}
-		lines, roundOff, err := h.lines(ctx, cmd, b, sources, sup.Details(), companyState)
+		lines, roundOff, err := h.lines(ctx, cmd, b, sources)
 		if err != nil {
 			return err
 		}
@@ -146,16 +143,12 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 			return fmt.Errorf("issue debit note: %w", err)
 		}
 		number := docnumber.Format(docnumber.KindDebitNote, seq)
-		// what the bill no longer owes becomes credit
-		var over int64
+		over := overBill(b, lines, roundOff)
+		var billDate time.Time
 		if b != nil {
-			amount := roundOff
-			for _, l := range lines {
-				amount += l.Total()
-			}
-			over = max(amount-b.Outstanding(), 0)
+			billDate = b.BillDate()
 		}
-		d, err := debitnote.New(debitnote.NewInput{ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor,
+		d, err := debitnote.New(debitnote.NewInput{NoteDate: cmd.NoteDate, BillDate: billDate, ReasonText: cmd.ReasonText, ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor,
 			SupplierID: cmd.SupplierID, BillID: cmd.BillID, Reason: cmd.Reason, Lines: lines, RoundOffPaise: roundOff, OverBillPaise: over,
 			Parties: company.Parties{Seller: seller, Supplier: supplierParty(sup.Details())}, Now: h.now()})
 		if err != nil {
@@ -175,21 +168,37 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 	return out, err
 }
 
-// companyFacts reads the company's state and the seller the note records. Both come from Identity on a
-// connection of their own, so Handle reads them before its transaction.
-func (h IssueDebitNoteHandler) companyFacts(ctx context.Context, tenantID tenancy.ID) (state string, seller company.Seller, err error) {
-	if state, err = companyStateOf(ctx, h.company, tenantID); err != nil {
-		return "", company.Seller{}, err
+// overBill is what the note is worth beyond what its bill still owes: that becomes credit.
+func overBill(b *bill.Bill, lines []debitnote.LineInput, roundOff int64) int64 {
+	if b == nil {
+		return 0
 	}
-	if seller, err = h.seller.Seller(ctx, tenantID, company.BusinessDay(h.now())); err != nil {
-		return "", company.Seller{}, fmt.Errorf("issue debit note: %w", err)
+	amount := roundOff
+	for _, l := range lines {
+		amount += l.Total()
 	}
-	return state, seller, nil
+	return max(amount-b.Outstanding(), 0)
+}
+
+// namedBill is the bill the command names: the supplier's own, live and not held.
+func (h IssueDebitNoteHandler) namedBill(ctx context.Context, cmd IssueDebitNoteCommand) (*bill.Bill, error) {
+	b, err := h.bills.GetByID(ctx, cmd.TenantID, bill.ID(cmd.BillID))
+	switch {
+	case err != nil:
+		return nil, err
+	case b.SupplierID() != cmd.SupplierID:
+		return nil, ErrBillNotOfSupplier
+	case b.Status() == bill.StatusCancelled:
+		return nil, bill.ErrCancelled
+	case b.Review() == bill.ReviewNeedsReview:
+		return nil, bill.ErrNeedsReview
+	}
+	return b, nil
 }
 
 // lines stamps the note's lines, values and taxes them, and returns them with the round-off the note carries.
 // Both what the live notes took of the supplier's bills and of its receipts bound them.
-func (h IssueDebitNoteHandler) lines(ctx context.Context, cmd IssueDebitNoteCommand, b *bill.Bill, sources map[string][]string, sup supplier.Details, companyState string) ([]debitnote.LineInput, int64, error) {
+func (h IssueDebitNoteHandler) lines(ctx context.Context, cmd IssueDebitNoteCommand, b *bill.Bill, sources map[string][]string) ([]debitnote.LineInput, int64, error) {
 	var grnIDs []string
 	if b != nil {
 		for _, l := range b.Lines() {
@@ -223,7 +232,7 @@ func (h IssueDebitNoteHandler) lines(ctx context.Context, cmd IssueDebitNoteComm
 	var lines []debitnote.LineInput
 	if cmd.Reason.ReturnsGoods() {
 		for i, l := range cmd.Lines {
-			returned, err := returnLines(cmd, l, cands[i], b, bills, ledger, sup, companyState)
+			returned, err := returnLines(cmd, l, cands[i], b, bills, ledger)
 			if err != nil {
 				return nil, 0, fmt.Errorf("line %d: %w", i+1, err)
 			}
@@ -237,7 +246,7 @@ func (h IssueDebitNoteHandler) lines(ctx context.Context, cmd IssueDebitNoteComm
 			}
 			lines = append(lines, line)
 		}
-		if err := valueClaims(lines, cmd.Reason, b, ledger, sup, companyState); err != nil {
+		if err := valueClaims(lines, cmd.Reason, b, ledger); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -282,8 +291,12 @@ func (h IssueDebitNoteHandler) receiptLines(ctx context.Context, cmd IssueDebitN
 	return out, nil
 }
 
+func billOf(bills []*bill.Bill, s debitnote.Slot) *bill.Bill {
+	return bills[slices.IndexFunc(bills, func(x *bill.Bill) bool { return x.ID().String() == s.BillID })]
+}
+
 func billLineOf(bills []*bill.Bill, s debitnote.Slot) bill.Line {
-	return bills[slices.IndexFunc(bills, func(x *bill.Bill) bool { return x.ID().String() == s.BillID })].Lines()[s.BillLine-1]
+	return billOf(bills, s).Lines()[s.BillLine-1]
 }
 
 // spentSlot: a bill line whose whole value is debited owes nothing more, so its units go back as stock only.
@@ -306,7 +319,7 @@ func unpaidUnits(ledger *debitnote.Ledger, bills []*bill.Bill, c receiptLine) in
 // free units included, less what live notes already returned. Units still billed go first, each worth its bill
 // line's value; the rest go back as stock only, with no money and no GST. A note that names a bill returns only
 // goods of receipt lines that bill billed, and takes money for its units only.
-func returnLines(cmd IssueDebitNoteCommand, l DebitNoteLine, cands []receiptLine, b *bill.Bill, bills []*bill.Bill, ledger *debitnote.Ledger, d supplier.Details, companyState string) ([]debitnote.LineInput, error) {
+func returnLines(cmd IssueDebitNoteCommand, l DebitNoteLine, cands []receiptLine, b *bill.Bill, bills []*bill.Bill, ledger *debitnote.Ledger) ([]debitnote.LineInput, error) {
 	var out []debitnote.LineInput
 	left, onBill := l.Qty, false
 	add := func(line debitnote.LineInput) {
@@ -334,9 +347,15 @@ func returnLines(cmd IssueDebitNoteCommand, l DebitNoteLine, cands []receiptLine
 			if qty <= 0 || spentSlot(ledger, bills, s) {
 				continue
 			}
-			whole := billLineOf(bills, s)
+			// a note drawing on a held bill is refused too: its rate is not agreed yet
+			x := billOf(bills, s)
+			if x.Review() == bill.ReviewNeedsReview {
+				return nil, bill.ErrNeedsReview
+			}
+			whole := x.Lines()[s.BillLine-1]
 			line := stamp(c, qty)
 			line.HSN, line.GSTRateBps, line.RatePaise = whole.HSN, whole.GSTRateBps, whole.NetRatePaise()
+			line.ITCIneligible = !x.ITCEligible()
 			line.TaxablePaise = qty * line.RatePaise
 			if b != nil {
 				line.BillLineNo = s.BillLine
@@ -346,8 +365,8 @@ func returnLines(cmd IssueDebitNoteCommand, l DebitNoteLine, cands []receiptLine
 			}
 			if line.TaxablePaise == 0 {
 				line.RatePaise = 0 // the line's value is all debited already
-			} else if d.GSTIN != "" {
-				if err := taxLine(&line, before, d.StateCode, companyState); err != nil {
+			} else if x.Supplier().GSTIN != "" {
+				if err := taxLine(&line, before, x.SupplierState(), x.CompanyState()); err != nil {
 					return nil, fmt.Errorf("%w: %w", debitnote.ErrInvalid, err)
 				}
 			}
@@ -473,15 +492,15 @@ func (h IssueDebitNoteHandler) precheckReturn(ctx context.Context, cmd IssueDebi
 
 // RecordCreditNoteCommand is the input of POST /debit-notes/{id}/credit-notes.
 type RecordCreditNoteCommand struct {
-	TenantID  tenancy.ID
-	NoteID    debitnote.ID
-	CreditRef string
+	TenantID   tenancy.ID
+	NoteID     debitnote.ID
+	CreditNote debitnote.CreditNote
 }
 
 // RecordCreditNoteResult is empty: the answer is the resource, read by the caller (ADR 0074).
 type RecordCreditNoteResult struct{}
 
-// RecordCreditNoteHandler records the supplier's GST credit-note number on a debit note.
+// RecordCreditNoteHandler records or corrects the supplier's GST credit note on a debit note.
 type RecordCreditNoteHandler struct {
 	notes debitnote.Repository
 	now   func() time.Time
@@ -495,8 +514,7 @@ func NewRecordCreditNoteHandler(notes debitnote.Repository, now func() time.Time
 	return RecordCreditNoteHandler{notes: notes, now: now}
 }
 
-// Handle records the reference under the note's row lock; another number than one already recorded is
-// debitnote.ErrCreditNoteRecorded.
+// Handle records the credit note under the note's row lock.
 func (h RecordCreditNoteHandler) Handle(ctx context.Context, cmd RecordCreditNoteCommand) (RecordCreditNoteResult, error) {
 	if err := requireTenant("record credit note", cmd.TenantID); err != nil {
 		return RecordCreditNoteResult{}, err
@@ -504,7 +522,7 @@ func (h RecordCreditNoteHandler) Handle(ctx context.Context, cmd RecordCreditNot
 	now := h.now()
 	err := h.notes.UpdateByID(ctx, cmd.TenantID, cmd.NoteID, func(d *debitnote.DebitNote) (bool, error) {
 		before := d.Version()
-		merr := d.RecordCreditNote(cmd.CreditRef, now)
+		merr := d.RecordCreditNote(cmd.CreditNote, now)
 		return merr == nil && d.Version() != before, merr
 	})
 	return RecordCreditNoteResult{}, err

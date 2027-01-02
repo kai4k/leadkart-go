@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill/billtest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -78,7 +79,7 @@ func TestFillOpeningPayable_AWriterWhoMayNotReadGets204(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := server{log: slog.New(slog.NewTextHandler(io.Discard, nil)), a: app.Application{
-		Commands: app.Commands{FillOpeningPayableNumber: command.NewFillOpeningPayableNumberHandler(openings, func() time.Time { return now })},
+		Commands: app.Commands{FillOpeningPayableNumber: command.NewFillOpeningPayableNumberHandler(inlineUoW{}, inlineUoW{}, openings, billtest.NewFakeRepository(), func() time.Time { return now })},
 	}}
 	c := &jwt.Claims{MembershipID: uuid.NewString(), TenantID: tid, TenantSlug: "acme",
 		Permissions: []string{permission.IdentityPermissions.Purchase.Suppliers.Import}}

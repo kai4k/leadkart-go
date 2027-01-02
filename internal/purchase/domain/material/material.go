@@ -59,6 +59,10 @@ const (
 	MovementReceiptReversal MovementKind = "receipt_reversal"
 	// MovementReceiptReversalUndone puts it back when the cancellation was refused.
 	MovementReceiptReversalUndone MovementKind = "receipt_reversal_undone"
+	// MovementJobWorkOutUndone puts a cancelled challan's material back.
+	MovementJobWorkOutUndone MovementKind = "job_work_out_undone"
+	// MovementJobWorkInUndone takes a cancelled job-work receipt's material back out.
+	MovementJobWorkInUndone MovementKind = "job_work_in_undone"
 )
 
 // Details are the editable facts of a material.
@@ -221,6 +225,22 @@ func (m *Material) UndoReceiptReversal(qty int64, reference string, actor member
 	return m.apply(MovementReceiptReversalUndone, qty, reference, actor, movementID, now)
 }
 
+// UndoJobWorkOut puts back the material of a cancelled job-work challan. There is no active check.
+func (m *Material) UndoJobWorkOut(qty int64, reference string, actor memberid.ID, movementID string, now time.Time) error {
+	if qty <= 0 {
+		return fmt.Errorf("%w: an undo adds a positive quantity (got %d)", ErrInvalid, qty)
+	}
+	return m.apply(MovementJobWorkOutUndone, qty, reference, actor, movementID, now)
+}
+
+// UndoJobWorkIn takes the material of a cancelled job-work receipt back out. There is no active check.
+func (m *Material) UndoJobWorkIn(qty int64, reference string, actor memberid.ID, movementID string, now time.Time) error {
+	if qty <= 0 {
+		return fmt.Errorf("%w: a reversal takes a positive quantity (got %d)", ErrInvalid, qty)
+	}
+	return m.apply(MovementJobWorkInUndone, -qty, reference, actor, movementID, now)
+}
+
 func (m *Material) apply(kind MovementKind, qty int64, reference string, actor memberid.ID, movementID string, now time.Time) error {
 	if qty == 0 {
 		return fmt.Errorf("%w: quantity must be non-zero", ErrInvalid)
@@ -245,11 +265,11 @@ func (m *Material) apply(kind MovementKind, qty int64, reference string, actor m
 
 func checkDirection(kind MovementKind, qty int64) error {
 	switch kind {
-	case MovementReceipt, MovementJobWorkIn, MovementReceiptReversalUndone:
+	case MovementReceipt, MovementJobWorkIn, MovementReceiptReversalUndone, MovementJobWorkOutUndone:
 		if qty < 0 {
 			return fmt.Errorf("%w: a %s adds stock", ErrInvalid, kind)
 		}
-	case MovementReceiptReversal:
+	case MovementReceiptReversal, MovementJobWorkInUndone:
 		if qty > 0 {
 			return fmt.Errorf("%w: a %s removes stock", ErrInvalid, kind)
 		}

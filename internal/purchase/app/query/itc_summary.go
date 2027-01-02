@@ -14,10 +14,11 @@ import (
 // CreditSummaryRow is one month's input tax credit. The reversed amounts are positive.
 type CreditSummaryRow struct {
 	Month                                    string // "2026-11"
-	TaxablePaise                             int64  // of the month's bills
+	TaxablePaise                             int64  // of the month's bills, less the bills cancelled in it
 	EligibleCGST, EligibleSGST, EligibleIGST int64
 	ReversedCGST, ReversedSGST, ReversedIGST int64
 	NetITCPaise                              int64
+	HeldITCPaise                             int64 // of held bills; in no other credit figure
 }
 
 // CreditSummaryQuery asks for the credit of a period, month by month.
@@ -65,15 +66,18 @@ func (h CreditSummaryHandler) Handle(ctx context.Context, q CreditSummaryQuery) 
 
 func (m *CreditSummaryRow) add(v PurchaseRegisterRow) {
 	m.NetITCPaise += v.ITCPaise // a note's is negative
-	if v.Kind == RegisterBill {
+	if v.Kind != RegisterDebitNote {
 		m.TaxablePaise += v.TaxablePaise
 	}
-	if !v.ITCEligible {
+	if v.Held && v.ITCEligible {
+		m.HeldITCPaise += v.TaxPaise
+	}
+	if !v.ITCEligible || v.Held {
 		return
 	}
 	if v.Kind == RegisterBill {
 		m.EligibleCGST, m.EligibleSGST, m.EligibleIGST = m.EligibleCGST+v.CGSTPaise, m.EligibleSGST+v.SGSTPaise, m.EligibleIGST+v.IGSTPaise
 		return
 	}
-	m.ReversedCGST, m.ReversedSGST, m.ReversedIGST = m.ReversedCGST-v.CGSTPaise, m.ReversedSGST-v.SGSTPaise, m.ReversedIGST-v.IGSTPaise
+	m.ReversedCGST, m.ReversedSGST, m.ReversedIGST = m.ReversedCGST-v.ITCCGSTPaise, m.ReversedSGST-v.ITCSGSTPaise, m.ReversedIGST-v.ITCIGSTPaise
 }

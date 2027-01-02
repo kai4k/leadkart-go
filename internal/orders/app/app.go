@@ -42,6 +42,8 @@ type Commands struct {
 	ResendOrderCancellation command.ResendOrderCancellationHandler
 	// ResendStockRelease is "Try again" of a stock release Inventory has not answered (a return to quotation).
 	ResendStockRelease command.ResendStockReleaseHandler
+	// ResendRestock is "Try again" of returned goods Inventory has not answered.
+	ResendRestock command.ResendRestockHandler
 	// RetryReservation asks Inventory again for the stock of an order it answered short.
 	RetryReservation     command.RetryReservationHandler
 	ResendTokenReceipt   command.ResendTokenReceiptHandler

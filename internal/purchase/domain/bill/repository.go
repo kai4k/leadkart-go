@@ -13,6 +13,9 @@ var ErrNotFound = errors.New("bill: not found")
 // ErrDuplicate — the supplier's invoice was already entered in this fiscal year (409 duplicate_bill).
 var ErrDuplicate = errors.New("bill: this supplier invoice was already entered")
 
+// Invoice names a supplier's invoice: its normalised number and its fiscal year.
+type Invoice struct{ SupplierID, Key, FiscalYear string }
+
 // Repository persists [Bill] aggregates.
 type Repository interface {
 	// Add persists a new bill and drains its events. [ErrDuplicate] on the unique invoice key.
@@ -29,6 +32,9 @@ type Repository interface {
 	// in the fiscal year: a cheap early answer for the duplicate guard, before any receipt is locked.
 	// Add's unique violation stays the final guard.
 	ExistsInvoice(ctx context.Context, tenantID tenancy.ID, supplierID, invoiceKey, fiscalYear string) (bool, error)
+
+	// ListInvoices answers which of the suppliers' invoices with one of the keys have a live bill.
+	ListInvoices(ctx context.Context, tenantID tenancy.ID, supplierIDs, invoiceKeys []string) ([]Invoice, error)
 
 	// UpdateByID row-locks the bill, runs mutator, persists and drains events when it returns
 	// (true, nil); (false, nil) is a no-op; an error rolls back. Joins a surrounding transaction.

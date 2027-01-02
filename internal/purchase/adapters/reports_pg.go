@@ -33,6 +33,14 @@ func billsAfter(f time.Time, at time.Time, id uuid.UUID, part int32) (pgtype.Dat
 	return pgconv.PgDate(day), pgconv.PgUUID(id), part
 }
 
+// instantsAfter is the keyset of a source walked by instant: the period's start, or the row read last.
+func instantsAfter(start time.Time, after query.PurchaseRegisterAfter) (pgtype.Timestamptz, pgtype.UUID, int32) {
+	if after.At.IsZero() {
+		return pgconv.PgRequiredTimestamp(start), pgconv.PgUUID(uuid.Nil), -1
+	}
+	return pgconv.PgRequiredTimestamp(after.At), pgconv.PgUUID(after.ID), int32(after.RateBps) //nolint:gosec // a GST slab
+}
+
 // registerArgs are the filters both register statements and their count bind.
 func registerArgs(tid tenancy.ID, f query.PurchaseRegisterFilter) (tenant, supplier pgtype.UUID, rate *int32, err error) {
 	if tenant, err = tenantUUID(tid); err != nil {
@@ -46,7 +54,8 @@ func registerArgs(tid tenancy.ID, f query.PurchaseRegisterFilter) (tenant, suppl
 	return tenant, supplier, rate, err
 }
 
-// PurchaseRegisterBills reads the live bills of the range, one row per bill and rate.
+// PurchaseRegisterBills reads the bills of the range and the reversals of the bills cancelled in it, one row
+// per bill and rate. The two come unsorted; the caller merges and cuts them.
 func (r *Reader) PurchaseRegisterBills(ctx context.Context, tid tenancy.ID, f query.PurchaseRegisterFilter, after query.PurchaseRegisterAfter, limit int) ([]query.PurchaseRegisterRow, error) {
 	tenant, supplier, rate, err := registerArgs(tid, f)
 	if err != nil {
@@ -55,6 +64,9 @@ func (r *Reader) PurchaseRegisterBills(ctx context.Context, tid tenancy.ID, f qu
 	p := db.ListPurchaseRegisterBillsParams{TenantID: tenant, DateTo: pgconv.PgDate(f.To), SupplierID: supplier,
 		ItcEligible: f.ITC, RateBps: rate, RowLimit: int32(limit)} //nolint:gosec // bounded by the row cap
 	p.AfterDate, p.AfterID, p.AfterRate = billsAfter(f.From, after.At, after.ID, int32(after.RateBps)) //nolint:gosec // a GST slab
+	c := db.ListPurchaseRegisterCancellationsParams{TenantID: tenant, PeriodEnd: pgconv.PgRequiredTimestamp(f.End), SupplierID: supplier,
+		ItcEligible: f.ITC, RateBps: rate, RowLimit: int32(limit)} //nolint:gosec // bounded by the row cap
+	c.AfterAt, c.AfterID, c.AfterRate = instantsAfter(f.Start, after)
 	var out []query.PurchaseRegisterRow
 	err = r.readList(ctx, tid, func(q *db.Queries) error {
 		rows, err := q.ListPurchaseRegisterBills(ctx, p)
@@ -71,11 +83,33 @@ func (r *Reader) PurchaseRegisterBills(ctx context.Context, tid tenancy.ID, f qu
 				TaxablePaise: v.TaxablePaise, CGSTPaise: v.CgstPaise, SGSTPaise: v.SgstPaise, IGSTPaise: v.IgstPaise,
 				TaxPaise: v.CgstPaise + v.SgstPaise + v.IgstPaise, ITCEligible: v.ItcEligible, Held: v.Held,
 			}
-			if v.ItcEligible {
+			if v.ItcEligible && !v.Held {
 				row.ITCPaise = row.TaxPaise
 			}
 			if v.FirstRow {
 				row.TCSPaise = v.TcsPaise
+			}
+			out = append(out, row)
+		}
+		cancelled, err := q.ListPurchaseRegisterCancellations(ctx, c)
+		if err != nil {
+			return err
+		}
+		for _, v := range cancelled {
+			at := v.CancelledAt.Time
+			row := query.PurchaseRegisterRow{
+				Kind: query.RegisterBillCancellation, ID: idStr(v.ID), Number: docnumber.Format(docnumber.KindBill, v.NumberSeq),
+				SupplierID: idStr(v.SupplierID), SupplierName: v.SupplierName, GSTIN: v.SupplierGstin, SupplierState: v.SupplierState,
+				InvoiceNo: v.InvoiceNo, At: at, Date: company.BusinessDay(at), RateBps: int(v.RateBps),
+				TaxablePaise: -v.TaxablePaise, CGSTPaise: -v.CgstPaise, SGSTPaise: -v.SgstPaise, IGSTPaise: -v.IgstPaise,
+				TaxPaise: -(v.CgstPaise + v.SgstPaise + v.IgstPaise), ITCEligible: v.ItcEligible, Held: v.Held,
+			}
+			if v.ItcEligible && !v.Held {
+				row.ITCPaise = row.TaxPaise
+				row.ITCCGSTPaise, row.ITCSGSTPaise, row.ITCIGSTPaise = row.CGSTPaise, row.SGSTPaise, row.IGSTPaise
+			}
+			if v.FirstRow {
+				row.TCSPaise = -v.TcsPaise
 			}
 			out = append(out, row)
 		}
@@ -87,37 +121,40 @@ func (r *Reader) PurchaseRegisterBills(ctx context.Context, tid tenancy.ID, f qu
 	return out, nil
 }
 
-// PurchaseRegisterNotes reads the issued debit notes raised in the range, one row per note and rate, negative.
+// PurchaseRegisterNotes reads the debit notes raised in the range, one row per note and rate, negative, and the
+// reversals of the notes cancelled in it, positive.
 func (r *Reader) PurchaseRegisterNotes(ctx context.Context, tid tenancy.ID, f query.PurchaseRegisterFilter, after query.PurchaseRegisterAfter, limit int) ([]query.PurchaseRegisterRow, error) {
 	tenant, supplier, rate, err := registerArgs(tid, f)
 	if err != nil {
 		return nil, err
 	}
-	p := db.ListPurchaseRegisterNotesParams{TenantID: tenant, PeriodEnd: pgconv.PgRequiredTimestamp(f.End), SupplierID: supplier,
-		ItcEligible: f.ITC, RateBps: rate, RowLimit: int32(limit), //nolint:gosec // bounded by the row cap
-		AfterAt: pgconv.PgRequiredTimestamp(f.Start), AfterID: pgconv.PgUUID(uuid.Nil), AfterRate: -1}
-	if !after.At.IsZero() {
-		p.AfterAt, p.AfterID, p.AfterRate = pgconv.PgRequiredTimestamp(after.At), pgconv.PgUUID(after.ID), int32(after.RateBps) //nolint:gosec // a GST slab
-	}
+	p := db.ListPurchaseRegisterNotesParams{TenantID: tenant, DateTo: pgconv.PgDate(f.To), SupplierID: supplier,
+		ItcEligible: f.ITC, RateBps: rate, RowLimit: int32(limit)} //nolint:gosec // bounded by the row cap
+	p.AfterDate, p.AfterID, p.AfterRate = billsAfter(f.From, after.At, after.ID, int32(after.RateBps)) //nolint:gosec // a GST slab
+	c := db.ListPurchaseRegisterNoteCancellationsParams{TenantID: tenant, PeriodEnd: pgconv.PgRequiredTimestamp(f.End), SupplierID: supplier,
+		ItcEligible: f.ITC, RateBps: rate, RowLimit: int32(limit)} //nolint:gosec // bounded by the row cap
+	c.AfterAt, c.AfterID, c.AfterRate = instantsAfter(f.Start, after)
 	var out []query.PurchaseRegisterRow
 	err = r.readList(ctx, tid, func(q *db.Queries) error {
 		rows, err := q.ListPurchaseRegisterNotes(ctx, p)
 		if err != nil {
 			return err
 		}
-		out = make([]query.PurchaseRegisterRow, 0, len(rows))
+		cancelled, err := q.ListPurchaseRegisterNoteCancellations(ctx, c)
+		if err != nil {
+			return err
+		}
+		out = make([]query.PurchaseRegisterRow, 0, len(rows)+len(cancelled))
 		for _, v := range rows {
-			at := v.CreatedAt.Time
-			row := query.PurchaseRegisterRow{
-				Kind: query.RegisterDebitNote, ID: idStr(v.ID), Number: docnumber.Format(docnumber.KindDebitNote, v.NumberSeq),
-				SupplierID: idStr(v.SupplierID), SupplierName: v.SupplierName, GSTIN: v.SupplierGstin, SupplierState: v.SupplierState,
-				InvoiceNo: v.InvoiceNo, At: at, Date: company.BusinessDay(at), RateBps: int(v.RateBps),
-				TaxablePaise: -v.TaxablePaise, CGSTPaise: -v.CgstPaise, SGSTPaise: -v.SgstPaise, IGSTPaise: -v.IgstPaise,
-				TaxPaise: -(v.CgstPaise + v.SgstPaise + v.IgstPaise), ITCEligible: v.ItcEligible,
-			}
-			if v.ItcEligible {
-				row.ITCPaise = row.TaxPaise
-			}
+			day := pgconv.TimeFromPgDate(v.NoteDate)
+			out = append(out, noteRow(v, expiry.DayStart(day, company.BusinessDayOffsetMinutes())))
+		}
+		for _, v := range cancelled {
+			row := noteRow(db.ListPurchaseRegisterNotesRow{ID: v.ID, NumberSeq: v.NumberSeq, SupplierID: v.SupplierID, SupplierName: v.SupplierName,
+				SupplierGstin: v.SupplierGstin, SupplierState: v.SupplierState, InvoiceNo: v.InvoiceNo, ItcEligible: v.ItcEligible, RateBps: v.RateBps,
+				TaxablePaise: -v.TaxablePaise, CgstPaise: -v.CgstPaise, SgstPaise: -v.SgstPaise, IgstPaise: -v.IgstPaise,
+				ItcCgstPaise: -v.ItcCgstPaise, ItcSgstPaise: -v.ItcSgstPaise, ItcIgstPaise: -v.ItcIgstPaise}, v.CancelledAt.Time)
+			row.Kind = query.RegisterDebitNoteCancellation
 			out = append(out, row)
 		}
 		return nil
@@ -126,6 +163,19 @@ func (r *Reader) PurchaseRegisterNotes(ctx context.Context, tid tenancy.ID, f qu
 		return nil, fmt.Errorf("purchase reader: register debit notes: %w", err)
 	}
 	return out, nil
+}
+
+// noteRow is a debit note's line of the register: it takes money back, so negative.
+func noteRow(v db.ListPurchaseRegisterNotesRow, at time.Time) query.PurchaseRegisterRow {
+	return query.PurchaseRegisterRow{
+		Kind: query.RegisterDebitNote, ID: idStr(v.ID), Number: docnumber.Format(docnumber.KindDebitNote, v.NumberSeq),
+		SupplierID: idStr(v.SupplierID), SupplierName: v.SupplierName, GSTIN: v.SupplierGstin, SupplierState: v.SupplierState,
+		InvoiceNo: v.InvoiceNo, At: at, Date: company.BusinessDay(at), RateBps: int(v.RateBps),
+		TaxablePaise: -v.TaxablePaise, CGSTPaise: -v.CgstPaise, SGSTPaise: -v.SgstPaise, IGSTPaise: -v.IgstPaise,
+		TaxPaise: -(v.CgstPaise + v.SgstPaise + v.IgstPaise), ITCEligible: v.ItcEligible,
+		ITCCGSTPaise: -v.ItcCgstPaise, ITCSGSTPaise: -v.ItcSgstPaise, ITCIGSTPaise: -v.ItcIgstPaise,
+		ITCPaise: -(v.ItcCgstPaise + v.ItcSgstPaise + v.ItcIgstPaise),
+	}
 }
 
 // CountPurchaseRegister is the register's row count, each source read no further than limit.

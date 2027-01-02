@@ -452,14 +452,15 @@ type GetInvoiceByOrderHandler struct {
 	invoices InvoiceLoader
 	notes    CreditNoteLoader
 	leads    LeadSource
+	now      func() time.Time
 }
 
 // NewGetInvoiceByOrderHandler wires the handler.
-func NewGetInvoiceByOrderHandler(orders OrderLoader, invoices InvoiceLoader, notes CreditNoteLoader, leads LeadSource) GetInvoiceByOrderHandler {
+func NewGetInvoiceByOrderHandler(orders OrderLoader, invoices InvoiceLoader, notes CreditNoteLoader, leads LeadSource, opts ...Option) GetInvoiceByOrderHandler {
 	if orders == nil || invoices == nil || notes == nil || leads == nil {
 		panic("query: NewGetInvoiceByOrderHandler orders, invoices, notes and leads required")
 	}
-	return GetInvoiceByOrderHandler{orders: orders, invoices: invoices, notes: notes, leads: leads}
+	return GetInvoiceByOrderHandler{orders: orders, invoices: invoices, notes: notes, leads: leads, now: newSettings(opts).now}
 }
 
 // Handle returns the invoice read model, [ErrOrderNotFound] (no such order, or outside
@@ -475,7 +476,7 @@ func (h GetInvoiceByOrderHandler) Handle(ctx context.Context, q GetInvoiceByOrde
 		}
 		return nil, fmt.Errorf("orders get_invoice_by_order: %w", err)
 	}
-	return invoiceWithNotes(ctx, h.notes, q.TenantID, inv)
+	return invoiceWithNotes(ctx, h.notes, q.TenantID, inv, h.now())
 }
 
 func invoiceViewOf(inv *invoice.Invoice) InvoiceView {
@@ -502,7 +503,7 @@ func invoiceViewOf(inv *invoice.Invoice) InvoiceView {
 }
 
 // invoiceWithNotes is the single invoice read: the invoice as issued plus its credit notes.
-func invoiceWithNotes(ctx context.Context, notes CreditNoteLoader, tid tenancy.ID, inv *invoice.Invoice) (*InvoiceView, error) {
+func invoiceWithNotes(ctx context.Context, notes CreditNoteLoader, tid tenancy.ID, inv *invoice.Invoice, now time.Time) (*InvoiceView, error) {
 	found, err := notes.ListByInvoice(ctx, tid, inv.ID())
 	if err != nil {
 		return nil, fmt.Errorf("orders invoice credit notes: %w", err)
@@ -515,7 +516,7 @@ func invoiceWithNotes(ctx context.Context, notes CreditNoteLoader, tid tenancy.I
 	v.AmountInWords = words
 	v.CreditNotes = make([]CreditNoteView, 0, len(found))
 	for _, n := range found {
-		v.CreditNotes = append(v.CreditNotes, creditNoteView(inv.OrderID(), n))
+		v.CreditNotes = append(v.CreditNotes, creditNoteView(inv.OrderID(), n, now))
 	}
 	return &v, nil
 }

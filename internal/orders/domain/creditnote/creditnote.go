@@ -35,6 +35,7 @@ package creditnote
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -125,6 +126,7 @@ type CreditNote struct {
 	issuedAt           time.Time
 	issuedByMembership memberid.ID
 	parties            invoice.Parties
+	restock            *Restock
 }
 
 // NewInput is the ctor input.
@@ -187,7 +189,12 @@ func New(in NewInput) (*CreditNote, error) {
 	if in.IssuedByMembership == "" {
 		return nil, fmt.Errorf("%w: issued_by_membership required", ErrInvalid)
 	}
+	var restock *Restock
+	if slices.ContainsFunc(in.Credit.Lines, func(l Line) bool { return len(l.Returns) > 0 }) {
+		restock = NewRestock(in.IssuedAt)
+	}
 	return &CreditNote{
+		restock:            restock,
 		id:                 in.ID,
 		tenantID:           in.TenantID,
 		invoiceID:          in.InvoiceID,
@@ -229,6 +236,7 @@ type Snapshot struct {
 	IssuedAt            time.Time
 	IssuedByMembership  memberid.ID
 	Parties             invoice.Parties
+	Restock             *Restock
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating.
@@ -245,6 +253,7 @@ func UnmarshalFromDB(s Snapshot) *CreditNote {
 		issuedAt:           s.IssuedAt,
 		issuedByMembership: s.IssuedByMembership,
 		parties:            s.Parties,
+		restock:            s.Restock,
 	}
 }
 
@@ -270,6 +279,9 @@ func (c *CreditNote) Kind() invoicenumber.Kind { return c.kind }
 
 // Parties are the company and the customer of a note against an opening bill; zero for a note against an invoice.
 func (c *CreditNote) Parties() invoice.Parties { return c.parties }
+
+// Restock is the return of goods this note waits on, nil when it takes nothing back.
+func (c *CreditNote) Restock() *Restock { return c.restock }
 
 // Reason returns the operator-supplied reason.
 func (c *CreditNote) Reason() string { return c.reason }

@@ -47,6 +47,7 @@ func TestNew_Refusals(t *testing.T) {
 		"no dates":                   func(l *goodsreceipt.LineInput) { l.MfgDate, l.ExpiryDate = time.Time{}, time.Time{} },
 		"nothing received":           func(l *goodsreceipt.LineInput) { l.ReceivedQty, l.FreeQty, l.RejectedQty = 0, 0, 0 },
 		"negative rejected quantity": func(l *goodsreceipt.LineInput) { l.RejectedQty = -1 },
+		"paid units without a rate":  func(l *goodsreceipt.LineInput) { l.RatePaise = 0 },
 	} {
 		l := medicine()
 		mutate(&l)
@@ -65,6 +66,15 @@ func TestNew_AgainstAnOrderNamesTheOrderLine(t *testing.T) {
 	require.ErrorIs(t, err, goodsreceipt.ErrInvalid)
 	in.Lines[0].POLineNo = 1
 	_, err = goodsreceipt.New(in)
+	require.NoError(t, err)
+}
+
+// free and rejected units are not paid for, so a line with no paid unit needs no rate
+func TestNew_AFreeOnlyLineNeedsNoRate(t *testing.T) {
+	t.Parallel()
+	l := medicine()
+	l.ReceivedQty, l.RatePaise = 0, 0
+	_, err := goodsreceipt.New(input(l))
 	require.NoError(t, err)
 }
 

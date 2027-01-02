@@ -139,6 +139,7 @@ func TestNew_BoundsQuantityAndRate(t *testing.T) {
 		"a retired slab (12%)":    {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100, GSTRateBps: 1200, TaxPaise: 12},
 		"quantity over the bound": {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 10_000_001, RatePaise: 1},
 		"free over the bound":     {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, FreeQty: 10_000_001, RatePaise: 1},
+		"no rate":                 {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1},
 		"rate over the bound":     {Kind: purchaseorder.LineProduct, ItemID: ids.NewV7().String(), OrderedQty: 1, RatePaise: 100_000_001},
 	} {
 		_, err := purchaseorder.New(purchaseorder.NewInput{ID: purchaseorder.ID(ids.NewV7().String()), TenantID: tenancy.ID(ids.NewV7().String()),

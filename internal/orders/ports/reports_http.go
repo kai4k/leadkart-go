@@ -165,7 +165,12 @@ func salesRegisterReport(log *slog.Logger, a app.Application) tablehttp.Report[q
 			page, err := a.Queries.SalesRegister.Handle(ctx, q.SalesRegisterQuery)
 			return page.Items, err
 		},
-		Ref: func(v row) *tablehttp.Ref { return &tablehttp.Ref{Kind: "order", ID: v.OrderID} },
+		Ref: func(v row) *tablehttp.Ref {
+			if v.OrderID == "" {
+				return nil // a note against an opening bill has no order
+			}
+			return &tablehttp.Ref{Kind: "order", ID: v.OrderID}
+		},
 		Fail: func(w http.ResponseWriter, r *http.Request, err error) {
 			var refusal *tablehttp.Refusal
 			if errors.As(exportRefusal(err), &refusal) {

@@ -440,7 +440,7 @@ func (r DebitNoteReader) ListPage(ctx context.Context, tenantID tenancy.ID, supp
 				bill = idStr(x.BillID)
 			}
 			out = append(out, query.DebitNoteRow{ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
-				BillID: bill, Reason: x.Reason, SupplierCreditRef: x.SupplierCreditRef, AmountPaise: x.AmountPaise, CreatedAt: pgconv.TimeFromPg(x.CreatedAt),
+				BillID: bill, Reason: x.Reason, SupplierCreditRef: x.SupplierCreditRef, AmountPaise: x.AmountPaise, NoteDate: pgconv.TimeFromPgDate(x.NoteDate), CreatedAt: pgconv.TimeFromPg(x.CreatedAt),
 				Status: x.Status, FailedAt: pgconv.TimeFromPg(x.FailedAt), RequestedAt: pgconv.TimeFromPg(x.RequestedAt),
 				Failure: debitnote.Failure{Code: debitnote.FailureCode(x.FailureCode), BatchID: x.FailureBatchID}})
 		}

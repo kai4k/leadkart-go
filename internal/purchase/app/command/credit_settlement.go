@@ -237,8 +237,7 @@ func (s creditSettlement) settleOpening(ctx context.Context, tid tenancy.ID, app
 // [creditSettlement.apply] of each bill under its row lock):
 //
 //   - a bill held for review or owing nothing: target_id, [creditapplication.ErrTargetNotOpen] (a held bill answers
-//     this, never bill.ErrNeedsReview: bill.ApplyDebit does not look at the review, so the hold is checked here for
-//     every source);
+//     this, never bill.ErrNeedsReview, so every source gets the same refusal);
 //   - applied before the bill's date: target_id, [creditapplication.ErrAppliedBeforeDocument];
 //   - more than it owes: amount_paise, [creditapplication.ErrExceedsOutstanding] wrapping bill.ErrExceedsOutstanding
 //     ([bill.Balance.CheckTake]).

@@ -65,6 +65,7 @@ import (
 //	GET  invoices/{invoiceId}                 read one invoice (invoices.read)
 //	GET  orders/{orderId}/payments           list payments (orders.read)
 //	POST orders/{orderId}/payments           record payment (payments.record)
+//	POST credit-notes/{creditNoteId}/restocks/retry  asks Inventory again to receive a note's goods (orders.manage)
 //	POST orders/{orderId}/credit-notes       operator credit note / return (orders.manage)
 //	POST quotations/{quotationId}/discount-approvals ask for the tip's discount (quotations.manage)
 //	POST orders/{orderId}/write-offs         write off, or ask for it  (write_offs.manage)
@@ -77,7 +78,7 @@ import (
 //	GET  receivables                        what customers owe (payments.read)
 //	GET  receivables/{invoiceId}             one receivable + reminder log (payments.read)
 //	GET  opening-receivables/{openingReceivableId}           one opening receivable (payments.read)
-//	POST opening-receivables/{openingReceivableId}/credit-notes  a return against an opening bill (orders.manage)
+//	POST opening-receivables/{openingReceivableId}/credit-notes  a return against an opening bill (write_offs.approve)
 //	PATCH opening-receivables/{openingReceivableId}          fill a bill's missing number once (customers.import)
 //	POST opening-receivables/{openingReceivableId}/cancellations  cancel a wrong entry (customers.import)
 //	POST invoices/{invoiceId}/due-date-changes  move a due date (credit.manage)
@@ -141,6 +142,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/cancel", orderManage(handleCancelOrder(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/cancellations/retry", orderManage(handleRetryOrderCancellation(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/stock-releases/retry", orderManage(handleRetryStockRelease(log, a)))
+	mux.Handle("POST /api/v1/orders/credit-notes/{creditNoteId}/restocks/retry", orderManage(handleRetryRestock(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/stock-reservations", orderManage(handleRetryReservation(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/complete", orderManage(handleCompleteOrder(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/invoice", invoiceRead(handleGetInvoice(log, a)))
@@ -189,12 +191,14 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/receivables", paymentRead(handleListReceivables(log, a)))
 	mux.Handle("GET /api/v1/orders/receivables/{invoiceId}", paymentRead(handleGetReceivable(log, a)))
 	// opening receivables (workbook importer): what a customer owed at the cut-over
+	// its value and rate are typed from the old books, so it takes the authority that approves forgiving money
+	writeOffsApprove := authn.RequirePermission(verifier, stampValidator, p.WriteOffs.Approve)
 	mux.Handle("GET /api/v1/orders/opening-receivables/{openingReceivableId}", paymentRead(handleGetOpeningReceivable(log, a)))
 	// a bill imported without its number is completed once, by who may import the customers' open bills
 	customersImport := authn.RequirePermission(verifier, stampValidator, p.Customers.Import)
 	mux.Handle("PATCH /api/v1/orders/opening-receivables/{openingReceivableId}", customersImport(handleFillOpeningReceivable(log, a)))
 	mux.Handle("POST /api/v1/orders/opening-receivables/{openingReceivableId}/cancellations", customersImport(handleCancelOpeningReceivable(log, a)))
-	mux.Handle("POST /api/v1/orders/opening-receivables/{openingReceivableId}/credit-notes", orderManage(handleMintOpeningCreditNote(log, a)))
+	mux.Handle("POST /api/v1/orders/opening-receivables/{openingReceivableId}/credit-notes", writeOffsApprove(handleMintOpeningCreditNote(log, a)))
 	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/due-date-changes", creditManage(handleChangeDueDate(log, a)))
 	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/reminders", paymentRecord(handleLogReminder(log, a)))
 	// customer accounts: credit terms, limit and hold of one customer; the credit gate reads them at confirm
@@ -708,6 +712,8 @@ func mapInvoiceOrder(w http.ResponseWriter, log *slog.Logger, r *http.Request, e
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvoiceConflict, "")
 	case errors.Is(err, order.ErrNotPacked):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderNotPacked, "the order is not packed: it was sent back to quotation or cancelled; pack it again to invoice it")
+	case errors.Is(err, quotation.ErrTaxBasisChanged):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeTaxBasisChanged, "the company's or the customer's GST state changed since the quotation was approved: put the state back, or cancel the order and quote again")
 	case errors.Is(err, order.ErrStockExpired):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeStockExpired, "the order holds stock that is blocked or too close to its expiry to sell; pick another batch, or cancel the order")
 	case errors.Is(err, order.ErrInvalidTransition):

@@ -164,6 +164,14 @@ module answers from its ledger and nothing moves twice.
   AND s.order_id = o.id);`
 - **If it stays stuck:** check the worker and the dead letters of Orders' cancel-compensation handler.
 
+#### `orders.restock`
+
+- **The person sees:** a credit note whose returned goods Inventory has not received past 5 minutes, with **Try again**.
+- **Action:** **Try again** (`POST /v1/orders/credit-notes/{creditNoteId}/restocks/retry`).
+- **Check:** `SELECT credit_note_id, tenant_id, requested_at FROM orders.credit_note_restocks WHERE restocked_at IS NULL
+  AND requested_at < now() - interval '5 minutes';`
+- **If it stays stuck:** Inventory is not answering: check the worker and the dead letters of its credit-note handler.
+
 #### `orders.stock_release`
 
 - **The person sees:** an order whose stock release Inventory has not answered past 5 minutes, with **Try again**.

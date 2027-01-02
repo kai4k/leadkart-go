@@ -1449,6 +1449,14 @@ type OrdersCreditNote struct {
 	Buyer               json.RawMessage
 }
 
+// no-author: written with its credit note, which carries the author, then moved only by Inventory's answer. Tenant-scoped, FORCE RLS: the goods are asked of Inventory at requested_at and received at restocked_at.
+type OrdersCreditNoteRestock struct {
+	TenantID     string
+	CreditNoteID string
+	RequestedAt  pgtype.Timestamptz
+	RestockedAt  pgtype.Timestamptz
+}
+
 // Credit terms, limit and hold per customer lead. NULL = the company default; no row = all defaults.
 type OrdersCustomerAccount struct {
 	TenantID              string
@@ -2420,6 +2428,7 @@ type PurchaseBill struct {
 	ChargesExemptPaise             int64
 	TcsPaise                       int64
 	Supplier                       json.RawMessage
+	RevisedByMembershipIds         []string
 }
 
 // The receipts each bill covers, written with the bill (never changed). Serves a receipt's bills by primary key. Tenant-scoped, FORCE RLS.
@@ -2467,16 +2476,23 @@ type PurchaseDebitNote struct {
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID string
 	// pending (Inventory has not answered) | issued | failed; saga of design X4E §4.
-	Status         string
-	FailureCode    string
-	FailureBatchID string
-	FailedAt       pgtype.Timestamptz
-	RequestedAt    pgtype.Timestamptz
-	UnappliedPaise int64
-	RoundOffPaise  int64
-	OverBillPaise  int64
-	Seller         json.RawMessage
-	Supplier       json.RawMessage
+	Status                  string
+	FailureCode             string
+	FailureBatchID          string
+	FailedAt                pgtype.Timestamptz
+	RequestedAt             pgtype.Timestamptz
+	UnappliedPaise          int64
+	RoundOffPaise           int64
+	OverBillPaise           int64
+	Seller                  json.RawMessage
+	Supplier                json.RawMessage
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            string
+	CancelledByMembershipID pgtype.UUID
+	NoteDate                pgtype.Date
+	ReasonText              string
+	SupplierCreditDate      pgtype.Date
+	SupplierCreditPaise     *int64
 }
 
 type PurchaseDocumentCounter struct {
@@ -2548,22 +2564,25 @@ type PurchaseItemLastPurchase struct {
 }
 
 type PurchaseJobworkChallan struct {
-	ID                    string
-	TenantID              string
-	NumberSeq             int64
-	JobWorkerID           string
-	ChallanDate           pgtype.Date
-	Purpose               string
-	State                 string
-	Lines                 json.RawMessage
-	Receipts              json.RawMessage
-	TotalValuePaise       int64
-	Version               int64
-	CreatedAt             pgtype.Timestamptz
-	UpdatedAt             pgtype.Timestamptz
-	CreatedByMembershipID string
-	Seller                json.RawMessage
-	JobWorker             json.RawMessage
+	ID                      string
+	TenantID                string
+	NumberSeq               int64
+	JobWorkerID             string
+	ChallanDate             pgtype.Date
+	Purpose                 string
+	State                   string
+	Lines                   json.RawMessage
+	Receipts                json.RawMessage
+	TotalValuePaise         int64
+	Version                 int64
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+	CreatedByMembershipID   string
+	Seller                  json.RawMessage
+	JobWorker               json.RawMessage
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            string
+	CancelledByMembershipID pgtype.UUID
 }
 
 type PurchaseMaterial struct {

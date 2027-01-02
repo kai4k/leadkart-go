@@ -170,6 +170,19 @@ func TestComponent_QuotationBecomesADeliveredAndPaidOrder(t *testing.T) {
 		!bytes.Contains(answer, []byte("(a) Outward taxable supplies")) {
 		t.Errorf("GSTR-3B: %d %s", got, answer)
 	}
+	for path, query := range map[string]string{"gstr-1-returns": "&section=b2cs&sort=taxable:desc", "gstr-3b-returns": "&sort=taxable:desc"} {
+		var sorted struct {
+			Sort struct {
+				Key string `json:"key"`
+			} `json:"sort"`
+		}
+		s.call(t, owner, http.MethodGet, "/api/v1/orders/reports/"+path+month+query, nil, http.StatusOK, &sorted)
+		if sorted.Sort.Key != "taxable" {
+			t.Errorf("%s sorted by taxable answers sort %q", path, sorted.Sort.Key)
+		}
+	}
+	// a column another section has
+	s.call(t, owner, http.MethodGet, "/api/v1/orders/reports/gstr-1-returns"+month+"&section=b2cs&sort=hsn:asc", nil, http.StatusBadRequest, nil)
 }
 
 func TestComponent_DiscountBeyondTheSellersLimitIsApprovedByTheOwner(t *testing.T) {
