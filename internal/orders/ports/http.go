@@ -108,6 +108,7 @@ import (
 //	POST, GET price-lists; GET, PATCH price-lists/{id}; PUT price-lists/{id}/items;
 //	POST price-lists/{id}/{activations,withdrawals}
 //	                                         PTR, PTS and party price lists (price_lists.read/.write)
+//	GET  applicable-rates                    the list rates a customer's quotation takes today (quotations.read)
 //	POST cheques/{id}/{deposits,clearances,bounces,representations,returns,notices,settlements}
 //	                                         move a cheque through the bank (cheques.reconcile)
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator, exporter *tablehttp.Exporter, requests tablehttp.Requester) {
@@ -119,6 +120,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	quoteManage := authn.RequirePermission(verifier, stampValidator, p.Quotations.Manage)
 	orderRead := authn.RequirePermission(verifier, stampValidator, p.Orders.Read)
 	orderManage := authn.RequirePermission(verifier, stampValidator, p.Orders.Manage)
+	// the warehouse packs without the right to edit or approve orders
+	orderPack := authn.RequireAnyPermission(verifier, stampValidator, p.Orders.Manage, p.Orders.Pack)
 	invoiceRead := authn.RequirePermission(verifier, stampValidator, p.Invoices.Read)
 	paymentRecord := authn.RequirePermission(verifier, stampValidator, p.Payments.Record)
 
@@ -138,6 +141,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/schemes", schemeManage(handleCreateScheme(log, a)))
 	mux.Handle("GET /api/v1/orders/schemes", quoteRead(handleListSchemes(log, a)))
 	mux.Handle("GET /api/v1/orders/applicable-schemes", quoteRead(handleApplicableSchemes(log, a)))
+	mux.Handle("GET /api/v1/orders/applicable-rates", quoteRead(handleApplicableRates(log, a)))
 	mux.Handle("GET /api/v1/orders/schemes/{schemeId}", quoteRead(handleGetScheme(log, a)))
 	mux.Handle("PATCH /api/v1/orders/schemes/{schemeId}", schemeManage(handleUpdateScheme(log, a)))
 	mux.Handle("POST /api/v1/orders/schemes/{schemeId}/activations", schemeManage(handleSetSchemeActive(log, a, true)))
@@ -154,7 +158,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/orders", orderRead(handleListOrders(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}", orderRead(handleGetOrder(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/confirm", orderManage(handleConfirmOrder(log, a)))
-	mux.Handle("POST /api/v1/orders/orders/{orderId}/pack", orderManage(handlePackOrder(log, a)))
+	mux.Handle("POST /api/v1/orders/orders/{orderId}/pack", orderPack(handlePackOrder(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/invoice", orderManage(handleInvoiceOrder(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/cancel", orderManage(handleCancelOrder(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/cancellations/retry", orderManage(handleRetryOrderCancellation(log, a)))

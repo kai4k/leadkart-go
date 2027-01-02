@@ -107,11 +107,12 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		stockRead(handleListBatchesForProduct(log, a)))
 	mux.Handle("GET /api/v1/inventory/products/{productId}/fefo-batches",
 		stockRead(handleFefoBatches(log, a)))
-	// The packer manages orders and need not hold a stock permission.
+	// The packer manages or only packs orders and need not hold a stock permission.
 	picking := authn.RequireAnyPermission(verifier, stampValidator,
 		permission.IdentityPermissions.Inventory.Stock.Read,
 		permission.IdentityPermissions.Inventory.Stock.Manage,
-		permission.IdentityPermissions.Orders.Orders.Manage)
+		permission.IdentityPermissions.Orders.Orders.Manage,
+		permission.IdentityPermissions.Orders.Orders.Pack)
 	mux.Handle("GET /api/v1/inventory/orders/{orderId}/picking-lines",
 		picking(handlePickingList(log, a)))
 	mux.Handle("GET /api/v1/inventory/batches",

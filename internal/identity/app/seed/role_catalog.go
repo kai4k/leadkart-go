@@ -294,7 +294,7 @@ func DefaultRoleCatalog() []RoleSpec {
 			Name:           role.SystemRoles.Tenant.DispatchManager,
 			HierarchyLevel: role.HierarchyLevelManager,
 			Permissions: slices.Concat(tasksTeam, dispatchOps, directory, approver,
-				[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Inventory.Stock.Read}, purchaseGodown, exportsDispatch, reportsStockFull, reportsDispatchFull),
+				[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Orders.Orders.Pack, p.Inventory.Catalog.Read, p.Inventory.Stock.Read}, purchaseGodown, exportsDispatch, reportsStockFull, reportsDispatchFull),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.HrManager,
@@ -336,7 +336,7 @@ func DefaultRoleCatalog() []RoleSpec {
 			Name:           role.SystemRoles.Tenant.DispatchExecutive,
 			HierarchyLevel: role.HierarchyLevelDefault,
 			// the dispatch team packs and ships every order of the company
-			Permissions: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}, purchaseGodown),
+			Permissions: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Orders.Orders.Pack, p.Inventory.Catalog.Read}, purchaseGodown),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.HrExecutive,

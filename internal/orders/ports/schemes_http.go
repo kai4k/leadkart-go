@@ -107,6 +107,15 @@ type applicableSchemesResponse struct {
 	Items []applicableProductDto `json:"items"`
 }
 
+type applicableRateDto struct {
+	ProductID string `json:"product_id"`
+	RatePaise int64  `json:"rate_paise"`
+}
+
+type applicableRatesResponse struct {
+	Items []applicableRateDto `json:"items"`
+}
+
 func schemeDay(t time.Time) string {
 	if t.IsZero() {
 		return ""
@@ -427,14 +436,9 @@ func handleApplicableSchemes(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCustomerLead, "customer_lead_id must be a UUID")
 			return
 		}
-		var productIDs []string
-		for raw := range strings.SplitSeq(q.Get("product_ids"), ",") {
-			id, ok := authn.CanonicalID(raw)
-			if !ok || len(productIDs) == maxApplicableProducts {
-				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeValidation, "product_ids must be 1 to 100 comma-separated UUIDs")
-				return
-			}
-			productIDs = append(productIDs, id)
+		productIDs, ok := parseProductIDs(w, q.Get("product_ids"))
+		if !ok {
+			return
 		}
 		on, ok := parseSchemeDay(w, "on", q.Get("on"))
 		if !ok {
@@ -468,6 +472,56 @@ func handleApplicableSchemes(log *slog.Logger, a app.Application) http.Handler {
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
+}
+
+func handleApplicableRates(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, tenantID, ok := actorTenant(w, r)
+		if !ok {
+			return
+		}
+		q := r.URL.Query()
+		customerID, ok := authn.CanonicalID(q.Get("customer_lead_id"))
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCustomerLead, "customer_lead_id must be a UUID")
+			return
+		}
+		productIDs, ok := parseProductIDs(w, q.Get("product_ids"))
+		if !ok {
+			return
+		}
+		scope, err := quotationScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "applicable rates: resolve scope", err)
+			return
+		}
+		rates, err := a.Queries.ApplicableRates.Handle(r.Context(), query.ApplicableRatesQuery{TenantID: tenantID, Scope: scope, CustomerLeadID: customerID, ProductIDs: productIDs})
+		if err != nil {
+			internal(w, log, r, "applicable rates", err)
+			return
+		}
+		out := applicableRatesResponse{Items: []applicableRateDto{}}
+		for _, productID := range productIDs {
+			if rate, ok := rates[productID]; ok {
+				out.Items = append(out.Items, applicableRateDto{ProductID: productID, RatePaise: rate})
+			}
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, out)
+	})
+}
+
+// parseProductIDs reads the comma-separated product_ids parameter, answering the 400 itself.
+func parseProductIDs(w http.ResponseWriter, list string) ([]string, bool) {
+	var out []string
+	for raw := range strings.SplitSeq(list, ",") {
+		id, ok := authn.CanonicalID(raw)
+		if !ok || len(out) == maxApplicableProducts {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeValidation, "product_ids must be 1 to 100 comma-separated UUIDs")
+			return nil, false
+		}
+		out = append(out, id)
+	}
+	return out, true
 }
 
 // writeSchemeRefusal answers a quotation line's refused scheme on its own field.
