@@ -60,7 +60,18 @@ func (r *LeadContactRepository) Add(ctx context.Context, c *contactperson.Contac
 		return err
 	}
 	return runInTx(ctx, r.tx, s.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-		return r.q.WithTx(tx).InsertLeadContact(ctx, db.InsertLeadContactParams{
+		q := r.q.WithTx(tx)
+		if err := q.LockCrmLeadForContacts(ctx, db.LockCrmLeadForContactsParams{TenantID: ids[1], ID: ids[2]}); err != nil {
+			return fmt.Errorf("crm: lock lead: %w", err)
+		}
+		n, err := q.CountLeadContacts(ctx, db.CountLeadContactsParams{TenantID: ids[1], LeadID: ids[2]})
+		if err != nil {
+			return fmt.Errorf("crm: count contacts: %w", err)
+		}
+		if n >= contactperson.MaxPerLead {
+			return contactperson.ErrTooMany
+		}
+		return q.InsertLeadContact(ctx, db.InsertLeadContactParams{
 			ID: ids[0], TenantID: ids[1], LeadID: ids[2], Name: s.Details.Name, Role: s.Details.Role,
 			PhoneE164: s.Details.PhoneE164, Email: s.Details.Email, Active: s.Active,
 			CreatedAt: pgconv.PgRequiredTimestamp(s.CreatedAt), UpdatedAt: pgconv.PgRequiredTimestamp(s.UpdatedAt),

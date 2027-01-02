@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/authn"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -56,8 +57,9 @@ type employeeDocumentResponse struct {
 }
 
 type employeeDocumentsResponse struct {
-	Items   []employeeDocumentResponse `json:"items"`
-	HasMore bool                       `json:"has_more"`
+	Items      []employeeDocumentResponse `json:"items"`
+	HasMore    bool                       `json:"has_more"`
+	NextCursor string                     `json:"next_cursor,omitempty"`
 }
 
 type addEmployeeDocumentRequest struct {
@@ -119,7 +121,12 @@ func handleListEmployeeDocuments(log *slog.Logger, docs app.EmployeeDocuments) h
 				return
 			}
 		}
-		page, found, err := docs.Queries.List(r.Context(), tid, query.AuthorityFrom(r.Context()), member, archived)
+		after, err := pagination.Decode(r.URL.Query().Get("cursor"), pagination.BindTenant(pagination.ListIdentityEmployeeDocuments, tid))
+		if err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "cursor failed to decode; retry without it to fetch first page")
+			return
+		}
+		page, found, err := docs.Queries.List(r.Context(), tid, query.AuthorityFrom(r.Context()), member, archived, after)
 		if err != nil {
 			writeEmployeeDocumentError(w, log, r, err)
 			return
@@ -128,7 +135,7 @@ func handleListEmployeeDocuments(log *slog.Logger, docs app.EmployeeDocuments) h
 			writeEmployeeDocumentError(w, log, r, command.ErrUserNotFound)
 			return
 		}
-		out := employeeDocumentsResponse{Items: make([]employeeDocumentResponse, len(page.Items)), HasMore: page.HasMore}
+		out := employeeDocumentsResponse{Items: make([]employeeDocumentResponse, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
 		for i, v := range page.Items {
 			out.Items[i] = toEmployeeDocumentResponse(v)
 		}

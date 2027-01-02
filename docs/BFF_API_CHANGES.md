@@ -2830,3 +2830,7 @@ All under `/api/v1/people`; see `api/openapi.yaml` for bodies.
 
 - `GET /api/v1/orders/reports/gstr-1-returns`, `gstr-3b-returns` and `GET /api/v1/purchase/reports/itc-summaries` take `sort=<key>:<asc|desc>`, echoed as `sort`; every column answers `sortable: true`. A column the shown table does not have is 400 `invalid_sort`. The GSTR exports ignore `sort`.
 - The ITC summary export file is named like the other reports' files.
+
+## A purchase order edit names the version it was typed over (PBI-97)
+
+- `PATCH /api/v1/purchase/orders/{orderId}` requires `expected_version` (the order's `version` as read): 400 without it, 409 `order_changed` if the order was edited since. The web must send it before this ships.

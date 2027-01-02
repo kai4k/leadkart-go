@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -136,14 +137,22 @@ func (r *EmployeeDocumentRepository) UpdateByID(ctx context.Context, tenantID te
 }
 
 // ListByMember answers the active or archived documents, newest first.
-func (r *EmployeeDocumentRepository) ListByMember(ctx context.Context, tenantID tenancy.ID, member memberid.ID, archived bool, limit int) ([]*employeedocument.Document, error) {
+func (r *EmployeeDocumentRepository) ListByMember(ctx context.Context, tenantID tenancy.ID, member memberid.ID, archived bool, beforeAt time.Time, afterID employeedocument.ID, limit int) ([]*employeedocument.Document, error) {
 	memberUUID, err := pgconv.ParseUUID("membership_id", member.String())
 	if err != nil {
 		return nil, err
 	}
+	params := db.ListEmployeeDocumentsParams{MembershipID: memberUUID, Archived: archived, RowLimit: int32(limit)} //nolint:gosec // G115: a page size, at most 201.
+	if !beforeAt.IsZero() {
+		params.BeforeAt = pgconv.PgRequiredTimestamp(beforeAt)
+		if params.AfterID, err = pgconv.ParseUUID("document_id", string(afterID)); err != nil {
+			return nil, err
+		}
+	}
 	var out []*employeedocument.Document
 	err = r.runInTx(ctx, tenantID, func(ctx context.Context, _ pgx.Tx, q *db.Queries, tenant pgtype.UUID) error {
-		rows, err := q.ListEmployeeDocuments(ctx, db.ListEmployeeDocumentsParams{TenantID: tenant, MembershipID: memberUUID, Archived: archived, RowLimit: int32(limit)}) //nolint:gosec // G115: a page size, at most 201.
+		params.TenantID = tenant
+		rows, err := q.ListEmployeeDocuments(ctx, params)
 		if err != nil {
 			return fmt.Errorf("employee document repo: list: %w", err)
 		}

@@ -1,9 +1,11 @@
 package adapters
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -27,7 +29,7 @@ func (r *CrmLeadRepository) runInTx(ctx context.Context, tenantID tenancy.ID, fn
 
 // ListIDsByPendingOwners satisfies [crmlead.OwnerWaits] (ListCrmLeadIDsByPendingOwners, on the two partial
 // indexes).
-func (r *CrmLeadRepository) ListIDsByPendingOwners(ctx context.Context, tenantID tenancy.ID, keys crmlead.OwnerKeySet, limit int) ([]crmlead.ID, error) {
+func (r *CrmLeadRepository) ListIDsByPendingOwners(ctx context.Context, tenantID tenancy.ID, keys crmlead.OwnerKeySet, after crmlead.ID, limit int) ([]crmlead.ID, error) {
 	if keys.IsEmpty() || limit <= 0 {
 		return nil, nil
 	}
@@ -35,10 +37,15 @@ func (r *CrmLeadRepository) ListIDsByPendingOwners(ctx context.Context, tenantID
 	if err != nil {
 		return nil, fmt.Errorf("crm lead repo: %w", err)
 	}
+	// the nil uuid sorts first
+	afterID, err := pgconv.ParseUUID("after lead id", cmp.Or(after.String(), uuid.Nil.String()))
+	if err != nil {
+		return nil, fmt.Errorf("crm lead repo: %w", err)
+	}
 	var out []crmlead.ID
 	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		ids, err := r.q.WithTx(tx).ListCrmLeadIDsByPendingOwners(ctx, db.ListCrmLeadIDsByPendingOwnersParams{
-			TenantID: tid, Mobiles: notNilStrings(keys.Mobiles), Emails: notNilStrings(keys.Emails), RowLimit: int32(min(limit, 1<<30)), //nolint:gosec // clamped below 2^30
+			TenantID: tid, Mobiles: notNilStrings(keys.Mobiles), Emails: notNilStrings(keys.Emails), AfterID: afterID, RowLimit: int32(min(limit, 1<<30)), //nolint:gosec // clamped below 2^30
 		})
 		if err != nil {
 			return fmt.Errorf("crm lead repo: ids by pending owners: %w", err)

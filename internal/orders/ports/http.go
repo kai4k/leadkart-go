@@ -392,7 +392,7 @@ func creditLineRequests(w http.ResponseWriter, in []MintCreditNoteLineRequest) (
 			if !ok {
 				return nil, false
 			}
-			returns[j] = creditnote.Return{BatchID: batchID, Qty: ret.Qty, Condition: creditnote.Condition(ret.Condition)}
+			returns[j] = creditnote.Return{BatchID: batchID, Qty: ret.Qty, Condition: creditnote.Condition(ret.Condition), Free: ret.Free}
 		}
 		lines[i] = creditnote.LineRequest{Line: l.Line, TaxablePaise: l.TaxableValuePaise, Returns: returns}
 	}

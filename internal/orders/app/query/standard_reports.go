@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/drugschedule"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
@@ -25,6 +27,7 @@ type StandardReportQuery struct {
 	Period               ReportPeriod
 	Scope                leadscope.Scope
 	CustomerID, SellerID string // "" = any
+	scheduledOnly        bool   // set by the drug register: only invoices with a scheduled line
 }
 
 // StandardReportFilter is what each report statement binds. From and To are business days, inclusive.
@@ -34,6 +37,7 @@ type StandardReportFilter struct {
 	LeadIDs              []string
 	CustomerID, SellerID string
 	Limit                int
+	ScheduledOnly        bool // only invoices with a line that carries a drug schedule
 }
 
 // ReportSaleDoc is one invoice, or one credit or cancellation note with its invoice's lines.
@@ -89,14 +93,6 @@ type ChequeBounceRow struct {
 	Section138                                                   bool
 }
 
-// ProductFact is what the inventory knows about a product.
-type ProductFact struct{ DrugSchedule string }
-
-// ProductFactsReader asks the inventory about products; an unknown id is absent from the answer.
-type ProductFactsReader interface {
-	ProductFacts(ctx context.Context, tid tenancy.ID, productIDs []string) (map[string]ProductFact, error)
-}
-
 // StandardReportReader reads the report sources, oldest first.
 type StandardReportReader interface {
 	ReportInvoices(ctx context.Context, tid tenancy.ID, f StandardReportFilter) ([]ReportSaleDoc, error)
@@ -113,15 +109,14 @@ type StandardReports struct {
 	leads     LeadSource
 	names     MemberNameReader
 	customers customerNames
-	products  ProductFactsReader
 }
 
 // NewStandardReports wires the handler.
-func NewStandardReports(reader StandardReportReader, leads LeadSource, names MemberNameReader, dir LeadDirectory, products ProductFactsReader) StandardReports {
-	if reader == nil || leads == nil || names == nil || dir == nil || products == nil {
+func NewStandardReports(reader StandardReportReader, leads LeadSource, names MemberNameReader, dir LeadDirectory) StandardReports {
+	if reader == nil || leads == nil || names == nil || dir == nil {
 		panic("query: NewStandardReports dependencies required")
 	}
-	return StandardReports{reader: reader, leads: leads, names: names, customers: customerNames{dir: dir}, products: products}
+	return StandardReports{reader: reader, leads: leads, names: names, customers: customerNames{dir: dir}}
 }
 
 // filter applies the scope; empty says the scope sees nothing.
@@ -135,7 +130,7 @@ func (h StandardReports) filter(ctx context.Context, q StandardReportQuery, limi
 	}
 	return StandardReportFilter{
 		Start: q.Period.Start, End: q.Period.End, From: q.Period.Period.From, To: q.Period.Period.To,
-		RestrictLeads: restricted, LeadIDs: ids, CustomerID: q.CustomerID, SellerID: q.SellerID, Limit: limit,
+		RestrictLeads: restricted, LeadIDs: ids, CustomerID: q.CustomerID, SellerID: q.SellerID, Limit: limit, ScheduledOnly: q.scheduledOnly,
 	}, restricted && len(ids) == 0, nil
 }
 
@@ -220,9 +215,10 @@ func (h StandardReports) SaleBatches(ctx context.Context, q StandardReportQuery,
 	return rows, h.completeSales(ctx, q.TenantID, rows)
 }
 
-// ScheduledDrugSales is the Rule 65 register: the batches supplied of products that carry a drug schedule.
+// ScheduledDrugSales is the Rule 65 register: the batches supplied on lines sold under a prescription
+// schedule. The line carries the schedule of the day it was sold.
 func (h StandardReports) ScheduledDrugSales(ctx context.Context, q StandardReportQuery, limit int) ([]SaleRow, error) {
-	// shortcut: every invoice of the period is read before the schedule is known, filter in SQL once invoice lines carry it
+	q.scheduledOnly = true
 	docs, err := h.saleDocs(ctx, q, limit, false)
 	if err != nil {
 		return nil, err
@@ -231,26 +227,17 @@ func (h StandardReports) ScheduledDrugSales(ctx context.Context, q StandardRepor
 	if len(docs) >= limit {
 		return nil, ErrReportTooLarge
 	}
-	rows := batchRows(docs, q.Period.OffsetMinutes)
-	ids := make([]string, 0, len(rows))
-	for _, r := range rows {
-		ids = append(ids, r.ProductID)
+	rows := slices.DeleteFunc(batchRows(docs, q.Period.OffsetMinutes), func(r SaleRow) bool { return r.DrugSchedule == "" })
+	rows = rows[:min(len(rows), limit)]
+	return rows, h.completeSales(ctx, q.TenantID, rows)
+}
+
+// scheduleMark is how the register prints a line's schedule: "H", "H1", "X" or "C", "" for none.
+func scheduleMark(s drugschedule.Schedule) string {
+	if !s.RequiresPrescription() {
+		return ""
 	}
-	slices.Sort(ids)
-	// the schedule is the product's current one; the maker is the one the batch was sold with
-	facts, err := h.products.ProductFacts(ctx, q.TenantID, slices.Compact(ids))
-	if err != nil {
-		return nil, fmt.Errorf("standard report: product facts: %w", err)
-	}
-	kept := rows[:0]
-	for _, r := range rows {
-		if f := facts[r.ProductID]; f.DrugSchedule != "" {
-			r.DrugSchedule = f.DrugSchedule
-			kept = append(kept, r)
-		}
-	}
-	kept = kept[:min(len(kept), limit)]
-	return kept, h.completeSales(ctx, q.TenantID, kept)
+	return strings.ToUpper(strings.TrimPrefix(string(s), "schedule_"))
 }
 
 func batchRows(docs []*ReportSaleDoc, offset int) []SaleRow {
@@ -260,7 +247,7 @@ func batchRows(docs []*ReportSaleDoc, offset int) []SaleRow {
 		row := func(it quotation.LineItem, b quotation.LineBatch) SaleRow {
 			return SaleRow{Doc: d, Day: day, ProductID: it.ProductID, SKU: it.SKU, Product: it.Description, HSN: it.HSN,
 				BatchID: b.BatchID, BatchNumber: b.BatchNumber, Expiry: b.ExpiryMonth,
-				Manufacturer: b.ManufacturerName}
+				Manufacturer: b.ManufacturerName, DrugSchedule: scheduleMark(it.Schedule)}
 		}
 		if d.Kind == string(invoicenumber.KindInvoice) {
 			if d.Cancelled {

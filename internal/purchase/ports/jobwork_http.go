@@ -234,16 +234,16 @@ func (s server) jobWorkBalances(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := s.a.Queries.JobWorkBalances.Handle(r.Context(), query.JobWorkBalancesQuery{TenantID: tid, JobWorker: worker})
+	got, err := s.a.Queries.JobWorkBalances.Handle(r.Context(), query.JobWorkBalancesQuery{TenantID: tid, JobWorker: worker})
 	if err != nil {
 		s.fail(w, r, err, "job-work balances")
 		return
 	}
-	out := make([]BalanceDto, 0, len(rows))
-	for _, b := range rows {
+	out := make([]BalanceDto, 0, len(got.Rows))
+	for _, b := range got.Rows {
 		out = append(out, balanceDto(b))
 	}
-	writeOK(w, BalancesResponse{Items: out})
+	writeOK(w, BalancesResponse{Items: out, Truncated: got.Truncated})
 }
 
 // itc04 answers the ITC-04 return of a period, as JSON or as CSV (one file with a table column, the

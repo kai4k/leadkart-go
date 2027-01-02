@@ -30,15 +30,11 @@ type PendingFilter struct {
 
 // OldestPending is one bounded summary of a decider's queue.
 type OldestPending struct {
-	// Waiting is how many requests the filter keeps, counted up to the window.
+	// Waiting is how many requests the filter keeps, counted up to the window (0: all of them).
 	Waiting int
 	// Requests are the longest-waiting of them, oldest first, at most rows.
 	Requests []*Request
 }
-
-// HandoverCountWindow is how far a hand-over counts the requests waiting on the leaving member (rows 0: the
-// count only). The preview and the recorded hand-over share it, so they count the same way.
-const HandoverCountWindow = 500
 
 // Repository persists [Request] aggregates. Per Cheney "accept
 // interfaces, return structs" the contract lives in the domain layer;
@@ -94,7 +90,8 @@ type Repository interface {
 
 	// ListOldestPending summarises the tenant's Pending requests that filter
 	// keeps (the Home's approvals widget, whose cost must not grow with the
-	// queue): how many wait, counted up to window (a LIMITed read), and the rows
+	// queue): how many wait, counted up to window (a LIMITed read; 0 counts them all,
+	// for a hand-over, whose filter is one manager's reports), and the rows
 	// longest-waiting of them, oldest first (created_at ASC, id ASC). The count
 	// and the rows are ONE read of ONE set, so they never disagree; the count is
 	// taken even when rows is zero.

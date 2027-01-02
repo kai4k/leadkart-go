@@ -143,6 +143,7 @@ AND    i.issued_at >= sqlc.arg('period_start')::timestamptz AND i.issued_at < sq
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR i.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
 AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR i.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
 AND    (sqlc.narg('seller_id')::uuid IS NULL OR o.seller_membership_id = sqlc.narg('seller_id')::uuid)
+AND    (NOT sqlc.arg('scheduled_only')::boolean OR jsonb_path_exists(i.line_items, '$[*].schedule'))
 ORDER  BY i.issued_at, i.id
 LIMIT  sqlc.arg('row_limit');
 

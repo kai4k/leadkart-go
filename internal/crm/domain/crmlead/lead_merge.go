@@ -97,15 +97,28 @@ func (l *CrmLead) RequestConversionUndo(by string, now time.Time) error {
 	if now.IsZero() {
 		return fmt.Errorf("%w: now required", ErrInvalid)
 	}
-	off := commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes
-	age := expiry.BusinessDay(now, off).Sub(expiry.BusinessDay(l.convertedAt, off))
-	if age > conversionUndoDays*24*time.Hour {
+	if expiry.BusinessDay(now, companyOffset()).After(l.lastUndoDay()) {
 		return ErrConversionTooOld
 	}
 	l.conversionUndoRequestedAt, l.conversionUndoFailedReason = now, ""
 	l.recordEvent(ConversionUndoRequestedEvent{LeadID: l.id, TenantID: l.tenantID, RequestedByMembershipID: by, At: now})
 	return nil
 }
+
+// ConversionUndoUntil is the last company day an undo may be asked for; zero when none may be asked for:
+// the lead is not converted, or an undo already waits for Orders.
+func (l *CrmLead) ConversionUndoUntil() time.Time {
+	if l.stage != StageConverted || !l.conversionUndoRequestedAt.IsZero() {
+		return time.Time{}
+	}
+	return l.lastUndoDay()
+}
+
+func (l *CrmLead) lastUndoDay() time.Time {
+	return expiry.BusinessDay(l.convertedAt, companyOffset()).AddDate(0, 0, conversionUndoDays)
+}
+
+func companyOffset() int { return commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes }
 
 // CompleteConversionUndo returns the lead to the stage it was converted from. A lead with no pending
 // undo is left alone (a redelivered answer) and reports false.

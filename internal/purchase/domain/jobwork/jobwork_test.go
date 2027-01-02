@@ -31,7 +31,7 @@ func TestNew(t *testing.T) {
 	c := challan(t)
 	require.Equal(t, jobwork.StateOpen, c.State())
 	require.EqualValues(t, 30000, c.TotalValue())
-	require.Equal(t, now.AddDate(0, 0, 365), c.ReturnDueOn(), "inputs are due back within a year")
+	require.Equal(t, now.AddDate(1, 0, 0), c.ReturnDueOn(), "inputs are due back within a year")
 	require.EqualValues(t, 1000, c.Lines()[0].Balance())
 }
 
@@ -83,5 +83,18 @@ func TestReceiveBack_Refusals(t *testing.T) {
 		"no date":         {Lines: []jobwork.ReceiptLine{{LineNo: 1, QtyReturned: 1}}},
 	} {
 		require.ErrorIs(t, c.ReceiveBack(in, now), jobwork.ErrInvalid, name)
+	}
+}
+
+// A year that holds a 29 February is 366 days: the due date is the same calendar day a year on.
+func TestReturnDueOn_IsACalendarYear(t *testing.T) {
+	t.Parallel()
+	day := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
+	require.Equal(t, day(2028, time.March, 1), jobwork.ReturnDueOn(day(2027, time.March, 1)))
+	// LastSentDueBy is its inverse on every day, leap days included
+	for on := day(2027, time.January, 1); on.Before(day(2030, time.January, 1)); on = on.AddDate(0, 0, 1) {
+		last := jobwork.LastSentDueBy(on)
+		require.False(t, jobwork.ReturnDueOn(last).After(on), "sent %s is due by %s", last, on)
+		require.True(t, jobwork.ReturnDueOn(last.AddDate(0, 0, 1)).After(on), "sent after %s is not yet due on %s", last, on)
 	}
 }

@@ -141,8 +141,8 @@ func TestPurchaseListFilters_KeepOnlyWhatTheyName(t *testing.T) {
 	}
 
 	today := creditDay
-	overdue := b.challan(b.supplier, 1, today.AddDate(0, 0, -jobwork.ReturnWindowDays-5)).ID().String()
-	soon := b.challan(b.supplier, 2, today.AddDate(0, 0, -jobwork.ReturnWindowDays+5)).ID().String()
+	overdue := b.challan(b.supplier, 1, today.AddDate(-1, 0, -5)).ID().String()
+	soon := b.challan(b.supplier, 2, today.AddDate(-1, 0, 5)).ID().String()
 	fresh := b.challan(b.supplier, 3, today.AddDate(0, 0, -5)).ID().String()
 	listChallans := func(due, jobWorker string) []string {
 		f, err := query.ListChallansQuery{ReturnDue: due, JobWorker: jobWorker, Today: today}.Filter()

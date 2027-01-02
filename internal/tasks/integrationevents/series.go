@@ -27,7 +27,8 @@ func (e TaskSeriesCreatedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 // TenantID satisfies [TenantScoped].
 func (e TaskSeriesCreatedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
-// TaskSeriesPausedV1 records that a recurring task was paused.
+// TaskSeriesPausedV1 records that a recurring task was paused. ActorMembershipID is zero
+// when a member leaving paused it.
 //
 // Wire alias: `tasks.task_series_paused.v1`.
 type TaskSeriesPausedV1 struct {

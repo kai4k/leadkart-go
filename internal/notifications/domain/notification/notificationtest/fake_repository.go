@@ -103,7 +103,7 @@ func (r *FakeRepository) ListPageForRecipient(
 		if filter.State != "" && n.State() != filter.State {
 			continue
 		}
-		if filter.Category != "" && n.Category() != filter.Category {
+		if len(filter.Categories) > 0 && !slices.Contains(filter.Categories, n.Category()) {
 			continue
 		}
 		if n.State() == notification.StateDismissed && !filter.ShowsDismissed() {
@@ -126,6 +126,23 @@ func (r *FakeRepository) ListPageForRecipient(
 		Items:   matched,
 		HasMore: hasMore,
 	}, nil
+}
+
+// LatestIDForRecipient satisfies [notification.Repository].
+func (r *FakeRepository) LatestIDForRecipient(
+	_ context.Context, tenantID tenancy.ID, recipient memberid.ID,
+) (string, error) {
+	var latest *notification.Notification
+	for _, n := range r.Store {
+		if n.TenantID() == tenantID && n.RecipientMembershipID() == recipient &&
+			(latest == nil || n.CreatedAt().After(latest.CreatedAt())) {
+			latest = n
+		}
+	}
+	if latest == nil {
+		return "", nil
+	}
+	return latest.ID().String(), nil
 }
 
 // CountUnreadForRecipient satisfies [notification.Repository].

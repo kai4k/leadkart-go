@@ -251,7 +251,7 @@ func handleMintOpeningCreditNote(log *slog.Logger, a app.Application) http.Handl
 			}
 			lines[i] = command.OpeningReturnLine{
 				ProductID: productID, UnitTaxablePaise: l.UnitTaxablePaise, GSTRateBps: rate,
-				Return: creditnote.Return{BatchID: batchID, Qty: l.Qty, Condition: creditnote.Condition(l.Condition)},
+				Return: creditnote.Return{BatchID: batchID, Qty: l.Qty, Condition: creditnote.Condition(l.Condition), Free: l.Free},
 			}
 		}
 		scope, err := orderScope(r.Context(), a)

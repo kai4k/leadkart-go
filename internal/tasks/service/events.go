@@ -34,7 +34,8 @@ func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, handover *subscribe
 	// opens the payment window (orders.cheque_bounced.v1, orders.cheque_notice_sent.v1).
 	cheque := subscribers.NewChequeSubscriber(command.NewAutoCreateChequeFollowUpHandler(repo, time.Now, newWorkItemID),
 		command.NewAutoCompleteBySourceHandler(repo, time.Now))
-	series := subscribers.NewSeriesOccurredSubscriber(command.NewCreateWorkItemHandler(repo, members, time.Now, newWorkItemID), logger)
+	series := subscribers.NewSeriesOccurredSubscriber(command.NewCreateWorkItemHandler(repo, members, time.Now, newWorkItemID),
+		command.NewPauseDepartedSeriesHandler(adapters.NewTaskSeriesRepository(pool, tx), time.Now), logger)
 	handlers := append(subscribers.Handlers(leadAssigned, handover), subscribers.ChequeHandlers(cheque)...)
 	return append(handlers, subscribers.SeriesHandlers(series)...)
 }

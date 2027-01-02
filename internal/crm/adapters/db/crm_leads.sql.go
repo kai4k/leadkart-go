@@ -935,24 +935,27 @@ SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  (pending_owner_mobile = ANY($2::text[]) OR pending_owner_email = ANY($3::text[]))
-ORDER  BY created_at, id
-LIMIT  $4::int
+  AND  id > $4::uuid
+ORDER  BY id
+LIMIT  $5::int
 `
 
 type ListCrmLeadIDsByPendingOwnersParams struct {
 	TenantID pgtype.UUID
 	Mobiles  []string
 	Emails   []string
+	AfterID  pgtype.UUID
 	RowLimit int32
 }
 
-// The owner relink (lane OW): the company's customers waiting on one of the member keys, oldest first, at
-// most row_limit of them (the relink works in bounded batches). Served by the two partial indexes.
+// The owner relink (lane OW): the company's customers waiting on one of the member keys, in id order after
+// after_id, at most row_limit of them (the relink works in bounded batches). Served by the two partial indexes.
 func (q *Queries) ListCrmLeadIDsByPendingOwners(ctx context.Context, arg ListCrmLeadIDsByPendingOwnersParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listCrmLeadIDsByPendingOwners,
 		arg.TenantID,
 		arg.Mobiles,
 		arg.Emails,
+		arg.AfterID,
 		arg.RowLimit,
 	)
 	if err != nil {
@@ -1274,23 +1277,27 @@ WITH matches AS (
        AND n.city_key = $5::text
 )
 SELECT l.id, l.contact_name, l.phone_e164, l.city, l.gstin, l.stage, l.assignee_membership_id,
-       array_agg(DISTINCT m.reason ORDER BY m.reason)::text[] AS reasons
+       array_agg(DISTINCT m.reason ORDER BY m.reason)::text[] AS reasons,
+       ($7::uuid[] IS NULL OR coalesce(l.assignee_membership_id = ANY($7::uuid[]), false))::boolean AS visible,
+       (count(*) FILTER (WHERE NOT ($7::uuid[] IS NULL OR coalesce(l.assignee_membership_id = ANY($7::uuid[]), false))) OVER ())::int AS hidden_total
 FROM   matches m
 JOIN   crm.crm_leads l ON l.tenant_id = $1::uuid AND l.id = m.id
-WHERE  l.stage <> 'merged' AND l.id <> $7::uuid
+WHERE  l.stage <> 'merged' AND l.id <> $8::uuid
 GROUP  BY l.id, l.tenant_id
-ORDER  BY count(*) DESC, l.id DESC
-LIMIT  50
+ORDER  BY visible DESC, count(*) DESC, l.id DESC
+LIMIT  $9
 `
 
 type ListDuplicateCandidatesParams struct {
-	TenantID pgtype.UUID
-	PhoneKey string
-	GstinKey string
-	NameFrom string
-	CityKey  string
-	NameTo   string
-	Exclude  pgtype.UUID
+	TenantID  pgtype.UUID
+	PhoneKey  string
+	GstinKey  string
+	NameFrom  string
+	CityKey   string
+	NameTo    string
+	Assignees []pgtype.UUID
+	Exclude   pgtype.UUID
+	RowLimit  int32
 }
 
 type ListDuplicateCandidatesRow struct {
@@ -1302,11 +1309,14 @@ type ListDuplicateCandidatesRow struct {
 	Stage                string
 	AssigneeMembershipID pgtype.UUID
 	Reasons              []string
+	Visible              bool
+	HiddenTotal          int32
 }
 
 // The leads that may be the same customer as the given details: the phone of the lead or of one of its contacts,
 // the GSTIN, or a name starting alike in the same city. Every branch walks its own (tenant_id, key) index; an empty
 // key matches nothing. Merged leads are not offered again. name_from/name_to bound the name prefix.
+// assignees NULL means every lead is visible; the visible ones come first, hidden_total counts all the others.
 func (q *Queries) ListDuplicateCandidates(ctx context.Context, arg ListDuplicateCandidatesParams) ([]ListDuplicateCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, listDuplicateCandidates,
 		arg.TenantID,
@@ -1315,7 +1325,9 @@ func (q *Queries) ListDuplicateCandidates(ctx context.Context, arg ListDuplicate
 		arg.NameFrom,
 		arg.CityKey,
 		arg.NameTo,
+		arg.Assignees,
 		arg.Exclude,
+		arg.RowLimit,
 	)
 	if err != nil {
 		return nil, err
@@ -1333,6 +1345,8 @@ func (q *Queries) ListDuplicateCandidates(ctx context.Context, arg ListDuplicate
 			&i.Stage,
 			&i.AssigneeMembershipID,
 			&i.Reasons,
+			&i.Visible,
+			&i.HiddenTotal,
 		); err != nil {
 			return nil, err
 		}

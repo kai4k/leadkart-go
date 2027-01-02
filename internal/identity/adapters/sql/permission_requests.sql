@@ -234,7 +234,7 @@ WITH RECURSIVE under AS (
                  AND  ra.tenant_id     = sqlc.arg('tenant_id')
                  AND  r.is_active), 99))
     ORDER  BY pr.created_at ASC, pr.id ASC
-    LIMIT  sqlc.arg('window_size')
+    LIMIT  sqlc.narg('window_size') -- NULL: every one
 )
 SELECT d.id, d.tenant_id, d.requester_membership_id, d.permission_constant,
        d.duration_days, d.reason, d.state, d.approver_membership_id,

@@ -15,6 +15,7 @@ package gsttax
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 )
@@ -23,8 +24,8 @@ import (
 var ErrInvalid = errors.New("gsttax: invalid")
 
 // A rate is one of the GST 2.0 slabs (in force from 22 September 2025: 0, 5, 18 and 40%,
-// commercepolicy.GSTSlabsBps) and nothing else: pre-launch no document dated before GST 2.0 exists, so
-// the retired 12% and 28% are refused like any other rate.
+// commercepolicy.GSTSlabsBps) and nothing else. The one exception is [Sales] given an old bill's date:
+// a return of those goods is taxed at the slabs of that day (12 and 28% included).
 
 // MaxTaxablePaise bounds the taxable value of one line (₹1 lakh crore) so taxable × rate never
 // overflows int64.
@@ -89,23 +90,41 @@ func ComputeHeads(intrastate bool, taxablePaise int64, rateBps int) (Split, erro
 	if err := checkRate(rateBps); err != nil {
 		return Split{}, err
 	}
+	return heads(intrastate, taxablePaise, rateBps), nil
+}
+
+// heads is the arithmetic of [ComputeHeads] on an amount and a rate already judged.
+func heads(intrastate bool, taxablePaise int64, rateBps int) Split {
 	if !intrastate {
-		return Split{IGST: halfUp(taxablePaise*int64(rateBps), 10000)}, nil
+		return Split{IGST: halfUp(taxablePaise*int64(rateBps), 10000)}
 	}
 	// each head at half the rate, on its own: taxable × (rate/2) / 10000 = taxable × rate / 20000
 	head := halfUp(taxablePaise*int64(rateBps), 20000)
-	return Split{CGST: head, SGST: head}, nil
+	return Split{CGST: head, SGST: head}
 }
 
 // Sales is this package's rule as the value the sales documents are given (Orders' quotation.TaxRule):
 // their domain stays free of this package and the app layer injects it, as Purchase injects it into its
 // bill. One rule, the buy and the sell side.
-type Sales struct{}
+type Sales struct {
+	// BilledOn is the date of the old bill a return is against; zero is today's rates.
+	BilledOn time.Time
+}
 
 // LineTax is [ComputeHeads] by head.
-func (Sales) LineTax(intrastate bool, taxablePaise int64, rateBps int) (cgst, sgst, igst int64, err error) {
-	s, err := ComputeHeads(intrastate, taxablePaise, rateBps)
-	return s.CGST, s.SGST, s.IGST, err
+func (r Sales) LineTax(intrastate bool, taxablePaise int64, rateBps int) (cgst, sgst, igst int64, err error) {
+	if r.BilledOn.IsZero() {
+		s, err := ComputeHeads(intrastate, taxablePaise, rateBps)
+		return s.CGST, s.SGST, s.IGST, err
+	}
+	if err := checkAmount(taxablePaise); err != nil {
+		return 0, 0, 0, err
+	}
+	if !commercepolicy.IsGSTSlabOn(rateBps, r.BilledOn) {
+		return 0, 0, 0, fmt.Errorf("%w: rate %d bps was not a GST slab on the bill's date", ErrInvalid, rateBps)
+	}
+	s := heads(intrastate, taxablePaise, rateBps)
+	return s.CGST, s.SGST, s.IGST, nil
 }
 
 // RoundOff is [RoundOff].

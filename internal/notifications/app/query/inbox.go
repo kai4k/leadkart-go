@@ -102,11 +102,21 @@ func NewUnreadCountHandler(repo UnreadCounter) UnreadCountHandler {
 	return UnreadCountHandler{repo: repo}
 }
 
-// Handle returns the recipient's unread notification count.
-func (h UnreadCountHandler) Handle(ctx context.Context, q UnreadCountQuery) (int64, error) {
+// UnreadView is the badge count and the newest notification, so a poll can tell an arrival from a rise.
+type UnreadView struct {
+	Count    int64
+	LatestID string
+}
+
+// Handle returns the recipient's unread count and newest notification.
+func (h UnreadCountHandler) Handle(ctx context.Context, q UnreadCountQuery) (UnreadView, error) {
 	n, err := h.repo.CountUnreadForRecipient(ctx, q.TenantID, q.RecipientMembershipID)
 	if err != nil {
-		return 0, fmt.Errorf("unread count: %w", err)
+		return UnreadView{}, fmt.Errorf("unread count: %w", err)
 	}
-	return n, nil
+	latest, err := h.repo.LatestIDForRecipient(ctx, q.TenantID, q.RecipientMembershipID)
+	if err != nil {
+		return UnreadView{}, fmt.Errorf("unread count: %w", err)
+	}
+	return UnreadView{Count: n, LatestID: latest}, nil
 }

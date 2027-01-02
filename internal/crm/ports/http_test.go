@@ -108,6 +108,7 @@ func TestLeadDto_AProspectNamesTheGapsItsActionsEnforce(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Equal(t, "+919812345678", got["phone_e164"])
 	require.Equal(t, true, got["incomplete"])
+	require.Equal(t, []any{"contacted"}, got["next_stages"])
 	require.Equal(t, []any{
 		map[string]any{"field": "pincode", "blocks": []any{"dispatch"}},
 		map[string]any{"field": "address", "blocks": []any{"dispatch"}},

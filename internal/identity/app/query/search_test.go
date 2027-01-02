@@ -210,7 +210,8 @@ func TestSearch_TenantsError_Bubbles(t *testing.T) {
 
 func TestSearch_LimitDefaultsAndIsCapped(t *testing.T) {
 	t.Parallel()
-	for asked, want := range map[int]int32{0: 5, -3: 5, 7: 7, 9999: 20} {
+	// The index is asked for one more than the limit, to learn whether the category was cut.
+	for asked, want := range map[int]int32{0: 6, -3: 6, 7: 8, 9999: 21} {
 		idx := &fakeSearchIndex{}
 		_, err := query.NewSearchHandler(idx).Handle(t.Context(), query.SearchQuery{Q: "acme", IncludePersons: true, PerCategoryLimit: asked})
 		if err != nil {
@@ -308,4 +309,22 @@ func TestSearch_RejectsTooLongAQueryByCharacters(t *testing.T) {
 	require.ErrorIs(t, err, query.ErrSearchQueryTooLong)
 	_, err = h.Handle(t.Context(), query.SearchQuery{Q: strings.Repeat("क", 100)})
 	require.NoError(t, err)
+}
+
+// A cut category says so: the handler reads one row past the limit and drops it.
+func TestSearch_SaysWhenACategoryIsCut(t *testing.T) {
+	t.Parallel()
+	idx := &fakeSearchIndex{
+		personsRows: make([]query.SearchPersonHit, 3),
+		tenantsRows: make([]query.SearchTenantHit, 2),
+	}
+	view, err := query.NewSearchHandler(idx).Handle(t.Context(), query.SearchQuery{
+		Q: "ra", PerCategoryLimit: 2, IncludePersons: true, IncludeTenants: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int32(3), idx.personsLimit)
+	require.Len(t, view.Persons, 2)
+	require.True(t, view.PersonsHasMore)
+	require.Len(t, view.Tenants, 2)
+	require.False(t, view.TenantsHasMore)
 }

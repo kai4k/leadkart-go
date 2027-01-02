@@ -100,11 +100,11 @@ func (r *DueScanRepository) ListChallansDueBack(ctx context.Context, tenantID uu
 	var out []jobs.DueChallan
 	err := r.tx.WithinTxPgxTenant(ctx, tenancy.ID(tenantID.String()), func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).ChallanReturnAlertRows(ctx, db.ChallanReturnAlertRowsParams{TenantID: pgconv.PgUUID(tenantID),
-			SentBy: pgconv.PgDate(until.AddDate(0, 0, -jobwork.ReturnWindowDays))})
+			SentBy: pgconv.PgDate(jobwork.LastSentDueBy(until))})
 		for _, x := range rows {
 			sent := pgconv.TimeFromPgDate(x.ChallanDate)
 			out = append(out, jobs.DueChallan{ChallanID: uuid.UUID(x.ID.Bytes), JobWorkerID: uuid.UUID(x.JobWorkerID.Bytes), JobWorkerName: x.JobWorkerName,
-				Number: docnumber.Format(docnumber.KindJobWork, x.NumberSeq), ChallanDate: sent, ReturnDueOn: sent.AddDate(0, 0, jobwork.ReturnWindowDays)})
+				Number: docnumber.Format(docnumber.KindJobWork, x.NumberSeq), ChallanDate: sent, ReturnDueOn: jobwork.ReturnDueOn(sent)})
 		}
 		return err
 	})

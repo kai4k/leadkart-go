@@ -354,11 +354,16 @@ func (r *PermissionRequestRepository) ListOldestPending(ctx context.Context, ten
 		f := int32(filter.RankFloor) //nolint:gosec // a rank, 0..99
 		floor = &f
 	}
+	var limit *int32 // NULL: count them all
+	if window > 0 {
+		w := int32(window) //nolint:gosec // the caller's window (101)
+		limit = &w
+	}
 	var got []db.ListOldestDecidablePermissionRequestsInTenantRow
 	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		res, qerr := r.q.WithTx(tx).ListOldestDecidablePermissionRequestsInTenant(ctx, db.ListOldestDecidablePermissionRequestsInTenantParams{
 			TenantID: pgconv.PgUUID(tid), ReportsTo: manager, Excluding: skip, RankFloor: floor,
-			WindowSize: int32(window), //nolint:gosec // the caller's window (101)
+			WindowSize: limit,
 			// At least one row, so the window count arrives even when no row is wanted.
 			RowLimit: int32(max(rows, 1)), //nolint:gosec // the widget's rows (5)
 		})

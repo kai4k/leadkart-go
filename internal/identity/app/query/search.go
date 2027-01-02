@@ -22,6 +22,9 @@ type SearchView struct {
 	Persons    []SearchPersonHit
 	Tenants    []SearchTenantHit
 	HasPartial bool
+	// PersonsHasMore and TenantsHasMore: more matched than the per-category limit returns.
+	PersonsHasMore bool
+	TenantsHasMore bool
 }
 
 // SearchPersonHit is one row in the persons category.
@@ -124,7 +127,7 @@ func (h SearchHandler) Handle(ctx context.Context, q SearchQuery) (SearchView, e
 		g.Go(func() error {
 			subCtx, cancel := context.WithTimeout(gctx, searchPerCategoryTimeout)
 			defer cancel()
-			rows, err := h.index.SearchPersons(subCtx, q.Q, limit32)
+			rows, err := h.index.SearchPersons(subCtx, q.Q, limit32+1)
 			if errors.Is(err, context.DeadlineExceeded) {
 				personsPartial = true
 				return nil
@@ -141,7 +144,7 @@ func (h SearchHandler) Handle(ctx context.Context, q SearchQuery) (SearchView, e
 		g.Go(func() error {
 			subCtx, cancel := context.WithTimeout(gctx, searchPerCategoryTimeout)
 			defer cancel()
-			rows, err := h.index.SearchTenants(subCtx, q.Q, limit32)
+			rows, err := h.index.SearchTenants(subCtx, q.Q, limit32+1)
 			if errors.Is(err, context.DeadlineExceeded) {
 				tenantsPartial = true
 				return nil
@@ -158,9 +161,11 @@ func (h SearchHandler) Handle(ctx context.Context, q SearchQuery) (SearchView, e
 		return SearchView{}, err
 	}
 	return SearchView{
-		Persons:    persons,
-		Tenants:    tenants,
-		HasPartial: personsPartial || tenantsPartial,
+		Persons:        persons[:min(len(persons), limit)],
+		Tenants:        tenants[:min(len(tenants), limit)],
+		HasPartial:     personsPartial || tenantsPartial,
+		PersonsHasMore: len(persons) > limit,
+		TenantsHasMore: len(tenants) > limit,
 	}, nil
 }
 

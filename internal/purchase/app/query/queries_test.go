@@ -298,10 +298,10 @@ func TestListChallans_ReturnDue(t *testing.T) {
 	require.NoError(t, list(""))
 	require.NoError(t, list("soon"))
 	require.NoError(t, list("overdue"))
-	lastDue := today.AddDate(0, 0, -365) // sent on this day, the inputs are due back today
+	lastDue := today.AddDate(-1, 0, 0) // sent on this day, the inputs are due back today
 	require.Equal(t, []query.ChallanFilter{
 		{},
-		{OpenOnly: true, SentAfter: lastDue, SentBy: lastDue.AddDate(0, 0, 30)},
+		{OpenOnly: true, SentAfter: lastDue, SentBy: today.AddDate(0, 0, 30).AddDate(-1, 0, 0)},
 		{OpenOnly: true, SentBy: lastDue},
 	}, asked)
 }
@@ -351,5 +351,25 @@ func TestMaterialOptionsHandler_SaysWhenTheListIsCut(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, got.Items, query.OptionsLimit)
 		require.Equal(t, cut, got.Truncated, "%d materials", total)
+	}
+}
+
+// manyBalances answers as many rows as it is asked for, up to n.
+type manyBalances struct {
+	query.JobWorkReader
+	n int
+}
+
+func (m manyBalances) Balances(_ context.Context, _ tenancy.ID, _ string, limit int) ([]query.BalanceRow, error) {
+	return make([]query.BalanceRow, min(m.n, limit)), nil
+}
+
+func TestJobWorkBalances_SaysWhenTheListIsCut(t *testing.T) {
+	t.Parallel()
+	for n, want := range map[int]bool{query.BalancesLimit: false, query.BalancesLimit + 1: true} {
+		got, err := query.NewJobWorkBalancesHandler(manyBalances{n: n}).Handle(t.Context(), query.JobWorkBalancesQuery{})
+		require.NoError(t, err)
+		require.Len(t, got.Rows, query.BalancesLimit)
+		require.Equal(t, want, got.Truncated, "%d rows", n)
 	}
 }

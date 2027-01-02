@@ -46,7 +46,6 @@ import (
 	dispatchevents "github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
-	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
@@ -236,8 +235,7 @@ func newStack(t *testing.T) *stack {
 	s := &stack{pool: pool, tx: tx, tenant: uuid.Must(uuid.NewV7()), lead: uuid.NewString(), product: uuid.NewString(), tokens: tokens{}}
 	platform := ordersservice.Platform{Pool: pool, Tx: tx, Log: log}
 	neighbours := ordersservice.Neighbours{
-		ProductFacts: noProductFacts{},
-		Team:         fakeTeam{}, MemberNames: fakeTeam{}, TargetPeople: unasked{},
+		Team: fakeTeam{}, MemberNames: fakeTeam{}, TargetPeople: unasked{},
 		Leads: fakeLeads{}, Customers: fakeLeads{}, Prices: fakeCatalog{},
 		Stock: fakeStock{}, HeldGaps: fakeStock{}, SupplyStates: fakeParties{}, InvoiceParties: fakeParties{},
 		CustomerKeys: unasked{}, BatchProducts: unasked{}, TargetProducts: unasked{}, BankAccounts: unasked{}, HeldRows: unasked{},
@@ -584,10 +582,4 @@ type freshStamps struct{}
 
 func (freshStamps) IsFresh(context.Context, string, string, string) (stampFresh, sessionCurrent bool, err error) {
 	return true, true, nil
-}
-
-type noProductFacts struct{}
-
-func (noProductFacts) ProductFacts(context.Context, tenancy.ID, []string) (map[string]ordersquery.ProductFact, error) {
-	return nil, nil
 }

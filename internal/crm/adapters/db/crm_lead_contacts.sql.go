@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countLeadContacts = `-- name: CountLeadContacts :one
+SELECT count(*) FROM crm.lead_contacts WHERE tenant_id = $1 AND lead_id = $2
+`
+
+type CountLeadContactsParams struct {
+	TenantID pgtype.UUID
+	LeadID   pgtype.UUID
+}
+
+func (q *Queries) CountLeadContacts(ctx context.Context, arg CountLeadContactsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countLeadContacts, arg.TenantID, arg.LeadID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getLeadContactForUpdate = `-- name: GetLeadContactForUpdate :one
 SELECT id, tenant_id, lead_id, name, role, phone_e164, email, active, created_at, updated_at, phone_key
 FROM crm.lead_contacts WHERE tenant_id = $1 AND lead_id = $2 AND id = $3 FOR UPDATE
@@ -85,7 +101,7 @@ type ListLeadContactsParams struct {
 	LeadID   pgtype.UUID
 }
 
-// shortcut: unpaged, capped at 100 contacts a lead; page it when a lead holds more.
+// Unpaged: a lead holds at most contactperson.MaxPerLead, which is this limit.
 func (q *Queries) ListLeadContacts(ctx context.Context, arg ListLeadContactsParams) ([]CrmLeadContact, error) {
 	rows, err := q.db.Query(ctx, listLeadContacts, arg.TenantID, arg.LeadID)
 	if err != nil {
@@ -156,6 +172,21 @@ func (q *Queries) ListLeadLicences(ctx context.Context, arg ListLeadLicencesPara
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockCrmLeadForContacts = `-- name: LockCrmLeadForContacts :exec
+SELECT id FROM crm.crm_leads WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE
+`
+
+type LockCrmLeadForContactsParams struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+// Serialises the adds of one lead, so that the count under it holds.
+func (q *Queries) LockCrmLeadForContacts(ctx context.Context, arg LockCrmLeadForContactsParams) error {
+	_, err := q.db.Exec(ctx, lockCrmLeadForContacts, arg.TenantID, arg.ID)
+	return err
 }
 
 const updateLeadContact = `-- name: UpdateLeadContact :exec

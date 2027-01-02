@@ -16188,8 +16188,13 @@ paths:
           in: query
           required: false
           schema:
-            type: string
-            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance, purchase_job_work_return_due, export, leave_request, leave_decided, attendance_correction, attendance_correction_decided, daily_report_due, daily_report_returned, performance_review_shared, work_item_review, work_item_returned, work_item_due_soon, licence_expiry, payment_received, import_done, new_lead]
+            type: array
+            items:
+              type: string
+              enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance, purchase_job_work_return_due, export, leave_request, leave_decided, attendance_correction, attendance_correction_decided, daily_report_due, daily_report_returned, performance_review_shared, work_item_review, work_item_returned, work_item_due_soon, licence_expiry, payment_received, import_done, new_lead]
+          style: form
+          explode: true
+          description: 'Keeps the notifications of these categories. Repeat the parameter for several. An unknown one is 400 `invalid_category`.'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/PasswordChangeRequired' }
@@ -18887,7 +18892,7 @@ paths:
     patch:
       tags: [purchase]
       summary: Edit a draft purchase order
-      description: The draft is replaced whole. A placed order is a commitment to the supplier and is not edited (409 `invalid_state_transition`). Gate `purchase.orders.manage`.
+      description: The draft is replaced whole. A placed order is a commitment to the supplier and is not edited (409 `invalid_state_transition`). `expected_version` is the `version` the draft was typed over; 409 `order_changed` if the order was edited since. Gate `purchase.orders.manage`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: orderId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -18896,7 +18901,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/PurchaseOrderRequest' }
+            schema: { $ref: '#/components/schemas/PurchaseOrderEditRequest' }
       responses:
         '200': { description: The order as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseOrder' } } } }
         '204': { description: Written; the caller may not read orders }
@@ -18904,7 +18909,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`invalid_state_transition`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`invalid_state_transition`, `order_changed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`invalid_purchase_order`, `validation_failed` with `errors['lines[i].item_id'] = [supplier_kind_cannot_supply_medicine]` (a medicine line to a `packing` or `other` supplier; a licence gap does not stop an order, only receiving), `supplier_inactive`, `product_not_found`, `product_inactive`, `material_inactive`, `missing_field` (a product line without a GST rate, an imported product: `missing{kind: product, field: gst_rate, action: purchasing}`, set the rate first); `validation_failed` with `errors.<field>: [invalid_id]` for a body id that is no UUID (`supplier_id`, `lines[i].item_id`; read canonical, so an upper-case UUID names the same record)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -25694,7 +25699,7 @@ components:
 
     ImpersonationSessionDto:
       type: object
-      required: [session_id, operator_id, target_tenant_id, tenant_display_name, reason, created_at, expires_at]
+      required: [session_id, operator_id, target_tenant_id, tenant_display_name, reason, created_at, expires_at, expires_in_seconds]
       properties:
         session_id:       { type: string, format: uuid }
         operator_id:      { type: string, format: uuid }
@@ -25703,6 +25708,7 @@ components:
         reason:           { type: string }
         created_at:       { type: string, format: date-time }
         expires_at:       { type: string, format: date-time }
+        expires_in_seconds: { type: integer, format: int64, minimum: 0, description: "Seconds left by the server's clock at response time" }
 
     ListImpersonationSessionsResponse:
       type: object
@@ -25740,8 +25746,10 @@ components:
         parent_id: { type: string, format: uuid, description: "The record to open where the hit has no page of its own: an invoice's order, a batch's product" }
     SearchResponse:
       type: object
-      required: [persons, tenants, has_partial]
+      required: [persons, tenants, has_partial, persons_has_more, tenants_has_more]
       properties:
+        persons_has_more: { type: boolean, description: 'More persons matched than `limit` returns; narrow the query.' }
+        tenants_has_more: { type: boolean, description: 'More companies matched than `limit` returns; narrow the query.' }
         persons:
           type: array
           items: { $ref: '#/components/schemas/SearchPersonHit' }
@@ -25953,7 +25961,7 @@ components:
     # ===== CRM (ADR 0060) ==============================================
     CrmLeadDto:
       type: object
-      required: [id, tenant_id, stage, temperature, contact_name, phone_e164, has_drug_licence, has_gst, gst_verified, source, created_at, missing_fields, incomplete]
+      required: [id, tenant_id, stage, temperature, contact_name, phone_e164, has_drug_licence, has_gst, gst_verified, source, created_at, missing_fields, incomplete, next_stages]
       description: |
         A customer (a lead at stage `converted`) a workbook import created (`source` `imported`) may be INCOMPLETE: `phone_e164` is then null, and `missing_fields` names each gap with the actions it blocks (no `phone` blocks calling, `POST /crm/leads/{leadId}/calls` answers 422 `missing_field`; no `pincode` or `address` blocks dispatch; no `state_code` blocks quoting and invoicing). A lead at ANY stage names the gaps its actions enforce, since calling, quoting, invoicing and dispatch refuse on them at any stage (an order's customer need not be converted); `GET /crm/leads?missing=` and the counts keep the customers (stage `converted`) only. The PATCH fills a gap; a lead that has a phone keeps one.
       properties:
@@ -25966,6 +25974,8 @@ components:
         merged_into_id:              { type: string, format: uuid, description: 'Of a merged lead.' }
         conversion_undo:             { type: string, enum: [pending], description: 'Present while an undo waits for Orders.' }
         conversion_undo_failed_reason: { type: string, description: 'Why the last undo was refused.' }
+        conversion_undo_until:       { type: string, format: date, description: 'Last company day the conversion can be undone; absent when it cannot.' }
+        next_stages:                 { type: array, items: { type: string, enum: [contacted, interested, negotiation] }, description: 'The stages the stage route takes for this lead now.' }
         temperature:                 { type: string, enum: [hot, warm, cold, dead] }
         contact_name:                { type: string }
         phone_e164:                  { type: [string, 'null'], description: 'BRD §5 — +91 followed by 10 digits. Null only for an imported customer without a phone.' }
@@ -26005,6 +26015,8 @@ components:
         lost_by_membership_id:       { type: string, format: uuid }
         lost_reason:                 { type: string }
         lost_reason_code:            { type: string, description: 'Of a lost lead; absent for one lost before codes existed.', enum: [price, competitor, no_requirement, not_reachable, wrong_contact, credit_terms, product_not_available, duplicate, other] }
+        channel:                     { type: string, enum: [walk_in, phone, whatsapp, website, referral, exhibition, field, other], description: 'How the lead reached the company; absent when not recorded.' }
+        campaign:                    { type: string, maxLength: 80, description: 'Absent when none.' }
         created_at:                  { type: string, format: date-time }
         created_by_membership_id:    { type: string, format: uuid }
         profile_updated_at:          { type: string, format: date-time, description: 'when the contact or profile was last edited by hand (LB-4); absent when never' }
@@ -26121,6 +26133,8 @@ components:
         pincode:                { type: string, description: 'India-Post, 6 digits, first digit 1-9' }
         business_type:          { type: string, enum: [PCD, ThirdParty] }
         medicine_system:        { type: string, enum: [Allopathic, Ayurvedic] }
+        channel:                { type: string, enum: ['', walk_in, phone, whatsapp, website, referral, exhibition, field, other], description: 'How the lead reached the company; "" or absent = not recorded.' }
+        campaign:               { type: string, maxLength: 80 }
         assignee_membership_id: { type: string, format: uuid, description: 'defaults to the creator' }
         gstin:                  { type: string, description: '15 characters (a valid GSTIN, stored upper case; else 422 `gstin_invalid`). Its first two digits fill `state_code` when that is empty (else 422 `errors.state_code` `gstin_state_mismatch`); its PAN fills `pan_number` when that is empty (else 422 `errors.pan_number` `gstin_pan_mismatch`).' }
         address_line1:          { type: string, maxLength: 200 }
@@ -26153,6 +26167,8 @@ components:
         pincode:         { type: string }
         business_type:   { type: string, enum: ['', PCD, ThirdParty] }
         medicine_system: { type: string, enum: ['', Allopathic, Ayurvedic] }
+        channel:         { type: string, enum: ['', walk_in, phone, whatsapp, website, referral, exhibition, field, other], description: '"" clears it.' }
+        campaign:        { type: string, maxLength: 80, description: '"" clears it.' }
         gstin:           { type: string, description: '15 characters (a valid GSTIN, stored upper case; else 422 `gstin_invalid`); "" clears it.' }
         address_line1:   { type: string, maxLength: 200 }
         address_line2:   { type: string, maxLength: 200 }
@@ -28615,7 +28631,7 @@ components:
             orders_month:
               type: object
               description: 'Owner, `orders.orders.read_all`. The month''s orders by state (`cancelled` and empty states left out, in lifecycle order); `open` is everything not `complete`; `waiting_over_24h_for_invoice` is the packed orders waiting longer than a day.'
-              required: [period, total, by_state, open, waiting_over_24h_for_invoice]
+              required: [drill, period, total, by_state, open, waiting_over_24h_for_invoice]
               properties:
                 drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
@@ -28793,7 +28809,7 @@ components:
             top_products:
               type: object
               description: 'Owner, `inventory.catalog.read` and `orders.orders.read_all`. This month''s best sellers, at most five, best first; `value_paise` is what was sold, measured as the value of the lines before tax (quantity times sale price), the same measure as `team_performance.sold_paise`; `of_paise` is null.'
-              required: [period, items]
+              required: [drill, period, items]
               properties:
                 drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
@@ -28811,7 +28827,7 @@ components:
             team_performance:
               type: object
               description: 'Owner, `identity.users.view` AND `orders.orders.read` (the names are identity''s, the numbers orders data, inside the caller''s orders scope). What each member sold this month, at most five, credited to the order''s seller and measured on the company''s `targets.basis` (billed or booked), the value of the lines before tax, the same measure as `top_products.value_paise`, so the two compare. Also on the rep Home for a caller with the team scope. `target_paise` is the member''s target for the month, absent when none is set.'
-              required: [period, items]
+              required: [drill, period, items]
               properties:
                 drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
@@ -28829,7 +28845,7 @@ components:
             sales_target:
               type: object
               description: 'Owner, `orders.orders.read_all`. The month so far against the goal. `goal_paise` is the sum of the monthly targets set inside the caller''s scope and is absent while none is set. `series` is what had been sold at the end of each business day so far (cumulative, `day` entries); `previous_pace_paise` is what the month before had sold by the same day. Sold is credited to the order''s seller on the company''s `targets.basis`.'
-              required: [period, day, days, sold_paise, previous_pace_paise, series]
+              required: [drill, period, day, days, sold_paise, previous_pace_paise, series]
               properties:
                 drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
@@ -28842,7 +28858,7 @@ components:
             target:
               type: object
               description: 'Rep, `orders.orders.read`. The caller''s own month against their own target; absent when no target is set for them.'
-              required: [period, sold_paise, target_paise, days_left]
+              required: [drill, period, sold_paise, target_paise, days_left]
               properties:
                 drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
@@ -28852,6 +28868,7 @@ components:
             team_follow_ups:
               type: object
               description: 'Opt-in. Overdue follow-ups per member, inside the CRM lead scope; needs `crm.leads.read_team` or `read_all`.'
+              required: [total, members, drill]
               properties:
                 total: { type: integer, format: int64 }
                 members: { type: array, items: { $ref: '#/components/schemas/HomeMemberFigure' } }
@@ -28859,6 +28876,7 @@ components:
             lead_load:
               type: object
               description: 'Opt-in. Open leads per member, inside the CRM lead scope; needs `crm.leads.read_team` or `read_all`.'
+              required: [total, members, drill]
               properties:
                 total: { type: integer, format: int64 }
                 members: { type: array, items: { $ref: '#/components/schemas/HomeMemberFigure' } }
@@ -28866,6 +28884,7 @@ components:
             lead_pool:
               type: object
               description: 'Opt-in. Leads nobody holds; needs `crm.leads.read_unassigned`.'
+              required: [count, new_today, drill]
               properties:
                 count: { type: integer, format: int64 }
                 new_today: { type: integer, format: int64 }
@@ -28874,20 +28893,23 @@ components:
             hot_not_called:
               type: object
               description: 'Opt-in. Interested or negotiating leads not contacted lately, inside the CRM lead scope; needs `crm.leads.read_team` or `read_all`.'
+              required: [count, items, drill]
               properties:
                 count: { type: integer, format: int64 }
-                items: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string }, city: { type: string }, stage: { type: string }, last_contacted_at: { type: string, format: date-time } } } }
+                items: { type: array, items: { type: object, required: [id, name, stage], properties: { id: { type: string }, name: { type: string }, city: { type: string }, stage: { type: string }, last_contacted_at: { type: string, format: date-time } } } }
                 drill: { $ref: '#/components/schemas/HomeDrill' }
             pipeline:
               type: object
               description: 'On the owner board, opt-in elsewhere. Leads by stage inside the CRM lead scope; a caller with no lead permission sees their own, so no permission is needed. `lost` has no drill.'
+              required: [open, converted, lost]
               properties:
-                open: { type: array, items: { type: object, properties: { stage: { type: string }, count: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } } }
-                converted: { type: object, properties: { count: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } }
+                open: { type: array, items: { type: object, required: [stage, count, drill], properties: { stage: { type: string }, count: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } } }
+                converted: { type: object, required: [count, drill], properties: { count: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } }
                 lost: { type: integer, format: int64 }
             leaderboard:
               type: object
               description: 'On the owner board, opt-in elsewhere. The company sales board for the period. Without `reports.leaderboard.view` `entries` is empty and only `me` (own place) is answered.'
+              required: [metric, entries, of, drill]
               properties:
                 metric: { type: string }
                 entries: { type: array, items: { $ref: '#/components/schemas/HomePlace' } }
@@ -28897,8 +28919,9 @@ components:
             team_activity:
               type: object
               description: 'Opt-in. The members with the fewest connected calls today; needs `reports.performance.view_team`.'
+              required: [members, drill]
               properties:
-                members: { type: array, items: { type: object, properties: { person_id: { type: string }, name: { type: string }, calls: { type: integer, format: int64 }, connected: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } } }
+                members: { type: array, items: { type: object, required: [person_id, name, calls, connected, drill], properties: { person_id: { type: string }, name: { type: string }, calls: { type: integer, format: int64 }, connected: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } } }
                 drill: { $ref: '#/components/schemas/HomeDrill' }
             recent_activity:
               type: object
@@ -28992,16 +29015,16 @@ components:
                       temperature: { type: string }
             collections:
               type: object
-              description: 'Accounts, `orders.payments.read`. Seven business days, oldest first, what came in per day: receipts (not cancelled) on the day received, and payments on an order (cleared cheque money on the day the bank took it, hand payments on the day received), less a cheque that came back. Order refunds, advance refunds and an order transfer (its `transfer_out` payment and `order_transfer` receipt: money already counted once) are not collections.'
-              required: [today_paise, week_paise, days]
+              description: 'Accounts, `orders.payments.read`. What came in per business day, oldest first: the last seven days, or the days of the asked `period` up to today: receipts (not cancelled) on the day received, and payments on an order (cleared cheque money on the day the bank took it, hand payments on the day received), less a cheque that came back. Order refunds, advance refunds and an order transfer (its `transfer_out` payment and `order_transfer` receipt: money already counted once) are not collections.'
+              required: [drill, today_paise, week_paise, days]
               properties:
                 drill: { $ref: '#/components/schemas/HomeDrill' }
                 today_paise: { type: integer, format: int64 }
                 week_paise: { type: integer, format: int64 }
                 days:
                   type: array
-                  minItems: 7
-                  maxItems: 7
+                  minItems: 1
+                  maxItems: 366
                   items:
                     type: object
                     required: [date, paise]
@@ -29045,11 +29068,14 @@ components:
         filters: { type: object, additionalProperties: { type: array, items: { type: string } } }
         page_state:
           type: object
+          required: [members]
           properties:
             members: { type: array, items: { type: string } }
+      required: [app]
 
     HomeMemberFigure:
       type: object
+      required: [person_id, name, count, drill]
       properties:
         person_id: { type: string, description: 'The membership id, as on team_performance.' }
         name: { type: string }
@@ -29058,6 +29084,7 @@ components:
 
     HomePlace:
       type: object
+      required: [rank, person_id, name, value_paise]
       properties:
         rank: { type: integer }
         person_id: { type: string }
@@ -29908,14 +29935,15 @@ components:
           minItems: 1
           items:
             type: object
-            required: [product_id, batch_id, qty, condition, unit_taxable_paise, gst_rate_bps]
+            required: [product_id, batch_id, qty, condition, gst_rate_bps]
             properties:
               product_id:         { type: string, format: uuid }
               batch_id:           { type: string, format: uuid, description: 'a batch of the product' }
               qty:                { type: integer, format: int64, minimum: 1 }
               condition:          { type: string, enum: [saleable, expired, damaged] }
-              unit_taxable_paise: { type: integer, format: int64, minimum: 1, description: 'taxable value credited per unit, before tax' }
-              gst_rate_bps:       { type: integer, format: int32, enum: [0, 500, 1800, 4000], description: 'GST rate the old bill charged, in basis points' }
+              unit_taxable_paise: { type: integer, format: int64, minimum: 0, description: 'taxable value credited per unit, before tax; 0 or absent exactly when `free`' }
+              gst_rate_bps:       { type: integer, format: int32, enum: [0, 500, 1200, 1800, 2800, 4000], description: 'GST rate the old bill charged, in basis points; 1200 and 2800 only on a bill dated before 22 September 2025' }
+              free:               { type: boolean, description: 'given free: comes back as stock only, with no value and no tax' }
 
     CreditNoteReturnDto:
       type: object
@@ -29924,6 +29952,7 @@ components:
         batch_id:  { type: string, format: uuid }
         qty:       { type: integer, format: int64, minimum: 1 }
         condition: { type: string, enum: [saleable, expired, damaged] }
+        free:      { type: boolean, description: 'given free: comes back as stock only, with no value and no tax' }
 
     MintCreditNoteResponse:
       type: object
@@ -30796,6 +30825,7 @@ components:
       required: [unread_count]
       properties:
         unread_count: { type: integer, format: int64 }
+        latest_id: { type: string, format: uuid, description: 'The newest notification of any state; absent when there is none. A changed value means something arrived.' }
 
     MarkAllReadResponse:
       type: object
@@ -31098,6 +31128,14 @@ components:
         expected_on: { type: string, format: date }
         notes: { type: string, maxLength: 1000 }
         lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/PurchaseOrderLineRequest' } }
+
+    PurchaseOrderEditRequest:
+      allOf:
+        - $ref: '#/components/schemas/PurchaseOrderRequest'
+        - type: object
+          required: [expected_version]
+          properties:
+            expected_version: { type: integer, format: int64 }
 
     PurchaseOrderLine:
       type: object

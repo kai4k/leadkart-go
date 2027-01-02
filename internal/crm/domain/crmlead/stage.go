@@ -55,26 +55,16 @@ func ParseStage(raw string) (Stage, error) {
 	return s, nil
 }
 
-// canAdvance returns true iff target is the canonical successor of cur
-// in the forward pipeline (excluding the terminal Convert/Lose branches —
-// those are dedicated aggregate methods).
-//
-// Allowed transitions:
-//
-//	new          → contacted
-//	contacted    → interested
-//	interested   → negotiation
-//
-// All other (cur, target) pairs fail. Self-transition handled by the
-// caller as an idempotent no-op BEFORE this function runs.
-func canAdvance(cur, target Stage) bool {
-	switch cur {
+// Next is the stages a lead at s may be moved to by [CrmLead.ChangeStage]: the next step of the forward
+// pipeline. Converting and losing have methods of their own.
+func (s Stage) Next() []Stage {
+	switch s {
 	case StageNew:
-		return target == StageContacted
+		return []Stage{StageContacted}
 	case StageContacted:
-		return target == StageInterested
+		return []Stage{StageInterested}
 	case StageInterested:
-		return target == StageNegotiation
+		return []Stage{StageNegotiation}
 	}
-	return false
+	return nil
 }

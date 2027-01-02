@@ -62,6 +62,7 @@ type CreditNoteReturnView struct {
 	BatchID   string
 	Qty       int64
 	Condition string
+	Free      bool
 }
 
 // creditNoteView projects a credit note of orderID.
@@ -70,7 +71,7 @@ func creditNoteView(orderID order.ID, n *creditnote.CreditNote, now time.Time) C
 	for _, l := range n.Lines() {
 		returns := make([]CreditNoteReturnView, 0, len(l.Returns))
 		for _, r := range l.Returns {
-			returns = append(returns, CreditNoteReturnView{BatchID: r.BatchID, Qty: r.Qty, Condition: string(r.Condition)})
+			returns = append(returns, CreditNoteReturnView{BatchID: r.BatchID, Qty: r.Qty, Condition: string(r.Condition), Free: r.Free})
 		}
 		lines = append(lines, CreditNoteLineView{
 			Line: l.Line, ProductID: l.ProductID, Description: l.Description, HSNCode: l.HSN, GSTRateBps: l.GSTRateBps, TaxableValuePaise: l.TaxablePaise,
