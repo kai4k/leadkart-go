@@ -33,7 +33,9 @@ type PurchaseRegisterRow struct {
 	TaxablePaise, CGSTPaise, SGSTPaise int64
 	IGSTPaise, TaxPaise, ITCPaise      int64
 	TCSPaise                           int64 // on a bill's first row only; never part of ITC
-	ITCEligible, Held                  bool
+	// The credit a note or cancellation reverses, by head: a note may hold both eligible and ineligible lines.
+	ITCCGSTPaise, ITCSGSTPaise, ITCIGSTPaise int64
+	ITCEligible, Held                        bool
 }
 
 // PurchaseRegisterFilter is what each source statement binds.

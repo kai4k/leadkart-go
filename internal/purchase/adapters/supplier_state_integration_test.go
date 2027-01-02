@@ -110,7 +110,7 @@ func TestSupplierWithoutAState_LandsAndCannotPurchaseUntilSet(t *testing.T) {
 		Handle(ctx, command.PostBillCommand{TenantID: tid, Actor: member, SupplierID: sid.String(), InvoiceNo: "QC-1", BillDate: supplierImportedAt,
 			InvoiceTotalPaise: 100, Lines: []command.BillLine{{GRNID: uuid.NewString(), GRNLineNo: 1, Qty: 1}}})
 	requireGap(err)
-	_, err = command.NewIssueDebitNoteHandler(tx, adapters.NewSupplierMoneyLock(pool), adapters.NewDebitNoteRepository(pool, tx), bills, receipts, repo, companyIn29{}, quarantineAll{}, numbers, noSeller{}, now,
+	_, err = command.NewIssueDebitNoteHandler(tx, adapters.NewSupplierMoneyLock(pool), adapters.NewDebitNoteRepository(pool, tx), bills, receipts, repo, quarantineAll{}, numbers, noSeller{}, now,
 		func() debitnote.ID { return debitnote.ID(ids.NewV7().String()) }).
 		Handle(ctx, command.IssueDebitNoteCommand{TenantID: tid, Actor: member, SupplierID: sid.String(), Reason: debitnote.ReasonDamaged,
 			Lines: []command.DebitNoteLine{{BatchID: uuid.NewString(), Qty: 1}}})

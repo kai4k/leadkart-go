@@ -122,7 +122,7 @@ func TestDebitNote_RateDifferencesAndUnitsShareTheRounding(t *testing.T) {
 			posted, err := w.billHandler(tc.companyState).Handle(t.Context(), bc)
 			require.NoError(t, err)
 			w.release(posted.BillID)
-			notes := command.NewIssueDebitNoteHandler(w.uow, w.money, w.notes, w.bills, w.receipts, w.suppliers, fakeCompany{state: tc.companyState},
+			notes := command.NewIssueDebitNoteHandler(w.uow, w.money, w.notes, w.bills, w.receipts, w.suppliers,
 				w.quarantine, w.nums, fakeSeller{}, clock, func() debitnote.ID { return debitnote.ID(newID()) })
 			for i, s := range tc.steps {
 				reason := debitnote.ReasonShort
@@ -349,7 +349,7 @@ func TestRecordPaymentHandler_CashOverTheLimitWarns(t *testing.T) {
 }
 
 func (w *world) noteHandler() command.IssueDebitNoteHandler {
-	return command.NewIssueDebitNoteHandler(w.uow, w.money, w.notes, w.bills, w.receipts, w.suppliers, fakeCompany{state: "29"}, w.quarantine, w.nums, fakeSeller{}, clock,
+	return command.NewIssueDebitNoteHandler(w.uow, w.money, w.notes, w.bills, w.receipts, w.suppliers, w.quarantine, w.nums, fakeSeller{}, clock,
 		func() debitnote.ID { return debitnote.ID(newID()) })
 }
 
@@ -638,4 +638,64 @@ func TestIssueDebitNoteHandler_RefusesAHeldBill(t *testing.T) {
 		Reason: debitnote.ReasonDamaged, Lines: []command.DebitNoteLine{{BatchID: batch, Qty: 1}}})
 	require.ErrorIs(t, err, bill.ErrNeedsReview)
 	require.Empty(t, w.notes.Notes)
+}
+
+// A note reverses the tax the bill charged: the states and the registration are the bill's, whatever the
+// supplier and company masters say today.
+func TestDebitNote_TaxFollowsTheBillNotTodaysMasters(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		reason debitnote.Reason
+		line   func(batch string) command.DebitNoteLine
+	}{
+		"short":  {debitnote.ReasonShort, func(string) command.DebitNoteLine { return command.DebitNoteLine{BillLineNo: 1, Qty: 5} }},
+		"return": {debitnote.ReasonExpired, func(batch string) command.DebitNoteLine { return command.DebitNoteLine{BatchID: batch, Qty: 5} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			sup, b := w.billedExact(10, 104000)
+			batch := w.batchOf(b)
+			w.quarantine.held[batch] = 10
+			require.NoError(t, w.suppliers.UpdateByID(t.Context(), w.tenantID, sup, func(s *supplier.Supplier) (bool, error) {
+				d := s.Details()
+				d.GSTIN, d.PAN, d.StateCode = "", "", "27"
+				return true, s.Update(d, fixedNow)
+			}))
+			notes := command.NewIssueDebitNoteHandler(w.uow, w.money, w.notes, w.bills, w.receipts, w.suppliers,
+				w.quarantine, w.nums, fakeSeller{}, clock, func() debitnote.ID { return debitnote.ID(newID()) })
+			out, err := notes.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+				BillID: b.String(), Reason: tc.reason, Lines: []command.DebitNoteLine{tc.line(batch)}})
+			require.NoError(t, err)
+			l := w.notes.Notes[out.NoteID].Lines()[0]
+			require.Positive(t, l.CGSTPaise)
+			require.Positive(t, l.SGSTPaise)
+			require.Zero(t, l.IGSTPaise)
+		})
+	}
+}
+
+// A note against no bill reverses credit only for units of a bill that claimed it.
+func TestDebitNote_ALineTakesTheCreditEligibilityOfTheBillItDrawsFrom(t *testing.T) {
+	t.Parallel()
+	for name, eligible := range map[string]bool{"eligible": true, "ineligible": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			sup, grn := w.received()
+			bc := w.billCmd(sup, grn, 10, 10400)
+			bc.ITCEligible = eligible
+			posted, err := w.billHandler("29").Handle(t.Context(), bc)
+			require.NoError(t, err)
+			w.release(posted.BillID)
+			batch := w.batchOf(posted.BillID)
+			w.quarantine.held[batch] = 5
+			out, err := w.noteHandler().Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor,
+				SupplierID: sup.String(), Reason: debitnote.ReasonExpired, Lines: []command.DebitNoteLine{{BatchID: batch, Qty: 5}}})
+			require.NoError(t, err)
+			l := w.notes.Notes[out.NoteID].Lines()[0]
+			require.Positive(t, l.CGSTPaise)
+			require.Equal(t, !eligible, l.ITCIneligible)
+		})
+	}
 }

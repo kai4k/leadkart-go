@@ -85,6 +85,7 @@ func (r *Reader) PurchaseRegisterBills(ctx context.Context, tid tenancy.ID, f qu
 			}
 			if v.ItcEligible && !v.Held {
 				row.ITCPaise = row.TaxPaise
+				row.ITCCGSTPaise, row.ITCSGSTPaise, row.ITCIGSTPaise = row.CGSTPaise, row.SGSTPaise, row.IGSTPaise
 			}
 			if v.FirstRow {
 				row.TCSPaise = v.TcsPaise
@@ -144,9 +145,8 @@ func (r *Reader) PurchaseRegisterNotes(ctx context.Context, tid tenancy.ID, f qu
 				InvoiceNo: v.InvoiceNo, At: at, Date: company.BusinessDay(at), RateBps: int(v.RateBps),
 				TaxablePaise: -v.TaxablePaise, CGSTPaise: -v.CgstPaise, SGSTPaise: -v.SgstPaise, IGSTPaise: -v.IgstPaise,
 				TaxPaise: -(v.CgstPaise + v.SgstPaise + v.IgstPaise), ITCEligible: v.ItcEligible,
-			}
-			if v.ItcEligible {
-				row.ITCPaise = row.TaxPaise
+				ITCCGSTPaise: -v.ItcCgstPaise, ITCSGSTPaise: -v.ItcSgstPaise, ITCIGSTPaise: -v.ItcIgstPaise,
+				ITCPaise: -(v.ItcCgstPaise + v.ItcSgstPaise + v.ItcIgstPaise),
 			}
 			out = append(out, row)
 		}

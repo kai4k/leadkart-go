@@ -79,5 +79,5 @@ func (m *CreditSummaryRow) add(v PurchaseRegisterRow) {
 		m.EligibleCGST, m.EligibleSGST, m.EligibleIGST = m.EligibleCGST+v.CGSTPaise, m.EligibleSGST+v.SGSTPaise, m.EligibleIGST+v.IGSTPaise
 		return
 	}
-	m.ReversedCGST, m.ReversedSGST, m.ReversedIGST = m.ReversedCGST-v.CGSTPaise, m.ReversedSGST-v.SGSTPaise, m.ReversedIGST-v.IGSTPaise
+	m.ReversedCGST, m.ReversedSGST, m.ReversedIGST = m.ReversedCGST-v.ITCCGSTPaise, m.ReversedSGST-v.ITCSGSTPaise, m.ReversedIGST-v.ITCIGSTPaise
 }
