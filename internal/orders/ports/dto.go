@@ -282,6 +282,11 @@ type OrderShortageDto struct {
 	Default string   `json:"default,omitzero"`
 }
 
+// AmendOrderRequest is the body of POST /orders/orders/{orderId}/amendments: the order's lines, whole.
+type AmendOrderRequest struct {
+	Items []QuotationLineRequest `json:"items"`
+}
+
 // ShortageChoiceRequest is the body of POST /orders/orders/{orderId}/shortage-choices; Reason is for partial_reduce.
 type ShortageChoiceRequest struct {
 	Choice string `json:"choice"`

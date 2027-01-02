@@ -1252,7 +1252,7 @@ UPDATE orders.orders SET
     stock_gap                                 = $39,
     stock_requested_by_membership_id          = $40,
     delivery_corrected_at                     = $41,
-    -- A short order cut to the units there (PBI-61) is the one change to what was confirmed.
+    -- What was confirmed changes only when a short order is cut (PBI-61) or an order is amended (PBI-59).
     confirmed_items                           = $42,
     subtotal_paise                            = $43,
     tax_paise                                 = $44,

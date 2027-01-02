@@ -45,8 +45,10 @@ type Commands struct {
 	// ResendRestock is "Try again" of returned goods Inventory has not answered.
 	ResendRestock command.ResendRestockHandler
 	// RetryReservation asks Inventory again for the stock of an order it answered short.
-	RetryReservation     command.RetryReservationHandler
-	ApplyShortageChoice  command.ApplyShortageChoiceHandler
+	RetryReservation    command.RetryReservationHandler
+	ApplyShortageChoice command.ApplyShortageChoiceHandler
+	// AmendOrder replaces the lines of an order not yet packed.
+	AmendOrder           command.AmendOrderHandler
 	ResendTokenReceipt   command.ResendTokenReceiptHandler
 	ResendReceiptCancel  command.ResendReceiptCancelHandler
 	DismissReceiptEffect command.DismissReceiptEffectHandler

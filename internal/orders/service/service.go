@@ -255,6 +255,8 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			ResendCreditNoteReversal:  orderscommand.NewResendCreditNoteReversalHandler(tx, creditNotes, creditNotes, enqueuer, now),
 			AbandonCreditNoteReversal: orderscommand.NewAbandonCreditNoteReversalHandler(tx, creditNotes, creditNotes, enqueuer, now),
 			RetryReservation:          orderscommand.NewRetryReservationHandler(orders, func() string { return ids.NewV7().String() }, n.Stock, now),
+			AmendOrder: orderscommand.NewAmendOrderHandler(tx, orders, n.Prices, policyReplica, priceLists, schemes,
+				func() string { return ids.NewV7().String() }, now),
 			ApplyShortageChoice: orderscommand.NewApplyShortageChoiceHandler(tx, orders, documentNumbers, policyReplica, newOrderID,
 				func() string { return ids.NewV7().String() }, now),
 			ResendTokenReceipt:          orderscommand.NewResendTokenReceiptHandler(tx, customerAccounts, receipts, orderscommand.NewOpenInvoiceReceivableHandler(tx, customerAccounts, receivables, tokenMoney), now),
