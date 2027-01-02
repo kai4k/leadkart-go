@@ -5,6 +5,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
@@ -29,6 +30,22 @@ func (b CatalogPrices) CatalogPrices(ctx context.Context, tenantID tenancy.ID, p
 			MRPMissing: p.MRPMissing, MRPMissingBatch: quotation.BatchRef{ID: p.MRPMissingBatch.ID, Number: p.MRPMissingBatch.Number},
 			GstRateBps: p.GstRateBps, GSTRateSet: p.GSTRateSet, HSN: p.HSN, Schedule: p.Schedule,
 		}
+	}
+	return out, nil
+}
+
+// ProductSKUs binds Orders' SKU lookup to Inventory's products.
+type ProductSKUs struct{ Products product.Repository }
+
+// ProductIDsBySKU answers the ids of the products holding the SKUs.
+func (b ProductSKUs) ProductIDsBySKU(ctx context.Context, tenantID tenancy.ID, skus []string) (map[string]string, error) {
+	got, err := b.Products.ListIDsBySKU(ctx, tenantID, skus)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(got))
+	for sku, id := range got {
+		out[sku] = string(id)
 	}
 	return out, nil
 }

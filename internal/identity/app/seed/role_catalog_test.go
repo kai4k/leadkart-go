@@ -78,16 +78,19 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		p.Orders.Orders.Read, p.Orders.Orders.Manage,
 		p.Orders.Payments.Read, p.Orders.Payments.Record,
 		p.Orders.Invoices.Read,
+		p.Orders.PriceLists.Read,
 	}
 	ordersExec := []string{
 		p.Orders.Quotations.Read, p.Orders.Quotations.Manage,
 		p.Orders.Orders.Read,
 		p.Orders.Payments.Read, p.Orders.Payments.Record,
 		p.Orders.Invoices.Read,
+		p.Orders.PriceLists.Read,
 	}
 	ordersRead := []string{
 		p.Orders.Quotations.Read, p.Orders.Orders.Read,
 		p.Orders.Payments.Read, p.Orders.Invoices.Read,
+		p.Orders.PriceLists.Read,
 	}
 	elevation := []string{p.Meta.RequestPermissionElevation}
 	directory := []string{p.Users.View, p.Roles.View}
@@ -153,7 +156,7 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		role.SystemRoles.Tenant.SeniorManager: slices.Concat(tasksTeam, directory, approver, crmManager, invRead,
 			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discounts, purchaseView, marketplaceRead, salesReports, activityTeam, performanceManager, dispatchReports, crmReports),
 		role.SystemRoles.Tenant.OfficeExecutive: tasksMember,
-		role.SystemRoles.Tenant.SalesManager:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discounts, marketplaceRead, salesReports, []string{p.Orders.Schemes.Manage}, activityTeam, performanceManager, crmReports),
+		role.SystemRoles.Tenant.SalesManager:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discounts, marketplaceRead, salesReports, []string{p.Orders.Schemes.Manage, p.Orders.PriceLists.Write}, activityTeam, performanceManager, crmReports),
 		role.SystemRoles.Tenant.SalesExecutive:  slices.Concat(tasksMember, ordersExec, crmExec, salesView, activityOwn, crmView),
 		role.SystemRoles.Tenant.AccountsManager: slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage},
 			[]string{p.Orders.WriteOffs.Manage, p.Orders.WriteOffs.Approve},

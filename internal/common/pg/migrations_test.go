@@ -472,6 +472,8 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		// A free quantity scheme is never deleted; its customer lists are versioned and append-only (PBI-25).
 		"orders.schemes":               {"SELECT", "INSERT", "UPDATE"},
 		"orders.scheme_customers":      {"SELECT", "INSERT"},
+		"orders.price_lists":           {"SELECT", "INSERT", "UPDATE"},
+		"orders.price_list_items":      {"SELECT", "INSERT", "UPDATE"},
 		"dispatch.order_cancellations": {"SELECT", "INSERT"},
 		// A company's lead account is never deleted; its ledger of charges is append-only (marketplace saga plan, Task 3).
 		"platform.lead_accounts":        {"SELECT", "INSERT", "UPDATE"},

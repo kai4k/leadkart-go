@@ -235,7 +235,7 @@ func TestQuotationLines_ArePricedFromTheProductMaster(t *testing.T) {
 	li := q.CurrentRevision().Items[0]
 	require.Equal(t, quotation.LineItem{
 		ProductID: pid, SKU: "PCM-650", Description: "Paracetamol 650", Quantity: 4,
-		UnitMrpPaise: 3000, ListRatePaise: 2500, DiscountBps: 400, UnitSalePaise: 2400, GstRateBps: 1800, HSN: "30049099",
+		UnitMrpPaise: 3000, ListRatePaise: 2500, DiscountBps: 400, UnitSalePaise: 2400, GstRateBps: 1800, HSN: "30049099", PriceSource: quotation.PriceFromProduct,
 	}, li)
 	require.Equal(t, 1, w.catalog.Calls, "one catalogue read per command")
 }

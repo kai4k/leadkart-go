@@ -1,6 +1,7 @@
 package quotation_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -275,4 +276,35 @@ func TestDiscountPolicy(t *testing.T) {
 	require.ErrorIs(t, err, quotation.ErrDiscountOverCap)
 	require.NotErrorIs(t, err, quotation.ErrDiscountDisabled)
 	require.Equal(t, int32(1500), quotation.MaxDiscountBps([]quotation.LineItem{line(200), line(1500), line(0)}))
+}
+
+func TestPriceLine_ListRateSources(t *testing.T) {
+	t.Parallel()
+	base := quotation.CatalogPrice{ProductID: "p", SKU: "S", Name: "n", Active: true, MrpPaise: 10_000, DefaultSaleRatePaise: 8_000, GSTRateSet: true, HSN: "3004"}
+	line := func(p quotation.CatalogPrice) quotation.LineItem {
+		t.Helper()
+		li, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p", Quantity: 1}, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return li
+	}
+	listed := base
+	listed.PriceListRatePaise, listed.PriceListID = 7_000, "list-1"
+	if li := line(listed); li.ListRatePaise != 7_000 || li.UnitSalePaise != 7_000 || li.PriceSource != "list-1" {
+		t.Errorf("price list: %+v", li)
+	}
+	if li := line(base); li.ListRatePaise != 8_000 || li.PriceSource != quotation.PriceFromProduct {
+		t.Errorf("product: %+v", li)
+	}
+	mrp := base
+	mrp.DefaultSaleRatePaise, mrp.PTSRateMissing = 0, true
+	if li := line(mrp); li.ListRatePaise != 10_000 || li.PriceSource != quotation.PriceFromMRP || !li.PTSRateMissing {
+		t.Errorf("mrp: %+v", li)
+	}
+	over := base
+	over.PriceListRatePaise, over.PriceListID = 10_001, "list-1"
+	if _, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p", Quantity: 1}, over); !errors.Is(err, quotation.ErrInvalid) {
+		t.Errorf("list rate above MRP: %v", err)
+	}
 }

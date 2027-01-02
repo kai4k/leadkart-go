@@ -133,16 +133,19 @@ func DefaultRoleCatalog() []RoleSpec {
 		p.Orders.Orders.Read, p.Orders.Orders.Manage,
 		p.Orders.Payments.Read, p.Orders.Payments.Record,
 		p.Orders.Invoices.Read,
+		p.Orders.PriceLists.Read,
 	}
 	ordersExec := []string{
 		p.Orders.Quotations.Read, p.Orders.Quotations.Manage,
 		p.Orders.Orders.Read,
 		p.Orders.Payments.Read, p.Orders.Payments.Record,
 		p.Orders.Invoices.Read,
+		p.Orders.PriceLists.Read,
 	}
 	ordersRead := []string{
 		p.Orders.Quotations.Read, p.Orders.Orders.Read,
 		p.Orders.Payments.Read, p.Orders.Invoices.Read,
+		p.Orders.PriceLists.Read,
 	}
 	// Which orders and quotations a role SEES is its permissions, never its name (ADR 0075/0076).
 	// No scope permission = the records on the caller's own leads (Sales Executive). read_team =
@@ -270,7 +273,7 @@ func DefaultRoleCatalog() []RoleSpec {
 			Name:           role.SystemRoles.Tenant.SalesManager,
 			HierarchyLevel: role.HierarchyLevelManager,
 			Permissions: slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discountApprover, marketplaceRead,
-				reportsSalesFull, exportsSalesChain, []string{p.Orders.Schemes.Manage}, activityTeam, reportsPerformanceManager, reportsCRMFull),
+				reportsSalesFull, exportsSalesChain, []string{p.Orders.Schemes.Manage, p.Orders.PriceLists.Write}, activityTeam, reportsPerformanceManager, reportsCRMFull),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.AccountsManager,

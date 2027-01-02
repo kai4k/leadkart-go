@@ -48,6 +48,8 @@ type jsonLineItem struct {
 	SchemeID        string                `json:"scheme_id,omitempty"`
 	FreeQuantity    int32                 `json:"free_quantity,omitempty"`
 	SchemeValuation string                `json:"scheme_valuation,omitempty"`
+	PriceSource     string                `json:"price_source,omitempty"`
+	PTSRateMissing  bool                  `json:"pts_rate_missing,omitempty"`
 	// Batches are on invoice lines only.
 	Batches []jsonLineBatch `json:"batches,omitzero"`
 }
@@ -151,6 +153,7 @@ func lineItemToJSON(li quotation.LineItem) jsonLineItem {
 		ListRatePaise: li.ListRatePaise, DiscountBps: li.DiscountBps,
 		UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps, HSN: li.HSN, Schedule: li.Schedule, RateOverridden: li.RateOverridden,
 		SchemeID: li.SchemeID, FreeQuantity: li.FreeQuantity, SchemeValuation: li.SchemeValuation,
+		PriceSource: li.PriceSource, PTSRateMissing: li.PTSRateMissing,
 	}
 }
 
@@ -166,6 +169,7 @@ func lineItemFromJSON(j jsonLineItem) quotation.LineItem {
 		ListRatePaise: j.ListRatePaise, DiscountBps: j.DiscountBps,
 		UnitSalePaise: j.UnitSalePaise, GstRateBps: j.GstRateBps, HSN: j.HSN, Schedule: j.Schedule, RateOverridden: j.RateOverridden,
 		SchemeID: j.SchemeID, FreeQuantity: j.FreeQuantity, SchemeValuation: j.SchemeValuation,
+		PriceSource: j.PriceSource, PTSRateMissing: j.PTSRateMissing,
 	}
 }
 
