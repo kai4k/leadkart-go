@@ -8,7 +8,7 @@ ALTER TABLE inventory.stock_movements
     ADD CONSTRAINT stock_movements_type_check CHECK (type IN ('inbound','outbound','adjustment','reservation','release',
         'quarantine','release_quarantine','write_off','return_to_maker','purchase_reversal',
         'rebatch_out','rebatch_in','customer_return','customer_return_quarantine','maker_return_reversal',
-        'customer_return_reversal','customer_return_quarantine_reversal'));
+        'reversal','customer_return_reversal','customer_return_quarantine_reversal'));
 ALTER TABLE inventory.stock_requests
     DROP CONSTRAINT stock_requests_kind_check,
     ADD CONSTRAINT stock_requests_kind_check CHECK (kind IN ('order_shipment','purchase_receipt','maker_return',
@@ -25,4 +25,4 @@ ALTER TABLE inventory.stock_movements
     DROP CONSTRAINT stock_movements_type_check,
     ADD CONSTRAINT stock_movements_type_check CHECK (type IN ('inbound','outbound','adjustment','reservation','release',
         'quarantine','release_quarantine','write_off','return_to_maker','purchase_reversal',
-        'rebatch_out','rebatch_in','customer_return','customer_return_quarantine','maker_return_reversal')) NOT VALID;
+        'rebatch_out','rebatch_in','customer_return','customer_return_quarantine','maker_return_reversal','reversal')) NOT VALID;
