@@ -729,6 +729,9 @@ type ImpersonationSessionDto struct {
 	Reason            string    `json:"reason"`
 	CreatedAt         time.Time `json:"created_at"`
 	ExpiresAt         time.Time `json:"expires_at"`
+	// ExpiresInSeconds is what is left by the server's clock, so a client with a
+	// wrong or sleeping clock need not compare ExpiresAt with its own.
+	ExpiresInSeconds int64 `json:"expires_in_seconds"`
 }
 
 // ListImpersonationSessionsResponse — GET .../impersonation/sessions.

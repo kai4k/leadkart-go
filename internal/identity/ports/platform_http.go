@@ -478,6 +478,7 @@ func handleListImpersonationSessions(log *slog.Logger, a app.Application) http.H
 				Reason:            v.Reason,
 				CreatedAt:         v.CreatedAt,
 				ExpiresAt:         v.ExpiresAt,
+				ExpiresInSeconds:  max(0, int64(time.Until(v.ExpiresAt)/time.Second)),
 			})
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
