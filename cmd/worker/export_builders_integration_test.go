@@ -8,6 +8,10 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,6 +49,13 @@ func TestExportBuilders_NoneLacksAQueryInTheWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	unbuilt := exportRoutes(t)
+	for _, b := range builders {
+		delete(unbuilt, b.Route)
+	}
+	for route, file := range unbuilt {
+		t.Errorf("%s asks for an export at %q, which has no builder: the file is never written", file, route)
+	}
 	tid := "0190a000-0000-7000-8000-000000000001"
 	claims := &tokenclaims.Claims{TenantID: tid, MembershipID: "0190a000-0000-7000-8000-000000000002", IsSuperUser: true}
 	ctx := authn.ActingAs(tenancy.WithID(base, tenancy.ID(tid)), claims)
@@ -60,6 +71,37 @@ func TestExportBuilders_NoneLacksAQueryInTheWorker(t *testing.T) {
 			}
 		}
 	}
+}
+
+// exportRoutes are the routes a module registers to ask for a file, by the file declaring each.
+func exportRoutes(t *testing.T) map[string]string {
+	t.Helper()
+	declared := regexp.MustCompile(`"(POST /api/v1/[^"]*export[^"]*)"`)
+	files, err := filepath.Glob("../../internal/*/ports/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := map[string]string{}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range declared.FindAllSubmatch(src, -1) {
+			// a route naming one record answers with the file itself: nothing is queued to build
+			if strings.Contains(string(m[1]), "{") {
+				continue
+			}
+			routes[string(m[1])] = file
+		}
+	}
+	if len(routes) == 0 {
+		t.Fatal("no export route found: the scan looks in the wrong place")
+	}
+	return routes
 }
 
 func panicOf(f func()) (msg string) {
