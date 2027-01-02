@@ -582,6 +582,8 @@ func TestGate_AWaiterWhoseContextEndsFreesItsPlace(t *testing.T) {
 	for _, c := range cancels {
 		c()
 	}
+	// releasing earlier can hand the slot to a cancelled waiter, which then parks on a latch nobody opens
+	waitFor(t, "the cancelled waiters gone", func() bool { return o.waiting("A") == 1 })
 	o.let("run")
 	o.let("late")
 	wg.Wait()
