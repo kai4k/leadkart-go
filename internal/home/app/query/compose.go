@@ -476,7 +476,7 @@ func stockAlerts(clk clock, a homefacts.StockAlerts) *StockAlerts {
 	items := head(a.Items, HomeListRows)
 	out := &StockAlerts{Items: make([]Row, 0, len(items))}
 	for _, it := range items {
-		row := Row{ID: it.BatchID, Kind: it.Kind, Subject: Subject{Product: it.ProductName, Batch: it.BatchNumber}}
+		row := Row{ID: it.BatchID, Kind: it.Kind, Subject: Subject{Product: it.ProductName, Batch: it.BatchNumber, Boxes: new(it.Quantity)}}
 		switch it.Kind {
 		case homefacts.AlertBatchExpiring:
 			row.Flag, row.Subject.Days = new(flagExpiring), new(int64(it.Expiry.Sub(today).Hours()/24))
@@ -484,6 +484,7 @@ func stockAlerts(clk clock, a homefacts.StockAlerts) *StockAlerts {
 			row.Flag, row.Subject.Days = new(flagExpired), new(int64(today.Sub(it.Expiry).Hours()/24))
 		case homefacts.AlertLowStock:
 			row.ID, row.Flag = it.ProductID, new(flagLow)
+			row.Subject.Items = new(it.ReorderLevel)
 		case homefacts.AlertBatchHeld:
 			row.Flag = new(flagHeld)
 		}
