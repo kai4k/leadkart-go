@@ -2821,3 +2821,7 @@ All under `/api/v1/people`; see `api/openapi.yaml` for bodies.
 
 - `OrderDto`, `ReceiptRowDto`, `ConsignmentNoteDto`, `ApprovalDto`, `TaskSeriesDto`, `WorkItemDto`, `StockChangeDto`, `StockCountDto` and `PurchaseDto` gain `version` (integer), which changes on every write of the record. Regenerate the web types, and drop a kept command id when the `version` of the record the screen read has changed (a deposit slip has `updated_at` for this).
 
+## Supplier and material pickers search on the server (PBI-101)
+
+- `GET /api/v1/purchase/suppliers/options` and `.../materials/options` take `q` (2-100 characters, the start of the name; 400 `search_query_too_short` / `search_query_too_long`) and answer `truncated`. When `truncated` is true the picker must search with `q` as the user types, not filter the first 500 in the browser.
+

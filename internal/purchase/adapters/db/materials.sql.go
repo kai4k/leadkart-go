@@ -214,13 +214,15 @@ const listMaterialOptions = `-- name: ListMaterialOptions :many
 SELECT id, name, unit, hsn, gst_rate_bps, quantity_on_hand, is_active
 FROM   purchase.materials
 WHERE  tenant_id = $1
+  AND  starts_with(name_key, $2::text)
 ORDER  BY is_active DESC, name_key, id
-LIMIT  $2
+LIMIT  $3
 `
 
 type ListMaterialOptionsParams struct {
-	TenantID pgtype.UUID
-	RowLimit int32
+	TenantID   pgtype.UUID
+	NamePrefix string
+	RowLimit   int32
 }
 
 type ListMaterialOptionsRow struct {
@@ -233,9 +235,9 @@ type ListMaterialOptionsRow struct {
 	IsActive       bool
 }
 
-// The pickers: every material by name, active ones first. Bounded by the company's material list.
+// The pickers: materials whose name starts with the typed text (every one when empty), active ones first.
 func (q *Queries) ListMaterialOptions(ctx context.Context, arg ListMaterialOptionsParams) ([]ListMaterialOptionsRow, error) {
-	rows, err := q.db.Query(ctx, listMaterialOptions, arg.TenantID, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listMaterialOptions, arg.TenantID, arg.NamePrefix, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}

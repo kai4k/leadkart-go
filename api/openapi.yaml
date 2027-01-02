@@ -18078,8 +18078,10 @@ paths:
       description: Every supplier by name, active first, at most 500. Gate `purchase.suppliers.read`.
       parameters:
         - $ref: '#/components/parameters/XTenantId'
+        - { name: q, in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 }, description: 'The start of the name; finds entries past the listed 500.' }
       responses:
         '200': { description: The entries, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseSupplierOptions' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -18290,8 +18292,10 @@ paths:
       description: Every material by name, active first, at most 500. Gate `purchase.materials.read`.
       parameters:
         - $ref: '#/components/parameters/XTenantId'
+        - { name: q, in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 }, description: 'The start of the name; finds entries past the listed 500.' }
       responses:
         '200': { description: The entries, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseMaterialOptions' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -30325,8 +30329,9 @@ components:
 
     PurchaseSupplierOptions:
       type: object
-      required: [items]
+      required: [items, truncated]
       properties:
+        truncated: { type: boolean, description: "More match than are listed; narrow them with `q`." }
         items:
           type: array
           items:
@@ -30416,8 +30421,9 @@ components:
 
     PurchaseMaterialOptions:
       type: object
-      required: [items]
+      required: [items, truncated]
       properties:
+        truncated: { type: boolean, description: "More match than are listed; narrow them with `q`." }
         items:
           type: array
           items:

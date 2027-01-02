@@ -85,3 +85,22 @@ func TestReorderReader_MaterialsCountWhatIsOnOrder(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, short, got[0].ItemID)
 }
+
+// A picker finds a material past its first page by the start of the name.
+func TestMaterialReader_OptionsStartWithTheTypedName(t *testing.T) {
+	t.Parallel()
+	pool := purchasePool(t)
+	repo := adapters.NewMaterialRepository(pool, pg.NewTransactor(pool))
+	reader := adapters.MaterialReader{Reader: adapters.NewReader(pool, pg.NewTransactor(pool))}
+	tid := tenancy.ID(ids.NewV7().String())
+	for _, name := range []string{"Carton 10x10", "Zinc  Foil"} {
+		m, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tid, Actor: memberid.ID(ids.NewV7().String()),
+			Details: material.Details{Name: name, Unit: "nos", HSN: "7310", GSTRateBps: 1800}, Now: time.Now().UTC()})
+		require.NoError(t, err)
+		require.NoError(t, repo.Add(t.Context(), m))
+	}
+	got, err := reader.Options(t.Context(), tid, "ZINC foil", 1)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, "Zinc  Foil", got[0].Name)
+}

@@ -42,10 +42,11 @@ ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListMaterialOptions :many
--- The pickers: every material by name, active ones first. Bounded by the company's material list.
+-- The pickers: materials whose name starts with the typed text (every one when empty), active ones first.
 SELECT id, name, unit, hsn, gst_rate_bps, quantity_on_hand, is_active
 FROM   purchase.materials
 WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  starts_with(name_key, sqlc.arg('name_prefix')::text)
 ORDER  BY is_active DESC, name_key, id
 LIMIT  sqlc.arg('row_limit');
 

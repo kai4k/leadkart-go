@@ -333,3 +333,23 @@ func TestListPayments_AShortPageResumesAfterTheLastKeyScanned(t *testing.T) {
 	require.Equal(t, resume.ID, cur.ID)
 	require.True(t, cur.SortValue.Equal(resume.PaidOn))
 }
+
+type manyMaterials struct {
+	query.MaterialReader
+	total int
+}
+
+func (r manyMaterials) Options(_ context.Context, _ tenancy.ID, _ string, limit int) ([]query.MaterialOption, error) {
+	return make([]query.MaterialOption, min(r.total, limit)), nil
+}
+
+// A picker that holds only part of the list says so, and the caller narrows it by typing.
+func TestMaterialOptionsHandler_SaysWhenTheListIsCut(t *testing.T) {
+	t.Parallel()
+	for total, cut := range map[int]bool{query.OptionsLimit: false, query.OptionsLimit + 1: true} {
+		got, err := query.NewMaterialOptionsHandler(manyMaterials{total: total}).Handle(t.Context(), query.MaterialOptionsQuery{})
+		require.NoError(t, err)
+		require.Len(t, got.Items, query.OptionsLimit)
+		require.Equal(t, cut, got.Truncated, "%d materials", total)
+	}
+}

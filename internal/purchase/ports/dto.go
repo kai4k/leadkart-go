@@ -102,6 +102,8 @@ type SupplierOptionDto struct {
 // SupplierOptionsResponse is the answer of GET /suppliers/options.
 type SupplierOptionsResponse struct {
 	Items []SupplierOptionDto `json:"items"`
+	// Truncated: more match than are listed; `q` narrows them.
+	Truncated bool `json:"truncated"`
 }
 
 // SupplierRequest is the body of POST /suppliers; PATCH takes the same fields, all optional.
@@ -176,6 +178,8 @@ type MaterialOptionDto struct {
 // MaterialOptionsResponse is the answer of GET /materials/options.
 type MaterialOptionsResponse struct {
 	Items []MaterialOptionDto `json:"items"`
+	// Truncated: more match than are listed; `q` narrows them.
+	Truncated bool `json:"truncated"`
 }
 
 // MaterialRequest is the body of POST /materials; PATCH takes the same fields, all optional.

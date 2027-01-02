@@ -192,16 +192,20 @@ func (s server) supplierOptions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	opts, err := s.a.Queries.SupplierOptions.Handle(r.Context(), query.SupplierOptionsQuery{TenantID: tid})
+	text, ok := searchText(w, strings.TrimSpace(r.URL.Query().Get("q")))
+	if !ok {
+		return
+	}
+	opts, err := s.a.Queries.SupplierOptions.Handle(r.Context(), query.SupplierOptionsQuery{TenantID: tid, Q: text})
 	if err != nil {
 		s.fail(w, r, err, "supplier options")
 		return
 	}
-	out := make([]SupplierOptionDto, 0, len(opts))
-	for _, o := range opts {
+	out := make([]SupplierOptionDto, 0, len(opts.Items))
+	for _, o := range opts.Items {
 		out = append(out, SupplierOptionDto{ID: o.ID, Name: o.Name, Kind: o.Kind, StateCode: o.StateCode, IsActive: o.Active})
 	}
-	writeOK(w, SupplierOptionsResponse{Items: out})
+	writeOK(w, SupplierOptionsResponse{Items: out, Truncated: opts.Truncated})
 }
 
 func (s server) supplierStatement(w http.ResponseWriter, r *http.Request) {

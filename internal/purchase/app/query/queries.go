@@ -70,7 +70,7 @@ type SupplierFilter struct {
 type SupplierReader interface {
 	SupplierSearcher
 	ListPage(ctx context.Context, tenantID tenancy.ID, f SupplierFilter, p Page) (pagination.Page[SupplierRow], error)
-	Options(ctx context.Context, tenantID tenancy.ID, limit int) ([]SupplierOption, error)
+	Options(ctx context.Context, tenantID tenancy.ID, prefix string, limit int) ([]SupplierOption, error)
 	Balance(ctx context.Context, tenantID tenancy.ID, supplierID string) (outstanding, onAccount int64, err error)
 }
 
@@ -108,7 +108,11 @@ func (h ListSuppliersHandler) Handle(ctx context.Context, q ListSuppliersQuery) 
 }
 
 // SupplierOptionsQuery is the input of GET /purchase/suppliers/options.
-type SupplierOptionsQuery struct{ TenantID tenancy.ID }
+type SupplierOptionsQuery struct {
+	TenantID tenancy.ID
+	// Q is the start of the name; empty lists every one.
+	Q string
+}
 
 // SupplierOptionsHandler lists the supplier picker entries.
 type SupplierOptionsHandler struct{ r SupplierReader }
@@ -121,9 +125,22 @@ func NewSupplierOptionsHandler(r SupplierReader) SupplierOptionsHandler {
 // OptionsLimit bounds a picker.
 const OptionsLimit = 500
 
+// Options is one picker's worth of entries; Truncated says more match.
+type Options[T SupplierOption | MaterialOption] struct {
+	Items     []T
+	Truncated bool
+}
+
+func firstOptions[T SupplierOption | MaterialOption](all []T, err error) (Options[T], error) {
+	if err != nil || len(all) <= OptionsLimit {
+		return Options[T]{Items: all}, err
+	}
+	return Options[T]{Items: all[:OptionsLimit], Truncated: true}, nil
+}
+
 // Handle returns the picker entries.
-func (h SupplierOptionsHandler) Handle(ctx context.Context, q SupplierOptionsQuery) ([]SupplierOption, error) {
-	return h.r.Options(ctx, q.TenantID, OptionsLimit)
+func (h SupplierOptionsHandler) Handle(ctx context.Context, q SupplierOptionsQuery) (Options[SupplierOption], error) {
+	return firstOptions(h.r.Options(ctx, q.TenantID, q.Q, OptionsLimit+1))
 }
 
 // GetSupplierQuery is the input of GET /purchase/suppliers/{id}.
@@ -167,7 +184,7 @@ func (h GetSupplierHandler) Handle(ctx context.Context, q GetSupplierQuery) (Sup
 // MaterialReader is the read port behind the packing-material queries.
 type MaterialReader interface {
 	ListPage(ctx context.Context, tenantID tenancy.ID, active string, p Page) (pagination.Page[MaterialRow], error)
-	Options(ctx context.Context, tenantID tenancy.ID, limit int) ([]MaterialOption, error)
+	Options(ctx context.Context, tenantID tenancy.ID, prefix string, limit int) ([]MaterialOption, error)
 	Movements(ctx context.Context, tenantID tenancy.ID, materialID string, p Page) (pagination.Page[MovementRow], error)
 }
 
@@ -195,7 +212,11 @@ func (h ListMaterialsHandler) Handle(ctx context.Context, q ListMaterialsQuery) 
 }
 
 // MaterialOptionsQuery is the input of GET /purchase/materials/options.
-type MaterialOptionsQuery struct{ TenantID tenancy.ID }
+type MaterialOptionsQuery struct {
+	TenantID tenancy.ID
+	// Q is the start of the name; empty lists every one.
+	Q string
+}
 
 // MaterialOptionsHandler lists the material picker entries.
 type MaterialOptionsHandler struct{ r MaterialReader }
@@ -206,8 +227,8 @@ func NewMaterialOptionsHandler(r MaterialReader) MaterialOptionsHandler {
 }
 
 // Handle returns the picker entries.
-func (h MaterialOptionsHandler) Handle(ctx context.Context, q MaterialOptionsQuery) ([]MaterialOption, error) {
-	return h.r.Options(ctx, q.TenantID, OptionsLimit)
+func (h MaterialOptionsHandler) Handle(ctx context.Context, q MaterialOptionsQuery) (Options[MaterialOption], error) {
+	return firstOptions(h.r.Options(ctx, q.TenantID, q.Q, OptionsLimit+1))
 }
 
 // GetMaterialQuery is the input of GET /purchase/materials/{id}.
