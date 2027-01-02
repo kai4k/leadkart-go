@@ -27098,7 +27098,7 @@ components:
 
     LeadHistoryEventDto:
       type: object
-      required: [id, action, actor_membership_id, actor_name, changed_by_support, correlation_id, occurred_at, duration_ms, succeeded, payload]
+      required: [id, action, occurred_at, duration_ms, succeeded]
       properties:
         id: { type: string, format: uuid }
         action: { type: string }
@@ -27112,7 +27112,7 @@ components:
         payload: { type: object, additionalProperties: true }
     ListLeadHistoryResponse:
       type: object
-      required: [events, has_more, next_cursor]
+      required: [events, has_more]
       properties:
         events: { type: array, items: { $ref: '#/components/schemas/LeadHistoryEventDto' } }
         has_more: { type: boolean }

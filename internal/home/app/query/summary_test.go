@@ -486,21 +486,21 @@ func TestTheScopeIsNotResolved_WhenNoWantedFactReadsInsideIt(t *testing.T) {
 func TestStockAlerts_AreRows_FlaggedByKind(t *testing.T) {
 	t.Parallel()
 	i := &fakeInventory{alerts: homefacts.StockAlerts{Items: []homefacts.StockAlert{
-		{Kind: "batch_expiring", ProductName: "Azee 250", BatchNumber: "B7", Expiry: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), BatchID: "b1"},
-		{Kind: "batch_expired", ProductName: "Cefix", BatchNumber: "B2", Expiry: time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC), BatchID: "b2"},
+		{Kind: "batch_expiring", ProductName: "Azee 250", BatchNumber: "B7", Expiry: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), BatchID: "b1", Quantity: 12},
+		{Kind: "batch_expired", ProductName: "Cefix", BatchNumber: "B2", Expiry: time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC), BatchID: "b2", Quantity: 3},
 	}}}
 	s := askWith(t, deps{i: i}, query.KindOffice, "inventory.stock.read")
 	rows := s.Widgets.StockAlerts.Items
 	require.Len(t, rows, 2)
-	require.Equal(t, query.Row{ID: "b1", Kind: "batch_expiring", Flag: new("expiring"), Subject: query.Subject{Product: "Azee 250", Batch: "B7", Days: new(int64(37))}}, rows[0])
-	require.Equal(t, query.Row{ID: "b2", Kind: "batch_expired", Flag: new("expired"), Subject: query.Subject{Product: "Cefix", Batch: "B2", Days: new(int64(10))}}, rows[1])
+	require.Equal(t, query.Row{ID: "b1", Kind: "batch_expiring", Flag: new("expiring"), Subject: query.Subject{Product: "Azee 250", Batch: "B7", Days: new(int64(37)), Boxes: new(int64(12))}}, rows[0])
+	require.Equal(t, query.Row{ID: "b2", Kind: "batch_expired", Flag: new("expired"), Subject: query.Subject{Product: "Cefix", Batch: "B2", Days: new(int64(10)), Boxes: new(int64(3))}}, rows[1])
 	other := &fakeInventory{alerts: homefacts.StockAlerts{Items: []homefacts.StockAlert{
-		{Kind: "low_stock", ProductName: "Dolo", ProductID: "p3"},
-		{Kind: "batch_held", ProductName: "Zinc", BatchNumber: "B9", BatchID: "b4"},
+		{Kind: "low_stock", ProductName: "Dolo", ProductID: "p3", Quantity: 10, ReorderLevel: 20},
+		{Kind: "batch_held", ProductName: "Zinc", BatchNumber: "B9", BatchID: "b4", Quantity: 5},
 	}}}
 	require.Equal(t, []query.Row{
-		{ID: "p3", Kind: "low_stock", Flag: new("low"), Subject: query.Subject{Product: "Dolo"}},
-		{ID: "b4", Kind: "batch_held", Flag: new("held"), Subject: query.Subject{Product: "Zinc", Batch: "B9"}},
+		{ID: "p3", Kind: "low_stock", Flag: new("low"), Subject: query.Subject{Product: "Dolo", Boxes: new(int64(10)), Items: new(int64(20))}},
+		{ID: "b4", Kind: "batch_held", Flag: new("held"), Subject: query.Subject{Product: "Zinc", Batch: "B9", Boxes: new(int64(5))}},
 	}, askWith(t, deps{i: other}, query.KindOffice, "inventory.stock.read").Widgets.StockAlerts.Items)
 	require.Nil(t, askWith(t, deps{i: i}, query.KindOffice).Widgets.StockAlerts)
 }
