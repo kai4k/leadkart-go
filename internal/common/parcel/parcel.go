@@ -61,10 +61,9 @@ type Details struct {
 	ExpectedDeliveryAt *time.Time
 }
 
-// Validate returns nil, or an *[Error] for the first rule broken. now is the
-// moment the rule is judged at; a delivery date before it is in the past.
-func Validate(d Details, now time.Time) error {
-	carrier := strings.TrimSpace(d.CarrierName)
+// ValidateCarrier is the carrier name rules of [Validate] on their own.
+func ValidateCarrier(name string) error {
+	carrier := strings.TrimSpace(name)
 	if carrier == "" {
 		return &Error{Code: CodeCarrierRequired, Detail: "carrier_name required"}
 	}
@@ -75,6 +74,15 @@ func Validate(d Details, now time.Time) error {
 	if !humantext.Valid(carrier) {
 		return &Error{Code: CodeCarrierInvalidCharacters,
 			Detail: "carrier_name must not contain control, direction-override or invisible formatting characters"}
+	}
+	return nil
+}
+
+// Validate returns nil, or an *[Error] for the first rule broken. now is the
+// moment the rule is judged at; a delivery date before it is in the past.
+func Validate(d Details, now time.Time) error {
+	if err := ValidateCarrier(d.CarrierName); err != nil {
+		return err
 	}
 	if d.BoxCount <= 0 {
 		return &Error{Code: CodeBoxCountInvalid,

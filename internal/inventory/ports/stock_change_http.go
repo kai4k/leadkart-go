@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockchange"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
 
 // RequestStockChangeRequest is the body of POST /v1/inventory/adjustment-requests.
@@ -74,6 +75,19 @@ type StockChangeDto struct {
 	DecidedByName    string    `json:"decided_by_name,omitzero"`
 	DecidedAt        time.Time `json:"decided_at,omitzero"`
 	DecisionReason   string    `json:"decision_reason,omitzero"`
+	// ReversesMovement is the movement a reversal takes back.
+	ReversesMovement *ReversedMovementDto `json:"reverses_movement,omitzero"`
+	// MovementID is the ledger row the approval wrote; Reversible says it can still be asked back.
+	MovementID string `json:"movement_id,omitzero"`
+	Reversible bool   `json:"reversible"`
+}
+
+// ReversedMovementDto is the ledger row a reversal takes back.
+type ReversedMovementDto struct {
+	ID         string    `json:"id"`
+	Type       string    `json:"type"`
+	Quantity   int64     `json:"quantity"`
+	OccurredAt time.Time `json:"occurred_at"`
 }
 
 // ListStockChangesResponse is one page of requests.
@@ -104,6 +118,10 @@ func stockChangeDto(ctx context.Context, v query.StockChangeView) StockChangeDto
 		Product:         StockChangeProductDto{ID: v.ProductID, Name: v.ProductName, SKU: v.SKU},
 		RequestedByName: v.RequestedByName, RequestedByMe: c != nil && c.MembershipID == v.RequestedBy, RequestedAt: v.RequestedAt,
 		DecidedByName: v.DecidedByName, DecidedAt: v.DecidedAt, DecisionReason: v.DecisionReason,
+		MovementID: v.MovementID, Reversible: v.Reversible,
+	}
+	if o := v.Reverses; o != nil {
+		d.ReversesMovement = &ReversedMovementDto{ID: o.MovementID, Type: o.Type, Quantity: o.Quantity, OccurredAt: o.OccurredAt}
 	}
 	if !v.ExpiryDate.IsZero() {
 		d.Batch.ExpiryDate = v.ExpiryDate.Format(time.DateOnly)
@@ -301,6 +319,10 @@ func writeStockChangeError(w http.ResponseWriter, r *http.Request, log *slog.Log
 		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeOwnRequest, err.Error())
 	case errors.Is(err, stockchange.ErrNotRequester):
 		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeForbidden, err.Error())
+	case errors.Is(err, stockmovement.ErrNotReversible):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeNotReversible, err.Error())
+	case errors.Is(err, stockmovement.ErrAlreadyReversed):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeAlreadyReversed, err.Error())
 	case errors.Is(err, stockchange.ErrNotPending):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeRequestNotPending, err.Error())
 	case errors.Is(err, batch.ErrInsufficientStock), errors.Is(err, batch.ErrInsufficientFree):

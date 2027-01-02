@@ -102,7 +102,7 @@ func (s PolicyStack) RunRouter(t *testing.T, handlers []cqrs.EventHandler) {
 
 // ordersHandlers is the Orders subscriber, built the way cmd/worker builds it.
 func (s PolicyStack) OrdersHandlers() []cqrs.EventHandler {
-	return orderssubscribers.Handlers(nil, nil, nil, nil,
+	return orderssubscribers.Handlers(nil, nil, nil, nil, nil,
 		orderssubscribers.NewPolicyChangedSubscriber(orderscommand.NewApplyPolicyHandler(s.Tx, s.Orders)), nil)
 }
 
@@ -161,6 +161,6 @@ func CompanyPolicyHandlers(pool *pgxpool.Pool) []cqrs.EventHandler {
 			inventorycommand.NewApplyPolicyHandler(tx, inventoryadapters.NewPolicyReplicaRepository(pool, tx)), log), nil, nil, nil, nil, nil, nil, nil, nil),
 		purchasesubscribers.Handlers(purchasesubscribers.NewPolicyChangedSubscriber(
 			purchasecommand.NewApplyPolicyHandler(tx, purchaseadapters.NewPolicyReplicaRepository(pool, tx)), log)),
-		orderssubscribers.Handlers(nil, nil, nil, nil, orderssubscribers.NewPolicyChangedSubscriber(
+		orderssubscribers.Handlers(nil, nil, nil, nil, nil, orderssubscribers.NewPolicyChangedSubscriber(
 			orderscommand.NewApplyPolicyHandler(tx, ordersadapters.NewPolicyReplicaRepository(pool, tx))), nil))
 }

@@ -45,7 +45,14 @@ WHERE  tenant_id = sqlc.arg('tenant_id') AND count_id = sqlc.arg('count_id') AND
 -- name: GetStockCountView :one
 SELECT c.id, c.state, c.started_by_membership_id, c.started_at, c.submitted_by_membership_id, c.submitted_at,
        c.posted_by_membership_id, c.posted_at, c.cancelled_by_membership_id, c.cancelled_at, c.return_reason, c.version,
-       n.line_count, n.counted_count, n.difference_count
+       n.line_count, n.counted_count, n.difference_count,
+       EXISTS (
+           SELECT 1 FROM inventory.stock_movements m
+           WHERE  m.tenant_id = c.tenant_id AND m.source_reference = 'stock_count:' || c.id::text AND m.correctable
+           AND    NOT EXISTS (SELECT 1 FROM inventory.stock_movements x WHERE x.tenant_id = c.tenant_id AND x.reverses_movement_id = m.id)
+           AND    NOT EXISTS (SELECT 1 FROM inventory.stock_change_requests x
+                              WHERE x.tenant_id = c.tenant_id AND x.state = 'pending' AND x.reverses_movement_id = m.id)
+       ) AS reversible
 FROM   inventory.stock_counts c
 CROSS  JOIN LATERAL (
        SELECT count(*) AS line_count, count(l.counted_qty) AS counted_count,
@@ -58,7 +65,14 @@ WHERE  c.tenant_id = sqlc.arg('tenant_id') AND c.id = sqlc.arg('id');
 -- Newest first. state '' = every state.
 SELECT c.id, c.state, c.started_by_membership_id, c.started_at, c.submitted_by_membership_id, c.submitted_at,
        c.posted_by_membership_id, c.posted_at, c.cancelled_by_membership_id, c.cancelled_at, c.return_reason, c.version,
-       n.line_count, n.counted_count, n.difference_count
+       n.line_count, n.counted_count, n.difference_count,
+       EXISTS (
+           SELECT 1 FROM inventory.stock_movements m
+           WHERE  m.tenant_id = c.tenant_id AND m.source_reference = 'stock_count:' || c.id::text AND m.correctable
+           AND    NOT EXISTS (SELECT 1 FROM inventory.stock_movements x WHERE x.tenant_id = c.tenant_id AND x.reverses_movement_id = m.id)
+           AND    NOT EXISTS (SELECT 1 FROM inventory.stock_change_requests x
+                              WHERE x.tenant_id = c.tenant_id AND x.state = 'pending' AND x.reverses_movement_id = m.id)
+       ) AS reversible
 FROM   inventory.stock_counts c
 CROSS  JOIN LATERAL (
        SELECT count(*) AS line_count, count(l.counted_qty) AS counted_count,

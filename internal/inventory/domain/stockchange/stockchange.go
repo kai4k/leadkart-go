@@ -88,16 +88,20 @@ type Snapshot struct {
 	MovementID string
 	// TargetBatchID is the right batch of a re-batch.
 	TargetBatchID batch.ID
+	// ReversesMovementID is the movement a reversal takes back.
+	ReversesMovementID string
 }
 
-// New asks for stock in or out, a write-off, an adjustment or a re-batch.
+// New asks for stock in or out, a write-off, an adjustment, a re-batch or the reversal of a movement.
 func New(s Snapshot, now time.Time) (*Change, error) {
 	s.Reason = strings.TrimSpace(s.Reason)
 	switch {
 	case s.ID == "" || s.TenantID.IsZero() || s.BatchID == "" || s.RequestedBy == "":
 		return nil, fmt.Errorf("%w: id, tenant, batch and requester are required", ErrInvalid)
 	case !requestable(s.Type):
-		return nil, fmt.Errorf("%w: type must be inbound, outbound, write_off, adjustment or rebatch", ErrInvalid)
+		return nil, fmt.Errorf("%w: type must be inbound, outbound, write_off, adjustment, rebatch or reversal", ErrInvalid)
+	case (s.Type == batch.MovementReversal) != (s.ReversesMovementID != ""):
+		return nil, fmt.Errorf("%w: a movement to reverse is required for a reversal, and only for it", ErrInvalid)
 	case (s.Type == TypeRebatch) != (s.TargetBatchID != ""):
 		return nil, fmt.Errorf("%w: a target batch is required for a rebatch, and only for it", ErrInvalid)
 	case s.TargetBatchID == s.BatchID:
@@ -117,7 +121,7 @@ func New(s Snapshot, now time.Time) (*Change, error) {
 
 func requestable(t batch.MovementType) bool {
 	switch t {
-	case batch.MovementInbound, batch.MovementOutbound, batch.MovementWriteOff, batch.MovementAdjustment, TypeRebatch:
+	case batch.MovementInbound, batch.MovementOutbound, batch.MovementWriteOff, batch.MovementAdjustment, batch.MovementReversal, TypeRebatch:
 		return true
 	}
 	return false
@@ -189,6 +193,7 @@ func (c *Change) decide(state State, by memberid.ID, reason string, now time.Tim
 
 // Repository persists requests. A request is never deleted.
 type Repository interface {
+	// Add saves a new request, refusing [stockmovement.ErrAlreadyReversed] for a movement with a pending reversal.
 	Add(ctx context.Context, c *Change) error
 	// UpdateByID locks the request, runs fn and saves the decision when fn answers true.
 	UpdateByID(ctx context.Context, tenantID tenancy.ID, id ID, fn func(*Change) (bool, error)) error

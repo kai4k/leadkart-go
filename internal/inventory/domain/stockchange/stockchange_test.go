@@ -4,10 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
-
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockchange"
+	"github.com/stretchr/testify/require"
 )
 
 var at = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -53,4 +52,21 @@ func TestNew_Refusals(t *testing.T) {
 		_, err := stockchange.New(s, at)
 		require.Error(t, err, name)
 	}
+}
+
+func TestNew_Reversal(t *testing.T) {
+	t.Parallel()
+	s := pending(t).Snapshot()
+	s.Type = batch.MovementReversal
+	_, err := stockchange.New(s, at)
+	require.ErrorIs(t, err, stockchange.ErrInvalid, "a reversal names its movement")
+
+	s.ReversesMovementID = "m1"
+	c, err := stockchange.New(s, at)
+	require.NoError(t, err)
+	require.Equal(t, "m1", c.Snapshot().ReversesMovementID)
+
+	s.Type = batch.MovementWriteOff
+	_, err = stockchange.New(s, at)
+	require.ErrorIs(t, err, stockchange.ErrInvalid, "only a reversal names a movement")
 }

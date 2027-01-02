@@ -33,6 +33,9 @@ type LogStockMovementCommand struct {
 	Direction       batch.Direction
 	Reason          string
 	SourceReference *string
+	// Correctable and ReversesMovementID are set by this package only: Handle overwrites them.
+	Correctable        bool
+	ReversesMovementID stockmovement.ID
 }
 
 // LogStockMovementResult carries the new MovementID and the batch's
@@ -109,6 +112,9 @@ func (h LogStockMovementHandler) Handle(ctx context.Context, cmd LogStockMovemen
 	if err != nil {
 		return LogStockMovementResult{}, fmt.Errorf("log stock movement: %w", err)
 	}
+	// A hand-logged quarantine or release is the only direct movement that can be taken back.
+	cmd.Correctable = cmd.Type == batch.MovementQuarantine || cmd.Type == batch.MovementReleaseQuarantine
+	cmd.ReversesMovementID = ""
 	return h.persist(ctx, cmd, magnitude, h.now(), w)
 }
 
@@ -159,6 +165,8 @@ func applyMovement(ctx context.Context, batches batch.Repository, movements stoc
 		Reason:              cmd.Reason,
 		ActorMembershipID:   cmd.ActorMembershipID,
 		SourceReference:     cmd.SourceReference,
+		Correctable:         cmd.Correctable,
+		ReversesMovementID:  cmd.ReversesMovementID,
 	}, now)
 	if err != nil {
 		return LogStockMovementResult{}, fmt.Errorf("log stock movement: construct: %w", err)

@@ -99,6 +99,8 @@ const (
 	MovementCustomerReturnQuarantine MovementType = "customer_return_quarantine"
 	// MovementMakerReturnReversal takes back, set apart, the units of a cancelled debit note's return.
 	MovementMakerReturnReversal MovementType = "maker_return_reversal"
+	// MovementReversal is the opposite row of a movement made in error ([Batch.ReverseMovement]).
+	MovementReversal MovementType = "reversal"
 )
 
 // IsValid reports whether m is in the closed catalogue.
@@ -108,7 +110,7 @@ func (m MovementType) IsValid() bool {
 		MovementReservation, MovementRelease,
 		MovementQuarantine, MovementReleaseQuarantine, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal,
 		MovementRebatchOut, MovementRebatchIn,
-		MovementCustomerReturn, MovementCustomerReturnQuarantine, MovementMakerReturnReversal:
+		MovementCustomerReturn, MovementCustomerReturnQuarantine, MovementMakerReturnReversal, MovementReversal:
 		return true
 	default:
 		return false
@@ -124,7 +126,7 @@ func (m MovementType) IsMutating() bool {
 	switch m {
 	case MovementInbound, MovementOutbound, MovementAdjustment, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal,
 		MovementRebatchOut, MovementRebatchIn,
-		MovementCustomerReturn, MovementCustomerReturnQuarantine, MovementMakerReturnReversal:
+		MovementCustomerReturn, MovementCustomerReturnQuarantine, MovementMakerReturnReversal, MovementReversal:
 		return true
 	default:
 		return false

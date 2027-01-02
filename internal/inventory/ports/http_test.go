@@ -277,11 +277,15 @@ func (movementsReader) ListProductMovements(context.Context, tenancy.ID, product
 	return rows, nil
 }
 
+func (movementsReader) UndoneMovements(context.Context, tenancy.ID, []string) (map[string]bool, error) {
+	return map[string]bool{}, nil
+}
+
 // LF-SB-2: every list binds its cursors to its key and the caller's tenant, so one of another tenant or another list is 400 invalid_cursor.
 func TestListProductMovements_RefusesACursorOfAnotherTenantOrList(t *testing.T) {
 	t.Parallel()
 	mine := uuid.NewString()
-	a := app.Application{Queries: app.Queries{ListProductMovementsPage: query.NewListProductMovementsPageHandler(movementsReader{})}}
+	a := app.Application{Queries: app.Queries{ListProductMovementsPage: query.NewListProductMovementsPageHandler(movementsReader{}, movementsReader{})}}
 	h := handleListProductMovements(slog.New(slog.NewTextHandler(io.Discard, nil)), a)
 	get := func(cursor string) *httptest.ResponseRecorder {
 		ctx := tenancy.WithID(t.Context(), tenancy.ID(mine))

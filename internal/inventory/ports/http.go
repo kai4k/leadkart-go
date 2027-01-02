@@ -128,6 +128,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/inventory/stock-counts/{countId}/submissions", authn.RejectTenantScope(stockManage(handleDecideStockCount(log, a, command.SubmitStockCount))))
 	mux.Handle("POST /api/v1/inventory/stock-counts/{countId}/reject", authn.RejectTenantScope(stockApprove(handleDecideStockCount(log, a, command.ReturnStockCount))))
 	mux.Handle("POST /api/v1/inventory/stock-counts/{countId}/approve", authn.RejectTenantScope(stockApprove(handleDecideStockCount(log, a, command.PostStockCount))))
+	mux.Handle("POST /api/v1/inventory/stock-counts/{countId}/reversals", authn.RejectTenantScope(stockManage(handleReverseStockCount(log, a))))
 	mux.Handle("POST /api/v1/inventory/stock-counts/{countId}/cancel", authn.RejectTenantScope(stockManage(handleDecideStockCount(log, a, command.CancelStockCount))))
 
 	// ----- Stock movements ---------------------------------------------------
@@ -139,6 +140,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		stockUnblock(handleBlockBatch(log, a, a.Commands.UnblockBatch)))
 	mux.Handle("POST /api/v1/inventory/batches/{batchId}/movements",
 		stockManage(handleLogStockMovement(log, a)))
+	mux.Handle("POST /api/v1/inventory/movements/{movementId}/reversals", authn.RejectTenantScope(stockManage(handleReverseStockMovement(log, a))))
 	mux.Handle("GET /api/v1/inventory/movements",
 		stockRead(handleListMovementRegister(log, a)))
 	mux.Handle("GET /api/v1/inventory/batches/{batchId}/movements",
@@ -1056,6 +1058,7 @@ func movementDirection(v query.MovementView) string {
 // movementViewToDto maps the app-layer read View to the wire DTO (1:1).
 func movementViewToDto(v query.MovementView) MovementDto {
 	return MovementDto{
+		Reversible: v.Reversible, ReversesMovementID: v.ReversesMovementID,
 		Direction:           movementDirection(v),
 		ID:                  v.ID,
 		BatchID:             v.BatchID,

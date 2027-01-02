@@ -110,6 +110,29 @@ func (e ConsignmentDeliveredV1) OccurredAt() time.Time { return e.OccurredAtUTC 
 // TenantID satisfies [TenantScoped].
 func (e ConsignmentDeliveredV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
+// ConsignmentDeliveryCorrectedV1 says a recorded delivery was taken back: the order has not arrived after all.
+// OccurredAtUTC is the moment of the correction; a delivery recorded after it stands.
+//
+// Wire alias: `dispatch.consignment_delivery_corrected.v1`.
+type ConsignmentDeliveryCorrectedV1 struct {
+	ConsignmentNoteID     uuid.UUID `json:"consignment_note_id"`
+	TenantIDClaim         uuid.UUID `json:"tenant_id"`
+	OrderID               uuid.UUID `json:"order_id"`
+	CorrectedByMembership uuid.UUID `json:"corrected_by_membership"`
+	OccurredAtUTC         time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (ConsignmentDeliveryCorrectedV1) Topic() string {
+	return "dispatch.consignment_delivery_corrected.v1"
+}
+
+// OccurredAt returns the domain timestamp.
+func (e ConsignmentDeliveryCorrectedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e ConsignmentDeliveryCorrectedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
 // ConsignmentNoteFailedV1 — terminal-failure transition. Reason is
 // carrier-supplied. Operator manually initiates RTO via separate flow.
 //
@@ -140,10 +163,12 @@ var (
 	_ TenantScoped = ConsignmentNoteInTransitV1{}
 	_ TenantScoped = ConsignmentDeliveredV1{}
 	_ TenantScoped = ConsignmentNoteFailedV1{}
+	_ TenantScoped = ConsignmentDeliveryCorrectedV1{}
 
 	_ = register(ConsignmentNoteCreatedV1{})
 	_ = register(ConsignmentNoteDispatchedV1{})
 	_ = register(ConsignmentNoteInTransitV1{})
 	_ = register(ConsignmentDeliveredV1{})
 	_ = register(ConsignmentNoteFailedV1{})
+	_ = register(ConsignmentDeliveryCorrectedV1{})
 )

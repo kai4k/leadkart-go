@@ -30,6 +30,8 @@ var ErrInvalidUUID = errors.New("dispatch integrationevents: invalid uuid")
 //
 // Panics on UNKNOWN domain event type — programmer error, fail-loud
 // (mirror of crm integrationevents.FromDomainEvent rationale).
+//
+//nolint:cyclop // Switch dispatcher — one case per recognised domain event.
 func FromDomainEvent(d any) (Event, error) {
 	switch e := d.(type) {
 
@@ -133,6 +135,9 @@ func FromDomainEvent(d any) (Event, error) {
 			return nil, fmt.Errorf("dispatch integrationevents: unmapped status transition %s", e.NewStatus)
 		}
 
+	case consignmentnote.DeliveryCorrectedEvent:
+		return deliveryCorrectedFrom(e)
+
 	case consignmentnote.DispatchRequestedEvent:
 		return dispatchRequestedFrom(e)
 
@@ -151,6 +156,27 @@ func parseUUID(name, s string) (uuid.UUID, error) {
 		return uuid.Nil, fmt.Errorf("%w: %s=%q: %w", ErrInvalidUUID, name, s, err)
 	}
 	return u, nil
+}
+
+// deliveryCorrectedFrom maps a delivery taken back.
+func deliveryCorrectedFrom(e consignmentnote.DeliveryCorrectedEvent) (Event, error) {
+	ids := make([]uuid.UUID, 4)
+	for i, f := range []struct{ name, value string }{
+		{"consignment_note_id", e.ConsignmentNoteID.String()},
+		{"tenant_id", e.TenantID.String()},
+		{"order_id", e.OrderID.String()},
+		{"corrected_by_membership", e.CorrectedBy.String()},
+	} {
+		id, err := parseUUID(f.name, f.value)
+		if err != nil {
+			return nil, err
+		}
+		ids[i] = id
+	}
+	return ConsignmentDeliveryCorrectedV1{
+		ConsignmentNoteID: ids[0], TenantIDClaim: ids[1], OrderID: ids[2], CorrectedByMembership: ids[3],
+		OccurredAtUTC: e.CorrectedAt.UTC(),
+	}, nil
 }
 
 // dispatchRequestedFrom maps the start (or re-send) of a dispatch attempt.

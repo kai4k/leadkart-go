@@ -322,6 +322,27 @@ type MovementDto struct {
 	OperatorPersonID  string    `json:"operator_person_id,omitzero"`
 	SourceReference   *string   `json:"source_reference,omitzero"`
 	OccurredAt        time.Time `json:"occurred_at"`
+	// Reversible is whether the movement can be reversed now.
+	Reversible bool `json:"reversible"`
+	// ReversesMovementID is the movement a reversal row undoes.
+	ReversesMovementID string `json:"reverses_movement_id,omitzero"`
+}
+
+// ReverseRequest says why a movement or a posted count is taken back.
+type ReverseRequest struct {
+	Reason string `json:"reason"`
+}
+
+// ReverseMovementResponse has one of the two: the request waiting for approval, or the ledger row of a
+// reversal that needed none.
+type ReverseMovementResponse struct {
+	RequestID  string `json:"request_id,omitzero"`
+	MovementID string `json:"movement_id,omitzero"`
+}
+
+// ReverseStockCountResponse names the requests waiting for approval.
+type ReverseStockCountResponse struct {
+	RequestIDs []string `json:"request_ids"`
 }
 
 // ProductMovementDto is a ledger row of a whole product (C-5): the movement plus the number of the
@@ -413,6 +434,10 @@ const (
 	// ErrCodeRequestNotPending: the request is already decided.
 	ErrCodeNotSameProduct    = "not_same_product"
 	ErrCodeRequestNotPending = "request_not_pending"
+	// ErrCodeNotReversible: this movement or count cannot be taken back.
+	ErrCodeNotReversible = "movement_not_reversible"
+	// ErrCodeAlreadyReversed: it was taken back, or a request to do so is waiting.
+	ErrCodeAlreadyReversed = "movement_already_reversed"
 	// ErrCodeCountWrongState: the stock count's state does not allow the action.
 	ErrCodeCountWrongState = "count_wrong_state"
 	// ErrCodeCountInProgress: another stock count is open or submitted.

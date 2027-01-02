@@ -13,7 +13,7 @@ import (
 
 const listRegisterMovementsByIDs = `-- name: ListRegisterMovementsByIDs :many
 
-SELECT m.id, m.batch_id, m.product_id, m.tenant_id, m.type, m.quantity, m.quantity_on_hand_after, m.reason, m.actor_membership_id, m.source_reference, m.occurred_at, m.operator_person_id, b.batch_number, p.name AS product_name
+SELECT m.id, m.batch_id, m.product_id, m.tenant_id, m.type, m.quantity, m.quantity_on_hand_after, m.reason, m.actor_membership_id, m.source_reference, m.occurred_at, m.operator_person_id, m.correctable, m.reverses_movement_id, b.batch_number, p.name AS product_name
 FROM   inventory.stock_movements m
 CROSS  JOIN LATERAL (
            SELECT COALESCE(lb.batch_number, lb.source_key, '')::text AS batch_number
@@ -62,6 +62,8 @@ func (q *Queries) ListRegisterMovementsByIDs(ctx context.Context, arg ListRegist
 			&i.InventoryStockMovement.SourceReference,
 			&i.InventoryStockMovement.OccurredAt,
 			&i.InventoryStockMovement.OperatorPersonID,
+			&i.InventoryStockMovement.Correctable,
+			&i.InventoryStockMovement.ReversesMovementID,
 			&i.BatchNumber,
 			&i.ProductName,
 		); err != nil {

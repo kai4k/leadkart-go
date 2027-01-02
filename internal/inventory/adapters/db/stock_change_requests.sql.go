@@ -44,7 +44,7 @@ func (q *Queries) DecideStockChange(ctx context.Context, arg DecideStockChangePa
 
 const getStockChangeForUpdate = `-- name: GetStockChangeForUpdate :one
 SELECT batch_id, type, direction, quantity, reason, state, requested_by_membership_id,
-       requested_at, decision_reason, target_batch_id
+       requested_at, decision_reason, target_batch_id, reverses_movement_id
 FROM   inventory.stock_change_requests
 WHERE  tenant_id = $1 AND id = $2
 FOR    NO KEY UPDATE
@@ -66,6 +66,7 @@ type GetStockChangeForUpdateRow struct {
 	RequestedAt             pgtype.Timestamptz
 	DecisionReason          string
 	TargetBatchID           pgtype.UUID
+	ReversesMovementID      pgtype.UUID
 }
 
 func (q *Queries) GetStockChangeForUpdate(ctx context.Context, arg GetStockChangeForUpdateParams) (GetStockChangeForUpdateRow, error) {
@@ -82,20 +83,28 @@ func (q *Queries) GetStockChangeForUpdate(ctx context.Context, arg GetStockChang
 		&i.RequestedAt,
 		&i.DecisionReason,
 		&i.TargetBatchID,
+		&i.ReversesMovementID,
 	)
 	return i, err
 }
 
 const getStockChangeView = `-- name: GetStockChangeView :one
 SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
-       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason, r.version,
+       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason, r.version, r.movement_id,
        b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
        p.id AS product_id, p.name AS product_name, p.sku,
-       t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date
+       t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date,
+       o.id AS original_id, o.type AS original_type, o.quantity AS original_quantity, o.occurred_at AS original_occurred_at,
+       (m.id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM inventory.stock_movements x WHERE x.tenant_id = r.tenant_id AND x.reverses_movement_id = m.id)
+        AND NOT EXISTS (SELECT 1 FROM inventory.stock_change_requests x
+                        WHERE x.tenant_id = r.tenant_id AND x.state = 'pending' AND x.reverses_movement_id = m.id))::boolean AS reversible
 FROM   inventory.stock_change_requests r
 JOIN   inventory.batches b ON b.id = r.batch_id AND b.tenant_id = r.tenant_id
 JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = r.tenant_id
 LEFT   JOIN inventory.batches t ON t.id = r.target_batch_id AND t.tenant_id = r.tenant_id
+LEFT   JOIN inventory.stock_movements o ON o.id = r.reverses_movement_id AND o.tenant_id = r.tenant_id
+LEFT   JOIN inventory.stock_movements m ON m.id = r.movement_id AND m.tenant_id = r.tenant_id AND m.correctable
 WHERE  r.tenant_id = $1 AND r.id = $2
 `
 
@@ -117,6 +126,7 @@ type GetStockChangeViewRow struct {
 	DecidedAt               pgtype.Timestamptz
 	DecisionReason          string
 	Version                 int64
+	MovementID              pgtype.UUID
 	BatchID                 pgtype.UUID
 	BatchNumber             *string
 	ExpiryDate              pgtype.Date
@@ -127,6 +137,11 @@ type GetStockChangeViewRow struct {
 	TargetBatchID           pgtype.UUID
 	TargetBatchNumber       *string
 	TargetExpiryDate        pgtype.Date
+	OriginalID              pgtype.UUID
+	OriginalType            *string
+	OriginalQuantity        *int64
+	OriginalOccurredAt      pgtype.Timestamptz
+	Reversible              bool
 }
 
 func (q *Queries) GetStockChangeView(ctx context.Context, arg GetStockChangeViewParams) (GetStockChangeViewRow, error) {
@@ -145,6 +160,7 @@ func (q *Queries) GetStockChangeView(ctx context.Context, arg GetStockChangeView
 		&i.DecidedAt,
 		&i.DecisionReason,
 		&i.Version,
+		&i.MovementID,
 		&i.BatchID,
 		&i.BatchNumber,
 		&i.ExpiryDate,
@@ -155,16 +171,22 @@ func (q *Queries) GetStockChangeView(ctx context.Context, arg GetStockChangeView
 		&i.TargetBatchID,
 		&i.TargetBatchNumber,
 		&i.TargetExpiryDate,
+		&i.OriginalID,
+		&i.OriginalType,
+		&i.OriginalQuantity,
+		&i.OriginalOccurredAt,
+		&i.Reversible,
 	)
 	return i, err
 }
 
-const insertStockChange = `-- name: InsertStockChange :exec
+const insertStockChange = `-- name: InsertStockChange :execrows
 
 INSERT INTO inventory.stock_change_requests (
     id, tenant_id, batch_id, type, direction, quantity, reason, state,
-    requested_by_membership_id, requested_at, target_batch_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    requested_by_membership_id, requested_at, target_batch_id, reverses_movement_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+ON CONFLICT (tenant_id, reverses_movement_id) WHERE state = 'pending' DO NOTHING
 `
 
 type InsertStockChangeParams struct {
@@ -179,11 +201,13 @@ type InsertStockChangeParams struct {
 	RequestedByMembershipID pgtype.UUID
 	RequestedAt             pgtype.Timestamptz
 	TargetBatchID           pgtype.UUID
+	ReversesMovementID      pgtype.UUID
 }
 
 // Write-off, adjustment and re-batch requests. Every statement names the tenant on top of RLS.
-func (q *Queries) InsertStockChange(ctx context.Context, arg InsertStockChangeParams) error {
-	_, err := q.db.Exec(ctx, insertStockChange,
+// No row when a reversal of the movement already waits; DO NOTHING keeps the caller's transaction alive.
+func (q *Queries) InsertStockChange(ctx context.Context, arg InsertStockChangeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertStockChange,
 		arg.ID,
 		arg.TenantID,
 		arg.BatchID,
@@ -195,20 +219,31 @@ func (q *Queries) InsertStockChange(ctx context.Context, arg InsertStockChangePa
 		arg.RequestedByMembershipID,
 		arg.RequestedAt,
 		arg.TargetBatchID,
+		arg.ReversesMovementID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listMyStockChanges = `-- name: ListMyStockChanges :many
 SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
-       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason, r.version,
+       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason, r.version, r.movement_id,
        b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
        p.id AS product_id, p.name AS product_name, p.sku,
-       t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date
+       t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date,
+       o.id AS original_id, o.type AS original_type, o.quantity AS original_quantity, o.occurred_at AS original_occurred_at,
+       (m.id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM inventory.stock_movements x WHERE x.tenant_id = r.tenant_id AND x.reverses_movement_id = m.id)
+        AND NOT EXISTS (SELECT 1 FROM inventory.stock_change_requests x
+                        WHERE x.tenant_id = r.tenant_id AND x.state = 'pending' AND x.reverses_movement_id = m.id))::boolean AS reversible
 FROM   inventory.stock_change_requests r
 JOIN   inventory.batches b ON b.id = r.batch_id AND b.tenant_id = r.tenant_id
 JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = r.tenant_id
 LEFT   JOIN inventory.batches t ON t.id = r.target_batch_id AND t.tenant_id = r.tenant_id
+LEFT   JOIN inventory.stock_movements o ON o.id = r.reverses_movement_id AND o.tenant_id = r.tenant_id
+LEFT   JOIN inventory.stock_movements m ON m.id = r.movement_id AND m.tenant_id = r.tenant_id AND m.correctable
 WHERE  r.tenant_id = $1
 AND    r.requested_by_membership_id = $2
 AND    ($3::text = '' OR r.state = $3::text)
@@ -239,6 +274,7 @@ type ListMyStockChangesRow struct {
 	DecidedAt               pgtype.Timestamptz
 	DecisionReason          string
 	Version                 int64
+	MovementID              pgtype.UUID
 	BatchID                 pgtype.UUID
 	BatchNumber             *string
 	ExpiryDate              pgtype.Date
@@ -249,6 +285,11 @@ type ListMyStockChangesRow struct {
 	TargetBatchID           pgtype.UUID
 	TargetBatchNumber       *string
 	TargetExpiryDate        pgtype.Date
+	OriginalID              pgtype.UUID
+	OriginalType            *string
+	OriginalQuantity        *int64
+	OriginalOccurredAt      pgtype.Timestamptz
+	Reversible              bool
 }
 
 // The caller's own requests, newest first. state ” = every state.
@@ -281,6 +322,7 @@ func (q *Queries) ListMyStockChanges(ctx context.Context, arg ListMyStockChanges
 			&i.DecidedAt,
 			&i.DecisionReason,
 			&i.Version,
+			&i.MovementID,
 			&i.BatchID,
 			&i.BatchNumber,
 			&i.ExpiryDate,
@@ -291,6 +333,11 @@ func (q *Queries) ListMyStockChanges(ctx context.Context, arg ListMyStockChanges
 			&i.TargetBatchID,
 			&i.TargetBatchNumber,
 			&i.TargetExpiryDate,
+			&i.OriginalID,
+			&i.OriginalType,
+			&i.OriginalQuantity,
+			&i.OriginalOccurredAt,
+			&i.Reversible,
 		); err != nil {
 			return nil, err
 		}
@@ -307,11 +354,13 @@ WITH RECURSIVE sources(id, decided_at) AS (
     SELECT r.batch_id, r.decided_at
     FROM   inventory.stock_change_requests r
     WHERE  r.tenant_id = $1 AND r.state = 'approved' AND r.target_batch_id = $2::uuid
+    AND    NOT EXISTS (SELECT 1 FROM inventory.stock_movements x WHERE x.tenant_id = r.tenant_id AND x.reverses_movement_id = r.movement_id)
     UNION
     SELECT r.batch_id, r.decided_at
     FROM   inventory.stock_change_requests r
     JOIN   sources s ON r.target_batch_id = s.id
     WHERE  r.tenant_id = $1 AND r.state = 'approved'
+    AND    NOT EXISTS (SELECT 1 FROM inventory.stock_movements x WHERE x.tenant_id = r.tenant_id AND x.reverses_movement_id = r.movement_id)
 )
 SELECT id FROM sources GROUP BY id ORDER BY max(decided_at) DESC, id
 `
@@ -345,14 +394,21 @@ func (q *Queries) ListRebatchSources(ctx context.Context, arg ListRebatchSources
 
 const listStockChangeQueue = `-- name: ListStockChangeQueue :many
 SELECT r.id, r.state, r.type, r.direction, r.quantity, r.reason,
-       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason, r.version,
+       r.requested_by_membership_id, r.requested_at, r.decided_by_membership_id, r.decided_at, r.decision_reason, r.version, r.movement_id,
        b.id AS batch_id, b.batch_number, b.expiry_date, b.purchase_price_paise,
        p.id AS product_id, p.name AS product_name, p.sku,
-       t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date
+       t.id AS target_batch_id, t.batch_number AS target_batch_number, t.expiry_date AS target_expiry_date,
+       o.id AS original_id, o.type AS original_type, o.quantity AS original_quantity, o.occurred_at AS original_occurred_at,
+       (m.id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM inventory.stock_movements x WHERE x.tenant_id = r.tenant_id AND x.reverses_movement_id = m.id)
+        AND NOT EXISTS (SELECT 1 FROM inventory.stock_change_requests x
+                        WHERE x.tenant_id = r.tenant_id AND x.state = 'pending' AND x.reverses_movement_id = m.id))::boolean AS reversible
 FROM   inventory.stock_change_requests r
 JOIN   inventory.batches b ON b.id = r.batch_id AND b.tenant_id = r.tenant_id
 JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = r.tenant_id
 LEFT   JOIN inventory.batches t ON t.id = r.target_batch_id AND t.tenant_id = r.tenant_id
+LEFT   JOIN inventory.stock_movements o ON o.id = r.reverses_movement_id AND o.tenant_id = r.tenant_id
+LEFT   JOIN inventory.stock_movements m ON m.id = r.movement_id AND m.tenant_id = r.tenant_id AND m.correctable
 WHERE  r.tenant_id = $1
 AND    r.state = 'pending'
 AND    r.requested_by_membership_id <> $2
@@ -382,6 +438,7 @@ type ListStockChangeQueueRow struct {
 	DecidedAt               pgtype.Timestamptz
 	DecisionReason          string
 	Version                 int64
+	MovementID              pgtype.UUID
 	BatchID                 pgtype.UUID
 	BatchNumber             *string
 	ExpiryDate              pgtype.Date
@@ -392,6 +449,11 @@ type ListStockChangeQueueRow struct {
 	TargetBatchID           pgtype.UUID
 	TargetBatchNumber       *string
 	TargetExpiryDate        pgtype.Date
+	OriginalID              pgtype.UUID
+	OriginalType            *string
+	OriginalQuantity        *int64
+	OriginalOccurredAt      pgtype.Timestamptz
+	Reversible              bool
 }
 
 // Pending requests another member made, oldest first.
@@ -423,6 +485,7 @@ func (q *Queries) ListStockChangeQueue(ctx context.Context, arg ListStockChangeQ
 			&i.DecidedAt,
 			&i.DecisionReason,
 			&i.Version,
+			&i.MovementID,
 			&i.BatchID,
 			&i.BatchNumber,
 			&i.ExpiryDate,
@@ -433,6 +496,11 @@ func (q *Queries) ListStockChangeQueue(ctx context.Context, arg ListStockChangeQ
 			&i.TargetBatchID,
 			&i.TargetBatchNumber,
 			&i.TargetExpiryDate,
+			&i.OriginalID,
+			&i.OriginalType,
+			&i.OriginalQuantity,
+			&i.OriginalOccurredAt,
+			&i.Reversible,
 		); err != nil {
 			return nil, err
 		}

@@ -270,3 +270,48 @@ func TestConsignmentNoteRepository_OtherTenantSeesNothing(t *testing.T) {
 		t.Errorf("update: %v, want ErrNotFound", err)
 	}
 }
+
+func TestConsignmentNoteRepository_CorrectionPersists(t *testing.T) {
+	t.Parallel()
+	pool := dispatchPool(t)
+	repo := adapters.NewConsignmentNoteRepository(pool, pg.NewTransactor(pool))
+
+	tenantID := tenancy.ID(ids.NewV7().String())
+	cn := newNote(t, tenantID, consignmentnote.OrderID(ids.NewV7().String()))
+	if err := repo.Add(t.Context(), cn); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	actor, attempt := memberid.ID(ids.NewV7().String()), ids.NewV7().String()
+	update := func(mutate func(*consignmentnote.ConsignmentNote) error) {
+		t.Helper()
+		err := repo.UpdateByID(t.Context(), tenantID, cn.ID(), func(c *consignmentnote.ConsignmentNote) (bool, error) {
+			return true, mutate(c)
+		})
+		if err != nil {
+			t.Fatalf("update: %v", err)
+		}
+	}
+	update(func(c *consignmentnote.ConsignmentNote) error {
+		return c.RequestDispatch(attempt, "BD-1", actor, nowUTC())
+	})
+	update(func(c *consignmentnote.ConsignmentNote) error { c.CompleteDispatch(attempt, nowUTC()); return nil })
+	update(func(c *consignmentnote.ConsignmentNote) error { return c.MarkDelivered(actor, nowUTC()) })
+	update(func(c *consignmentnote.ConsignmentNote) error {
+		_, err := c.AmendShipment("DTDC", "DT-9", "wrong courier typed")
+		return err
+	})
+	update(func(c *consignmentnote.ConsignmentNote) error {
+		return c.CorrectStatus(consignmentnote.StatusDelivered, "marked delivered by mistake", actor, nowUTC())
+	})
+
+	got, err := repo.GetByID(t.Context(), tenantID, cn.ID())
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if got.Status() != consignmentnote.StatusDispatched || got.DeliveredAt() != nil || got.CarrierName() != "DTDC" || got.DocketNumber() != "DT-9" {
+		t.Errorf("status=%q deliveredAt=%v carrier=%q docket=%q", got.Status(), got.DeliveredAt(), got.CarrierName(), got.DocketNumber())
+	}
+	if got.CorrectionReason() != "marked delivered by mistake" {
+		t.Errorf("correction reason = %q", got.CorrectionReason())
+	}
+}

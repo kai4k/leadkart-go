@@ -533,6 +533,12 @@ crm.reminder_rescheduled.v1 occurred_at_utc string required
 crm.reminder_rescheduled.v1 reminder_id string required
 crm.reminder_rescheduled.v1 tenant_id string required
 crm.reminder_rescheduled.v1 to_due_at string required
+dispatch.consignment_delivery_corrected.v1 $ object required
+dispatch.consignment_delivery_corrected.v1 consignment_note_id string required
+dispatch.consignment_delivery_corrected.v1 corrected_by_membership string required
+dispatch.consignment_delivery_corrected.v1 occurred_at_utc string required
+dispatch.consignment_delivery_corrected.v1 order_id string required
+dispatch.consignment_delivery_corrected.v1 tenant_id string required
 dispatch.consignment_delivered.v1 $ object required
 dispatch.consignment_delivered.v1 consignment_note_id string required
 dispatch.consignment_delivered.v1 delivered_at_utc string required

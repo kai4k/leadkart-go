@@ -108,6 +108,7 @@ type fixture struct {
 	autoInvoice *subscribers.AutoInvoiceSubscriber
 	created     *subscribers.ConsignmentCreatedSubscriber
 	delivered   *subscribers.ConsignmentDeliveredSubscriber
+	corrected   *subscribers.ConsignmentDeliveryCorrectedSubscriber
 	cancelComp  *subscribers.CancelCompensationSubscriber
 
 	settlements *cancelsettlementtest.FakeRepository
@@ -158,7 +159,7 @@ func newFixture(t *testing.T) *fixture {
 	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, command.InvoiceOrderDeps{Stock: f.stock, HeldGaps: f.stock, Parties: quotationtest.SupplyStates{}, Terms: fakeTerms{}, Events: nopEnqueuer{},
 		Blocks: invoicetest.Parties{}, Batches: invoicetest.Batches{Orders: f.orders}}, now, newInvoiceID)
 	attach := command.NewAttachConsignmentHandler(f.orders)
-	deliver := command.NewMarkOrderDeliveredHandler(f.orders, now)
+	deliver := command.NewMarkOrderDeliveredHandler(f.orders)
 	f.settlements = cancelsettlementtest.NewFakeRepository()
 	settle := command.NewSettleOrderCancellationHandler(uow, &fakeMoneyLock{}, command.SettleOrderCancellationDeps{
 		Orders: f.orders, Settlements: f.settlements, Receipts: receipttest.NewFakeRepository(), Payments: paymenttest.NewFakeRepository(),
@@ -173,6 +174,7 @@ func newFixture(t *testing.T) *fixture {
 	f.created = subscribers.NewConsignmentCreatedSubscriber(attach, silentLog())
 	f.delivered = subscribers.NewConsignmentDeliveredSubscriber(attach, deliver, silentLog())
 	f.cancelComp = subscribers.NewCancelCompensationSubscriber(settle)
+	f.corrected = subscribers.NewConsignmentDeliveryCorrectedSubscriber(command.NewUndoOrderDeliveryHandler(f.orders))
 
 	// Seed an order at `packed` — the state at which the saga races begin.
 	o, err := order.New(order.NewInput{NumberSeq: 1,
@@ -291,6 +293,23 @@ func TestConsignmentDelivered_ForAnOrderThatNeverLeftIsAConflict(t *testing.T) {
 	require.Equal(t, order.StatePacked, f.orderState(t))
 	_, ierr := f.invoices.GetByOrderID(t.Context(), f.tenantID, f.orderID)
 	require.Error(t, ierr, "the delivered event must not mint the invoice")
+}
+
+// A delivery Dispatch takes back leaves the order dispatched, and the old delivered event cannot bring it back.
+func TestConsignmentDeliveryCorrected_UndoesTheDelivery(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	cn := uuid.New()
+	f.invoiceAndDispatchNote(t, cn.String())
+	require.NoError(t, f.delivered.Handle(t.Context(), f.deliveredEvent(cn)))
+
+	require.NoError(t, f.corrected.Handle(t.Context(), &dispatchevents.ConsignmentDeliveryCorrectedV1{
+		ConsignmentNoteID: cn, TenantIDClaim: uuid.MustParse(f.tenantID.String()), OrderID: uuid.MustParse(f.orderID.String()),
+		CorrectedByMembership: uuid.MustParse(f.actor.String()), OccurredAtUTC: now().Add(time.Hour),
+	}))
+	require.NoError(t, f.delivered.Handle(t.Context(), f.deliveredEvent(cn)))
+
+	require.Equal(t, order.StateDispatched, f.orderState(t))
 }
 
 // cancelOrder cancels the order as it stands (the settlement reads the cancel's request from the order, never from the event) and

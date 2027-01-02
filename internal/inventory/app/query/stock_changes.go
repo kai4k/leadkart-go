@@ -10,6 +10,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockchange"
 )
 
+// ReversedMovementView is the movement a reversal request points at.
+type ReversedMovementView struct {
+	MovementID string
+	Type       string
+	Quantity   int64
+	OccurredAt time.Time
+}
+
 // StockChangeView is a write-off or adjustment request with the batch and product it is about.
 type StockChangeView struct {
 	Version        int64
@@ -37,6 +45,12 @@ type StockChangeView struct {
 	TargetBatchID     string
 	TargetBatchNumber string
 	TargetExpiryDate  time.Time
+
+	// Reverses is the movement a reversal takes back; nil for every other request.
+	Reverses *ReversedMovementView
+	// MovementID is the ledger row the approval wrote, "" until then; Reversible says it can still be asked back.
+	MovementID string
+	Reversible bool
 
 	// RequestedByName and DecidedByName are resolved for the reader; blank when unknown.
 	RequestedByName string

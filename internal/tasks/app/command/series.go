@@ -149,6 +149,10 @@ func (h ChangeSeriesHandler) Handle(ctx context.Context, cmd ChangeSeriesCommand
 			return false, err
 		}
 		def := cmd.Edit(s.Definition())
+		// Moving the work to another person is reassigning it, which only a lead may do.
+		if def.AssigneeID != s.Definition().AssigneeID && cmd.Writer.MayReassign == nil {
+			return false, ErrNotSeriesManager
+		}
 		if def.AssigneeID != want.AssigneeID || def.ReviewRequired != want.ReviewRequired || def.ReviewerID != want.ReviewerID {
 			return false, ErrSeriesChanged
 		}

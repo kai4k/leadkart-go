@@ -31,8 +31,10 @@
 package stockmovementtest
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -127,4 +129,27 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenancy.ID, ms []*s
 		r.Movements[m.ID()] = m
 	}
 	return nil
+}
+
+// ListByReference returns the tenant's movements carrying sourceReference, in id order.
+func (r *FakeRepository) ListByReference(_ context.Context, tenantID tenancy.ID, sourceReference string) ([]*stockmovement.Movement, error) {
+	var out []*stockmovement.Movement
+	for _, m := range r.Movements {
+		if ref := m.SourceReference(); m.TenantID() == tenantID && ref != nil && *ref == sourceReference {
+			out = append(out, m)
+		}
+	}
+	slices.SortFunc(out, func(a, b *stockmovement.Movement) int { return cmp.Compare(a.ID(), b.ID()) })
+	return out, nil
+}
+
+// ListReversed reports which of ids a reversal row points at.
+func (r *FakeRepository) ListReversed(_ context.Context, tenantID tenancy.ID, ids []stockmovement.ID) (map[stockmovement.ID]bool, error) {
+	out := map[stockmovement.ID]bool{}
+	for _, m := range r.Movements {
+		if id := m.ReversesMovementID(); m.TenantID() == tenantID && slices.Contains(ids, id) {
+			out[id] = true
+		}
+	}
+	return out, nil
 }

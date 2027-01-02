@@ -109,7 +109,7 @@ func NewConformanceRig(t *testing.T, opts ConformanceOpts) *ConformanceRig {
 		newDistributionHandlers(importPool),
 		crmsubscribers.ImportedLeadStepsHandlers(newImportedLeadSteps(importPool)),                // the lead's note and reminder, as the worker runs them
 		ownerRelinkHandlers(newOwnerRelink(importPool), opts.OwnerChunksOnly, &rig.ownerRelinked), // lane OW, as the worker runs it
-		orderssubscribers.Handlers(nil, nil, nil, nil, nil, orderssubscribers.NewHeldRowsReleasedSubscriber(orders.Commands.ImportCustomerAccounts, orders.Commands.ImportOpeningReceivables, SilentLogger())),
+		orderssubscribers.Handlers(nil, nil, nil, nil, nil, nil, orderssubscribers.NewHeldRowsReleasedSubscriber(orders.Commands.ImportCustomerAccounts, orders.Commands.ImportOpeningReceivables, SilentLogger())),
 		purchasesubscribers.HeldRowsReleasedHandlers(purchasesubscribers.NewHeldRowsReleasedSubscriber(*apps.Purchase.Commands.ImportSuppliers, *apps.Purchase.Commands.ImportOpeningPayables, SilentLogger())),
 		{cqrs.NewEventHandler("conformance-release-recorder", func(_ context.Context, e *importsevents.HeldRowsReleasedV1) error {
 			rig.mu.Lock()
