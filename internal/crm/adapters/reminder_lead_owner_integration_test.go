@@ -202,3 +202,18 @@ func TestListFollowUps_AShortPageStillCarriesTheCursor(t *testing.T) {
 	require.Equal(t, want, got, "walking the cursors reaches every visible reminder, in order, none that was dropped")
 	require.Greater(t, pages, 2)
 }
+
+// A merge moves the loser's reminder to the winner: the winner's owner reads it, without waiting for any event.
+func TestReminderLeadOwner_AMergedLeadsReminderIsReadByTheWinnersOwner(t *testing.T) {
+	t.Parallel()
+	w := newOwnerWorld(t)
+	ann, bob := uuid.NewString(), uuid.NewString()
+	winner, loser := w.lead(t, bob, 1), w.lead(t, ann, 2)
+	moved := w.remind(t, loser, ann, w.now.Add(time.Hour))
+
+	merge := command.NewLeadFollowUps(w.leads, w.reminders, func() time.Time { return w.now })
+	require.NoError(t, merge.MoveMerged(w.ctx, w.tid, winner, loser, w.actor))
+
+	got, _ := w.read(t, []string{bob}, 50)
+	require.Equal(t, []reminder.ID{moved}, got)
+}
