@@ -30518,7 +30518,7 @@ components:
         item_id: { type: string, format: uuid, description: An Inventory product id or a packing-material id }
         ordered_qty: { type: integer, format: int64, minimum: 1 }
         free_qty: { type: integer, format: int64, minimum: 0 }
-        rate_paise: { type: integer, format: int64, minimum: 0 }
+        rate_paise: { type: integer, format: int64, minimum: 1 }
 
     PurchaseOrderRequest:
       type: object
@@ -30596,7 +30596,7 @@ components:
         mfg_date: { type: string, format: date }
         expiry_date: { type: string, format: date, description: The last day of the printed month }
         mrp_paise: { type: integer, format: int64 }
-        rate_paise: { type: integer, format: int64, description: Empty against an order takes the order's rate }
+        rate_paise: { type: integer, format: int64, description: "Empty against an order takes the order's rate; above 0 where `received_qty` is" }
         received_qty: { type: integer, format: int64, description: Accepted units }
         free_qty: { type: integer, format: int64 }
         rejected_qty: { type: integer, format: int64, description: Goes back with the truck; never enters stock }
@@ -30691,7 +30691,7 @@ components:
         grn_id: { type: string, format: uuid }
         grn_line_no: { type: integer, minimum: 1 }
         qty: { type: integer, format: int64, minimum: 1 }
-        rate_paise: { type: integer, format: int64, minimum: 0, description: Absent takes the receipt's rate; 0 bills the line free }
+        rate_paise: { type: integer, format: int64, minimum: 1, description: Absent takes the receipt's rate }
         trade_discount_bps: { type: integer, minimum: 0, maximum: 10000, default: 0, description: "Off quantity x rate, first" }
         scheme_discount_paise: { type: integer, format: int64, minimum: 0, default: 0, description: An amount off what the trade discount left }
         cash_discount_bps: { type: integer, minimum: 0, maximum: 10000, default: 0, description: Off what the trade and scheme discounts left }
@@ -30797,7 +30797,7 @@ components:
               grn_id: { type: string }
               grn_line_no: { type: integer }
               qty: { type: integer, format: int64 }
-              rate_paise: { type: [integer, 'null'], format: int64, minimum: 0, description: Absent takes the receipt's rate }
+              rate_paise: { type: [integer, 'null'], format: int64, minimum: 1, description: Absent takes the receipt's rate }
               trade_discount_bps: { type: integer, minimum: 0, maximum: 10000 }
               scheme_discount_paise: { type: integer, format: int64, minimum: 0 }
               cash_discount_bps: { type: integer, minimum: 0, maximum: 10000 }

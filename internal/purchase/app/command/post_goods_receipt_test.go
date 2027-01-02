@@ -433,8 +433,7 @@ func TestPostBillHandler_UnregisteredSupplierCarriesNoTax(t *testing.T) {
 	require.EqualValues(t, 1_000_000, b.Outstanding())
 }
 
-// PUR-I4 / PUR-M15: a bill against a receipt without an order is compared with the receipt's rate, and an
-// explicit 0 bills a line free (it no longer means "take the receipt's rate").
+// PUR-I4 / PUR-M15: a bill against a receipt without an order is compared with the receipt's rate.
 func TestPostBillHandler_POlessReceiptComparedWithItsRate(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -453,11 +452,8 @@ func TestPostBillHandler_POlessReceiptComparedWithItsRate(t *testing.T) {
 	cmd = w.billCmd(sup, grn.ReceiptID, 5, 0)
 	cmd.InvoiceNo = "INV/0050"
 	cmd.Lines[0].RatePaise = &free
-	cmd.InvoiceTotalPaise = 0
-	out, err = w.billHandler("29").Handle(t.Context(), cmd)
-	require.NoError(t, err)
-	require.Zero(t, w.bills.Bills[out.BillID].Taxable(), "an explicit 0 is a free line")
-	require.Equal(t, bill.ReviewNeedsReview, out.Review, "billed free against a rate of 4000 is a variance too")
+	_, err = w.billHandler("29").Handle(t.Context(), cmd)
+	require.ErrorIs(t, err, bill.ErrInvalid, "a billed unit has a price: an explicit 0 neither frees the line nor takes the receipt's rate")
 }
 
 // A new batch carries the maker printed on it (controller ruling 3, option c): a manufacturer's receipt

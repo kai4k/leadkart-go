@@ -273,7 +273,7 @@ func checkLine(pre string, l LineInput) error {
 	if err := validate.Qty(ErrInvalid, pre+" qty", l.Qty, 1); err != nil {
 		return err
 	}
-	if err := validate.Rate(ErrInvalid, pre+" rate_paise", l.RatePaise); err != nil {
+	if err := validate.PaidRate(ErrInvalid, pre+" rate_paise", l.RatePaise); err != nil {
 		return err
 	}
 	if l.GRNLineNo < 1 {

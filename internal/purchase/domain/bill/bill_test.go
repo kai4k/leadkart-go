@@ -176,7 +176,6 @@ func TestNew_ReferenceRateEitherWay(t *testing.T) {
 		"receipt rate, billed 4% above": {5200, 5000, true},
 		"receipt rate, billed 4% below": {4800, 5000, true},
 		"received free, billed at rate": {5000, 0, true},
-		"received free, billed free":    {0, 0, false},
 	} {
 		l := line(tc.rate, tc.ref)
 		total := l.Qty*tc.rate + 2*((l.Qty*tc.rate*500*2+20000)/40000)
