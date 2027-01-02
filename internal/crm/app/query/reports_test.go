@@ -17,11 +17,13 @@ func TestFunnelCountsEveryStagePassedAndWhereLeadsWereLost(t *testing.T) {
 		{Stage: "negotiation", Created: day(1), Contacted: day(3), Negotiation: day(9)},
 		{Stage: "lost", Created: day(1), Contacted: day(5), Lost: day(6)},
 		{Stage: "converted", Source: "imported", Created: day(1), Converted: day(1)},
+		// a workbook lead converted here is counted, however close to its arrival
+		{Stage: "converted", Source: "imported", ConvertedFrom: "new", Created: day(1), Converted: day(1)},
 	}, 330)
 	reached := []int64{rows[0].Reached, rows[1].Reached, rows[2].Reached, rows[3].Reached, rows[4].Reached}
-	require.Equal(t, []int64{3, 2, 1, 1, 0}, reached)
+	require.Equal(t, []int64{4, 3, 2, 2, 1}, reached)
 	require.Equal(t, int64(1), rows[1].LostHere)
-	require.Equal(t, int64(6666), *rows[0].ToNextBps)
+	require.Equal(t, int64(7500), *rows[0].ToNextBps)
 	require.Equal(t, int64(3), *rows[0].MedianDaysToNext, "2 and 4 days")
 	require.Nil(t, rows[1].MedianDaysToNext)
 	require.Nil(t, rows[4].ToNextBps)
