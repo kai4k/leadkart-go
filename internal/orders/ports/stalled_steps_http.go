@@ -128,6 +128,28 @@ func handleRetryReservation(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
+// handleShortageChoice is POST /orders/orders/{orderId}/shortage-choices: refuse, ship what is there or reduce a short order;
+// 200 the order as its GET.
+func handleShortageChoice(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor, tid, id, ok := actorTenantOrder(w, r)
+		if !ok {
+			return
+		}
+		if !requireOrderInScope(w, log, r, a, tid, id, "shortage choice") {
+			return
+		}
+		var req ShortageChoiceRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		_, err := a.Commands.ApplyShortageChoice.Handle(r.Context(), command.ApplyShortageChoiceCommand{
+			TenantID: tid, OrderID: id, Choice: req.Choice, Reason: req.Reason, By: actor,
+		})
+		writeOrderResult(w, log, r, a, tid, id, "shortage choice", err)
+	})
+}
+
 // handleRetryStockRelease is POST /orders/orders/{orderId}/stock-releases/retry: 200 the order as its GET.
 func handleRetryStockRelease(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -260,6 +260,32 @@ type OrderDto struct {
 	Advance *OrderAdvanceDto `json:"advance,omitzero"`
 	// DispatchGate says whether the company's dispatch rule is met: on the same reads once the order is invoiced.
 	DispatchGate *OrderDispatchGateDto `json:"dispatch_gate,omitzero"`
+	// BackorderOf, Backorders and Shortage are on the single read and the order write answers.
+	BackorderOf *OrderRefDto      `json:"backorder_of,omitzero"`
+	Backorders  []OrderRefDto     `json:"backorders,omitzero"`
+	Shortage    *OrderShortageDto `json:"shortage,omitzero"`
+	// ReductionReason and ReducedAt are set once a short order was cut to its available units.
+	ReductionReason string     `json:"reduction_reason,omitzero"`
+	ReducedAt       *time.Time `json:"reduced_at,omitzero"`
+}
+
+// OrderRefDto names the other order of a split: the one a backorder came from, or a backorder of this one.
+type OrderRefDto struct {
+	ID            string `json:"id"`
+	NumberDisplay string `json:"number_display"`
+}
+
+// OrderShortageDto is what may be done now with a short confirmed order, besides waiting; Default is the company's
+// preselected choice, absent when it is not one of them.
+type OrderShortageDto struct {
+	Choices []string `json:"choices"`
+	Default string   `json:"default,omitzero"`
+}
+
+// ShortageChoiceRequest is the body of POST /orders/orders/{orderId}/shortage-choices; Reason is for partial_reduce.
+type ShortageChoiceRequest struct {
+	Choice string `json:"choice"`
+	Reason string `json:"reason"`
 }
 
 // OrderStockDto is what Inventory answered about an order's stock. Stalled: the reservation has waited unanswered past

@@ -170,7 +170,7 @@ func newFixture(t *testing.T) *fixture {
 		NewRefundID: func() advancerefund.ID { return advancerefund.ID(uuid.NewString()) },
 	}, now)
 
-	f.autoInvoice = subscribers.NewAutoInvoiceSubscriber(invoiceOrder)
+	f.autoInvoice = subscribers.NewAutoInvoiceSubscriber(invoiceOrder, quotationtest.Policy{})
 	f.created = subscribers.NewConsignmentCreatedSubscriber(attach, silentLog())
 	f.delivered = subscribers.NewConsignmentDeliveredSubscriber(attach, deliver, silentLog())
 	f.cancelComp = subscribers.NewCancelCompensationSubscriber(settle)

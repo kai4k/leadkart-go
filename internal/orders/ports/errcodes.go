@@ -23,6 +23,10 @@ const (
 	errCodeOrderStockNotHeld = "order_stock_not_held"
 	// errCodeOrderStockNotShort: the order has no stock to ask for again.
 	errCodeOrderStockNotShort = "order_stock_not_short"
+	// errCodeShortageChoiceNotAllowed: the company's policy does not allow this choice for a short order (409).
+	errCodeShortageChoiceNotAllowed = "order_shortage_choice_not_allowed"
+	// errCodeOrderNothingAvailable: a short order has no unit to ship, so it cannot be cut (409).
+	errCodeOrderNothingAvailable = "order_nothing_available"
 	// errCodeOrderTokenWithdrawn: the money that paid a token_paid order's token is gone (its receipt cancelled, its cheque
 	// line returned) and the order's own step is still on its way, so it cannot be confirmed (409).
 	errCodeOrderTokenWithdrawn = "order_token_withdrawn"

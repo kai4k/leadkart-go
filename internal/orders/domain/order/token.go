@@ -119,28 +119,42 @@ func (o *Order) ReturnToQuotation(ref TokenRef, releaseRequestID string, actor m
 	default:
 		return false, nil
 	}
-	if err := requireActorAndTime(actor, now); err != nil {
+	reopened, err := takeBack(o, StateQuotationApproved, releaseRequestID, ReopenReasonTokenWithdrawn, actor, now)
+	if err != nil {
 		return false, err
 	}
+	o.recordEvent(reopened)
+	o.tokenRef = TokenRef{}
+	return true, nil
+}
+
+// takeBack undoes a confirm: the order goes back to the state to and waits for Inventory to release its stock under
+// releaseRequestID. The first confirm's facts go (F19), so a reconfirm runs the whole confirm again. The caller records
+// the event it returns.
+func takeBack(o *Order, to State, releaseRequestID, reason string, actor memberid.ID, now time.Time) (ReopenedEvent, error) {
+	if err := requireActorAndTime(actor, now); err != nil {
+		return ReopenedEvent{}, err
+	}
 	if strings.TrimSpace(releaseRequestID) == "" {
-		return false, fmt.Errorf("%w: a return to quotation names the release of the order's stock", ErrInvalid)
+		return ReopenedEvent{}, fmt.Errorf("%w: a return to quotation names the release of the order's stock", ErrInvalid)
 	}
 	prior, reserved := o.state, o.reservationRequestID
-	o.state = StateQuotationApproved
-	o.tokenRef = TokenRef{}
+	o.state = to
 	o.stockReleaseRequestID, o.stockReleaseRequestedAt = releaseRequestID, &now
 	o.stockReleaseAsk = StockReleaseAsk{PriorState: prior, ReservationRequestID: reserved, ReopenedAt: now, By: actor}
+	if reason != ReopenReasonTokenWithdrawn {
+		o.stockReleaseAsk.Reason = reason
+	}
 	o.reservationRequestID = ""
 	o.forgetStock()
 	o.confirmedAt, o.packedAt = nil, nil
 	o.creditTermsDays = nil
 	o.advanceRequiredPaise, o.advanceWaived = nil, false
 	o.creditOverrideBy, o.creditOverrideReason, o.creditOverrideAt = "", "", nil
-	o.recordEvent(ReopenedEvent{
+	return ReopenedEvent{
 		OrderID: o.id, TenantID: o.tenantID, PriorState: prior, ReservationRequestID: reserved, ReleaseRequestID: releaseRequestID,
-		Reason: ReopenReasonTokenWithdrawn, ReopenedAt: now, ReopenedByMembership: actor,
-	})
-	return true, nil
+		Reason: reason, ReopenedAt: now, ReopenedByMembership: actor,
+	}, nil
 }
 
 // KeepWithoutToken keeps a live order past its token (confirmed, packed, invoiced, dispatching, dispatched, delivered)
@@ -198,6 +212,8 @@ type StockReleaseAsk struct {
 	ReservationRequestID string
 	ReopenedAt           time.Time
 	By                   memberid.ID
+	// Reason is why the order went back; "" is [ReopenReasonTokenWithdrawn].
+	Reason string
 }
 
 // ErrNoStockReleasePending is returned by [Order.ResendStockRelease] when no release waits for Inventory's answer.
@@ -217,7 +233,7 @@ func (o *Order) ResendStockRelease(now time.Time) error {
 	o.stockReleaseRequestedAt = &now
 	o.recordEvent(ReopenedEvent{
 		OrderID: o.id, TenantID: o.tenantID, PriorState: ask.PriorState, ReservationRequestID: ask.ReservationRequestID,
-		ReleaseRequestID: o.stockReleaseRequestID, Reason: ReopenReasonTokenWithdrawn, ReopenedAt: ask.ReopenedAt, ReopenedByMembership: ask.By,
+		ReleaseRequestID: o.stockReleaseRequestID, Reason: ask.reopenReason(), ReopenedAt: ask.ReopenedAt, ReopenedByMembership: ask.By,
 	})
 	return nil
 }

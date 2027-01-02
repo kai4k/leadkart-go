@@ -126,6 +126,8 @@ type Order struct {
 	// lead's assignee when the order was created. Stored, never recomputed.
 	sellerMembershipID memberid.ID
 
+	cut orderCut
+
 	// numberSeq is the order's place in the company's sales-order sequence (LB-8): SO-1042 is seq 1042.
 	numberSeq int64
 
@@ -339,6 +341,11 @@ type Snapshot struct {
 	StockReleaseRequestedAt *time.Time
 	// StockReleaseAsk is what the first ask of the release said, zero when none waits.
 	StockReleaseAsk StockReleaseAsk
+	// BackorderOf, ReducedBy, ReductionReason and ReducedAt are what cutting a short order left ("" / nil for none).
+	BackorderOf     ID
+	ReducedBy       memberid.ID
+	ReductionReason string
+	ReducedAt       *time.Time
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating. Adapter only.
@@ -384,6 +391,7 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		stockReleaseRequestID:   s.StockReleaseRequestID,
 		stockReleaseRequestedAt: s.StockReleaseRequestedAt,
 		stockReleaseAsk:         s.StockReleaseAsk,
+		cut:                     orderCut{backorderOf: s.BackorderOf, reducedBy: s.ReducedBy, reductionReason: s.ReductionReason, reducedAt: s.ReducedAt},
 	}
 }
 

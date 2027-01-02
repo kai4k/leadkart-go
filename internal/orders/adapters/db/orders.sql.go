@@ -26,7 +26,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version, delivery_corrected_at
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version, delivery_corrected_at,
+       backorder_of_order_id, reduced_by_membership_id, reduction_reason, reduced_at, stock_release_reason
 FROM   orders.orders
 WHERE  id = $1
 `
@@ -95,6 +96,11 @@ func (q *Queries) GetOrderByID(ctx context.Context, id pgtype.UUID) (OrdersOrder
 		&i.StockGap,
 		&i.Version,
 		&i.DeliveryCorrectedAt,
+		&i.BackorderOfOrderID,
+		&i.ReducedByMembershipID,
+		&i.ReductionReason,
+		&i.ReducedAt,
+		&i.StockReleaseReason,
 	)
 	return i, err
 }
@@ -114,7 +120,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version, delivery_corrected_at
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version, delivery_corrected_at,
+       backorder_of_order_id, reduced_by_membership_id, reduction_reason, reduced_at, stock_release_reason
 FROM   orders.orders
 WHERE  id = $1
 FOR NO KEY UPDATE
@@ -188,6 +195,11 @@ func (q *Queries) GetOrderByIDForUpdate(ctx context.Context, id pgtype.UUID) (Or
 		&i.StockGap,
 		&i.Version,
 		&i.DeliveryCorrectedAt,
+		&i.BackorderOfOrderID,
+		&i.ReducedByMembershipID,
+		&i.ReductionReason,
+		&i.ReducedAt,
+		&i.StockReleaseReason,
 	)
 	return i, err
 }
@@ -207,7 +219,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version, delivery_corrected_at
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version, delivery_corrected_at,
+       backorder_of_order_id, reduced_by_membership_id, reduction_reason, reduced_at, stock_release_reason
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    id = ANY($2::uuid[])
@@ -290,6 +303,11 @@ func (q *Queries) GetOrdersByIDs(ctx context.Context, arg GetOrdersByIDsParams) 
 			&i.StockGap,
 			&i.Version,
 			&i.DeliveryCorrectedAt,
+			&i.BackorderOfOrderID,
+			&i.ReducedByMembershipID,
+			&i.ReductionReason,
+			&i.ReducedAt,
+			&i.StockReleaseReason,
 		); err != nil {
 			return nil, err
 		}
@@ -310,7 +328,10 @@ INSERT INTO orders.orders (
     confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
     completed_at, cancelled_at, cancellation_reason,
     created_at, created_by_membership_id, number_seq, seller_membership_id,
-    company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
+    company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+    credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+    advance_required_paise, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls,
+    backorder_of_order_id
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
@@ -318,41 +339,54 @@ INSERT INTO orders.orders (
     $12, $13, $14, $15, $16,
     $17, $18, $19,
     $20, $21, $22, $23,
-    $24, $25, $26, $27, $28, $29, $30
+    $24, $25, $26, $27, $28, $29, $30,
+    $31, $32, $33, $34,
+    $35, $36, $37, $38, $39,
+    $40
 )
 `
 
 type InsertOrderParams struct {
-	ID                    pgtype.UUID
-	TenantID              pgtype.UUID
-	ApprovedQuotationID   pgtype.UUID
-	CustomerLeadID        pgtype.UUID
-	State                 string
-	ConfirmedItems        []byte
-	SubtotalPaise         int64
-	TaxPaise              int64
-	GrandTotalPaise       int64
-	InvoiceID             pgtype.UUID
-	ConsignmentNoteID     pgtype.UUID
-	ConfirmedAt           pgtype.Timestamptz
-	PackedAt              pgtype.Timestamptz
-	InvoicedAt            pgtype.Timestamptz
-	DispatchedAt          pgtype.Timestamptz
-	DeliveredAt           pgtype.Timestamptz
-	CompletedAt           pgtype.Timestamptz
-	CancelledAt           pgtype.Timestamptz
-	CancellationReason    string
-	CreatedAt             pgtype.Timestamptz
-	CreatedByMembershipID pgtype.UUID
-	NumberSeq             int64
-	SellerMembershipID    pgtype.UUID
-	CompanyStateCode      string
-	PlaceOfSupply         string
-	RoundOffRule          bool
-	CgstPaise             int64
-	SgstPaise             int64
-	IgstPaise             int64
-	RoundOffPaise         int64
+	ID                           pgtype.UUID
+	TenantID                     pgtype.UUID
+	ApprovedQuotationID          pgtype.UUID
+	CustomerLeadID               pgtype.UUID
+	State                        string
+	ConfirmedItems               []byte
+	SubtotalPaise                int64
+	TaxPaise                     int64
+	GrandTotalPaise              int64
+	InvoiceID                    pgtype.UUID
+	ConsignmentNoteID            pgtype.UUID
+	ConfirmedAt                  pgtype.Timestamptz
+	PackedAt                     pgtype.Timestamptz
+	InvoicedAt                   pgtype.Timestamptz
+	DispatchedAt                 pgtype.Timestamptz
+	DeliveredAt                  pgtype.Timestamptz
+	CompletedAt                  pgtype.Timestamptz
+	CancelledAt                  pgtype.Timestamptz
+	CancellationReason           string
+	CreatedAt                    pgtype.Timestamptz
+	CreatedByMembershipID        pgtype.UUID
+	NumberSeq                    int64
+	SellerMembershipID           pgtype.UUID
+	CompanyStateCode             string
+	PlaceOfSupply                string
+	RoundOffRule                 bool
+	CgstPaise                    int64
+	SgstPaise                    int64
+	IgstPaise                    int64
+	RoundOffPaise                int64
+	CreditTermsDays              *int32
+	CreditOverrideByMembershipID pgtype.UUID
+	CreditOverrideReason         *string
+	CreditOverrideAt             pgtype.Timestamptz
+	AdvanceRequiredPaise         *int64
+	StockState                   string
+	StockRequestedAt             pgtype.Timestamptz
+	StockRequestedByMembershipID pgtype.UUID
+	StockShortfalls              []byte
+	BackorderOfOrderID           pgtype.UUID
 }
 
 // Orders module — Order queries (ADR 0063). Tenant scoping via RLS.
@@ -388,8 +422,49 @@ func (q *Queries) InsertOrder(ctx context.Context, arg InsertOrderParams) error 
 		arg.SgstPaise,
 		arg.IgstPaise,
 		arg.RoundOffPaise,
+		arg.CreditTermsDays,
+		arg.CreditOverrideByMembershipID,
+		arg.CreditOverrideReason,
+		arg.CreditOverrideAt,
+		arg.AdvanceRequiredPaise,
+		arg.StockState,
+		arg.StockRequestedAt,
+		arg.StockRequestedByMembershipID,
+		arg.StockShortfalls,
+		arg.BackorderOfOrderID,
 	)
 	return err
+}
+
+const listBackorders = `-- name: ListBackorders :many
+SELECT id, number_seq FROM orders.orders
+WHERE backorder_of_order_id = $1
+ORDER BY number_seq
+`
+
+type ListBackordersRow struct {
+	ID        pgtype.UUID
+	NumberSeq int64
+}
+
+func (q *Queries) ListBackorders(ctx context.Context, backorderOfOrderID pgtype.UUID) ([]ListBackordersRow, error) {
+	rows, err := q.db.Query(ctx, listBackorders, backorderOfOrderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBackordersRow
+	for rows.Next() {
+		var i ListBackordersRow
+		if err := rows.Scan(&i.ID, &i.NumberSeq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listOrderNumbersByIDs = `-- name: ListOrderNumbersByIDs :many
@@ -453,7 +528,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version, delivery_corrected_at
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version, delivery_corrected_at,
+       backorder_of_order_id, reduced_by_membership_id, reduction_reason, reduced_at, stock_release_reason
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -581,6 +657,11 @@ func (q *Queries) ListOrdersByAmountAsc(ctx context.Context, arg ListOrdersByAmo
 			&i.StockGap,
 			&i.Version,
 			&i.DeliveryCorrectedAt,
+			&i.BackorderOfOrderID,
+			&i.ReducedByMembershipID,
+			&i.ReductionReason,
+			&i.ReducedAt,
+			&i.StockReleaseReason,
 		); err != nil {
 			return nil, err
 		}
@@ -607,7 +688,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version, delivery_corrected_at
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version, delivery_corrected_at,
+       backorder_of_order_id, reduced_by_membership_id, reduction_reason, reduced_at, stock_release_reason
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -735,6 +817,11 @@ func (q *Queries) ListOrdersByAmountDesc(ctx context.Context, arg ListOrdersByAm
 			&i.StockGap,
 			&i.Version,
 			&i.DeliveryCorrectedAt,
+			&i.BackorderOfOrderID,
+			&i.ReducedByMembershipID,
+			&i.ReductionReason,
+			&i.ReducedAt,
+			&i.StockReleaseReason,
 		); err != nil {
 			return nil, err
 		}
@@ -761,7 +848,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version, delivery_corrected_at
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version, delivery_corrected_at,
+       backorder_of_order_id, reduced_by_membership_id, reduction_reason, reduced_at, stock_release_reason
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -889,6 +977,11 @@ func (q *Queries) ListOrdersByPlacedAsc(ctx context.Context, arg ListOrdersByPla
 			&i.StockGap,
 			&i.Version,
 			&i.DeliveryCorrectedAt,
+			&i.BackorderOfOrderID,
+			&i.ReducedByMembershipID,
+			&i.ReductionReason,
+			&i.ReducedAt,
+			&i.StockReleaseReason,
 		); err != nil {
 			return nil, err
 		}
@@ -915,7 +1008,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
        stock_release_reopened_by_membership_id,
-       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version, delivery_corrected_at
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap, version, delivery_corrected_at,
+       backorder_of_order_id, reduced_by_membership_id, reduction_reason, reduced_at, stock_release_reason
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -1052,6 +1146,11 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 			&i.StockGap,
 			&i.Version,
 			&i.DeliveryCorrectedAt,
+			&i.BackorderOfOrderID,
+			&i.ReducedByMembershipID,
+			&i.ReductionReason,
+			&i.ReducedAt,
+			&i.StockReleaseReason,
 		); err != nil {
 			return nil, err
 		}
@@ -1152,7 +1251,20 @@ UPDATE orders.orders SET
     stock_shortfalls                          = $38,
     stock_gap                                 = $39,
     stock_requested_by_membership_id          = $40,
-    delivery_corrected_at                     = $41
+    delivery_corrected_at                     = $41,
+    -- A short order cut to the units there (PBI-61) is the one change to what was confirmed.
+    confirmed_items                           = $42,
+    subtotal_paise                            = $43,
+    tax_paise                                 = $44,
+    grand_total_paise                         = $45,
+    cgst_paise                                = $46,
+    sgst_paise                                = $47,
+    igst_paise                                = $48,
+    round_off_paise                           = $49,
+    reduced_by_membership_id                  = $50,
+    reduction_reason                          = $51,
+    reduced_at                                = $52,
+    stock_release_reason                      = $53
 WHERE id = $1
 `
 
@@ -1198,10 +1310,21 @@ type UpdateOrderParams struct {
 	StockGap                           []byte
 	StockRequestedByMembershipID       pgtype.UUID
 	DeliveryCorrectedAt                pgtype.Timestamptz
+	ConfirmedItems                     []byte
+	SubtotalPaise                      int64
+	TaxPaise                           int64
+	GrandTotalPaise                    int64
+	CgstPaise                          int64
+	SgstPaise                          int64
+	IgstPaise                          int64
+	RoundOffPaise                      int64
+	ReducedByMembershipID              pgtype.UUID
+	ReductionReason                    *string
+	ReducedAt                          pgtype.Timestamptz
+	StockReleaseReason                 *string
 }
 
-// Persists the mutable lifecycle columns. Confirmed items + money totals +
-// creation facts are snapshotted at creation and never change.
+// Persists the mutable columns. Creation facts never change.
 func (q *Queries) UpdateOrder(ctx context.Context, arg UpdateOrderParams) error {
 	_, err := q.db.Exec(ctx, updateOrder,
 		arg.ID,
@@ -1245,6 +1368,18 @@ func (q *Queries) UpdateOrder(ctx context.Context, arg UpdateOrderParams) error 
 		arg.StockGap,
 		arg.StockRequestedByMembershipID,
 		arg.DeliveryCorrectedAt,
+		arg.ConfirmedItems,
+		arg.SubtotalPaise,
+		arg.TaxPaise,
+		arg.GrandTotalPaise,
+		arg.CgstPaise,
+		arg.SgstPaise,
+		arg.IgstPaise,
+		arg.RoundOffPaise,
+		arg.ReducedByMembershipID,
+		arg.ReductionReason,
+		arg.ReducedAt,
+		arg.StockReleaseReason,
 	)
 	return err
 }

@@ -105,15 +105,21 @@ func (o *Order) RetryReservation(newRequestID string, actor memberid.ID, now tim
 	if strings.TrimSpace(newRequestID) == "" || actor == "" || now.IsZero() {
 		return fmt.Errorf("%w: a request, an actor and a time are required", ErrInvalid)
 	}
+	o.recordEvent(o.askAgain(newRequestID, actor, now))
+	return nil
+}
+
+// askAgain asks Inventory for the order's lines once more, under newRequestID unless an ask is still unanswered, and
+// returns the ask for the caller to record.
+func (o *Order) askAgain(newRequestID string, actor memberid.ID, now time.Time) ReservationRetriedEvent {
 	if o.stock.state != StockAwaiting {
 		o.reservationRequestID = newRequestID
 	}
 	o.askStock(actor, now)
-	o.recordEvent(ReservationRetriedEvent{
+	return ReservationRetriedEvent{
 		OrderID: o.id, TenantID: o.tenantID, ReservationRequestID: o.reservationRequestID, Items: o.ConfirmedItems(),
 		RetriedBy: actor, RetriedAt: now,
-	})
-	return nil
+	}
 }
 
 // askStock starts the wait for Inventory's answer to the reservation request actor made at now.

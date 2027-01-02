@@ -213,7 +213,7 @@ func StartFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts FulfilmentO
 		NewRefundID:  func() advancerefund.ID { return advancerefund.ID(ids.NewV7().String()) },
 	}, time.Now)
 	handlers = append(handlers, orderssubscribers.Handlers(
-		orderssubscribers.NewAutoInvoiceSubscriber(invoiceOrder),
+		orderssubscribers.NewAutoInvoiceSubscriber(invoiceOrder, ordersadapters.NewPolicyReplicaRepository(pool, tx)),
 		orderssubscribers.NewConsignmentCreatedSubscriber(attach, log), nil, nil, orderssubscribers.NewCancelCompensationSubscriber(settle), nil, nil)...)
 	if opts.Keep != nil {
 		kept := handlers[:0]

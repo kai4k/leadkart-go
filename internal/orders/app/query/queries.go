@@ -131,6 +131,13 @@ type OrderView struct {
 	// gate from invoiced on.
 	Advance      *AdvanceView
 	DispatchGate *GateAnswer
+	// BackorderOf, Backorders and Shortage are filled by the single read only.
+	BackorderOf *OrderRefView
+	Backorders  []OrderRefView
+	Shortage    *ShortageView
+	// ReductionReason and ReducedAt say why and when a short order was cut to the units there.
+	ReductionReason string
+	ReducedAt       *time.Time
 }
 
 // StockReleaseView is an order's wait for Inventory to release its stock: asked at RequestedAt; Stalled once it has
@@ -292,6 +299,9 @@ type GetOrderHandler struct {
 	members   MemberNameReader
 	gate      GateFactsReader
 	now       func() time.Time
+
+	policy     PolicyReader
+	backorders BackorderReader
 }
 
 // NewGetOrderHandler wires the handler. leads answers who a lead is assigned to.
@@ -303,7 +313,7 @@ func NewGetOrderHandler(orders OrderLoader, leads LeadSource, opts ...Option) Ge
 		panic("query: NewGetOrderHandler leads required")
 	}
 	st := newSettings(opts)
-	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{st.customers}, members: st.members, gate: st.gate, now: st.now}
+	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{st.customers}, members: st.members, gate: st.gate, now: st.now, policy: st.policy, backorders: st.backorders}
 }
 
 // Handle returns the order read model or [ErrOrderNotFound].
@@ -332,6 +342,9 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
 	if err := h.judgeGate(ctx, q.TenantID, o, &one[0]); err != nil {
+		return nil, fmt.Errorf("orders get_order: %w", err)
+	}
+	if err := h.linkSplit(ctx, q.TenantID, o, &one[0]); err != nil {
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
 	return &one[0], nil
@@ -586,7 +599,10 @@ func OrderViewOf(o *order.Order) OrderView {
 	if _, since := o.StockReleasePending(); since != nil {
 		release = &StockReleaseView{RequestedAt: *since}
 	}
+	_, reducedWhy, reducedAt := o.Reduction()
 	return OrderView{
+		ReductionReason:      reducedWhy,
+		ReducedAt:            reducedAt,
 		StockRelease:         release,
 		CreditTermsDays:      o.CreditTermsDays(),
 		CreditOverrideBy:     overrideBy.String(),

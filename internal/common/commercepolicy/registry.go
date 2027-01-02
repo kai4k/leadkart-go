@@ -80,10 +80,10 @@ var registry = []Setting{
 	{Key: "expiry.stop_months_before", InUse: true, Kind: KindInt, Min: 0, Max: 24, ptr: func(p *Policy) any { return &p.Expiry.StopMonthsBefore }},
 	{Key: "expiry.warning_days", InUse: true, Kind: KindIntList, Min: 1, Max: 730, MaxItems: 4, ptr: func(p *Policy) any { return &p.Expiry.WarningDays }},
 
-	{Key: "fulfilment.shortage_allowed", InUse: false, Kind: KindEnumSet, Options: []string{ShortageHold, ShortageRefuse, ShortagePartialBackord, ShortagePartialReduce}, ptr: func(p *Policy) any { return &p.Fulfilment.ShortageAllowed }},
-	{Key: "fulfilment.shortage_default", InUse: false, Kind: KindEnum, Options: []string{ShortageHold, ShortageRefuse, ShortagePartialBackord, ShortagePartialReduce}, ptr: func(p *Policy) any { return &p.Fulfilment.ShortageDefault }},
+	{Key: "fulfilment.shortage_allowed", InUse: true, Kind: KindEnumSet, Options: []string{ShortageHold, ShortageRefuse, ShortagePartialBackord, ShortagePartialReduce}, ptr: func(p *Policy) any { return &p.Fulfilment.ShortageAllowed }},
+	{Key: "fulfilment.shortage_default", InUse: true, Kind: KindEnum, Options: []string{ShortageHold, ShortageRefuse, ShortagePartialBackord, ShortagePartialReduce}, ptr: func(p *Policy) any { return &p.Fulfilment.ShortageDefault }},
 	{Key: "fulfilment.hold_keeps_available", InUse: true, Kind: KindBool, ptr: func(p *Policy) any { return &p.Fulfilment.HoldKeepsAvailable }},
-	{Key: "fulfilment.invoice_timing", InUse: false, TaxManage: true, Kind: KindEnum, Options: []string{InvoiceAtPack, InvoiceAtDispatch}, ptr: func(p *Policy) any { return &p.Fulfilment.InvoiceTiming }},
+	{Key: "fulfilment.invoice_timing", InUse: true, TaxManage: true, Kind: KindEnum, Options: []string{InvoiceAtPack, InvoiceAtDispatch}, ptr: func(p *Policy) any { return &p.Fulfilment.InvoiceTiming }},
 
 	{Key: "pricing.rate_override", InUse: true, Kind: KindBool, ptr: func(p *Policy) any { return &p.Pricing.RateOverride }},
 	{Key: "pricing.discount_enabled", InUse: true, Kind: KindBool, ptr: func(p *Policy) any { return &p.Pricing.DiscountEnabled }},

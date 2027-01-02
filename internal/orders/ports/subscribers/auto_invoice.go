@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
@@ -32,19 +33,29 @@ const HandlerAutoInvoice = "orders.subscribers.AutoInvoice"
 // AutoInvoiceSubscriber is the default invoicing path (ADR 0063 §4): on
 // `orders.order_packed.v1` it runs InvoiceOrder so the order advances
 // packed → invoiced before the Dispatch consignment-created event drives it to
-// dispatched. The manual InvoiceOrder HTTP route is the alternative.
+// dispatched. A company that invoices at dispatch (fulfilment.invoice_timing) gets
+// no invoice here: a person issues it on the manual InvoiceOrder route when the goods go.
 type AutoInvoiceSubscriber struct {
 	invoiceOrder command.InvoiceOrderHandler
+	policy       command.PolicyReader
 }
 
 // NewAutoInvoiceSubscriber wires the subscriber.
-func NewAutoInvoiceSubscriber(invoiceOrder command.InvoiceOrderHandler) *AutoInvoiceSubscriber {
-	return &AutoInvoiceSubscriber{invoiceOrder: invoiceOrder}
+func NewAutoInvoiceSubscriber(invoiceOrder command.InvoiceOrderHandler, policy command.PolicyReader) *AutoInvoiceSubscriber {
+	return &AutoInvoiceSubscriber{invoiceOrder: invoiceOrder, policy: policy}
 }
 
 // Handle is the typed cqrs handler for `orders.order_packed.v1`.
 func (h *AutoInvoiceSubscriber) Handle(ctx context.Context, evt *integrationevents.OrderPackedV1) error {
-	_, err := h.invoiceOrder.Handle(ctx, command.InvoiceOrderCommand{
+	p, err := h.policy.ReadPolicy(ctx, tenancy.ID(evt.TenantIDClaim.String()))
+	if err != nil {
+		return fmt.Errorf("orders auto-invoice: read policy: %w", err)
+	}
+	// policy-reads: fulfilment.invoice_timing
+	if p.Policy.Fulfilment.InvoiceTiming == commercepolicy.InvoiceAtDispatch {
+		return nil
+	}
+	_, err = h.invoiceOrder.Handle(ctx, command.InvoiceOrderCommand{
 		TenantID:           tenancy.ID(evt.TenantIDClaim.String()),
 		OrderID:            order.ID(evt.OrderID),
 		IssuedByMembership: memberid.ID(evt.PackedByMembershipID),

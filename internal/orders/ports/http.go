@@ -161,6 +161,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/stock-releases/retry", orderManage(handleRetryStockRelease(log, a)))
 	mux.Handle("POST /api/v1/orders/credit-notes/{creditNoteId}/restocks/retry", orderManage(handleRetryRestock(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/stock-reservations", orderManage(handleRetryReservation(log, a)))
+	mux.Handle("POST /api/v1/orders/orders/{orderId}/shortage-choices", orderManage(handleShortageChoice(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/complete", orderManage(handleCompleteOrder(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/invoice", invoiceRead(handleGetInvoice(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/payments", orderRead(handleListPayments(log, a)))

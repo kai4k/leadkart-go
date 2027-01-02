@@ -485,6 +485,10 @@ func writeStockRefusal(w http.ResponseWriter, err error) bool {
 		code, detail = errCodeOrderStockReleasePending, "the order's stock is still being released after it went back to quotation; try again in a moment"
 	case errors.Is(err, order.ErrStockNotHeld):
 		code, detail = errCodeOrderStockNotHeld, "the order's stock is not held; wait for the reservation, or ask for the stock again once goods are in"
+	case errors.Is(err, order.ErrShortageChoiceNotAllowed):
+		code, detail = errCodeShortageChoiceNotAllowed, "the company does not allow this choice for a short order"
+	case errors.Is(err, order.ErrNothingAvailable):
+		code, detail = errCodeOrderNothingAvailable, "no unit of the order is available; wait for goods, or refuse or cancel it"
 	case errors.Is(err, order.ErrStockNotShort):
 		code, detail = errCodeOrderStockNotShort, "only a confirmed or packed order that is short of stock, or holds stock that cannot be sold, can ask for it again"
 	default:
@@ -666,7 +670,23 @@ func orderToDto(v query.OrderView) OrderDto {
 		dto := OrderDispatchGateDto(*g)
 		gate = &dto
 	}
+	var parent *OrderRefDto
+	if r := v.BackorderOf; r != nil {
+		ref := OrderRefDto(*r)
+		parent = &ref
+	}
+	var backorders []OrderRefDto
+	for _, r := range v.Backorders {
+		backorders = append(backorders, OrderRefDto(r))
+	}
+	var shortage *OrderShortageDto
+	if s := v.Shortage; s != nil {
+		dto := OrderShortageDto(*s)
+		shortage = &dto
+	}
 	return OrderDto{
+		BackorderOf: parent, Backorders: backorders, Shortage: shortage,
+		ReductionReason: v.ReductionReason, ReducedAt: v.ReducedAt,
 		StockState: v.StockState, Stock: stockToDto(v.Stock),
 		Advance: advance, DispatchGate: gate,
 		CreditTermsDays: v.CreditTermsDays, CreditOverride: override,
