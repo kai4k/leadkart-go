@@ -187,22 +187,24 @@ WHERE  tenant_id = $1
 -- name: ListConvertedLeadsForMatureScanAllTenants :many
 -- Cross-tenant variant for the daily scan running under TxScopePlatform.
 -- Returns (tenant_id, lead_id, assignee, contact_name, converted_at)
--- for every converted lead older than the cutoff. The river worker
+-- for every converted lead older than its company's mature days. The river worker
 -- runs once per day for the whole installation; using a single
 -- platform-scoped query avoids a per-tenant tx round-trip when most
 -- tenants have no qualifying leads.
 -- A lead with a pending mature reminder needs no second one and takes no place under the limit.
-SELECT l.id, l.tenant_id, l.assignee_membership_id, l.contact_name, l.converted_at
+SELECT l.id, l.tenant_id, l.assignee_membership_id, l.contact_name, l.converted_at,
+       COALESCE(s.mature_after_days, sqlc.arg(default_days)::int)::int AS mature_after_days
 FROM   crm.crm_leads l
+LEFT   JOIN crm.lead_settings s ON s.tenant_id = l.tenant_id
 WHERE  l.stage       = 'converted'
   AND  l.converted_at IS NOT NULL
-  AND  l.converted_at < $1
+  AND  l.converted_at < sqlc.arg(now)::timestamptz - make_interval(days => COALESCE(s.mature_after_days, sqlc.arg(default_days)::int))
   AND  l.assignee_membership_id IS NOT NULL
   AND  NOT EXISTS (SELECT 1 FROM crm.reminders r
                    WHERE r.tenant_id = l.tenant_id AND r.lead_id = l.id
                      AND r.type = 'mature_lead' AND r.state = 'pending')
 ORDER  BY l.tenant_id, l.converted_at ASC, l.id ASC
-LIMIT  $2;
+LIMIT  sqlc.arg(row_limit)::int;
 
 -- name: ListRemindersDueToNotifyAllTenants :many
 -- The due scan's candidates, across companies under platform scope: pending reminders whose due notice is not yet

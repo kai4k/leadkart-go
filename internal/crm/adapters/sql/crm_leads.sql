@@ -28,7 +28,7 @@ INSERT INTO crm.crm_leads (
     lost_at, lost_by_membership_id, lost_reason, lost_reason_code,
     created_at, created_by_membership_id,
     assignment_version,
-    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key, import_kind, channel, campaign
+    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key, import_kind, channel, campaign, tags, custom_fields
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -42,7 +42,7 @@ INSERT INTO crm.crm_leads (
     $30, $31,
     $32,
     $33, $34, $35, $36, $37, $38, $39, $40, $41,
-    $42, $43, $44
+    $42, $43, $44, $45, $46
 );
 
 -- name: GetCrmLeadByID :one
@@ -61,7 +61,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
        pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
-       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at, tags, custom_fields
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -83,7 +83,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
        pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
-       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at, tags, custom_fields
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -107,7 +107,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
        pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
-       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at, tags, custom_fields
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -133,6 +133,8 @@ SET    stage                      = $2,
        converted_from_stage       = $42,
        conversion_undo_requested_at  = $43,
        conversion_undo_failed_reason = $44,
+       tags                       = $45,
+       custom_fields              = $46,
        extra_profile              = $11,
        contact_name               = $12,
        phone_e164                 = $13,
@@ -452,7 +454,7 @@ CROSS  JOIN LATERAL (
            pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
        pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
-       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at, tags, custom_fields
     FROM   crm.crm_leads ld
     WHERE  ld.id = x.id
     FOR    UPDATE) l
@@ -635,7 +637,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
        pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
-       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at
+       channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason, contacted_at, interested_at, negotiation_at, tags, custom_fields
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  id = ANY(sqlc.arg('ids')::uuid[]);

@@ -2,6 +2,13 @@ Asks Inventory again for a `short` order, or sends an unanswered (`awaiting`) re
 
 Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority.md); it is the one list of every API change on branch `fix/identity-authz-and-bff-security` that the BFF or the web UI has to act on. Status: as built at the end of the final fix round (after fix round 13). The contract itself is `api/openapi.yaml` (regenerate the web types from it); local setup is [docs/LOCAL_BACKEND.md](LOCAL_BACKEND.md). Codes in the `status / code` column are the `error` field of the JSON body; switch on it, never on the message (messages are fixed strings and may change).
 
+## Campaigns, web enquiry form, lead settings, tags and custom fields (PBI-74)
+
+- `GET`/`PUT /api/v1/crm/lead-settings` (PUT gate `crm.lead_settings.manage`): mature days, the public form (`enabled`, `title`, `key`), custom field definitions. Every existing field must be sent back; turn one off with `active: false`.
+- Leads take `tags` and `custom_fields` (field id to value) on create and edit, answer them, and the list filters by tag (any of).
+- Public, no token, rate limited: `GET /api/v1/crm/web-forms/{formKey}`, `POST .../enquiries` (consent required). The BFF must forward the client IP or all visitors share one limit. `GET /api/v1/crm/web-enquiries` lists what arrived.
+- `/api/v1/crm/campaigns` (create, list, read with results, add up to 200 leads, list leads, close). Gate `crm.campaigns.manage` and `crm.leads.read_all`; 409 `campaign_closed`. Nothing is sent to anyone. A repeated create makes a second campaign: disable the button while it is in flight.
+
 ## Block (recall) a batch (PBI-95)
 
 - `POST /api/v1/inventory/batches/{batchId}/block` (gate `inventory.stock.block`) and `.../unblock` (gate `inventory.stock.unblock`), body `{reason}` (1-500), `X-Command-Id`. `200` the batch; `409 batch_blocked` / `batch_not_blocked` / `concurrency_conflict`; `422 validation_failed`.

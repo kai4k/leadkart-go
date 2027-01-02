@@ -28,6 +28,8 @@ func SetLeadAddress(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenan
 			return err
 		}
 		return queries.UpdateCrmLead(ctx, db.UpdateCrmLeadParams{
+			Tags:                         row.Tags,
+			CustomFields:                 row.CustomFields,
 			ID:                           row.ID,
 			Stage:                        row.Stage,
 			Temperature:                  row.Temperature,

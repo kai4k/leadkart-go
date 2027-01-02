@@ -80,6 +80,7 @@ var textFilters = []struct {
 	{"medicine_system", always, func(f *crmlead.ListFilter) *[]string { return &f.MedicineSystems }},
 	{"product_range", always, func(f *crmlead.ListFilter) *[]string { return &f.ProductRanges }},
 	{"dosage_form", always, func(f *crmlead.ListFilter) *[]string { return &f.DosageForms }},
+	{"tag", always, func(f *crmlead.ListFilter) *[]string { return &f.Tags }},
 }
 
 // parseLeadSets reads the repeatable filters.
@@ -101,6 +102,7 @@ func parseLeadSets(q url.Values, f *crmlead.ListFilter) (err error) {
 		*tf.dst(f) = vs
 	}
 	f.Cities = crmlead.CityKeys(f.Cities)
+	f.Tags = crmlead.NormalizeTags(f.Tags)
 	if len(f.Cities) > crmlead.MaxCityFilter {
 		return refusal(listquery.CodeTooManyValues, fmt.Sprintf("city: at most %d values", crmlead.MaxCityFilter))
 	}

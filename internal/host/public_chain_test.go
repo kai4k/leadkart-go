@@ -37,6 +37,7 @@ func distinctBursts() config.RateLimitConfig {
 		TenantRegistration: slow(7),
 		SharedDocument:     slow(11),
 		CaptchaChallenge:   slow(13),
+		WebForm:            slow(5),
 	}
 }
 
@@ -100,8 +101,10 @@ func TestPublicChain_EachAddressLimitedRouteAdmitsExactlyItsOwnBurst(t *testing.
 		method string
 		burst  int
 	}{
-		"/api/v1/tenants":               {http.MethodPost, 7},
-		"/api/v1/auth/login/challenges": {http.MethodGet, 13},
+		"/api/v1/tenants":                   {http.MethodPost, 7},
+		"/api/v1/auth/login/challenges":     {http.MethodGet, 13},
+		"/api/v1/crm/web-forms/k":           {http.MethodGet, 5},
+		"/api/v1/crm/web-forms/k/enquiries": {http.MethodPost, 5},
 	}
 	for path, route := range want {
 		method, burst := route.method, route.burst

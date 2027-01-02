@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadsettings"
 )
 
 // MatureLeadScannerPG is the pgx/sqlc-backed implementation of
@@ -42,7 +43,7 @@ var _ jobs.LeadScanner = (*MatureLeadScannerPG)(nil)
 // MatureLeads runs the cross-tenant scan under TxScopePlatform.
 // Returns the per-lead tenant_id so the worker can dispatch reminder
 // writes under the correct tenant scope.
-func (s *MatureLeadScannerPG) MatureLeads(ctx context.Context, cutoff time.Time, limit int) ([]jobs.MatureLeadCandidate, error) {
+func (s *MatureLeadScannerPG) MatureLeads(ctx context.Context, now time.Time, limit int) ([]jobs.MatureLeadCandidate, error) {
 	if limit <= 0 {
 		limit = jobs.MatureLeadScanLimit
 	}
@@ -50,8 +51,9 @@ func (s *MatureLeadScannerPG) MatureLeads(ctx context.Context, cutoff time.Time,
 	err := s.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		rows, err := q.ListConvertedLeadsForMatureScanAllTenants(ctx, db.ListConvertedLeadsForMatureScanAllTenantsParams{
-			ConvertedAt: pgconv.PgRequiredTimestamp(cutoff),
-			Limit:       int32(limit), //nolint:gosec // limit is caller-controlled + capped by jobs.MatureLeadScanLimit
+			DefaultDays: leadsettings.DefaultMatureAfterDays,
+			Now:         pgconv.PgRequiredTimestamp(now),
+			RowLimit:    int32(limit), //nolint:gosec // limit is caller-controlled + capped by jobs.MatureLeadScanLimit
 		})
 		if err != nil {
 			return fmt.Errorf("crm mature-lead scanner: query: %w", err)
@@ -63,6 +65,7 @@ func (s *MatureLeadScannerPG) MatureLeads(ctx context.Context, cutoff time.Time,
 				LeadID:                 crmlead.ID(pgconv.UUIDFromPg(row.ID).String()),
 				AssignedToMembershipID: uuidStringOrEmpty(row.AssigneeMembershipID),
 				ConvertedAt:            pgconv.TimeFromPg(row.ConvertedAt),
+				MatureAfterDays:        int(row.MatureAfterDays),
 			})
 		}
 		return nil

@@ -78,6 +78,9 @@ POST /api/v1/company/drug-schedule-classes
 POST /api/v1/company/drug-schedule-classes/{classId}/deactivate
 POST /api/v1/company/drug-schedule-classes/{classId}/reactivate
 POST /api/v1/company/gst-rates
+POST /api/v1/crm/campaigns
+POST /api/v1/crm/campaigns/{campaignId}/close
+POST /api/v1/crm/campaigns/{campaignId}/leads
 POST /api/v1/crm/customers/bulk
 POST /api/v1/crm/customers/bulk/retry
 POST /api/v1/crm/follow-ups/bulk
@@ -111,6 +114,7 @@ POST /api/v1/crm/reports/funnels/export
 POST /api/v1/crm/reports/hourly-calls/export
 POST /api/v1/crm/reports/lead-ageings/export
 POST /api/v1/crm/reports/lost-reasons/export
+POST /api/v1/crm/web-forms/{formKey}/enquiries
 POST /api/v1/dispatch/consignment-notes
 POST /api/v1/dispatch/reports/dispatch-registers/export
 POST /api/v1/documents/{kindId}/{sourceId}/share-links
@@ -147,6 +151,7 @@ POST /api/v1/inventory/stock-counts/{countId}/submissions
 POST /api/v1/notifications/read-all
 POST /api/v1/notifications/{notificationId}/dismiss
 POST /api/v1/notifications/{notificationId}/read
+PUT /api/v1/crm/lead-settings
 PUT /api/v1/notifications/preferences/{categoryId}
 POST /api/v1/orders/approvals/{approvalId}/cancel
 POST /api/v1/orders/approvals/{approvalId}/reject

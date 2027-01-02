@@ -19,6 +19,9 @@ var selfServiceRoutes = map[string]string{
 	"POST /api/v1/auth/login":   "public: credential exchange",
 	"POST /api/v1/auth/refresh": "public: refresh-token exchange",
 	"POST /api/v1/auth/logout":  "public: revokes the presented refresh family",
+	// Public: a company's enquiry form (PBI-74); the form key in the path names the company, and it is rate limited.
+	"GET /api/v1/crm/web-forms/{formKey}":            "public: the form's title",
+	"POST /api/v1/crm/web-forms/{formKey}/enquiries": "public: a stranger sends an enquiry with consent",
 	// Public: the sign-in captcha (ADR 0093).
 	"GET /api/v1/auth/login/challenges": "public: a sign-in captcha; no account is involved",
 	// The requester's own export (ADR 0094); the file also checks the export's permissions.

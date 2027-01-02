@@ -7,17 +7,21 @@ package adapters_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/crm/crmtest/seeddb"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadsettings"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
 
@@ -51,4 +55,35 @@ func TestMatureLeadScanner_LeadsAlreadyRemindedDoNotFillTheWindow(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, waiting, got[0].LeadID)
+}
+
+// A lead is mature after its own company's number of days, not the default 90.
+func TestMatureLeadScanner_UsesEachCompanysDays(t *testing.T) {
+	t.Parallel()
+	f := newReminderLockFixture(t)
+	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
+	pool := crmRepoFixture(t)
+	// older than any other test's conversions, so the shared limit reaches it
+	converted := time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+	id := ids.NewV7().String()
+	assignee, phone := ids.NewV7().String(), "+919800000003"
+	require.NoError(t, f.tx.WithinTxPgxTenant(ctx, f.tid, func(ctx context.Context, tx pgx.Tx) error {
+		return seeddb.New(tx).InsertSeedLead(ctx, seeddb.InsertSeedLeadParams{
+			ID: id, TenantID: f.tid.String(), Stage: crmlead.StageConverted.String(), Temperature: crmlead.TemperatureWarm.String(),
+			ContactName: "c", PhoneE164: &phone, CreatedAt: pgconv.PgRequiredTimestamp(converted), Assignee: &assignee, ConvertedAt: pgconv.PgRequiredTimestamp(converted),
+		})
+	}))
+	s, err := leadsettings.New(f.tid)
+	require.NoError(t, err)
+	require.NoError(t, s.Replace(leadsettings.Input{MatureAfterDays: 400}, uuid.NewString, assignee, f.now))
+	require.NoError(t, adapters.NewLeadSettingsRepository(pool, f.tx).Add(ctx, s))
+	scanner := adapters.NewMatureLeadScannerPG(pool, f.tx)
+	found := func(now time.Time) bool {
+		got, err := scanner.MatureLeads(t.Context(), now, 1000)
+		require.NoError(t, err)
+		return slices.ContainsFunc(got, func(c jobs.MatureLeadCandidate) bool { return c.LeadID == crmlead.ID(id) && c.MatureAfterDays == 400 })
+	}
+
+	require.False(t, found(converted.AddDate(0, 0, 399)))
+	require.True(t, found(converted.AddDate(0, 0, 401)))
 }

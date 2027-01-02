@@ -39,6 +39,7 @@ var Filters = []Filter{
 	{"medicine_systems", `(sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))`},
 	{"product_ranges", `(sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])`},
 	{"dosage_forms", `(sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])`},
+	{"tags", `(sqlc.narg('tags')::text[] IS NULL OR tags && sqlc.narg('tags')::text[])`},
 	{"name", nameRange},
 	{"phone_exact", `(sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)`},
 	{"phone_prefix", `(sqlc.narg('phone_prefix')::text IS NULL
@@ -95,7 +96,7 @@ const (
 
 // columns are what a step reads: the keys of every sort, the id, and the columns the residuals judge. The rows of the page are read by id afterwards.
 const stepColumns = "id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, " +
-	"city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, " +
+	"city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, tags, phone_key, phone_e164, gstin_key, converted_at, " +
 	"has_gst, has_drug_licence, assignee_membership_id, address_line1"
 
 // modelColumns are the columns of a lead as the sqlc model has them, in order (the page's rows by id, and the handover batch).
@@ -115,7 +116,7 @@ const modelColumns = `id, tenant_id, source_purchase_id, source_platform_lead_id
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
        pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id, lost_reason_code,
        channel, campaign, merged_into_id, merged_at, converted_from_stage, conversion_undo_requested_at, conversion_undo_failed_reason,
-       contacted_at, interested_at, negotiation_at`
+       contacted_at, interested_at, negotiation_at, tags, custom_fields`
 
 // The walk selector: which index a step seeks, folded to its equality under the custom plans the reader runs.
 const (

@@ -47,6 +47,9 @@ var scopeIgnoreTable = func() *http.ServeMux {
 	ignore("GET /api/v1/search")
 	// A shared document is opened by whoever holds the link; the link names the company (ADR 0091).
 	ignore("GET /api/v1/shared-documents/{shareTokenId}")
+	// A company's public enquiry form is filled by a stranger; the form key names the company (PBI-74).
+	ignore("GET /api/v1/crm/web-forms/{formKey}")
+	ignore("POST /api/v1/crm/web-forms/{formKey}/enquiries")
 	return m
 }()
 

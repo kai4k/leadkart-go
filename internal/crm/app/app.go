@@ -83,6 +83,12 @@ type Commands struct {
 	RouteLead               command.RouteLeadHandler
 	AssignRoutedLead        command.AssignRoutedLeadHandler
 	CreateFirstCallReminder command.CreateFirstCallReminderHandler
+	// The lead settings, the public enquiry form and campaigns (PBI-74).
+	SaveLeadSettings command.SaveLeadSettingsHandler
+	SubmitWebEnquiry command.SubmitWebEnquiryHandler
+	CreateCampaign   command.CreateCampaignHandler
+	AddCampaignLeads command.AddCampaignLeadsHandler
+	CloseCampaign    command.CloseCampaignHandler
 	// ImportCustomers is the customers kind of the workbook importer (D5); nil until the composition root wires it,
 	// and an unwired CRM serves no such route.
 	ImportCustomers *command.ImportCustomersHandler
@@ -111,6 +117,10 @@ type Queries struct {
 	ListLeadNotes query.ListLeadNotesHandler
 	// GetDistributionRules is the company's distribution rules.
 	GetDistributionRules query.GetDistributionRulesHandler
+	GetLeadSettings      query.GetLeadSettingsHandler
+	GetWebForm           query.GetWebFormHandler
+	ListWebEnquiries     query.ListWebEnquiriesHandler
+	Campaigns            query.Campaigns
 	// ListReminderAssignments is the trail of reminders following their lead (ADR 0076 W7).
 	ListReminderAssignments query.ListReminderAssignmentsHandler
 	// ListClosedLeadReminders is a lead's sent and cancelled reminders, newest closed first.

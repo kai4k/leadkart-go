@@ -59,6 +59,8 @@ type LeadView struct {
 	// GSTIN, AddressLine1, AddressLine2, DrugLicenceNumbers and ContactPerson are the customer-profile
 	// columns (Ruling 11); "" when not recorded.
 	GSTIN, AddressLine1, AddressLine2, DrugLicenceNumbers, ContactPerson string
+	Tags                                                                 []string
+	CustomFields                                                         map[string]string
 	ExtraProfile                                                         map[string]any
 	AssigneeMembershipID                                                 string
 	AssignedAt                                                           time.Time
@@ -146,6 +148,8 @@ func projectLead(l *crmlead.CrmLead) LeadView {
 		AddressLine2:               p.AddressLine2,
 		DrugLicenceNumbers:         p.DrugLicenceNumbers,
 		ContactPerson:              p.ContactPerson,
+		Tags:                       p.Tags,
+		CustomFields:               p.CustomFields,
 		ExtraProfile:               extra,
 		AssigneeMembershipID:       l.AssigneeMembershipID(),
 		AssignedAt:                 l.AssignedAt(),

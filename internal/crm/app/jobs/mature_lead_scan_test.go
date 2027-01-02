@@ -80,8 +80,8 @@ func TestMatureLeadScanWorker_CreatesReminders(t *testing.T) {
 		func() reminder.ID { return reminder.ID(ids.NewV7().String()) })
 
 	scanner := &stubScanner{candidates: []jobs.MatureLeadCandidate{
-		{TenantID: tid, LeadID: leadA, AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour)},
-		{TenantID: tid, LeadID: leadB, AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour)},
+		{TenantID: tid, LeadID: leadA, AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour), MatureAfterDays: 90},
+		{TenantID: tid, LeadID: leadB, AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour), MatureAfterDays: 90},
 	}}
 	w := jobs.NewMatureLeadScanWorker(scanner, create, silentLog(), pinnedNow)
 	if err := w.Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}); err != nil {
@@ -112,7 +112,7 @@ func TestMatureLeadScanWorker_DuplicateIsIdempotent(t *testing.T) {
 		func() reminder.ID { return reminder.ID(ids.NewV7().String()) })
 
 	scanner := &stubScanner{candidates: []jobs.MatureLeadCandidate{
-		{TenantID: tid, LeadID: leadA, AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour)},
+		{TenantID: tid, LeadID: leadA, AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour), MatureAfterDays: 90},
 	}}
 	w := jobs.NewMatureLeadScanWorker(scanner, create, silentLog(), pinnedNow)
 	if err := w.Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}); err != nil {
@@ -156,7 +156,7 @@ func TestMatureLeadScanWorker_LeadDisappearedIsLoggedNotErrored(t *testing.T) {
 	// Candidate references a lead that does NOT exist in the leads
 	// fake (race between scan + reminder write). Worker logs + skips.
 	scanner := &stubScanner{candidates: []jobs.MatureLeadCandidate{
-		{TenantID: tid, LeadID: crmlead.ID("01923400-0000-7000-8000-aaaaaaaa0099"), AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour)},
+		{TenantID: tid, LeadID: crmlead.ID("01923400-0000-7000-8000-aaaaaaaa0099"), AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().Add(-100 * 24 * time.Hour), MatureAfterDays: 90},
 	}}
 	w := jobs.NewMatureLeadScanWorker(scanner, create, silentLog(), pinnedNow)
 	if err := w.Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}); err != nil {
@@ -164,5 +164,33 @@ func TestMatureLeadScanWorker_LeadDisappearedIsLoggedNotErrored(t *testing.T) {
 	}
 	if len(reminders.ByID) != 0 {
 		t.Fatalf("no reminders should be minted on missing-lead; got %d", len(reminders.ByID))
+	}
+}
+
+// The reminder is due one of the company's own periods from now.
+func TestMatureLeadScanWorker_DueFollowsTheCompanysDays(t *testing.T) {
+	t.Parallel()
+	leads := crmleadtest.NewFakeRepository()
+	reminders := remindertest.NewFakeRepository()
+	tid := tenancy.ID("01923400-0000-7000-8000-aaaaaaaa0001")
+	assignee := "01923400-0000-7000-8000-aaaaaaaa0010"
+	lead := seedConvertedLead(t, leads, tid, assignee)
+	create := command.NewCreateReminderHandler(leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedNow,
+		func() reminder.ID { return reminder.ID(ids.NewV7().String()) })
+	scanner := &stubScanner{candidates: []jobs.MatureLeadCandidate{
+		{TenantID: tid, LeadID: lead, AssignedToMembershipID: assignee, ConvertedAt: pinnedNow().AddDate(0, 0, -31), MatureAfterDays: 30},
+	}}
+
+	if err := jobs.NewMatureLeadScanWorker(scanner, create, silentLog(), pinnedNow).Work(t.Context(), &river.Job[jobs.MatureLeadScanJob]{}); err != nil {
+		t.Fatalf("Work: %v", err)
+	}
+
+	if len(reminders.ByID) != 1 {
+		t.Fatalf("reminders: %d (want 1)", len(reminders.ByID))
+	}
+	for _, r := range reminders.ByID {
+		if want := pinnedNow().AddDate(0, 0, 30); !r.DueAt().Equal(want) {
+			t.Fatalf("due %v, want %v", r.DueAt(), want)
+		}
 	}
 }

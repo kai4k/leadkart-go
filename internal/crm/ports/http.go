@@ -125,6 +125,25 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	// Distribution rules (marketplace 2.11): the company's rules for who a new lead goes to.
 	mux.Handle("GET /api/v1/crm/distribution-rules", authn.RequireAnyPermission(verifier, stampValidator, permission.IdentityPermissions.Crm.DistributionRules.Manage, permission.IdentityPermissions.Crm.Leads.Assign)(handleGetDistributionRules(log, a)))
 	mux.Handle("PUT /api/v1/crm/distribution-rules", authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Crm.DistributionRules.Manage)(handleSetDistributionRules(log, a)))
+
+	// Lead settings (PBI-74): every lead reader needs them for the custom fields; writing them is its own right.
+	mux.Handle("GET /api/v1/crm/lead-settings", read(handleGetLeadSettings(log, a)))
+	mux.Handle("PUT /api/v1/crm/lead-settings", authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Crm.LeadSettings.Manage)(handleSetLeadSettings(log, a)))
+
+	// The company's public enquiry form takes no token; what it received is read by those who see every lead.
+	mux.Handle("GET /api/v1/crm/web-forms/{formKey}", handleGetWebForm(log, a))
+	mux.Handle("POST /api/v1/crm/web-forms/{formKey}/enquiries", handleSubmitWebEnquiry(log, a))
+	readAll := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Crm.Leads.ReadAll)
+	mux.Handle("GET /api/v1/crm/web-enquiries", readAll(handleListWebEnquiries(log, a)))
+
+	// Campaigns span the company's leads, so they need both rights.
+	campaignRight := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Crm.Campaigns.Manage)
+	mux.Handle("POST /api/v1/crm/campaigns", campaignRight(readAll(handleCreateCampaign(log, a))))
+	mux.Handle("GET /api/v1/crm/campaigns", campaignRight(readAll(handleListCampaigns(log, a))))
+	mux.Handle("GET /api/v1/crm/campaigns/{campaignId}", campaignRight(readAll(handleGetCampaign(log, a))))
+	mux.Handle("POST /api/v1/crm/campaigns/{campaignId}/leads", campaignRight(readAll(handleAddCampaignLeads(log, a))))
+	mux.Handle("GET /api/v1/crm/campaigns/{campaignId}/leads", campaignRight(readAll(handleListCampaignLeads(log, a))))
+	mux.Handle("POST /api/v1/crm/campaigns/{campaignId}/close", campaignRight(readAll(handleCloseCampaign(log, a))))
 }
 
 // noAssignee is a membership id no lead or reminder can carry; a restricted
@@ -680,6 +699,8 @@ func leadViewToDto(v query.LeadView) LeadDto {
 		ContactPerson:              v.ContactPerson,
 		Email:                      extraText(v.ExtraProfile, "email"),
 		PanNumber:                  extraText(v.ExtraProfile, "pan_number"),
+		Tags:                       v.Tags,
+		CustomFields:               v.CustomFields,
 		ExtraProfile:               v.ExtraProfile,
 		AssigneeMembershipID:       v.AssigneeMembershipID,
 		AssignedAt:                 v.AssignedAt,

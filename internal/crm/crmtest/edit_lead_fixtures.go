@@ -29,7 +29,9 @@ func EditLead(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID te
 			return err
 		}
 		p := db.UpdateCrmLeadParams{
-			ID: r.ID, Stage: r.Stage, Temperature: r.Temperature, AssigneeMembershipID: r.AssigneeMembershipID, AssignedAt: r.AssignedAt,
+			Tags:         r.Tags,
+			CustomFields: r.CustomFields,
+			ID:           r.ID, Stage: r.Stage, Temperature: r.Temperature, AssigneeMembershipID: r.AssigneeMembershipID, AssignedAt: r.AssignedAt,
 			ConvertedAt: r.ConvertedAt, ConvertedByMembershipID: r.ConvertedByMembershipID, LostAt: r.LostAt,
 			LostByMembershipID: r.LostByMembershipID, LostReason: r.LostReason, LostReasonCode: r.LostReasonCode, ExtraProfile: r.ExtraProfile,
 			ContactName: r.ContactName, PhoneE164: r.PhoneE164, City: r.City, District: r.District, StateCode: r.StateCode,

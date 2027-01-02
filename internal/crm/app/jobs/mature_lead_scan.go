@@ -22,16 +22,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
 
-// MatureLeadThreshold is the BRD §4.7 cutoff: converted leads with no
-// reorder activity within this window become mature-lead candidates.
-// Constant at v0.2 per the BRD ("Threshold fixed at 3 months").
-//
-// v0.2 approximation: because crmlead doesn't track reorders at slice
-// 1, the scanner uses crm.crm_leads.converted_at < (now - threshold)
-// as the rough proxy. v0.3 swaps in last_reorder_at when the Orders
-// module ships.
-const MatureLeadThreshold = 90 * 24 * time.Hour
-
 // MatureLeadScanInterval is the periodic run cadence. Daily at 03:00
 // UTC per the slice brief — once a day matches the BRD's notification
 // cadence without noising operator dashboards.
@@ -51,19 +41,21 @@ type MatureLeadCandidate struct {
 	LeadID                 crmlead.ID
 	AssignedToMembershipID string
 	ConvertedAt            time.Time
+	// MatureAfterDays is the company's own threshold.
+	MatureAfterDays int
 }
 
 // LeadScanner is the consumer-side interface the [MatureLeadScanJob]
 // depends on. The composition root wires a concrete pg-backed
 // implementation from internal/crm/adapters/ at boot.
 type LeadScanner interface {
-	// MatureLeads returns up to `limit` converted leads whose
-	// converted_at predates `cutoff`. Runs cross-tenant under
+	// MatureLeads returns up to `limit` converted leads that at `now` are older
+	// than their company's mature-lead days. Runs cross-tenant under
 	// TxScopePlatform so the scanner doesn't have to know the tenant
 	// list up-front. The returned slice carries the per-lead
 	// tenant_id; the worker dispatches the CreateReminderCommand
 	// per-row under the correct scope.
-	MatureLeads(ctx context.Context, cutoff time.Time, limit int) ([]MatureLeadCandidate, error)
+	MatureLeads(ctx context.Context, now time.Time, limit int) ([]MatureLeadCandidate, error)
 }
 
 // MatureLeadScanJob is the [river.JobArgs] payload. Empty by design —
@@ -125,15 +117,13 @@ func NewMatureLeadScanWorker(scanner LeadScanner, create command.CreateReminderH
 // scan query itself.
 func (w *MatureLeadScanWorker) Work(ctx context.Context, _ *river.Job[MatureLeadScanJob]) error {
 	now := w.now()
-	cutoff := now.Add(-MatureLeadThreshold)
-	candidates, err := w.scanner.MatureLeads(ctx, cutoff, MatureLeadScanLimit)
+	candidates, err := w.scanner.MatureLeads(ctx, now, MatureLeadScanLimit)
 	if err != nil {
 		return fmt.Errorf("crm mature-lead scan: %w", err)
 	}
 	created := 0
 	duplicates := 0
 	failures := 0
-	due := now.Add(MatureLeadThreshold) // give the assignee a window equal to the threshold to act
 	var cust *custodian
 	if w.dir != nil {
 		cust = newCustodian(w.dir)
@@ -154,8 +144,8 @@ func (w *MatureLeadScanWorker) Work(ctx context.Context, _ *river.Job[MatureLead
 			AssignedToMembershipID:  c.AssignedToMembershipID,
 			ResponsibleMembershipID: responsible,
 			Type:                    reminder.TypeMatureLead,
-			DueAt:                   due,
-			Notes:                   matureLeadNotes(c, cutoff),
+			DueAt:                   now.AddDate(0, 0, c.MatureAfterDays), // one more period to act
+			Notes:                   matureLeadNotes(c, now.AddDate(0, 0, -c.MatureAfterDays)),
 		})
 		switch {
 		case err == nil && out.AlreadyExisted:
@@ -176,7 +166,6 @@ func (w *MatureLeadScanWorker) Work(ctx context.Context, _ *river.Job[MatureLead
 		}
 	}
 	w.log.InfoContext(ctx, "crm mature-lead scan complete",
-		"cutoff", cutoff.Format(time.RFC3339),
 		"scanned", len(candidates),
 		"created", created,
 		"duplicates", duplicates,

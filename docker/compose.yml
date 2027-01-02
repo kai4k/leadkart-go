@@ -178,6 +178,9 @@ services:
       # CAPTCHA_CHALLENGE counts per client: the sign-in captcha challenge (ADR 0093).
       LEADKART_RATE_LIMIT__CAPTCHA_CHALLENGE__BURST: "${LEADKART_RATE_LIMIT__CAPTCHA_CHALLENGE__BURST:-60}"
       LEADKART_RATE_LIMIT__CAPTCHA_CHALLENGE__PER_MINUTE: "${LEADKART_RATE_LIMIT__CAPTCHA_CHALLENGE__PER_MINUTE:-120}"
+      # WEB_FORM counts per client: the public enquiry form, its read and its submit each (PBI-74).
+      LEADKART_RATE_LIMIT__WEB_FORM__BURST: "${LEADKART_RATE_LIMIT__WEB_FORM__BURST:-10}"
+      LEADKART_RATE_LIMIT__WEB_FORM__PER_MINUTE: "${LEADKART_RATE_LIMIT__WEB_FORM__PER_MINUTE:-10}"
       LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL: "${LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL:-24h}"
       # Staff two-step sign-in: optional here (only the enrolled are asked); production runs required.
       # The dev keyring is a fixed throwaway key, never a production one: outside LEADKART_ENV

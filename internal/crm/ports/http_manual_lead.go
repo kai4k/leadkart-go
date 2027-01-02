@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadsettings"
 )
 
 // handleCreateLead is POST /api/v1/crm/leads (LB-3): a lead a person typed in. It starts in `new`,
@@ -68,7 +69,7 @@ func handleCreateLead(log *slog.Logger, a app.Application) http.Handler {
 				BusinessType: crmlead.BusinessType(req.BusinessType), MedicineSystem: crmlead.MedicineSystem(req.MedicineSystem),
 				GSTIN: req.GSTIN, AddressLine1: req.AddressLine1, AddressLine2: req.AddressLine2,
 				DrugLicenceNumbers: req.DrugLicenceNumbers, ContactPerson: req.ContactPerson,
-				Channel: req.Channel, Campaign: req.Campaign,
+				Channel: req.Channel, Campaign: req.Campaign, Tags: req.Tags, CustomFields: req.CustomFields,
 				Extra: crmlead.ExtraProfile{Email: req.Email, PanNumber: req.PanNumber},
 			},
 			CreatedByMembershipID: c.MembershipID,
@@ -143,7 +144,7 @@ func (q UpdateLeadRequest) patch() crmlead.ProfilePatch {
 		GSTIN: q.GSTIN, AddressLine1: q.AddressLine1, AddressLine2: q.AddressLine2,
 		DrugLicenceNumbers: q.DrugLicenceNumbers, ContactPerson: q.ContactPerson,
 		Email: q.Email, PanNumber: q.PanNumber,
-		Channel: q.Channel, Campaign: q.Campaign,
+		Channel: q.Channel, Campaign: q.Campaign, Tags: q.Tags, CustomFields: q.CustomFields,
 	}
 	if q.PhoneE164 != nil {
 		trimmed := strings.TrimSpace(*q.PhoneE164)
@@ -177,6 +178,8 @@ func writeLeadEditError(w http.ResponseWriter, r *http.Request, ls leadscope.Sco
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeDuplicatePhone, "another lead of the company already holds this phone")
 	case errors.Is(err, command.ErrAssigneeNotEligible):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be a current member (not one who has left) inside your scope")
+	case errors.Is(err, leadsettings.ErrInvalid):
+		httpanswer.WriteInputRefusal(w, err)
 	case errors.Is(err, textlimit.ErrInvalid):
 		writeTooLong(w, err)
 	case billingField(err) != "":

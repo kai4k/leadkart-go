@@ -49,24 +49,27 @@ type LeadDto struct {
 	DrugLicenceNumbers string `json:"drug_licence_numbers,omitzero"`
 	ContactPerson      string `json:"contact_person,omitzero"`
 	// Email and PanNumber are the customer's billing identity; absent when empty.
-	Email                   string         `json:"email,omitzero"`
-	PanNumber               string         `json:"pan_number,omitzero"`
-	ExtraProfile            map[string]any `json:"extra_profile,omitzero"`
-	AssigneeMembershipID    string         `json:"assignee_membership_id,omitzero"`
-	AssignedAt              time.Time      `json:"assigned_at,omitzero"`
-	Source                  string         `json:"source"`
-	SourcePurchaseID        string         `json:"source_purchase_id,omitzero"`
-	SourcePlatformLeadID    string         `json:"source_platform_lead_id,omitzero"`
-	ImportID                string         `json:"import_id,omitzero"` // the workbook import (source imported)
-	ConvertedAt             time.Time      `json:"converted_at,omitzero"`
-	ConvertedByMembershipID string         `json:"converted_by_membership_id,omitzero"`
-	LostAt                  time.Time      `json:"lost_at,omitzero"`
-	LostByMembershipID      string         `json:"lost_by_membership_id,omitzero"`
-	LostReason              string         `json:"lost_reason,omitzero"`
-	LostReasonCode          string         `json:"lost_reason_code,omitzero"`
-	Channel                 string         `json:"channel,omitzero"`
-	Campaign                string         `json:"campaign,omitzero"`
-	MergedIntoID            string         `json:"merged_into_id,omitzero"`
+	Email     string `json:"email,omitzero"`
+	PanNumber string `json:"pan_number,omitzero"`
+	// Tags are the lead's labels; CustomFields its values of the company's custom fields, by field id.
+	Tags                    []string          `json:"tags,omitzero"`
+	CustomFields            map[string]string `json:"custom_fields,omitzero"`
+	ExtraProfile            map[string]any    `json:"extra_profile,omitzero"`
+	AssigneeMembershipID    string            `json:"assignee_membership_id,omitzero"`
+	AssignedAt              time.Time         `json:"assigned_at,omitzero"`
+	Source                  string            `json:"source"`
+	SourcePurchaseID        string            `json:"source_purchase_id,omitzero"`
+	SourcePlatformLeadID    string            `json:"source_platform_lead_id,omitzero"`
+	ImportID                string            `json:"import_id,omitzero"` // the workbook import (source imported)
+	ConvertedAt             time.Time         `json:"converted_at,omitzero"`
+	ConvertedByMembershipID string            `json:"converted_by_membership_id,omitzero"`
+	LostAt                  time.Time         `json:"lost_at,omitzero"`
+	LostByMembershipID      string            `json:"lost_by_membership_id,omitzero"`
+	LostReason              string            `json:"lost_reason,omitzero"`
+	LostReasonCode          string            `json:"lost_reason_code,omitzero"`
+	Channel                 string            `json:"channel,omitzero"`
+	Campaign                string            `json:"campaign,omitzero"`
+	MergedIntoID            string            `json:"merged_into_id,omitzero"`
 	// ConversionUndo is "pending" while an undo waits for Orders; ConversionUndoFailedReason why the last one was refused.
 	ConversionUndo             string    `json:"conversion_undo,omitzero"`
 	ConversionUndoFailedReason string    `json:"conversion_undo_failed_reason,omitzero"`
@@ -122,6 +125,9 @@ type CreateLeadRequest struct {
 	// field, other); Campaign a label up to 80 characters.
 	Channel  string `json:"channel,omitzero"`
 	Campaign string `json:"campaign,omitzero"`
+	// Tags are stored trimmed and lower case; CustomFields are keyed by the id of an active custom field.
+	Tags         []string          `json:"tags,omitzero"`
+	CustomFields map[string]string `json:"custom_fields,omitzero"`
 }
 
 // CreateLeadResponse is the 201 body of POST /api/v1/crm/leads.
@@ -149,6 +155,9 @@ type UpdateLeadRequest struct {
 	PanNumber          *string `json:"pan_number"` // "" clears it; a GSTIN on the lead fills it again
 	Channel            *string `json:"channel"`    // "" clears it
 	Campaign           *string `json:"campaign"`   // "" clears it
+	// Tags replaces the lead's tags; CustomFields writes the fields it names, "" clearing one.
+	Tags         *[]string          `json:"tags"`
+	CustomFields *map[string]string `json:"custom_fields"`
 }
 
 // AssignLeadRequest is the body for POST /api/v1/crm/leads/{leadId}/assign.
@@ -425,6 +434,9 @@ const (
 	errCodeReminderNotPending    = "reminder_not_pending"
 	errCodeDueInPast             = "due_in_past"
 	errCodeInvalidCallbackWindow = "invalid_callback_window"
+	errCodeWebFormNotFound       = "web_form_not_found"
+	errCodeCampaignNotFound      = "campaign_not_found"
+	errCodeCampaignClosed        = "campaign_closed"
 )
 
 // errorResponse is the wire shape for non-success responses. RFC 9457

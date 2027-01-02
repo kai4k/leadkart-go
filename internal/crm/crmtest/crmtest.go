@@ -126,6 +126,8 @@ func MarkConverted(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenant
 			return err
 		}
 		return queries.UpdateCrmLead(ctx, db.UpdateCrmLeadParams{
+			Tags:                         row.Tags,
+			CustomFields:                 row.CustomFields,
 			ID:                           row.ID,
 			Stage:                        crmlead.StageConverted.String(),
 			Temperature:                  row.Temperature,
@@ -235,6 +237,8 @@ func insertParams(l Lead) (db.InsertCrmLeadParams, error) {
 		District:             l.District,
 		Pincode:              l.Pincode,
 		ProductRanges:        notNil(l.ProductRanges),
+		Tags:                 []string{},
+		CustomFields:         []byte("{}"),
 		DosageForms:          notNil(l.DosageForms),
 		ExtraProfile:         extra,
 		AssigneeMembershipID: assignee,

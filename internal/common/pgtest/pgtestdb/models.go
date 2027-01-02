@@ -256,6 +256,25 @@ type CrmCallLog struct {
 	ByName                *string
 }
 
+// A named target list of leads. Closed, never deleted. Tenant-scoped FORCE RLS.
+type CrmCampaign struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	Name                  string
+	CreatedByMembershipID pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+	ClosedAt              pgtype.Timestamptz
+}
+
+// The leads of a campaign, written once. Tenant-scoped FORCE RLS.
+type CrmCampaignLead struct {
+	TenantID            pgtype.UUID
+	CampaignID          pgtype.UUID
+	LeadID              pgtype.UUID
+	AddedByMembershipID pgtype.UUID
+	AddedAt             pgtype.Timestamptz
+}
+
 // CrmLead aggregate per ADR 0060 + BRD §6.3. Stage state machine + independent temperature axis. source_purchase_id is the idempotency key for the lead-purchased subscriber.
 type CrmCrmLead struct {
 	ID                   pgtype.UUID
@@ -334,6 +353,8 @@ type CrmCrmLead struct {
 	ContactedAt                  pgtype.Timestamptz
 	InterestedAt                 pgtype.Timestamptz
 	NegotiationAt                pgtype.Timestamptz
+	Tags                         []string
+	CustomFields                 []byte
 }
 
 // What the distribution rules decided for a lead (marketplace 2.11): one row per lead, so a replayed routing step finds it; a refused assignment releases the pick and the rules decide again. Never deleted. Tenant-scoped FORCE RLS.
@@ -408,6 +429,18 @@ type CrmLeadPurchaseLink struct {
 	LinkedAt       pgtype.Timestamptz
 }
 
+// How a company works its leads: one row, written by staff of the company, never deleted. Tenant-scoped FORCE RLS.
+type CrmLeadSetting struct {
+	TenantID              pgtype.UUID
+	MatureAfterDays       int32
+	WebFormKey            *string
+	WebFormTitle          string
+	CustomFields          []byte
+	Version               int64
+	UpdatedAt             pgtype.Timestamptz
+	UpdatedByMembershipID pgtype.UUID
+}
+
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
 type CrmReminder struct {
 	ID                       pgtype.UUID
@@ -447,6 +480,20 @@ type CrmReminderAssignmentHistory struct {
 	CreatedAt                    pgtype.Timestamptz
 	// The platform person behind a move made by platform staff (assigned_by_membership_id is then NULL). Platform trail only.
 	ActOperatorID pgtype.UUID
+}
+
+// What was sent through a company's public enquiry form, with the consent it required. Append-only. Tenant-scoped FORCE RLS.
+type CrmWebEnquiry struct {
+	ID           pgtype.UUID
+	TenantID     pgtype.UUID
+	LeadID       pgtype.UUID
+	ContactName  string
+	PhoneE164    string
+	City         string
+	Pincode      string
+	Message      string
+	ExistingLead bool
+	ReceivedAt   pgtype.Timestamptz
 }
 
 // Transport document per shipment (ADR 0063). State machine: pending → dispatched → in_transit → delivered | failed. One per order via UNIQUE(tenant_id, order_id). Tenant-scoped RLS.
