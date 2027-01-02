@@ -708,6 +708,8 @@ func mapInvoiceOrder(w http.ResponseWriter, log *slog.Logger, r *http.Request, e
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvoiceConflict, "")
 	case errors.Is(err, order.ErrNotPacked):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderNotPacked, "the order is not packed: it was sent back to quotation or cancelled; pack it again to invoice it")
+	case errors.Is(err, quotation.ErrTaxBasisChanged):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeTaxBasisChanged, "the company's or the customer's GST state changed since the quotation was approved: put the state back, or cancel the order and quote again")
 	case errors.Is(err, order.ErrStockExpired):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeStockExpired, "the order holds stock that is blocked or too close to its expiry to sell; pick another batch, or cancel the order")
 	case errors.Is(err, order.ErrInvalidTransition):

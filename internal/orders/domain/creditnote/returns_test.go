@@ -65,10 +65,67 @@ func TestPriceOpening(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, quotation.Tax{IGST: 90}, c.Tax)
 	require.Equal(t, int64(590), c.AmountPaise)
+	require.Equal(t, [2]int64{5, 5}, [2]int64{c.Lines[0].Units, c.Lines[0].BilledUnits})
+	require.Equal(t, [2]int64{5, 5}, [2]int64{c.Lines[0].Units, c.Lines[0].BilledUnits})
 
 	ask.UnitTaxablePaise = 1 << 62
 	_, err = creditnote.PriceOpening([]creditnote.OpeningReturn{ask}, basis, rule)
 	le, ok := creditnote.IsLineError(err)
 	require.True(t, ok)
 	require.Equal(t, "unit_taxable_paise", le.Field)
+}
+
+// The value of returned goods is the units' own: a typed value beside them is refused.
+func TestPrice_ATypedValueBesideReturnsIsRefused(t *testing.T) {
+	t.Parallel()
+	inv := issue(t, quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29"}, shipped(item("p1", "30049099", 3, 1000, 1800), 3))
+
+	_, err := creditnote.Price(inv, nil, []creditnote.LineRequest{{Line: 0, TaxablePaise: 1, Returns: []creditnote.Return{returned("a", 1, creditnote.ConditionSaleable)}}}, rule)
+
+	require.ErrorIs(t, err, creditnote.ErrInvalid)
+	le, ok := creditnote.IsLineError(err)
+	require.True(t, ok)
+	require.Empty(t, le.Field)
+}
+
+// Goods still come back after price corrections used up the line's value: the note carries the units and no money.
+func TestPrice_ReturnsAfterTheValueIsGoneAreZeroValueLines(t *testing.T) {
+	t.Parallel()
+	inv := issue(t, quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29"}, shipped(item("p1", "30049099", 3, 1000, 1800), 3))
+	corrected, err := creditnote.Price(inv, nil, []creditnote.LineRequest{{Line: 0, TaxablePaise: 3000}}, rule)
+	require.NoError(t, err)
+	existing := []*creditnote.CreditNote{note(t, inv, corrected, 1)}
+
+	c, err := creditnote.Price(inv, existing, []creditnote.LineRequest{{Line: 0, Returns: []creditnote.Return{returned("a", 2, creditnote.ConditionSaleable)}}}, rule)
+
+	require.NoError(t, err)
+	require.Zero(t, c.AmountPaise)
+	require.Equal(t, int64(2), c.Lines[0].Units)
+	note(t, inv, c, 2)
+}
+
+// Every returned unit is on its line, and the billed ones among them are the line's share: 3 billed over 7 units.
+func TestPrice_LinesCarryTheUnitsAndTheBilledOnes(t *testing.T) {
+	t.Parallel()
+	line := shipped(item("p1", "30049099", 3, 1000, 1800), 7)
+	line.FreeQuantity = 4
+	inv := issue(t, quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29"}, line)
+	first, err := creditnote.Price(inv, nil, []creditnote.LineRequest{{Line: 0, Returns: []creditnote.Return{returned("a", 3, creditnote.ConditionSaleable)}}}, rule)
+	require.NoError(t, err)
+	require.Equal(t, [2]int64{3, 1}, [2]int64{first.Lines[0].Units, first.Lines[0].BilledUnits})
+	existing := []*creditnote.CreditNote{note(t, inv, first, 1)}
+
+	for name, writtenOff := range map[string]int64{"nothing written off": 0, "all of it written off": inv.GrandTotalPaise()} {
+		cancelled, err := creditnote.CancellationCredit(inv, existing, writtenOff, rule)
+		require.NoError(t, err, name)
+		require.Len(t, cancelled.Lines, 1, name)
+		require.Equal(t, [2]int64{4, 2}, [2]int64{cancelled.Lines[0].Units, cancelled.Lines[0].BilledUnits}, name)
+		note(t, inv, cancelled, 2)
+	}
+}
+
+// shipped puts units of item on batch "a".
+func shipped(it quotation.LineItem, units int64) quotation.LineItem {
+	it.Batches = []quotation.LineBatch{{BatchID: "a", BatchNumber: "A1", Quantity: units}}
+	return it
 }

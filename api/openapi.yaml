@@ -14347,7 +14347,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`invoice_already_exists` — the order is invoiced already. `order_not_packed` — the order is not packed (and has no invoice): it went back to quotation, or was cancelled, after its pack; pack it again to invoice it. `order_stock_expired` — a held batch is blocked, inside the company's no-sale window or past its printed expiry; ask for other batches (`POST .../stock-reservations`) or cancel. `order_stock_not_held` — nothing is held for the packed order; no number is taken. `number_series_full` — the company's invoice series has no number left this financial year within 16 characters (CGST Rule 46(b)): nothing is issued and the order stays `packed`; a shorter `doc.invoice_prefix` leaves room for more. Otherwise `invalid_state_transition`."
+          description: "`invoice_already_exists` — the order is invoiced already. `order_not_packed` — the order is not packed (and has no invoice): it went back to quotation, or was cancelled, after its pack; pack it again to invoice it. `order_stock_expired` — a held batch is blocked, inside the company's no-sale window or past its printed expiry; ask for other batches (`POST .../stock-reservations`) or cancel. `order_stock_not_held` — nothing is held for the packed order; no number is taken. `tax_basis_changed` — the company's or the customer's GST state is no longer the one the quotation was taxed on; no number is taken (put the state back, or cancel the order and quote again). `number_series_full` — the company's invoice series has no number left this financial year within 16 characters (CGST Rule 46(b)): nothing is issued and the order stays `packed`; a shorter `doc.invoice_prefix` leaves room for more. Otherwise `invalid_state_transition`."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -14618,8 +14618,9 @@ paths:
         condition. The order must be dispatched (`409 goods_not_dispatched`). The units of a batch returned
         on a line, earlier notes included, never pass the units shipped from it (`422
         return_exceeds_shipped`); a batch the line did not ship from is `422 batch_not_on_line`. Both point
-        at `lines[i].returns[j].<field>`. Omit `taxable_value_paise` to credit the returned units' share of
-        the line (billed and free units together). Saleable units go back to their batch; expired or damaged
+        at `lines[i].returns[j].<field>`. The units carry their own value, their share of the line (billed
+        and free units together), which is zero when price corrections already took the line's value back;
+        a `taxable_value_paise` beside `returns` is `422 credit_note_invalid`. Saleable units go back to their batch; expired or damaged
         ones, and any past the printed expiry, go to quarantine, a moment after the note (by event).
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
@@ -29317,7 +29318,7 @@ components:
             required: [line]
             properties:
               line:                { type: integer, minimum: 0, description: 'the invoice line, its 0-based position in `InvoiceDto.items`; each line at most once' }
-              taxable_value_paise: { type: integer, format: int64, minimum: 1, description: 'taxable value credited on the line, before tax; at most what the line still stands for. Required without `returns`; with them, omit to credit the returned units'' share of the line' }
+              taxable_value_paise: { type: integer, format: int64, minimum: 1, description: 'taxable value credited on the line, before tax; at most what the line still stands for. Required without `returns`; with them, omit: the returned units carry their own value' }
               returns:             { type: array, items: { $ref: '#/components/schemas/CreditNoteReturnDto' }, description: 'goods coming back; omit for a price correction' }
 
     MintOpeningCreditNoteRequest:
@@ -29926,7 +29927,7 @@ components:
         number_display:      { type: string, description: 'gapless, e.g. CDN/26-27/00001 (the company prefix, the short financial year, at most 16 characters)' }
         kind:                { type: string, enum: [credit_note, cancellation_note] }
         reason:              { type: string }
-        taxable_value_paise: { type: integer, format: int64, minimum: 1 }
+        taxable_value_paise: { type: integer, format: int64, minimum: 0 }
         cgst_paise:          { type: integer, format: int64, minimum: 0 }
         sgst_paise:          { type: integer, format: int64, minimum: 0 }
         igst_paise:          { type: integer, format: int64, minimum: 0 }
@@ -29959,7 +29960,7 @@ components:
         product_id:          { type: string, format: uuid }
         hsn_code:            { type: string, minLength: 4 }
         gst_rate_bps:        { type: integer, enum: [0, 500, 1800, 4000] }
-        taxable_value_paise: { type: integer, format: int64, minimum: 1 }
+        taxable_value_paise: { type: integer, format: int64, minimum: 0 }
         cgst_paise:          { type: integer, format: int64, minimum: 0 }
         sgst_paise:          { type: integer, format: int64, minimum: 0 }
         igst_paise:          { type: integer, format: int64, minimum: 0 }

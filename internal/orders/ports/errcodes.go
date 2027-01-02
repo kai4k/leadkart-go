@@ -50,6 +50,8 @@ const (
 	errCodeInvalidCreditNoteID = "invalid_credit_note_id"
 	// errCodeStockExpired: the order holds stock inside the no-sale window or past its printed expiry (409).
 	errCodeStockExpired = "order_stock_expired"
+	// errCodeTaxBasisChanged: a GST state changed since the quotation was approved (409).
+	errCodeTaxBasisChanged = "tax_basis_changed"
 	// errCodeNumberSeriesFull: the invoice or credit-note series has no number left this financial year
 	// within 16 characters (409; review I1).
 	errCodeNumberSeriesFull = "number_series_full"

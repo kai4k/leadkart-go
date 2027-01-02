@@ -83,7 +83,8 @@ SELECT c.id, c.number_display, c.issued_at, c.amount_paise,
        i.buyer_gstin, i.buyer_name, i.place_of_supply, i.company_state_code,
        (l.line->>'hsn_code')::text AS hsn, (l.line->>'gst_rate_bps')::bigint AS rate_bps,
        (l.line->>'taxable_value_paise')::bigint AS taxable_paise, (l.line->>'cgst_paise')::bigint AS cgst_paise,
-       (l.line->>'sgst_paise')::bigint AS sgst_paise, (l.line->>'igst_paise')::bigint AS igst_paise
+       (l.line->>'sgst_paise')::bigint AS sgst_paise, (l.line->>'igst_paise')::bigint AS igst_paise,
+       coalesce((l.line->>'units')::bigint, 0)::bigint AS units
 FROM   orders.credit_notes c
 JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
 CROSS  JOIN LATERAL jsonb_array_elements(c.lines) AS l(line)
