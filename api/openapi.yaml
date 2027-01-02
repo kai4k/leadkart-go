@@ -6578,7 +6578,7 @@ paths:
               - $ref: '#/components/schemas/ListSort'
               - enum: ['occurred:desc', 'occurred:asc']
             default: 'occurred:desc'
-        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal, reversal] } } }
+        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal, customer_return_reversal, customer_return_quarantine_reversal, reversal] } } }
         - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: batch_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: occurred_from, in: query, required: false, schema: { type: string, format: date } }
@@ -7001,7 +7001,7 @@ paths:
         Gate `inventory.stock.read` or `.manage`, as the per-batch ledger.
       parameters:
         - { $ref: '#/components/parameters/ProductId' }
-        - { name: type, in: query, required: false, schema: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal] }, description: 'Any other value is 400 `invalid_query`.' }
+        - { name: type, in: query, required: false, schema: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal, customer_return_reversal, customer_return_quarantine_reversal] }, description: 'Any other value is 400 `invalid_query`.' }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
@@ -7333,7 +7333,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal]
+            enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal, customer_return_reversal, customer_return_quarantine_reversal]
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -27786,7 +27786,7 @@ components:
         batch_id:                 { type: string, format: uuid }
         product_id:               { type: string, format: uuid }
         tenant_id:                { type: string, format: uuid }
-        type:                     { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal, reversal] }
+        type:                     { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal, customer_return_reversal, customer_return_quarantine_reversal, reversal] }
         quantity:                 { type: integer, format: int64, description: 'Signed delta; Outbound is negative.' }
         quantity_on_hand_after:   { type: integer, format: int64, minimum: 0 }
         reason:                   { type: string, minLength: 1, maxLength: 500 }
