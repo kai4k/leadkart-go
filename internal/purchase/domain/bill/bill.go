@@ -117,6 +117,8 @@ type Line struct {
 	CGSTPaise           int64 `json:"cgst_paise"`
 	SGSTPaise           int64 `json:"sgst_paise"`
 	IGSTPaise           int64 `json:"igst_paise"`
+	// ReferenceRatePaise is [LineInput.ReferenceRatePaise], kept so an edit judges the rate against it again.
+	ReferenceRatePaise int64 `json:"reference_rate_paise"`
 }
 
 // LineInput is what the caller states of a line; the handler stamps the rest from the receipt.
@@ -227,6 +229,7 @@ type Bill struct {
 	createdAt          time.Time
 	updatedAt          time.Time
 	createdBy          memberid.ID
+	revisedBy          memberid.ID
 	status             Status
 	cancellation       Cancellation
 	events             []Event
@@ -316,7 +319,7 @@ func buildLines(in []LineInput, t Terms) (lines []Line, tax Tax, taxable int64, 
 		lines = append(lines, Line{GRNID: l.GRNID, GRNLineNo: l.GRNLineNo, Kind: l.Kind, ItemID: l.ItemID, Description: l.Description,
 			HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: base,
 			GrossPaise: gross, TradeDiscountBps: l.TradeDiscountBps, SchemeDiscountPaise: l.SchemeDiscountPaise, CashDiscountBps: l.CashDiscountBps, DiscountPaise: discount,
-			CGSTPaise: sp.CGST, SGSTPaise: sp.SGST, IGSTPaise: sp.IGST})
+			CGSTPaise: sp.CGST, SGSTPaise: sp.SGST, IGSTPaise: sp.IGST, ReferenceRatePaise: l.ReferenceRatePaise})
 	}
 	return lines, tax, taxable, held, nil
 }
@@ -425,7 +428,7 @@ func (b *Bill) AcceptVariance(by memberid.ID, now time.Time) error {
 	if err := fieldcheck.UUID(ErrInvalid, "actor", by.String()); err != nil {
 		return err
 	}
-	if by == b.createdBy {
+	if by == b.createdBy || by == b.revisedBy {
 		return ErrOwnBill
 	}
 	b.review = ReviewOK
@@ -577,11 +580,12 @@ type Snapshot struct {
 	Status             Status
 	Cancellation       Cancellation
 	Supplier           company.Supplier
+	RevisedBy          memberid.ID
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *Bill {
-	return &Bill{supplier: s.Supplier, id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, invoiceNo: s.InvoiceNo,
+	return &Bill{revisedBy: s.RevisedBy, supplier: s.Supplier, id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, invoiceNo: s.InvoiceNo,
 		invoiceKey: s.InvoiceKey, fiscalYear: s.FiscalYear, billDate: s.BillDate, dueOn: s.DueOn, review: s.Review,
 		itcEligible: s.ITCEligible, supplierState: s.SupplierState, companyState: s.CompanyState, lines: s.Lines, tax: s.Tax,
 		taxable: s.Taxable, roundOff: s.RoundOff, charges: s.Charges, discount: s.Discount, chargesTaxable: s.ChargesTaxable, chargesExempt: s.ChargesExempt, tcs: s.TCS, paid: s.Paid, debited: s.Debited, outstanding: s.Outstanding,

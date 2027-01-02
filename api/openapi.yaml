@@ -18999,6 +18999,35 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [purchase]
+      summary: Edit a held bill
+      description: |
+        Gate `purchase.bills.manage`. Only a bill held as `needs_review` can be edited (409 `bill_not_held`); it
+        keeps its number, supplier, receipt lines and quantities (`supplier_id` is not read), and every line states its
+        `rate_paise` (422 without it). The totals are
+        checked as when posting, and the bill stays held only if a rate still varies. Who edited it cannot release
+        it (403 `own_bill`). To reject a held bill, cancel it.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { name: billId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PurchaseBillRequest' }
+      responses:
+        '200': { description: The bill as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseBill' } } } }
+        '204': { description: Written; the caller may not read bills }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/bills/{billId}/variance-acceptances:
     post:
       tags: [purchase]

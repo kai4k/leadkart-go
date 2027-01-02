@@ -36,6 +36,7 @@ type Commands struct {
 	PostGoodsReceipt      command.PostGoodsReceiptHandler
 	PostBill              command.PostBillHandler
 	PreviewBill           command.PreviewBillHandler
+	ReviseBill            command.ReviseBillHandler
 	AcceptBillVariance    command.AcceptBillVarianceHandler
 	CancelBill            command.CancelBillHandler
 	RecordPayment         command.RecordPaymentHandler

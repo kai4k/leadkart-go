@@ -227,6 +227,39 @@ func TestComponent_ABillIsReadInTheRegistersAndITC(t *testing.T) {
 	s.call(t, http.MethodGet, "/reports/itc-summaries?from="+today()+"&to="+today(), nil, http.StatusForbidden, nil)
 }
 
+// A held bill is edited in place: same number, its receipt lines and quantities, and the corrected rate
+// releases it.
+func TestComponent_AHeldBillIsEdited(t *testing.T) {
+	t.Parallel()
+	s := newStack(t, 1)
+	supplier := s.supplier(t)
+	grn := s.create(t, "/goods-receipts", purchaseports.GoodsReceiptRequest{SupplierID: supplier, SupplierRef: "CH-1",
+		ReceivedOn: today(), Lines: []purchaseports.ReceiptLineRequest{{Kind: "product", ItemID: s.product, BatchNumber: "LOT-1",
+			MfgDate: "2026-01-15", ExpiryDate: expiry.MonthEnd(day().Year()+2, 1).Format(time.DateOnly),
+			MRPPaise: 12000, RatePaise: 5000, ReceivedQty: 40}}})
+	s.answer(t, inventoryevents.PurchasedStockReceivedV1{ReceiptID: uuid.MustParse(grn), TenantIDClaim: s.tenant,
+		OccurredAtUTC: time.Now().UTC(), Lines: []inventoryevents.ReceivedLine{{LineNo: 1, BatchID: uuid.New(), Created: true}}})
+	s.waitStatus(t, "/goods-receipts/"+grn, "received")
+
+	dear, total := int64(6000), int64(252000)
+	req := purchaseports.BillRequest{SupplierID: supplier, InvoiceNo: "INV/9", BillDate: today(), InvoiceTotalPaise: &total,
+		Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 40, RatePaise: &dear}}}
+	bill := s.create(t, "/bills", req)
+	number := s.get(t, "/bills/"+bill)["number"]
+
+	agreed := int64(5000)
+	total = 210000
+	req.InvoiceNo, req.Lines[0].RatePaise = "INV/10", nil
+	s.call(t, http.MethodPut, "/bills/"+bill, req, http.StatusUnprocessableEntity, nil) // an edit states its rates
+	req.Lines[0].RatePaise = &agreed
+	s.call(t, http.MethodPut, "/bills/"+bill, req, http.StatusOK, nil)
+	b := s.get(t, "/bills/"+bill)
+	if b["review"] != "ok" || b["invoice_no"] != "INV/10" || b["total_paise"] != 210000.0 || b["outstanding_paise"] != 210000.0 || b["number"] != number {
+		t.Fatalf("edited bill: %v", b)
+	}
+	s.call(t, http.MethodPut, "/bills/"+bill, req, http.StatusConflict, nil)
+}
+
 // Packing material sent for job work comes back or is consumed, and the period's ITC-04 file says so.
 func TestComponent_PackingMaterialGoesToJobWorkAndIntoITC04(t *testing.T) {
 	t.Parallel()

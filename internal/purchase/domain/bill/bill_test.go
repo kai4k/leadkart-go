@@ -311,3 +311,56 @@ func TestBalance_IsWhatASettlementReadsAndChecksTheTake(t *testing.T) {
 	require.EqualValues(t, 525000, b.Outstanding())
 	require.Equal(t, version, b.Version(), "a check moves nothing")
 }
+
+func TestRevise_AHeldBillIsEnteredAgain(t *testing.T) {
+	t.Parallel()
+	l := line(5200, 5000)
+	in := input(inState, 546000, l)
+	held, err := bill.New(in)
+	require.NoError(t, err)
+	held.PullEvents()
+
+	reviser := memberid.ID(ids.NewV7().String())
+	l.RatePaise = 5300
+	again := input(inState, 556500, l)
+	again.Actor, again.InvoiceNo, again.Now = reviser, "INV/0043", now.Add(time.Hour)
+	require.NoError(t, held.Revise(again))
+	require.Equal(t, in.ID, held.ID())
+	require.Equal(t, in.NumberSeq, held.NumberSeq())
+	require.Equal(t, in.Actor, held.CreatedBy())
+	require.Equal(t, reviser, held.RevisedBy())
+	require.Equal(t, "INV/0043", held.InvoiceNo())
+	require.EqualValues(t, 556500, held.Outstanding())
+	require.Equal(t, bill.ReviewNeedsReview, held.Review())
+	require.EqualValues(t, 1, held.Version())
+	events := held.PullEvents()
+	require.Len(t, events, 1)
+	require.IsType(t, bill.Revised{}, events[0])
+
+	require.ErrorIs(t, held.AcceptVariance(reviser, now), bill.ErrOwnBill, "who revised it cannot release it")
+	require.ErrorIs(t, held.AcceptVariance(in.Actor, now), bill.ErrOwnBill)
+
+	l.RatePaise = 5000
+	right := input(inState, 525000, l)
+	right.Actor = reviser
+	require.NoError(t, held.Revise(right))
+	require.Equal(t, bill.ReviewOK, held.Review())
+	require.ErrorIs(t, held.Revise(right), bill.ErrNotHeld)
+}
+
+func TestRevise_Refusals(t *testing.T) {
+	t.Parallel()
+	l := line(5200, 5000)
+	held, err := bill.New(input(inState, 546000, l))
+	require.NoError(t, err)
+
+	more := l
+	more.Qty = 101
+	require.ErrorIs(t, held.Revise(input(inState, 551460, more)), bill.ErrInvalid, "the quantity stays")
+	require.ErrorIs(t, held.Revise(input(inState, 546000, line(5200, 5000))), bill.ErrInvalid, "the receipt lines stay")
+	require.ErrorIs(t, held.Revise(input(inState, 999, l)), bill.ErrTotalMismatch)
+	require.EqualValues(t, 0, held.Version(), "a refused revision changes nothing")
+
+	require.NoError(t, held.Cancel("wrong supplier", memberid.ID(ids.NewV7().String()), now))
+	require.ErrorIs(t, held.Revise(input(inState, 546000, l)), bill.ErrCancelled)
+}

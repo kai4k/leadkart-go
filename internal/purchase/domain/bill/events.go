@@ -22,6 +22,16 @@ type Posted struct {
 
 func (Posted) isBillEvent() {}
 
+// Revised — a held bill was entered again.
+type Revised struct {
+	BillID     ID
+	TenantID   tenancy.ID
+	SupplierID string
+	At         time.Time
+}
+
+func (Revised) isBillEvent() {}
+
 // VarianceAccepted — the bill's variance against its receipt was accepted.
 type VarianceAccepted struct {
 	BillID     ID

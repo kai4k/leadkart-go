@@ -2420,6 +2420,7 @@ type PurchaseBill struct {
 	ChargesExemptPaise             int64
 	TcsPaise                       int64
 	Supplier                       json.RawMessage
+	RevisedByMembershipID          pgtype.UUID
 }
 
 // The receipts each bill covers, written with the bill (never changed). Serves a receipt's bills by primary key. Tenant-scoped, FORCE RLS.

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
+	"slices"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -228,6 +230,12 @@ func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id
 				}
 				cancelledBy = pgconv.PgUUID(parsed)
 			}
+			events := b.PullEvents()
+			if slices.ContainsFunc(events, func(e bill.Event) bool { _, revised := e.(bill.Revised); return revised }) {
+				if perr := r.revise(ctx, tx, uid, tid, b); perr != nil {
+					return perr
+				}
+			}
 			if perr := r.q.WithTx(tx).UpdateBillState(ctx, db.UpdateBillStateParams{
 				ID: pgconv.PgUUID(uid), TenantID: pgconv.PgUUID(tid), Review: string(b.Review()), PaidPaise: b.Paid(), DebitedPaise: b.Debited(),
 				OutstandingPaise: b.Outstanding(), Version: b.Version(), UpdatedAt: pgconv.PgRequiredTimestamp(b.UpdatedAt()),
@@ -237,7 +245,7 @@ func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenancy.ID, id
 			}); perr != nil {
 				return fmt.Errorf("bill repo: update: %w", perr)
 			}
-			return drainEvents(ctx, tx, tenantID, toAny(b.PullEvents()))
+			return drainEvents(ctx, tx, tenantID, toAny(events))
 		})
 }
 
@@ -283,9 +291,46 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 		Taxable: row.TaxablePaise, RoundOff: row.RoundOffPaise, Charges: charges, Discount: row.DiscountPaise,
 		ChargesTaxable: row.ChargesTaxablePaise, ChargesExempt: row.ChargesExemptPaise, TCS: row.TcsPaise, Paid: row.PaidPaise, Debited: row.DebitedPaise, Outstanding: row.OutstandingPaise,
 		VarianceAcceptedBy: optionalMembership(row.VarianceAcceptedByMembershipID), VarianceAcceptedAt: pgconv.TimeFromPg(row.VarianceAcceptedAt),
-		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
+		RevisedBy: optionalMembership(row.RevisedByMembershipID),
+		Version:   row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		CreatedBy: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 		Status:    bill.Status(row.Status), Cancellation: bill.Cancellation{Reason: row.CancelReason,
 			By: optionalMembership(row.CancelledByMembershipID), At: pgconv.TimeFromPg(row.CancelledAt)},
 	}), nil
+}
+
+// revise writes what a held bill entered again changed.
+func (r *BillRepository) revise(ctx context.Context, tx pgx.Tx, id, tid uuid.UUID, b *bill.Bill) error {
+	by, err := parseID("revised_by", b.RevisedBy().String())
+	if err != nil {
+		return err
+	}
+	lines, err := marshalJSON(b.Lines())
+	if err != nil {
+		return err
+	}
+	charges, err := marshalJSON(append([]bill.Charge{}, b.Charges()...))
+	if err != nil {
+		return err
+	}
+	supplierParty, err := marshalJSON(b.Supplier())
+	if err != nil {
+		return err
+	}
+	tax := b.Tax()
+	err = r.q.WithTx(tx).ReviseBill(ctx, db.ReviseBillParams{
+		ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), InvoiceNo: b.InvoiceNo(), InvoiceKey: b.InvoiceKey(), FiscalYear: b.FiscalYear(),
+		BillDate: pgconv.PgDate(b.BillDate()), DueOn: pgconv.PgDate(b.DueOn()), ItcEligible: b.ITCEligible(),
+		SupplierState: b.SupplierState(), CompanyState: b.CompanyState(), Lines: lines, TaxablePaise: b.Taxable(),
+		CgstPaise: tax.CGST, SgstPaise: tax.SGST, IgstPaise: tax.IGST, RoundOffPaise: b.RoundOff(), TotalPaise: b.Total(),
+		Charges: charges, DiscountPaise: b.Discount(), ChargesTaxablePaise: b.ChargesTaxable(), ChargesExemptPaise: b.ChargesExempt(), TcsPaise: b.TCS(),
+		Supplier: supplierParty, RevisedByMembershipID: pgconv.PgUUID(by),
+	})
+	if isUnique(err, uqBillInvoice) {
+		return bill.ErrDuplicate
+	}
+	if err != nil {
+		return fmt.Errorf("bill repo: revise: %w", err)
+	}
+	return nil
 }
