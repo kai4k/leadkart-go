@@ -617,6 +617,14 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Remedy:** the assignee completes them in Tasks.
 - **Tell:** nobody.
 
+### tasks.subscribers.ChequeSettlementUndone
+
+- **Does:** on `orders.cheque_settlement_undone.v1`, opens again the follow-up the unpaid bounce calls for (notice task, or payment-due and complaint-window task).
+- **Missed:** a statutory deadline of a cheque that is unpaid again is not tracked.
+- **Check:** `SELECT id, source_entity_type, state, due_at FROM tasks.work_items WHERE tenant_id = '<tenant>' AND source_module = 'orders' AND starts_with(source_entity_id, '<cheque_id>:');`
+- **Remedy:** the person who undid the settlement adds the task with the deadline the cheque shows. Do this the same day.
+- **Tell:** the company's accounts.
+
 ### tasks.subscribers.LeadAssigned
 
 - **Does:** on `crm.lead_assigned.v1`, moves the lead's open tasks to the new assignee.

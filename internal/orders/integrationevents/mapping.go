@@ -197,18 +197,6 @@ func fromChequeEvent(d any) (ev Event, known bool, err error) {
 			ChequeID: e.Cheque().String(), TenantIDClaim: tid, CustomerLeadID: e.Customer(),
 			Presentation: e.Presentation, SettledOn: e.SettledOn.UTC(), RecordedByMembershipID: e.By.String(),
 		}, true, nil
-	case cheque.SettlementUndoneEvent:
-		tid, err := parseUUID("tenant_id", e.Tenant().String())
-		if err != nil {
-			return nil, true, err
-		}
-		r := e.Return
-		return ChequeSettlementUndoneV1{
-			ChequeID: e.Cheque().String(), TenantIDClaim: tid, CustomerLeadID: e.Customer(), Presentation: r.Presentation,
-			Reason: string(r.Reason), S138Eligible: r.S138Eligible, MemoReceivedOn: r.MemoReceivedOn.UTC(),
-			NoticeSentOn: r.NoticeSentOn, NoticeServedOn: r.NoticeServedOn, ComplaintFiled: r.ComplaintFiledOn != nil,
-			UndoneAtUTC: e.OccurredAt().UTC(), RecordedByMembershipID: r.RecordedBy.String(),
-		}, true, nil
 	case cheque.ComplaintFiledEvent:
 		tid, err := parseUUID("tenant_id", e.Tenant().String())
 		if err != nil {
@@ -230,6 +218,26 @@ func fromChequeEvent(d any) (ev Event, known bool, err error) {
 		}, true, nil
 	case cheque.AllocatedEvent, cheque.ReturnedToDrawerEvent, cheque.DepositUndoneEvent, cheque.ClearanceUndoneEvent:
 		return nil, true, nil // intentional suppression — intra-module cheque events
+	default:
+		return fromChequeUndoEvent(d)
+	}
+}
+
+// fromChequeUndoEvent maps the undo of a cheque step that crosses modules (Tasks opens the follow-up again).
+func fromChequeUndoEvent(d any) (ev Event, known bool, err error) {
+	switch e := d.(type) {
+	case cheque.SettlementUndoneEvent:
+		tid, err := parseUUID("tenant_id", e.Tenant().String())
+		if err != nil {
+			return nil, true, err
+		}
+		r := e.Return
+		return ChequeSettlementUndoneV1{
+			ChequeID: e.Cheque().String(), TenantIDClaim: tid, CustomerLeadID: e.Customer(), Presentation: r.Presentation,
+			Reason: string(r.Reason), S138Eligible: r.S138Eligible, MemoReceivedOn: r.MemoReceivedOn.UTC(),
+			NoticeSentOn: r.NoticeSentOn, NoticeServedOn: r.NoticeServedOn, ComplaintFiled: r.ComplaintFiledOn != nil,
+			UndoneAtUTC: e.OccurredAt().UTC(), RecordedByMembershipID: r.RecordedBy.String(),
+		}, true, nil
 	default:
 		return nil, false, nil
 	}
