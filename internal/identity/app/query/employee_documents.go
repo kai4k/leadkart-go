@@ -16,7 +16,7 @@ import (
 
 type employeeDocumentReads interface {
 	GetByID(ctx context.Context, tenantID tenancy.ID, id employeedocument.ID) (*employeedocument.Document, error)
-	ListByMember(ctx context.Context, tenantID tenancy.ID, member memberid.ID, archived bool, limit int) ([]*employeedocument.Document, error)
+	ListByMember(ctx context.Context, tenantID tenancy.ID, member memberid.ID, archived bool, beforeAt time.Time, afterID employeedocument.ID, limit int) ([]*employeedocument.Document, error)
 }
 
 type employeeDocumentReach interface {
@@ -51,22 +51,25 @@ func NewEmployeeDocumentQueries(documents employeeDocumentReads, reach employeeD
 	return EmployeeDocumentQueries{documents: documents, reach: reach, names: names, files: files, now: now}
 }
 
-// List answers the member's active or archived documents; found is false when the member is out of reach.
-// shortcut: one page of the newest MaxPageSize, HasMore says when the archive is longer; add a cursor then.
-func (h EmployeeDocumentQueries) List(ctx context.Context, tenantID tenancy.ID, actor authority.Actor, member memberid.ID, archived bool) (pagination.Page[EmployeeDocumentView], bool, error) {
-	var page pagination.Page[EmployeeDocumentView]
+// List answers one page of the member's active or archived documents, newest first, starting after the
+// cursor's document; found is false when the member is out of reach.
+func (h EmployeeDocumentQueries) List(ctx context.Context, tenantID tenancy.ID, actor authority.Actor, member memberid.ID, archived bool, after pagination.Cursor) (pagination.Page[EmployeeDocumentView], bool, error) {
+	var none pagination.Page[EmployeeDocumentView]
 	found, err := h.reach.Reaches(ctx, tenantID, actor, member, h.now())
 	if err != nil || !found {
-		return page, false, err
+		return none, false, err
 	}
-	docs, err := h.documents.ListByMember(ctx, tenantID, member, archived, pagination.MaxPageSize+1)
+	docs, err := h.documents.ListByMember(ctx, tenantID, member, archived, after.SortValue, employeedocument.ID(after.ID), pagination.MaxPageSize+1)
 	if err != nil {
-		return page, false, fmt.Errorf("list employee documents: %w", err)
+		return none, false, fmt.Errorf("list employee documents: %w", err)
 	}
-	if page.HasMore = len(docs) > pagination.MaxPageSize; page.HasMore {
-		docs = docs[:pagination.MaxPageSize]
+	views, err := h.Views(ctx, tenantID, docs...)
+	if err != nil {
+		return none, false, err
 	}
-	page.Items, err = h.Views(ctx, tenantID, docs...)
+	page, err := pagination.BuildPage(views, pagination.MaxPageSize, pagination.BindTenant(pagination.ListIdentityEmployeeDocuments, tenantID), func(v EmployeeDocumentView) pagination.Cursor {
+		return pagination.Cursor{SortValue: v.UploadedAt, ID: string(v.ID)}
+	})
 	return page, err == nil, err
 }
 
