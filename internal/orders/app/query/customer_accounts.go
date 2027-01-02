@@ -33,7 +33,9 @@ type CustomerAccountView struct {
 	// ExposurePaise is what the limit is judged by: the open bills gross plus the orders confirmed but not yet owed on a
 	// bill, less CreditToApplyPaise (what stands to the customer's credit and is not applied yet; it also covers the
 	// overdue part before the account reads overdue).
-	ExposurePaise      int64
+	ExposurePaise int64
+	// UnbilledPaise is the part of ExposurePaise ordered and not yet billed: not owed yet.
+	UnbilledPaise      int64
 	CreditToApplyPaise int64
 	OverduePaise       int64
 	OldestDueOn        *time.Time
@@ -301,7 +303,7 @@ func (h GetCustomerAccountHandler) Handle(ctx context.Context, q GetCustomerAcco
 	view := CustomerAccountView{
 		Account: acc, EffectiveTermsDays: customeraccount.ResolveTerms(nil, acc, c.DefaultTermsDays), EffectiveLimitPaise: c.DefaultLimitPaise,
 		DefaultTermsDays: c.DefaultTermsDays, DefaultLimitPaise: c.DefaultLimitPaise,
-		ExposurePaise: ex.TotalPaise(), CreditToApplyPaise: ex.CreditToApplyPaise, OverduePaise: ex.OverduePaise, OldestDueOn: ex.OldestDueOn,
+		ExposurePaise: ex.TotalPaise(), UnbilledPaise: ex.UnbilledPaise, CreditToApplyPaise: ex.CreditToApplyPaise, OverduePaise: ex.OverduePaise, OldestDueOn: ex.OldestDueOn,
 		State: customeraccount.StateOf(in),
 	}
 	if acc.LimitPaise() != nil {

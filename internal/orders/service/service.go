@@ -321,6 +321,7 @@ func NewApplication(p Platform, n Neighbours) ordersapp.Application {
 			GetScheme:              ordersquery.NewGetSchemeHandler(schemes, n.Leads, n.Customers, policyReplica, now),
 			UnknownSchemeCustomers: ordersquery.NewUnknownSchemeCustomersHandler(n.Leads, n.Customers),
 			ApplicableSchemes:      ordersquery.NewApplicableSchemesHandler(schemes, n.Leads, policyReplica, now),
+			ApplicableRates:        ordersquery.NewApplicableRatesHandler(priceLists, n.Leads, policyReplica, now),
 			ListPriceLists:         ordersquery.NewListPriceListsHandler(priceLists, n.Leads, n.Customers, policyReplica, now),
 			GetPriceList:           ordersquery.NewGetPriceListHandler(priceLists, n.Leads, n.Customers, policyReplica, now),
 			GetOrder: ordersquery.NewGetOrderHandler(orders, n.Leads, customers, overriders, ordersquery.WithClock(now), ordersquery.WithPolicy(policyReplica), ordersquery.WithBackorders(orders),

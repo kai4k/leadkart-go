@@ -7121,7 +7121,7 @@ paths:
       tags: [inventory]
       summary: The picking list of an order
       description: |
-        Requires `inventory.stock.read`, `inventory.stock.manage` or `orders.orders.manage`.
+        Requires `inventory.stock.read`, `inventory.stock.manage`, `orders.orders.manage` or `orders.orders.pack`.
         What the order holds now, per batch, by product name then first expiry. An order that holds
         nothing (or does not exist) has an empty list.
       parameters:
@@ -10284,6 +10284,27 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ApplicableSchemesResponse' }
+        '422': { description: "`validation_failed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/orders/applicable-rates:
+    get:
+      tags: [orders]
+      summary: The price-list rates a quotation to this customer takes today
+      description: Requires `orders.quotations.read`. Lists only the products a price list of the customer names; every other product takes its own sale rate. A customer outside your lead scope answers no items.
+      parameters:
+        - { name: customer_lead_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: product_ids, in: query, required: true, schema: { type: string }, description: "1 to 100 comma-separated product UUIDs." }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: Products a price list names
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApplicableRatesResponse' }
         '422': { description: "`validation_failed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -14702,6 +14723,7 @@ paths:
     post:
       tags: [orders]
       summary: Pack an order (confirmed → packed)
+      description: Requires `orders.orders.manage` or `orders.orders.pack`.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - { $ref: '#/components/parameters/XCommandIdRequired' }
@@ -29143,6 +29165,19 @@ components:
                     valid_from:    { type: string, format: date }
                     valid_to:      { type: string, format: date }
 
+    ApplicableRatesResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [product_id, rate_paise]
+            properties:
+              product_id: { type: string, format: uuid }
+              rate_paise: { type: integer, format: int64 }
+
     OrderLineItemDto:
       type: object
       description: A line as Go priced it from the product master (approvals, price integrity). `list_rate_paise` is the rate the discount is measured against (the product's sale rate, else its MRP); `unit_sale_paise` is the list rate less `discount_bps`, rounded half up to the paisa.
@@ -31105,7 +31140,7 @@ components:
 
     CustomerAccountDto:
       type: object
-      required: [customer_lead_id, customer_name, terms_days, effective_terms_days, limit_paise, effective_limit_paise, default_terms_days, default_limit_paise, hold, hold_reason, version, exposure_paise, credit_to_apply_paise, overdue_paise, oldest_due_on, state]
+      required: [customer_lead_id, customer_name, terms_days, effective_terms_days, limit_paise, effective_limit_paise, default_terms_days, default_limit_paise, hold, hold_reason, version, exposure_paise, unbilled_paise, credit_to_apply_paise, overdue_paise, oldest_due_on, state]
       properties:
         customer_lead_id: { type: string, format: uuid }
         customer_name: { type: string }
@@ -31119,6 +31154,7 @@ components:
         hold_reason: { type: string }
         version: { type: integer, format: int64, description: '0 for an account nobody set anything for.' }
         exposure_paise: { type: integer, format: int64, description: 'What the limit is judged by: open receivables plus orders confirmed but not yet invoiced (each less its payments; a confirmed or packed one also less the token receipt it holds), less `credit_to_apply_paise`; negative when the credit is more.' }
+        unbilled_paise: { type: integer, format: int64, description: 'The part of `exposure_paise` ordered and not yet on a bill: the customer does not owe it yet.' }
         credit_to_apply_paise: { type: integer, format: int64, minimum: 0, description: 'What stands to the customer''s credit and is not applied yet: receipts on account (not cancelled, not kept for an order) and receivables below zero (opening credits, overpaid invoices). The exposure is net of it, and it covers `overdue_paise` before the account reads `overdue`.' }
         overdue_paise: { type: integer, format: int64, description: 'Bill-wise: the open bills past due after `credit.overdue_grace_days`.' }
         oldest_due_on: { type: string, format: date, nullable: true }

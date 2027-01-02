@@ -250,7 +250,7 @@ type ordersQuotationsPermissions struct{ Read, Manage, ReadTeam, ReadAll, Overri
 // ordersOrdersPermissions cover the Order aggregate: Read = view; Manage =
 // drive the fulfillment lifecycle (token / confirm / pack / invoice / cancel).
 // ReadTeam / ReadAll widen which orders Read shows, as for quotations (ADR 0075).
-type ordersOrdersPermissions struct{ Read, Manage, ReadTeam, ReadAll, Export string }
+type ordersOrdersPermissions struct{ Read, Manage, Pack, ReadTeam, ReadAll, Export string }
 
 // ordersPaymentsPermissions cover the Payment ledger: Read = view; Record =
 // record a receipt.
@@ -597,6 +597,7 @@ var IdentityPermissions = struct {
 		Orders: ordersOrdersPermissions{
 			Read:     "orders.orders.read",
 			Manage:   "orders.orders.manage",
+			Pack:     "orders.orders.pack",
 			ReadTeam: "orders.orders.read_team",
 			ReadAll:  "orders.orders.read_all",
 			Export:   "orders.orders.export",
@@ -763,7 +764,7 @@ func allNames() []string {
 		// Orders bounded context (ADR 0063).
 		p.Orders.Quotations.Read, p.Orders.Quotations.Manage,
 		p.Orders.Quotations.ReadTeam, p.Orders.Quotations.ReadAll, p.Orders.Quotations.OverrideRate,
-		p.Orders.Orders.Read, p.Orders.Orders.Manage,
+		p.Orders.Orders.Read, p.Orders.Orders.Manage, p.Orders.Orders.Pack,
 		p.Orders.Orders.ReadTeam, p.Orders.Orders.ReadAll,
 		p.Orders.Payments.Read, p.Orders.Payments.Record,
 		p.Orders.Invoices.Read,

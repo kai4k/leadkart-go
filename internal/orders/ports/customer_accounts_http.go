@@ -46,6 +46,7 @@ type CustomerAccountDto struct {
 	// less CreditToApplyPaise (negative when the credit is more). The credit to apply also covers OverduePaise (the
 	// open bills past due, bill-wise) before the account reads overdue.
 	ExposurePaise      int64   `json:"exposure_paise"`
+	UnbilledPaise      int64   `json:"unbilled_paise"`
 	CreditToApplyPaise int64   `json:"credit_to_apply_paise"`
 	OverduePaise       int64   `json:"overdue_paise"`
 	OldestDueOn        *string `json:"oldest_due_on"`
@@ -102,7 +103,7 @@ func customerAccountToDto(v query.CustomerAccountView) CustomerAccountDto {
 		CustomerLeadID: a.LeadID(), CustomerName: v.CustomerName, TermsDays: a.TermsDays(), EffectiveTermsDays: v.EffectiveTermsDays,
 		LimitPaise: a.LimitPaise(), EffectiveLimitPaise: v.EffectiveLimitPaise,
 		DefaultTermsDays: v.DefaultTermsDays, DefaultLimitPaise: v.DefaultLimitPaise, Hold: string(a.Hold()), HoldReason: a.HoldReason(),
-		Version: a.Version(), ExposurePaise: v.ExposurePaise, CreditToApplyPaise: v.CreditToApplyPaise, OverduePaise: v.OverduePaise,
+		Version: a.Version(), ExposurePaise: v.ExposurePaise, UnbilledPaise: v.UnbilledPaise, CreditToApplyPaise: v.CreditToApplyPaise, OverduePaise: v.OverduePaise,
 		OldestDueOn: dateStr(v.OldestDueOn),
 		State:       string(v.State),
 		PriceTier:   a.PriceTier(),

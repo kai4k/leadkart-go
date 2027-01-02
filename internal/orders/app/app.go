@@ -228,6 +228,7 @@ type Queries struct {
 	GetScheme              query.GetSchemeHandler
 	UnknownSchemeCustomers query.UnknownSchemeCustomersHandler
 	ApplicableSchemes      query.ApplicableSchemesHandler
+	ApplicableRates        query.ApplicableRatesHandler
 	ListPriceLists         query.ListPriceListsHandler
 	GetPriceList           query.GetPriceListHandler
 }

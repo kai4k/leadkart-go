@@ -394,3 +394,19 @@ func TestOrdersHTTP_ListRoutePermissions(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, rec.Code, path)
 	}
 }
+
+// The warehouse packs with orders.orders.pack alone, and that permission edits, confirms and cancels nothing.
+func TestOrdersHTTP_PackNeedsManageOrPack(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Orders.Orders
+	path := "/api/v1/orders/orders/not-an-id/"
+	post := func(perm, action string) int {
+		return routedAs(t, app.Application{}, tenancy.ID(uuid.NewString()), []string{perm}, http.MethodPost, path+action, `{}`).Code
+	}
+	require.NotEqual(t, http.StatusForbidden, post(p.Pack, "pack"))
+	require.NotEqual(t, http.StatusForbidden, post(p.Manage, "pack"))
+	require.Equal(t, http.StatusForbidden, post(p.Read, "pack"))
+	for _, action := range []string{"confirm", "cancel", "amendments", "invoice", "complete"} {
+		require.Equal(t, http.StatusForbidden, post(p.Pack, action), action)
+	}
+}

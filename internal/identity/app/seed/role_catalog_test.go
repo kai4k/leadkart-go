@@ -169,10 +169,10 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 			tasksTeam, directory, approver, purchaseFull, purchaseManagerExports, stockReports),
 		role.SystemRoles.Tenant.PurchaseExecutive: slices.Concat(tasksMember, invRead, purchaseExec),
 		role.SystemRoles.Tenant.DispatchManager: slices.Concat(tasksTeam, dispatchOps, directory, approver,
-			[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Inventory.Stock.Read}, purchaseGodown,
+			[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Orders.Orders.Pack, p.Inventory.Catalog.Read, p.Inventory.Stock.Read}, purchaseGodown,
 			[]string{p.Orders.Orders.Export, p.Inventory.Stock.Export}, stockReports, dispatchReports),
 		// the dispatch team packs and ships every order of the company, and books goods in at the godown
-		role.SystemRoles.Tenant.DispatchExecutive: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}, purchaseGodown),
+		role.SystemRoles.Tenant.DispatchExecutive: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Orders.Orders.Pack, p.Inventory.Catalog.Read}, purchaseGodown),
 		role.SystemRoles.Tenant.HrManager:         slices.Concat(tasksTeam, directory, approver, []string{p.Users.Update}),
 		role.SystemRoles.Tenant.HrExecutive:       slices.Concat(tasksMember, directory),
 		role.SystemRoles.Tenant.TeamLead:          slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope, targetsSet, discounts, salesView, activityTeam, []string{p.Reports.Leaderboard.View}, crmView),
