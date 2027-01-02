@@ -12,6 +12,7 @@ package host_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,6 +187,10 @@ func TestHTTP_SalesReprintsKeepTheOpeningBillNote(t *testing.T) {
 		f.WantStatus(t, "view the note", res, http.StatusOK)
 		return string(res.Body)
 	}
+	// the returned goods land after the mint: a first read taken before that lacks restocked_at
+	hosttest.WaitFor(t, "the returned goods are restocked", func() bool {
+		return strings.Contains(view(), `"restocked_at"`)
+	})
 	seen := view()
 	assert.Contains(t, seen, `"number":"INV-1"`)
 	issued := f.Printed(t, tok, "credit-note/"+noteID)
