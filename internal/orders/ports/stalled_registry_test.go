@@ -94,7 +94,7 @@ func TestStalledStates_EveryRetryIsARoute(t *testing.T) {
 	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(discardWriter{}, nil)), app.Application{}, stubVerifier{}, stubStampValidator{}, nil, nil)
 	for _, s := range ports.StalledStates {
 		method, path, _ := strings.Cut(s.Retry, " ")
-		path = strings.NewReplacer("{receiptId}", "r1", "{orderId}", "o1").Replace(path)
+		path = strings.NewReplacer("{receiptId}", "r1", "{orderId}", "o1", "{creditNoteId}", "c1").Replace(path)
 		req, _ := http.NewRequestWithContext(t.Context(), method, path, nil)
 		if _, pattern := mux.Handler(req); pattern != s.Retry {
 			t.Errorf("%s: the route %q answers pattern %q", s.Name, s.Retry, pattern)
@@ -190,7 +190,7 @@ func TestStalledStates_EveryCauseHasARouteAndATest(t *testing.T) {
 	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(discardWriter{}, nil)), app.Application{}, stubVerifier{}, stubStampValidator{}, nil, nil)
 	isRoute := func(retry string) bool {
 		method, path, _ := strings.Cut(retry, " ")
-		path = strings.NewReplacer("{receiptId}", "r1", "{orderId}", "o1").Replace(path)
+		path = strings.NewReplacer("{receiptId}", "r1", "{orderId}", "o1", "{creditNoteId}", "c1").Replace(path)
 		req, _ := http.NewRequestWithContext(t.Context(), method, path, nil)
 		_, pattern := mux.Handler(req)
 		return pattern == retry

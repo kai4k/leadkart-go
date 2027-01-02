@@ -25,7 +25,10 @@ func NewFakeRepository() *FakeRepository {
 }
 
 // Compile-time interface conformance.
-var _ creditnote.Repository = (*FakeRepository)(nil)
+var (
+	_ creditnote.Repository        = (*FakeRepository)(nil)
+	_ creditnote.RestockRepository = (*FakeRepository)(nil)
+)
 
 // Add satisfies [creditnote.Repository]. Enforces the
 // "one cancellation_note per invoice" partial-unique invariant.
@@ -83,4 +86,22 @@ func (r *FakeRepository) list(tenantID tenancy.ID, match func(*creditnote.Credit
 		)
 	})
 	return out
+}
+
+// UpdateRestock satisfies [creditnote.RestockRepository]: fn works on a copy, stored only when it reports a change.
+func (r *FakeRepository) UpdateRestock(ctx context.Context, tenantID tenancy.ID, id creditnote.ID, fn func(*creditnote.Restock) (bool, error)) error {
+	c, err := r.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	if c.Restock() == nil {
+		return creditnote.ErrNotFound
+	}
+	rs := *c.Restock()
+	changed, err := fn(&rs)
+	if err != nil || !changed {
+		return err
+	}
+	*c.Restock() = rs
+	return nil
 }

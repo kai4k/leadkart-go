@@ -1468,6 +1468,14 @@ type OrdersCreditNote struct {
 	Buyer               []byte
 }
 
+// The goods a credit note takes back: asked of Inventory at requested_at, received at restocked_at. Tenant-scoped, FORCE RLS.
+type OrdersCreditNoteRestock struct {
+	TenantID     pgtype.UUID
+	CreditNoteID pgtype.UUID
+	RequestedAt  pgtype.Timestamptz
+	RestockedAt  pgtype.Timestamptz
+}
+
 // Credit terms, limit and hold per customer lead. NULL = the company default; no row = all defaults.
 type OrdersCustomerAccount struct {
 	TenantID              pgtype.UUID

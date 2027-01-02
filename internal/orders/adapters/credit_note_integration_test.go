@@ -95,6 +95,11 @@ func creditOf(amount int64) creditnote.Credit {
 
 func mintNote(t *testing.T, tx *pg.Transactor, repo *adapters.CreditNoteRepository, tid tenancy.ID, invID invoice.ID, kind invoicenumber.Kind, amount int64) error {
 	t.Helper()
+	return mintCredit(t, tx, repo, tid, invID, kind, creditOf(amount))
+}
+
+func mintCredit(t *testing.T, tx *pg.Transactor, repo *adapters.CreditNoteRepository, tid tenancy.ID, invID invoice.ID, kind invoicenumber.Kind, credit creditnote.Credit) error {
+	t.Helper()
 	alloc := adapters.NewInvoiceNumberAllocator(ordersPool(t))
 	actor := memberid.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
@@ -109,7 +114,7 @@ func mintNote(t *testing.T, tx *pg.Transactor, repo *adapters.CreditNoteReposito
 		cn, err := creditnote.New(creditnote.NewInput{
 			ID: creditnote.ID(uuid.NewString()), TenantID: tid, InvoiceID: invID,
 			Number: num, Kind: kind, Reason: "integration test reversal",
-			Credit: creditOf(amount), IssuedAt: nowUTC(), IssuedByMembership: actor,
+			Credit: credit, IssuedAt: nowUTC(), IssuedByMembership: actor,
 		})
 		if err != nil {
 			return err
@@ -163,6 +168,38 @@ func TestCreditNoteRepository_RoundTripAndCancellationUniqueness(t *testing.T) {
 	cancelSeqAfterRollback, err := mintNoteSeqProbe(t, tx, tid)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), cancelSeqAfterRollback, "rolled-back cancellation allocation must not gap the CN sequence")
+}
+
+func TestCreditNoteRepository_RestockWaitsUntilInventoryAnswers(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	tx := pg.NewTransactor(ordersPool(t))
+	repo := adapters.NewCreditNoteRepository(ordersPool(t), tx)
+	tid := tenancy.ID(uuid.NewString())
+	invID := seedInvoiceGraph(t, tx, tid, memberid.ID(uuid.NewString()))
+	credit := creditOf(5000)
+	credit.Lines[0].Returns = []creditnote.Return{{BatchID: uuid.NewString(), Qty: 1, Condition: creditnote.ConditionSaleable}}
+	require.NoError(t, mintCredit(t, tx, repo, tid, invID, invoicenumber.KindCreditNote, credit))
+
+	notes, err := repo.ListByInvoice(ctx, tid, invID)
+	require.NoError(t, err)
+	require.Len(t, notes, 1)
+	require.NotNil(t, notes[0].Restock())
+	require.False(t, notes[0].Restock().Done())
+
+	at := nowUTC().Truncate(time.Microsecond)
+	require.NoError(t, repo.UpdateRestock(ctx, tid, notes[0].ID(), func(r *creditnote.Restock) (bool, error) {
+		return r.MarkRestocked(at), nil
+	}))
+	got, err := repo.GetByID(ctx, tid, notes[0].ID())
+	require.NoError(t, err)
+	require.True(t, got.Restock().Done())
+	require.Equal(t, at, got.Restock().RestockedAt())
+
+	// another company's id finds nothing
+	err = repo.UpdateRestock(ctx, tenancy.ID(uuid.NewString()), notes[0].ID(), func(*creditnote.Restock) (bool, error) { return false, nil })
+	require.ErrorIs(t, err, creditnote.ErrNotFound)
 }
 
 // errRollbackProbe forces a rollback after observing the next sequence value.

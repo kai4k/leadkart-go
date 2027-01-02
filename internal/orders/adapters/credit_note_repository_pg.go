@@ -36,7 +36,10 @@ func NewCreditNoteRepository(pool *pgxpool.Pool, tx *pg.Transactor) *CreditNoteR
 	return &CreditNoteRepository{pool: pool, tx: tx, q: db.New(pool)}
 }
 
-var _ creditnote.Repository = (*CreditNoteRepository)(nil)
+var (
+	_ creditnote.Repository        = (*CreditNoteRepository)(nil)
+	_ creditnote.RestockRepository = (*CreditNoteRepository)(nil)
+)
 
 // Add inserts a new CreditNote. A 23505 on the cancellation partial-unique
 // index maps to [creditnote.ErrCancellationAlreadyExists].
@@ -69,6 +72,13 @@ func (r *CreditNoteRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *credit
 		}
 		return fmt.Errorf("orders repo: insert credit note: %w", err)
 	}
+	if rs := c.Restock(); rs != nil {
+		if err := q.InsertCreditNoteRestock(ctx, db.InsertCreditNoteRestockParams{
+			TenantID: params.TenantID, CreditNoteID: params.ID, RequestedAt: pgconv.PgRequiredTimestamp(rs.RequestedAt()),
+		}); err != nil {
+			return fmt.Errorf("orders repo: insert credit note restock: %w", err)
+		}
+	}
 	if !params.InvoiceID.Valid {
 		return refreshOpeningReceivables(ctx, tx, params.TenantID, []pgtype.UUID{params.OpeningReceivableID})
 	}
@@ -93,7 +103,7 @@ func (r *CreditNoteRepository) GetByID(ctx context.Context, tenantID tenancy.ID,
 			}
 			return fmt.Errorf("orders repo: get credit note: %w", gerr)
 		}
-		hydrated, herr := creditNoteRowToAggregate(row)
+		hydrated, herr := creditNoteRowToAggregate(row.OrdersCreditNote, row.RequestedAt, row.RestockedAt)
 		if herr != nil {
 			return herr
 		}
@@ -124,7 +134,7 @@ func (r *CreditNoteRepository) ListByInvoice(ctx context.Context, tenantID tenan
 		}
 		out = make([]*creditnote.CreditNote, 0, len(rows))
 		for _, row := range rows {
-			hydrated, herr := creditNoteRowToAggregate(row)
+			hydrated, herr := creditNoteRowToAggregate(row.OrdersCreditNote, row.RequestedAt, row.RestockedAt)
 			if herr != nil {
 				return herr
 			}
@@ -163,7 +173,7 @@ func (r *CreditNoteRepository) ListByOpeningReceivable(ctx context.Context, tena
 		}
 		out = make([]*creditnote.CreditNote, 0, len(rows))
 		for _, row := range rows {
-			hydrated, herr := creditNoteRowToAggregate(row)
+			hydrated, herr := creditNoteRowToAggregate(row.OrdersCreditNote, row.RequestedAt, row.RestockedAt)
 			if herr != nil {
 				return herr
 			}
@@ -175,6 +185,41 @@ func (r *CreditNoteRepository) ListByOpeningReceivable(ctx context.Context, tena
 		return nil, err
 	}
 	return out, nil
+}
+
+// UpdateRestock locks the note's restock row for fn.
+func (r *CreditNoteRepository) UpdateRestock(ctx context.Context, tenantID tenancy.ID, id creditnote.ID, fn func(*creditnote.Restock) (bool, error)) error {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return fmt.Errorf("orders repo: parse tenant id %q: %w", tenantID, err)
+	}
+	nid, err := uuid.Parse(id.String())
+	if err != nil {
+		return fmt.Errorf("orders repo: parse credit note id %q: %w", id, err)
+	}
+	return r.tx.JoinTxPgxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		row, err := q.GetCreditNoteRestockForUpdate(ctx, db.GetCreditNoteRestockForUpdateParams{TenantID: pgconv.PgUUID(tid), CreditNoteID: pgconv.PgUUID(nid)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return creditnote.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("orders repo: lock credit note restock: %w", err)
+		}
+		rs := creditnote.RestockFromDB(pgconv.TimeFromPg(row.RequestedAt), pgconv.TimeFromPg(row.RestockedAt))
+		changed, err := fn(rs)
+		if err != nil || !changed {
+			return err
+		}
+		restockedAt := pgtype.Timestamptz{Time: rs.RestockedAt(), Valid: rs.Done()}
+		if err := q.UpdateCreditNoteRestock(ctx, db.UpdateCreditNoteRestockParams{
+			TenantID: pgconv.PgUUID(tid), CreditNoteID: pgconv.PgUUID(nid),
+			RequestedAt: pgconv.PgRequiredTimestamp(rs.RequestedAt()), RestockedAt: restockedAt,
+		}); err != nil {
+			return fmt.Errorf("orders repo: update credit note restock: %w", err)
+		}
+		return nil
+	})
 }
 
 // ----- mappers --------------------------------------------------------------
@@ -243,7 +288,7 @@ func insertCreditNoteParams(c *creditnote.CreditNote) (db.InsertCreditNoteParams
 	}, nil
 }
 
-func creditNoteRowToAggregate(row db.OrdersCreditNote) (*creditnote.CreditNote, error) {
+func creditNoteRowToAggregate(row db.OrdersCreditNote, requestedAt, restockedAt pgtype.Timestamptz) (*creditnote.CreditNote, error) {
 	// the number as it was printed: the legal record, never re-derived from today's prefix
 	num := invoicenumber.Restore(invoicenumber.Kind(row.NumberKind), invoicenumber.FinancialYear(row.NumberFinancialYear), row.NumberSeq, row.NumberDisplay)
 	lines, err := unmarshalCreditLines(row.Lines)
@@ -265,7 +310,12 @@ func creditNoteRowToAggregate(row db.OrdersCreditNote) (*creditnote.CreditNote, 
 			return nil, err
 		}
 	}
+	var restock *creditnote.Restock
+	if requestedAt.Valid {
+		restock = creditnote.RestockFromDB(pgconv.TimeFromPg(requestedAt), pgconv.TimeFromPg(restockedAt))
+	}
 	return creditnote.UnmarshalFromDB(creditnote.Snapshot{
+		Restock:   restock,
 		Parties:   parties,
 		ID:        creditnote.ID(pgconv.UUIDFromPg(row.ID).String()),
 		TenantID:  tenancy.ID(pgconv.UUIDFromPg(row.TenantID).String()),

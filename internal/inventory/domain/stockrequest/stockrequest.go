@@ -48,7 +48,7 @@ const (
 	// the cancel attempt).
 	KindPurchaseReversal Kind = "purchase_reversal"
 	// KindCustomerReturn takes the goods of a credit note back into their batches (its request id is the note);
-	// always done, and nothing is answered.
+	// always done, and answered from the note id alone.
 	KindCustomerReturn Kind = "customer_return"
 )
 

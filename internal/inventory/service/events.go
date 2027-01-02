@@ -60,7 +60,7 @@ func NewEventHandlers(pool *pgxpool.Pool, tx *pg.Transactor, n Neighbours, resca
 	inventoryCancelRequestedSub := subscribers.NewGoodsReceiptCancelRequestedSubscriber(command.NewReverseGoodsReceiptHandler(
 		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, inventoryOutbox, now, newStockMovementID))
 	inventorySalesReturnSub := subscribers.NewSalesReturnRequestedSubscriber(command.NewReceiveCustomerReturnHandler(
-		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, now, newStockMovementID))
+		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, inventoryOutbox, now, newStockMovementID))
 	inventoryReserveSub := subscribers.NewReserveStockSubscriber(inventoryReserve, logger)
 	inventoryReleaseSub := subscribers.NewReleaseStockSubscriber(inventoryRelease, inventoryReleaseReopened, logger)
 	// companysettings.policy_changed.v1 -> Inventory's replica of the company

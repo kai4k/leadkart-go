@@ -14469,6 +14469,34 @@ paths:
         '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/credit-notes/{creditNoteId}/restocks/retry:
+    post:
+      tags: [orders]
+      summary: Try again the receipt of the goods a credit note takes back
+      description: |
+        ADR 0086 section 5. A credit note that takes goods back asks Inventory to receive them; one that waits past the stall
+        time reads `restock.stalled`. This asks again and restarts the stall clock; Inventory receives a note's goods once, so
+        a late first answer and this one add the stock once. 404 `credit_note_not_found` (not there, or outside the
+        caller's lead scope); 409 `not_pending` when no goods are waited for. Answers 200 the note as its GET.
+      x-required-permissions: [orders.orders.manage]
+      parameters:
+        - { name: creditNoteId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The credit note, as `GET /orders/credit-notes/{creditNoteId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreditNoteDetailDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/orders/{orderId}/complete:
     post:
       tags: [orders]
@@ -29976,6 +30004,16 @@ components:
         amount_paise:        { type: integer, format: int64 }
         lines:               { type: array, minItems: 1, items: { $ref: '#/components/schemas/CreditNoteLineDto' } }
         issued_at:           { type: string, format: date-time }
+        restock:             { $ref: '#/components/schemas/CreditNoteRestockDto', description: 'present on a note that takes goods back' }
+
+    CreditNoteRestockDto:
+      type: object
+      description: The wait for Inventory to receive the goods a credit note takes back.
+      required: [requested_at, stalled]
+      properties:
+        requested_at: { type: string, format: date-time }
+        restocked_at: { type: string, format: date-time, description: 'absent until Inventory has received the goods' }
+        stalled:      { type: boolean, description: 'waited past the stall time: POST /orders/credit-notes/{creditNoteId}/restocks/retry' }
 
     CreditNoteDetailDto:
       allOf:
