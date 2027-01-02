@@ -208,7 +208,7 @@ type inventoryPermissions struct {
 //
 // ReadTeam (ADR 0076) is the middle tier: the caller's own plus everyone under them in the
 // reporting tree. ReadAll is the whole company.
-type tasksWorkItemsPermissions struct{ Read, ReadTeam, ReadAll, Manage, Reassign string }
+type tasksWorkItemsPermissions struct{ Read, ReadTeam, ReadAll, Manage, Reassign, AssignOutsideTeam string }
 
 // tasksPermissions groups the Tasks bounded context surface. Slice 1
 // only ships the WorkItems namespace; future Reminders / Templates
@@ -558,6 +558,8 @@ var IdentityPermissions = struct {
 			ReadAll:  "tasks.work_items.read_all",
 			Manage:   "tasks.work_items.manage",
 			Reassign: "tasks.work_items.reassign",
+			// AssignOutsideTeam = give a task to seniors and other teams (ADR 0076 W5).
+			AssignOutsideTeam: "tasks.work_items.assign_outside_team",
 		},
 	},
 
@@ -738,7 +740,7 @@ func allNames() []string {
 
 		// Tasks bounded context (BRD §6.8).
 		p.Tasks.WorkItems.Read, p.Tasks.WorkItems.ReadTeam, p.Tasks.WorkItems.ReadAll,
-		p.Tasks.WorkItems.Manage, p.Tasks.WorkItems.Reassign,
+		p.Tasks.WorkItems.Manage, p.Tasks.WorkItems.Reassign, p.Tasks.WorkItems.AssignOutsideTeam,
 
 		// Dispatch bounded context (ADR 0063).
 		p.Dispatch.ConsignmentNotes.Read, p.Dispatch.ConsignmentNotes.Manage,

@@ -98,6 +98,10 @@ func (c company) Subtree(context.Context, tenancy.ID, string) ([]hierarchy.Node,
 	return nil, nil
 }
 
+func (c company) Ancestors(context.Context, tenancy.ID, string) ([]hierarchy.Node, error) {
+	return nil, nil
+}
+
 type world struct {
 	pool             *pgxpool.Pool
 	url              string

@@ -72,17 +72,20 @@ type SearchMembersQuery struct {
 	// Reach is what the caller's permissions give (the CRM lead scope, the one rule of who may be
 	// assigned a lead): the whole company, their team, or themself. The zero value reaches nobody.
 	Reach leadscope.Input
+	// ForTask picks whom to give a task to ([leadscope.TaskTargets]); Reach then comes from
+	// authn.TaskTargetInput.
+	ForTask bool
 }
 
 // SearchMembersHandler runs the picker search.
 type SearchMembersHandler struct {
 	index MemberSearcher
-	team  TeamReader
+	team  ReportingTree
 }
 
 // NewSearchMembersHandler wires the handler. team is the reporting-tree reader behind the team
 // tier of the reach (bound in the composition root); nil is fine only where no caller has a team tier.
-func NewSearchMembersHandler(index MemberSearcher, team TeamReader) SearchMembersHandler {
+func NewSearchMembersHandler(index MemberSearcher, team ReportingTree) SearchMembersHandler {
 	if index == nil {
 		panic("query: NewSearchMembersHandler member search index required")
 	}
@@ -108,15 +111,10 @@ func (h SearchMembersHandler) Handle(ctx context.Context, q SearchMembersQuery) 
 		limit = memberSearchDefaultLimit
 	}
 	limit = min(limit, memberSearchMaxLimit)
-	var subtree []hierarchy.Node
-	if root := q.Reach.TeamRoot(); root != "" {
-		nodes, err := h.team.Subtree(ctx, tenancy.ID(q.TenantID.String()), root)
-		if err != nil {
-			return nil, fmt.Errorf("search_members: list team: %w", err)
-		}
-		subtree = nodes
+	scope, err := h.reach(ctx, q)
+	if err != nil {
+		return nil, err
 	}
-	scope := leadscope.Resolve(q.Reach, subtree)
 	within := Only(scope.Members())
 	if scope.Unrestricted() {
 		within = Anyone()
@@ -129,4 +127,24 @@ func (h SearchMembersHandler) Handle(ctx context.Context, q SearchMembersQuery) 
 		hits = []MemberHit{}
 	}
 	return hits, nil
+}
+
+// reach is whom the search may offer: the task target rule, or the lead scope.
+func (h SearchMembersHandler) reach(ctx context.Context, q SearchMembersQuery) (leadscope.Scope, error) {
+	if q.ForTask {
+		scope, err := leadscope.TaskTargets(ctx, h.team, q.TenantID, q.Reach.MembershipID, q.Reach.All)
+		if err != nil {
+			return leadscope.Scope{}, fmt.Errorf("search_members: %w", err)
+		}
+		return scope, nil
+	}
+	var subtree []hierarchy.Node
+	if root := q.Reach.TeamRoot(); root != "" {
+		nodes, err := h.team.Subtree(ctx, q.TenantID, root)
+		if err != nil {
+			return leadscope.Scope{}, fmt.Errorf("search_members: list team: %w", err)
+		}
+		subtree = nodes
+	}
+	return leadscope.Resolve(q.Reach, subtree), nil
 }

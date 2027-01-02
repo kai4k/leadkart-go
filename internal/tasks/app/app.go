@@ -12,9 +12,9 @@ import (
 // into its handler fields. Mirror of crm/app.Application.
 type Application struct {
 	// Team answers who is under a member in the reporting tree, for the team tier of the
-	// work-item scope (tasks.work_items.read_team, ADR 0076). Bound at the composition root;
+	// work-item scope (tasks.work_items.read_team, ADR 0076) and for the task target rule. Bound at the composition root;
 	// nil is fine where no caller can hold the team permission.
-	Team     command.TeamReader
+	Team     command.ReportingTree
 	Commands Commands
 	Queries  Queries
 }

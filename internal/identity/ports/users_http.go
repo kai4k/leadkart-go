@@ -8,6 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1052,26 +1053,29 @@ func handleMemberNames(log *slog.Logger, a app.Application) http.Handler {
 // ----- SearchMembers --------------------------------------------------------
 
 // searchPurpose is what the member picker is for: it decides the permission the caller must hold and
-// the scope that bounds who they may pick (ADR 0076 W5).
+// who they may pick (ADR 0076 W5).
 type searchPurpose struct {
-	assign string          // the reassignment permission the caller must hold
-	perms  leadscope.Perms // the scope permissions of that kind of work
+	assign  []string // the caller must hold one of these
+	forTask bool
+	reach   func(context.Context) (leadscope.Input, bool)
 }
 
 // searchPurposes keys the picker's ?for= values: leads (the default) and tasks.
 func searchPurposes() map[string]searchPurpose {
 	leads, tasks := permission.IdentityPermissions.Crm.Leads, permission.IdentityPermissions.Tasks.WorkItems
 	return map[string]searchPurpose{
-		"leads": {assign: leads.Assign, perms: leadscope.Perms{ReadAll: leads.ReadAll, ReadTeam: leads.ReadTeam}},
-		"tasks": {assign: tasks.Reassign, perms: leadscope.Perms{ReadAll: tasks.ReadAll, ReadTeam: tasks.ReadTeam}},
+		"leads": {assign: []string{leads.Assign}, reach: func(ctx context.Context) (leadscope.Input, bool) {
+			return authn.LeadScopeInput(ctx, leadscope.Perms{ReadAll: leads.ReadAll, ReadTeam: leads.ReadTeam})
+		}},
+		"tasks": {assign: []string{tasks.Manage, tasks.Reassign}, forTask: true, reach: authn.TaskTargetInput},
 	}
 }
 
 // handleSearchMembers serves GET /api/v1/users/search?q=&limit=&for= — the member picker of
-// reassignment. The route's gate is "crm.leads.assign or tasks.work_items.reassign"; ?for= (leads, the
-// default, or tasks) names what is being reassigned, the caller must hold THAT kind's permission (403
+// assignment. The route's gate is "crm.leads.assign or tasks.work_items.manage or reassign"; ?for= (leads, the
+// default, or tasks) names what is being given, the caller must hold THAT kind's permission (403
 // otherwise), and the result is bounded to who the caller may assign that kind of work to: the scope
-// of that module (ADR 0076 W5). The search is scoped to the caller's effective tenant and returns
+// for leads, the task target rule for tasks (ADR 0076 W5). The search is scoped to the caller's effective tenant and returns
 // display names and designations only.
 func handleSearchMembers(log *slog.Logger, a app.Application) http.Handler {
 	purposes := searchPurposes()
@@ -1086,7 +1090,8 @@ func handleSearchMembers(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidSearchPurpose, "for must be leads or tasks")
 			return
 		}
-		if !authn.Satisfies(r.Context(), purpose.assign) {
+		may := func(p string) bool { return authn.Satisfies(r.Context(), p) }
+		if !slices.ContainsFunc(purpose.assign, may) {
 			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeForbidden, "")
 			return
 		}
@@ -1094,9 +1099,9 @@ func handleSearchMembers(log *slog.Logger, a app.Application) http.Handler {
 		if limit > 0 {
 			limit = pagination.ClampPageSize(limit) // the query narrows it to its own cap
 		}
-		reach, _ := authn.LeadScopeInput(r.Context(), purpose.perms)
+		reach, _ := purpose.reach(r.Context())
 		hits, err := a.Queries.SearchMembers.Handle(r.Context(), query.SearchMembersQuery{
-			TenantID: tenancy.ID(tid), Q: r.URL.Query().Get("q"), Limit: limit, Reach: reach})
+			TenantID: tenancy.ID(tid), Q: r.URL.Query().Get("q"), Limit: limit, Reach: reach, ForTask: purpose.forTask})
 		switch {
 		case errors.Is(err, query.ErrMemberSearchQueryTooShort):
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeSearchQueryTooShort, "q must be at least 2 characters")

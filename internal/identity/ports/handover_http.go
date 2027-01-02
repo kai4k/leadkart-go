@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/memberid"
+	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -60,12 +61,12 @@ func parseHandoverRequest(w http.ResponseWriter, in *HandoverRequestDto) (*comma
 // handoverReaches are the caller's write scopes for leads and tasks, read from their permissions as
 // the member picker reads them (ADR 0076 W5): a hand-over never moves work outside them.
 func handoverReaches(ctx context.Context) (leads, tasks membership.HandoverReach) {
-	purposes := searchPurposes()
+	l, w := permission.IdentityPermissions.Crm.Leads, permission.IdentityPermissions.Tasks.WorkItems
 	reach := func(p leadscope.Perms) membership.HandoverReach {
 		in, _ := authn.LeadScopeInput(ctx, p)
 		return membership.HandoverReach{All: in.All, Team: in.Team}
 	}
-	return reach(purposes["leads"].perms), reach(purposes["tasks"].perms)
+	return reach(leadscope.Perms{ReadAll: l.ReadAll, ReadTeam: l.ReadTeam}), reach(leadscope.Perms{ReadAll: w.ReadAll, ReadTeam: w.ReadTeam})
 }
 
 // attachHandovers puts each departed member's latest handover on their row of a list page, so the

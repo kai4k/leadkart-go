@@ -41,6 +41,20 @@ type team struct {
 	failed bool
 }
 
+// Ancestors is the member and the chain above them, read back from under.
+func (tm team) Ancestors(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
+	if tm.failed {
+		return nil, errors.New("hierarchy down")
+	}
+	out := []hierarchy.Node{{ID: id, Left: !tm.active[id]}}
+	for m, reports := range tm.under {
+		if slices.Contains(reports, id) {
+			out = append(out, hierarchy.Node{ID: m, Left: !tm.active[m], Depth: 1})
+		}
+	}
+	return out, nil
+}
+
 func (tm team) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
 	if tm.failed {
 		return nil, errors.New("hierarchy down")
@@ -69,6 +83,7 @@ func (a activeMembers) ExistsCurrentInTenant(_ context.Context, _ tenancy.ID, id
 type scopeWorld struct {
 	tid                                string
 	self, report, outsider, leaver     string
+	boss, peer                         string // self's manager, and another member under that manager
 	mine, teams, outside, assignedByMe workitem.ID
 	leavers                            []workitem.ID
 	repo                               *workitemtest.FakeRepository
@@ -77,10 +92,11 @@ type scopeWorld struct {
 
 func newScopeWorld(t *testing.T) *scopeWorld {
 	t.Helper()
-	w := &scopeWorld{tid: uuid.NewString(), self: uuid.NewString(), report: uuid.NewString(), outsider: uuid.NewString(), leaver: uuid.NewString(), repo: workitemtest.NewFakeRepository()}
+	w := &scopeWorld{tid: uuid.NewString(), self: uuid.NewString(), report: uuid.NewString(), outsider: uuid.NewString(), leaver: uuid.NewString(), repo: workitemtest.NewFakeRepository(),
+		boss: uuid.NewString(), peer: uuid.NewString()}
 	tm := team{
-		active: map[string]bool{w.self: true, w.report: true, w.outsider: true, w.leaver: false},
-		under:  map[string][]string{w.self: {w.report, w.leaver}},
+		active: map[string]bool{w.self: true, w.report: true, w.outsider: true, w.leaver: false, w.boss: true, w.peer: true},
+		under:  map[string][]string{w.self: {w.report, w.leaver}, w.boss: {w.self, w.peer}},
 	}
 	now := func() time.Time { return time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC) }
 	add := func(to, by string) workitem.ID {
@@ -109,6 +125,8 @@ func newScopeWorld(t *testing.T) *scopeWorld {
 			CompleteWorkItem: command.NewCompleteWorkItemHandler(w.repo, now),
 			CancelWorkItem:   command.NewCancelWorkItemHandler(w.repo, now),
 			ReassignWorkItem: reassign,
+			CreateWorkItem: command.NewCreateWorkItemHandler(w.repo, activeMembers{tm}, now,
+				func() workitem.ID { return workitem.ID(uuid.NewString()) }),
 		},
 		Queries: app.Queries{GetWorkItem: query.NewGetWorkItemHandler(w.repo), ListWorkItems: query.NewListWorkItemsHandler(w.repo), HandoverSummary: query.NewHandoverSummaryHandler(w.repo),
 			Dashboard: query.NewDashboardHandler(w.repo, now)},
@@ -225,12 +243,15 @@ func TestReassign_TargetMustBeActiveAndInScope(t *testing.T) {
 		target func(w *scopeWorld) string
 		want   int
 	}{
-		// review G4 M-3: an actor who holds reassign without a team tier reaches only themselves
-		{"own: an active report is outside an own-scope actor", nil, func(w *scopeWorld) string { return w.report }, 422},
-		{"own: themselves", nil, func(w *scopeWorld) string { return w.self }, 200},
-		{"team: an active report", []string{p.ReadTeam}, func(w *scopeWorld) string { return w.report }, 200},
-		{"team: an inactive report", []string{p.ReadTeam}, func(w *scopeWorld) string { return w.leaver }, 422},
-		{"team: an active member outside the team", []string{p.ReadTeam}, func(w *scopeWorld) string { return w.outsider }, 422},
+		// the one task target rule: self, anyone under, colleagues with the same manager
+		{"themselves", nil, func(w *scopeWorld) string { return w.self }, 200},
+		{"an active report, without the team read tier", nil, func(w *scopeWorld) string { return w.report }, 200},
+		{"a colleague with the same manager", nil, func(w *scopeWorld) string { return w.peer }, 200},
+		{"their manager", []string{p.ReadTeam}, func(w *scopeWorld) string { return w.boss }, 422},
+		{"an inactive report", []string{p.ReadTeam}, func(w *scopeWorld) string { return w.leaver }, 422},
+		{"an active member of another team", []string{p.ReadTeam}, func(w *scopeWorld) string { return w.outsider }, 422},
+		{"outside permission: their manager", []string{p.AssignOutsideTeam}, func(w *scopeWorld) string { return w.boss }, 200},
+		{"outside permission: another team", []string{p.AssignOutsideTeam}, func(w *scopeWorld) string { return w.outsider }, 200},
 		{"all: any active member", []string{p.ReadAll}, func(w *scopeWorld) string { return w.outsider }, 200},
 		{"all: an inactive member", []string{p.ReadAll}, func(w *scopeWorld) string { return w.leaver }, 422},
 		{"all: someone who is not a member", []string{p.ReadAll}, func(*scopeWorld) string { return uuid.NewString() }, 422},
@@ -245,6 +266,49 @@ func TestReassign_TargetMustBeActiveAndInScope(t *testing.T) {
 				t.Fatalf("%d %s, want %d", rec.Code, rec.Body.String(), tc.want)
 			}
 		})
+	}
+}
+
+// A new task follows the same target rule as reassignment.
+func TestCreateWorkItem_AssigneeMustBeInReach(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Tasks.WorkItems
+	tests := []struct {
+		name   string
+		perms  []string
+		target func(w *scopeWorld) string
+		want   int
+	}{
+		{"themselves", nil, func(w *scopeWorld) string { return w.self }, 201},
+		{"a report", nil, func(w *scopeWorld) string { return w.report }, 201},
+		{"a colleague", nil, func(w *scopeWorld) string { return w.peer }, 201},
+		{"their manager", nil, func(w *scopeWorld) string { return w.boss }, 422},
+		{"another team, even with the team read tier", []string{p.ReadTeam}, func(w *scopeWorld) string { return w.outsider }, 422},
+		{"outside permission: another team", []string{p.AssignOutsideTeam}, func(w *scopeWorld) string { return w.outsider }, 201},
+		{"all: any active member", []string{p.ReadAll}, func(w *scopeWorld) string { return w.outsider }, 201},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newScopeWorld(t)
+			body := `{"type":"follow_up","priority":"medium","title":"Call","due_at":"2026-11-22T09:00:00Z","assigned_to_membership_id":"` + tc.target(w) + `"}`
+			rec := w.do(t, handleCreateWorkItem(silent(), w.app), w.claims(tc.perms...), w.mine, body)
+			if rec.Code != tc.want || (tc.want == 422 && !strings.Contains(rec.Body.String(), `"assignee_not_eligible"`)) {
+				t.Fatalf("%d %s, want %d", rec.Code, rec.Body.String(), tc.want)
+			}
+		})
+	}
+}
+
+// Without a manager there are no colleagues: the managerless are never one group.
+func TestCreateWorkItem_NoManagerMeansNoColleagues(t *testing.T) {
+	t.Parallel()
+	w := newScopeWorld(t)
+	c := w.claims()
+	c.MembershipID = w.boss // boss and outsider both have no manager
+	body := `{"type":"follow_up","priority":"medium","title":"Call","due_at":"2026-11-22T09:00:00Z","assigned_to_membership_id":"` + w.outsider + `"}`
+	if rec := w.do(t, handleCreateWorkItem(silent(), w.app), c, w.mine, body); rec.Code != 422 {
+		t.Fatalf("%d %s, want 422", rec.Code, rec.Body.String())
 	}
 }
 

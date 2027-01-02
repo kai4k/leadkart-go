@@ -217,7 +217,7 @@ Tasks are owned by assignee and not by lead because a task is a general work req
 
 **W4. Managers act downward.** A caller with team scope and the action's permission may act on any record in their subtree, at any depth. The actor stamp records the manager, not the owner.
 
-**W5. Assignment targets.** The new assignee of a lead, and the new assignee in a task reassignment, must be an active member of the company and inside the actor's scope: the actor or their subtree for a team-scope actor, anyone active for an all-scope actor. Anything else (unknown, inactive, outside the team) is one answer: 422 `assignee_not_eligible`. Creating a task for another member needs only an active assignee, as today: a task is a request, not a transfer of customer data. `GET /users/search` (the assignment picker) returns only eligible targets.
+**W5. Assignment targets.** The new assignee of a lead must be an active member of the company and inside the actor's scope: the actor or their subtree for a team-scope actor, anyone active for an all-scope actor. Tasks have their own target rule (owner decision 2027-01-02, following Bitrix24; it replaces "creating needs only an active assignee"), one rule for creating a task, creating or changing a recurring series, and reassigning one or many: the actor, anyone under the actor, and the colleagues who report to the same manager. The reporting tree is the "department" here; the free-text department field is not read, and a member with no manager has no colleagues. Seniors and other teams need `tasks.work_items.assign_outside_team` ("Give tasks outside your team"), which no ordinary role carries and which is granted per person; all-scope actors reach anyone. Anything else (unknown, left, outside the rule) is one answer: 422 `assignee_not_eligible`. A task the system raises itself, and a leaver's handover (ADR 0077), are not limited by it. `GET /users/search` (the assignment picker) returns only eligible targets.
 
 **W6. Ownership can be transferred in every lead stage.** A converted lead is a customer and a lost lead is still someone's record; both must be able to change hands. Stage and temperature changes on a terminal lead stay refused (409).
 
@@ -299,7 +299,7 @@ Tasks are owned by assignee and not by lead because a task is a general work req
 | Create under a parent outside the scope | 404 `lead_not_found` / `order_not_found` |
 | List filtered by a record outside the scope (`customer_lead_id`, `order_id`) | the same answer as for a record that does not exist (an empty page) |
 | List or bulk call naming a member outside the scope (`?assignee=`, `from_assignee_membership_id`) | 403 `forbidden`, the same for a real and an unknown member |
-| Assignment target unknown, inactive or outside the actor's team | 422 `assignee_not_eligible` (replaces Tasks' 403 `reassign_forbidden` and 422 `assignee_inactive`) |
+| Assignment target unknown, inactive or outside the W5 rule | 422 `assignee_not_eligible` (replaces Tasks' 403 `reassign_forbidden` and 422 `assignee_inactive`) |
 | Manager unknown, inactive, not more senior, a cycle, too deep | 422 `manager_not_eligible` (unchanged code) |
 | Actor may not act on the member | 403 `insufficient_rank` / `self_modification_forbidden` (unchanged) |
 | The scope cannot be resolved (database error) | 500 `internal_error`, logged at ERROR, in every module (fixes N-5: CRM no longer answers an empty list) |
@@ -468,6 +468,7 @@ Steps 1 to 7 above, and:
 | Dispatch: both `GET` consignment-note routes, create, and the four transitions | Follow the order's scope (N-9). Outside it: 404 `consignment_note_not_found`, or the answer for an unknown order. |
 | Tasks: `GET /tasks/work-items/{id}` and `/start`, `/complete`, `/cancel`, `/reassign` | Scoped: 404 `work_item_not_found` outside it. |
 | `GET /tasks/work-items`, `/dashboard` | Three tiers. Own includes "assigned by me". `include_team=true` needs `read_team` or `read_all` and counts the caller's scope. |
+| `POST /tasks/work-items`, `POST` and `PATCH /tasks/series` | Target rule W5: 422 `assignee_not_eligible`. |
 | `POST /tasks/work-items/{id}/reassign` | Target rule W5: 422 `assignee_not_eligible` replaces 403 `reassign_forbidden` and 422 `assignee_inactive`. |
 | `POST /crm/leads/{id}/assign` | Allowed in every stage (W6). Target rule W5: 422 `assignee_not_eligible`. Moves pending reminders (W7). |
 | `GET /crm/leads`, `GET /crm/leads/{id}` | Unassigned leads visible with `crm.leads.read_unassigned`. New list filter `assignee_status=inactive` (the handover queue). |
@@ -476,7 +477,7 @@ Steps 1 to 7 above, and:
 | `PUT /users/{id}/manager` | Also refuses a tree deeper than 64 in total (H8); same code. Replacing an inactive manager needs no authority over them (L8). |
 | `POST /users` | New optional `manager_id`, decided by the same rules as `PUT /users/{id}/manager`. |
 | `GET /users` | New filters `reports_to={id}` (direct reports, any status) and `manager=none|inactive`. |
-| `GET /users/search` | Returns only members the caller may assign to (W5). |
+| `GET /users/search` | Returns only members the caller may assign that kind of work to (W5). |
 | `GET /tenants/{tenantId}/audit/events` | New filters `actor={membershipId}`, `from`, `to`. Leaves out `platform.scope.read` rows (P5). |
 | Permission-request approve, deny, queue | "The requester's manager" is the effective manager (W10). |
 | Any request with a foreign `X-Tenant-Id` | Needs `X-Tenant-Scope-Reason`: else 400 `tenant_scope_reason_required` (P3). Writes one audit row (P4). |
