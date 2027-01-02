@@ -308,8 +308,29 @@ func TestAuthorizePermissionRequestView_ReadFailureIsNotNotFound(t *testing.T) {
 	c := w.cast(t)
 	r := w.pending(t, c.exec, permission.IdentityPermissions.Crm.Leads.Read, 0)
 	broken := command.NewAuthorizePermissionRequestViewHandler(fakeUoW{}, w.reqs, failingMember{Repository: w.members, id: c.exec.ID()}, w.roles, anyPersons{}, awClock)
-	err := broken.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r.ID(), Actor: actorAs(t, c.admin.ID(), authority.RankAdmin, tenantAdminEffective()...)})
+	_, err := broken.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r.ID(), Actor: actorAs(t, c.admin.ID(), authority.RankAdmin, tenantAdminEffective()...)})
 	if !errors.Is(err, errReadDown) {
 		t.Fatalf("view: %v, want the read error", err)
+	}
+}
+
+// The detail read tells the caller whether approving would pass, like the queue does.
+func TestAuthorizePermissionRequestView_ReportsCanApprove(t *testing.T) {
+	t.Parallel()
+	w := newPRWorld(t)
+	c := w.cast(t)
+	r := w.pending(t, c.exec, permission.IdentityPermissions.Crm.Leads.Read, 0)
+	admin := actorAs(t, c.admin.ID(), authority.RankAdmin, tenantAdminEffective()...)
+	for name, tc := range map[string]struct {
+		actor authority.Actor
+		want  bool
+	}{
+		"admin":     {admin, true},
+		"requester": {actorAs(t, c.exec.ID(), authority.RankUser), false},
+	} {
+		got, err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r.ID(), Actor: tc.actor})
+		if err != nil || got != tc.want {
+			t.Errorf("%s: can approve = %v, %v; want %v", name, got, err, tc.want)
+		}
 	}
 }

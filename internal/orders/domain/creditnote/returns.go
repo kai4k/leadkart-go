@@ -7,6 +7,7 @@ import (
 	"math/bits"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
@@ -121,6 +122,8 @@ func PriceOpening(asks []OpeningReturn, basis quotation.TaxBasis, rule quotation
 		switch {
 		case strings.TrimSpace(a.HSN) == "":
 			return Credit{}, refuse("product_id", "the product has no HSN code")
+		case !commercepolicy.IsGSTSlab(int(a.GSTRateBps)):
+			return Credit{}, refuse("gst_rate_bps", "rate %d is not a GST slab", a.GSTRateBps)
 		case strings.TrimSpace(r.BatchID) == "":
 			return Credit{}, refuse("batch_id", "batch required")
 		case !r.Condition.IsValid():
@@ -138,7 +141,7 @@ func PriceOpening(asks []OpeningReturn, basis quotation.TaxBasis, rule quotation
 		tax := quotation.Tax{CGST: c, SGST: s, IGST: g}
 		out.Lines = append(out.Lines, Line{
 			Line: i, ProductID: a.ProductID, Description: a.Description, HSN: strings.TrimSpace(a.HSN), GSTRateBps: a.GSTRateBps,
-			TaxablePaise: taxable, Tax: tax, Returns: []Return{r},
+			TaxablePaise: taxable, Tax: tax, Returns: []Return{r}, Units: r.Qty, BilledUnits: r.Qty,
 		})
 		out.TaxablePaise += taxable // each line is bounded by the tax rule, so the sum cannot wrap
 		out.Tax = out.Tax.Add(tax)

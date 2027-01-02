@@ -102,6 +102,18 @@ func CheckInvoiceParties(s Seller, b Buyer) error {
 	return nil
 }
 
+// ErrTaxBasisChanged is an invoice of goods quoted on another GST state than the company or the customer
+// has now: the tax type or place of supply would be wrong. Map to 409 tax_basis_changed.
+var ErrTaxBasisChanged = errors.New("orders: the company's or the customer's GST state changed since the quotation was approved")
+
+// CheckStates refuses parties whose GST states are no longer the basis's.
+func (b TaxBasis) CheckStates(s Seller, buyer Buyer) error {
+	if s.GSTState != b.CompanyState || buyer.State != b.PlaceOfSupply {
+		return ErrTaxBasisChanged
+	}
+	return nil
+}
+
 // TaxBasis is what a sale's GST depends on. Both states are always known: a basis without either is
 // refused ([NewTaxBasis], [TaxBasis.Validate]).
 type TaxBasis struct {

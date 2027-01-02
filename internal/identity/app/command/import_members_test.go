@@ -1259,10 +1259,10 @@ func TestPermissionRequest_TheEffectiveManagerDecidesWhenTheManagerHasLeft(t *te
 	denied := w.pending(t, exec, p.Crm.Leads.Read, 0)
 	asked := w.pending(t, w.memberReporting(t, tlGone.ID(), w.exec), p.Crm.Leads.Read, 0)
 
-	if err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: denied.ID(), Actor: mgrActor}); err != nil {
+	if _, err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: denied.ID(), Actor: mgrActor}); err != nil {
 		t.Errorf("the effective manager may see the request: %v", err)
 	}
-	if err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: denied.ID(), Actor: peerActor}); !errors.Is(err, command.ErrPermissionRequestNotFound) {
+	if _, err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: denied.ID(), Actor: peerActor}); !errors.Is(err, command.ErrPermissionRequestNotFound) {
 		t.Errorf("a manager of another team must not: %v, want not found", err)
 	}
 	queue, err := w.queue.Handle(t.Context(), command.ListDecidablePermissionRequestsQuery{TenantID: awTenant, Actor: mgrActor})
