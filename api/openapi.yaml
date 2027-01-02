@@ -28447,7 +28447,7 @@ components:
             orders_month:
               type: object
               description: 'Owner, `orders.orders.read_all`. The month''s orders by state (`cancelled` and empty states left out, in lifecycle order); `open` is everything not `complete`; `waiting_over_24h_for_invoice` is the packed orders waiting longer than a day.'
-              required: [period, total, by_state, open, waiting_over_24h_for_invoice]
+              required: [drill, period, total, by_state, open, waiting_over_24h_for_invoice]
               properties:
                 drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
@@ -28625,7 +28625,7 @@ components:
             top_products:
               type: object
               description: 'Owner, `inventory.catalog.read` and `orders.orders.read_all`. This month''s best sellers, at most five, best first; `value_paise` is what was sold, measured as the value of the lines before tax (quantity times sale price), the same measure as `team_performance.sold_paise`; `of_paise` is null.'
-              required: [period, items]
+              required: [drill, period, items]
               properties:
                 drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
@@ -28643,7 +28643,7 @@ components:
             team_performance:
               type: object
               description: 'Owner, `identity.users.view` AND `orders.orders.read` (the names are identity''s, the numbers orders data, inside the caller''s orders scope). What each member sold this month, at most five, credited to the order''s seller and measured on the company''s `targets.basis` (billed or booked), the value of the lines before tax, the same measure as `top_products.value_paise`, so the two compare. Also on the rep Home for a caller with the team scope. `target_paise` is the member''s target for the month, absent when none is set.'
-              required: [period, items]
+              required: [drill, period, items]
               properties:
                 drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
@@ -28661,7 +28661,7 @@ components:
             sales_target:
               type: object
               description: 'Owner, `orders.orders.read_all`. The month so far against the goal. `goal_paise` is the sum of the monthly targets set inside the caller''s scope and is absent while none is set. `series` is what had been sold at the end of each business day so far (cumulative, `day` entries); `previous_pace_paise` is what the month before had sold by the same day. Sold is credited to the order''s seller on the company''s `targets.basis`.'
-              required: [period, day, days, sold_paise, previous_pace_paise, series]
+              required: [drill, period, day, days, sold_paise, previous_pace_paise, series]
               properties:
                 drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
@@ -28674,7 +28674,7 @@ components:
             target:
               type: object
               description: 'Rep, `orders.orders.read`. The caller''s own month against their own target; absent when no target is set for them.'
-              required: [period, sold_paise, target_paise, days_left]
+              required: [drill, period, sold_paise, target_paise, days_left]
               properties:
                 drill: { $ref: '#/components/schemas/HomeDrill' }
                 period: { type: string, example: '2026-11' }
@@ -28684,6 +28684,7 @@ components:
             team_follow_ups:
               type: object
               description: 'Opt-in. Overdue follow-ups per member, inside the CRM lead scope; needs `crm.leads.read_team` or `read_all`.'
+              required: [total, members, drill]
               properties:
                 total: { type: integer, format: int64 }
                 members: { type: array, items: { $ref: '#/components/schemas/HomeMemberFigure' } }
@@ -28691,6 +28692,7 @@ components:
             lead_load:
               type: object
               description: 'Opt-in. Open leads per member, inside the CRM lead scope; needs `crm.leads.read_team` or `read_all`.'
+              required: [total, members, drill]
               properties:
                 total: { type: integer, format: int64 }
                 members: { type: array, items: { $ref: '#/components/schemas/HomeMemberFigure' } }
@@ -28698,6 +28700,7 @@ components:
             lead_pool:
               type: object
               description: 'Opt-in. Leads nobody holds; needs `crm.leads.read_unassigned`.'
+              required: [count, new_today, drill]
               properties:
                 count: { type: integer, format: int64 }
                 new_today: { type: integer, format: int64 }
@@ -28706,20 +28709,23 @@ components:
             hot_not_called:
               type: object
               description: 'Opt-in. Interested or negotiating leads not contacted lately, inside the CRM lead scope; needs `crm.leads.read_team` or `read_all`.'
+              required: [count, items, drill]
               properties:
                 count: { type: integer, format: int64 }
-                items: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string }, city: { type: string }, stage: { type: string }, last_contacted_at: { type: string, format: date-time } } } }
+                items: { type: array, items: { type: object, required: [id, name, stage], properties: { id: { type: string }, name: { type: string }, city: { type: string }, stage: { type: string }, last_contacted_at: { type: string, format: date-time } } } }
                 drill: { $ref: '#/components/schemas/HomeDrill' }
             pipeline:
               type: object
               description: 'On the owner board, opt-in elsewhere. Leads by stage inside the CRM lead scope; a caller with no lead permission sees their own, so no permission is needed. `lost` has no drill.'
+              required: [open, converted, lost]
               properties:
-                open: { type: array, items: { type: object, properties: { stage: { type: string }, count: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } } }
-                converted: { type: object, properties: { count: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } }
+                open: { type: array, items: { type: object, required: [stage, count, drill], properties: { stage: { type: string }, count: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } } }
+                converted: { type: object, required: [count, drill], properties: { count: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } }
                 lost: { type: integer, format: int64 }
             leaderboard:
               type: object
               description: 'On the owner board, opt-in elsewhere. The company sales board for the period. Without `reports.leaderboard.view` `entries` is empty and only `me` (own place) is answered.'
+              required: [metric, entries, of, drill]
               properties:
                 metric: { type: string }
                 entries: { type: array, items: { $ref: '#/components/schemas/HomePlace' } }
@@ -28729,8 +28735,9 @@ components:
             team_activity:
               type: object
               description: 'Opt-in. The members with the fewest connected calls today; needs `reports.performance.view_team`.'
+              required: [members, drill]
               properties:
-                members: { type: array, items: { type: object, properties: { person_id: { type: string }, name: { type: string }, calls: { type: integer, format: int64 }, connected: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } } }
+                members: { type: array, items: { type: object, required: [person_id, name, calls, connected, drill], properties: { person_id: { type: string }, name: { type: string }, calls: { type: integer, format: int64 }, connected: { type: integer, format: int64 }, drill: { $ref: '#/components/schemas/HomeDrill' } } } }
                 drill: { $ref: '#/components/schemas/HomeDrill' }
             recent_activity:
               type: object
@@ -28824,16 +28831,16 @@ components:
                       temperature: { type: string }
             collections:
               type: object
-              description: 'Accounts, `orders.payments.read`. Seven business days, oldest first, what came in per day: receipts (not cancelled) on the day received, and payments on an order (cleared cheque money on the day the bank took it, hand payments on the day received), less a cheque that came back. Order refunds, advance refunds and an order transfer (its `transfer_out` payment and `order_transfer` receipt: money already counted once) are not collections.'
-              required: [today_paise, week_paise, days]
+              description: 'Accounts, `orders.payments.read`. What came in per business day, oldest first: the last seven days, or the days of the asked `period` up to today: receipts (not cancelled) on the day received, and payments on an order (cleared cheque money on the day the bank took it, hand payments on the day received), less a cheque that came back. Order refunds, advance refunds and an order transfer (its `transfer_out` payment and `order_transfer` receipt: money already counted once) are not collections.'
+              required: [drill, today_paise, week_paise, days]
               properties:
                 drill: { $ref: '#/components/schemas/HomeDrill' }
                 today_paise: { type: integer, format: int64 }
                 week_paise: { type: integer, format: int64 }
                 days:
                   type: array
-                  minItems: 7
-                  maxItems: 7
+                  minItems: 1
+                  maxItems: 366
                   items:
                     type: object
                     required: [date, paise]
@@ -28877,11 +28884,14 @@ components:
         filters: { type: object, additionalProperties: { type: array, items: { type: string } } }
         page_state:
           type: object
+          required: [members]
           properties:
             members: { type: array, items: { type: string } }
+      required: [app]
 
     HomeMemberFigure:
       type: object
+      required: [person_id, name, count, drill]
       properties:
         person_id: { type: string, description: 'The membership id, as on team_performance.' }
         name: { type: string }
@@ -28890,6 +28900,7 @@ components:
 
     HomePlace:
       type: object
+      required: [rank, person_id, name, value_paise]
       properties:
         rank: { type: integer }
         person_id: { type: string }
