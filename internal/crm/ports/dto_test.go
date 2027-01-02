@@ -241,3 +241,12 @@ func TestCrmWrites_NULInTextIs422WithAFieldCode(t *testing.T) {
 		}
 	}
 }
+
+// The API description requires next_cursor on a lead's history: leaving it out of the last page broke the screen.
+func TestListLeadHistoryResponse_LastPageCarriesAnEmptyNextCursor(t *testing.T) {
+	t.Parallel()
+	b, err := json.Marshal(ListLeadHistoryResponse{Events: []LeadHistoryEventDto{}})
+	if err != nil || !strings.Contains(string(b), `"next_cursor":""`) {
+		t.Fatalf("%s (%v), want an empty next_cursor", b, err)
+	}
+}
