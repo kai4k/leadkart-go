@@ -203,7 +203,7 @@ func issueNoteInTx(ctx context.Context, d MintCreditNoteDeps, cmd MintCreditNote
 	if err := d.CreditNotes.Add(ctx, cn); err != nil {
 		return MintCreditNoteResult{}, fmt.Errorf("add credit note: %w", err)
 	}
-	ev, err := creditNoteIssued(cn, inv, cmd.IssuedByOperatorPersonID)
+	ev, err := creditNoteIssued(cn, inv.Buyer().LeadID, inv.ID().String(), inv.OrderID().String(), cmd.IssuedByOperatorPersonID)
 	if err != nil {
 		return MintCreditNoteResult{}, err
 	}
@@ -241,8 +241,8 @@ func enqueueSalesReturn(ctx context.Context, events OutboxEnqueuer, cn *creditno
 	return nil
 }
 
-// creditNoteIssued is the event of a note just issued against inv.
-func creditNoteIssued(cn *creditnote.CreditNote, inv *invoice.Invoice, operatorPersonID string) (integrationevents.CreditNoteIssuedV1, error) {
+// creditNoteIssued is the event of a note just issued; a note on an opening bill has no invoice and no order.
+func creditNoteIssued(cn *creditnote.CreditNote, leadID, invoiceID, orderID, operatorPersonID string) (integrationevents.CreditNoteIssuedV1, error) {
 	tid, err := uuid.Parse(cn.TenantID().String())
 	if err != nil {
 		return integrationevents.CreditNoteIssuedV1{}, fmt.Errorf("parse the tenant id: %w", err)
@@ -258,8 +258,8 @@ func creditNoteIssued(cn *creditnote.CreditNote, inv *invoice.Invoice, operatorP
 		})
 	}
 	return integrationevents.CreditNoteIssuedV1{
-		TenantIDClaim: tid, CreditNoteID: cn.ID().String(), InvoiceID: inv.ID().String(), OrderID: inv.OrderID().String(),
-		CustomerLeadID: inv.Buyer().LeadID, Kind: cn.Kind().String(), Number: cn.Number().String(),
+		TenantIDClaim: tid, CreditNoteID: cn.ID().String(), InvoiceID: invoiceID, OrderID: orderID,
+		CustomerLeadID: leadID, Kind: cn.Kind().String(), Number: cn.Number().String(),
 		AmountPaise: cn.AmountPaise(), TaxableValuePaise: cn.TaxablePaise(),
 		CGSTPaise: cn.Tax().CGST, SGSTPaise: cn.Tax().SGST, IGSTPaise: cn.Tax().IGST, RoundOffPaise: cn.RoundOffPaise(),
 		Lines: lines, IssuedAtUTC: cn.IssuedAt().UTC(),
