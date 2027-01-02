@@ -585,9 +585,12 @@ func (r *Reminder) Repeat(notes, standIn string, now time.Time) error {
 	if err := r.StandInFor(standIn); err != nil {
 		return err
 	}
+	from := r.dueAt
 	r.notes = notes
 	r.dueAt = now.UTC()
 	r.dueNotifiedAt = time.Time{}
+	// The lead's next follow-up and the reports follow the due time. No By: the system moved it.
+	r.recordEvent(RescheduledEvent{ReminderID: r.id, TenantID: r.tenantID, LeadID: r.leadID, FromDueAt: from, ToDueAt: r.dueAt, At: r.dueAt})
 	return nil
 }
 

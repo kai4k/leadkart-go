@@ -184,8 +184,17 @@ func TestReminder_RepeatMakesAPendingReminderDueAgain(t *testing.T) {
 		t.Fatal("first notice")
 	}
 	later := first.AddDate(0, 0, 30)
+	r.PullEvents()
 	if err := r.Repeat("still none", "", later); err != nil {
 		t.Fatal(err)
+	}
+	// The due time moved, so the lead's next follow-up has to hear of it; the system moved it, so By is empty.
+	events := r.PullEvents()
+	if len(events) != 1 {
+		t.Fatalf("events %v, want one RescheduledEvent", events)
+	}
+	if e, ok := events[0].(reminder.RescheduledEvent); !ok || !e.FromDueAt.Equal(first) || !e.ToDueAt.Equal(later) || e.By != "" {
+		t.Fatalf("event %#v", events[0])
 	}
 	if !r.DueAt().Equal(later) || r.Notes() != "still none" || !r.MarkDueNotified(later) {
 		t.Fatalf("due %v, notes %q: want due again and notified again", r.DueAt(), r.Notes())

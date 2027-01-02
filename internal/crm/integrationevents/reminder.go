@@ -106,7 +106,7 @@ func (e CrmReminderReassignedV1) OccurredAt() time.Time { return e.OccurredAtUTC
 func (e CrmReminderReassignedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 // CrmReminderRescheduledV1 — a pending reminder was moved to a new due time (its due notice re-arms). A change
-// of the note alone carries equal from and to times.
+// of the note alone carries equal from and to times. By is the zero UUID when the system repeats a reminder.
 //
 // Wire alias: `crm.reminder_rescheduled.v1`.
 type CrmReminderRescheduledV1 struct {
