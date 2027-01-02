@@ -20127,8 +20127,8 @@ paths:
       summary: Purchase register
       x-required-permissions: [reports.purchase.view]
       description: |
-        Every live bill dated in the period, one row per GST rate, and every issued debit note raised in it, negative,
-        in date order. A cancelled bill or debit note stays, with a reversal row on the day it was cancelled.
+        Every live bill dated in the period, one row per GST rate, and every debit note whose supplier credit note is
+        dated in it, negative, with the credit note's own figures, in date order. A debit note still awaiting the credit note is not listed. A cancelled bill or debit note stays, with a reversal row on the day it was cancelled.
         A bill held for review is listed and flagged. The caller's own company only
         (`403 tenant_scope_not_supported` inside an operator scope).
       parameters:
@@ -20338,8 +20338,8 @@ paths:
       summary: ITC summary by month
       x-required-permissions: [reports.gst.view]
       description: |
-        For each month of the period with a bill or debit note: the bills' taxable value, the eligible tax by head,
-        the tax reversed by debit notes and the net input tax credit. The caller's own company only
+        For each month of the period with a bill or supplier credit note: the bills' taxable value, the eligible tax by head,
+        the tax reversed by suppliers' credit notes on debit notes and the net input tax credit. The caller's own company only
         (`403 tenant_scope_not_supported` inside an operator scope).
       parameters:
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
@@ -20581,7 +20581,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`debit_note_failed` (Inventory refused to send the goods back: a failed note is final), `debit_note_cancelled`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`validation_failed` (`errors.supplier_credit_ref`, `errors.credit_note_date`: required or in_future; `errors.amount_paise`: positive), `supplier_credit_ref_too_long`, `supplier_credit_ref_invalid_characters`, `invalid_debit_note`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.supplier_credit_ref`, `errors.credit_note_date`: required or in_future; `errors.amount_paise`: positive; `errors.tax`: required, duplicate, invalid, not_on_note, above_rate or total_mismatch), `supplier_credit_ref_too_long`, `supplier_credit_ref_invalid_characters`, `invalid_debit_note`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/debit-notes/{noteId}/retry:
@@ -32010,17 +32010,43 @@ components:
         supplier_id: { type: string, format: uuid }
         bill_id: { type: string, format: uuid, description: Required for a short or rate_difference note }
         reason: { type: string, enum: [expired, damaged, short, rate_difference] }
-        note_date: { type: string, format: date, description: 'The day the note is dated, today when left out; never in the future or before the bill date. The purchase register and ITC summary read it.' }
+        note_date: { type: string, format: date, description: 'The day the note is dated, today when left out; never in the future or before the bill date.' }
         reason_text: { type: string, maxLength: 500, description: Printed after the reason }
         lines: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/PurchaseDebitNoteLineRequest' } }
 
     PurchaseCreditNoteRequest:
       type: object
-      required: [supplier_credit_ref, credit_note_date, amount_paise]
+      required: [supplier_credit_ref, credit_note_date, amount_paise, tax]
       properties:
         supplier_credit_ref: { type: string, maxLength: 100 }
         credit_note_date: { type: string, format: date }
         amount_paise: { type: integer, format: int64, minimum: 1, description: "The supplier's credit-note total; recorded only, it moves no balance and may differ from the debit note" }
+        tax:
+          type: array
+          minItems: 1
+          description: "The credit note's value and tax by GST rate, as printed on it. The purchase register and ITC summary reverse these, dated by `credit_note_date`. Taxable value plus tax must equal `amount_paise` within 100 paise (the credit note's round-off)."
+          items: { $ref: '#/components/schemas/PurchaseCreditNoteTaxRequest' }
+
+    PurchaseCreditNoteTaxRequest:
+      type: object
+      required: [gst_rate_bps, taxable_paise, cgst_paise, sgst_paise, igst_paise]
+      properties:
+        gst_rate_bps: { type: integer, description: 'A rate on the debit note, once each' }
+        taxable_paise: { type: integer, format: int64, minimum: 0 }
+        cgst_paise: { type: integer, format: int64, minimum: 0 }
+        sgst_paise: { type: integer, format: int64, minimum: 0 }
+        igst_paise: { type: integer, format: int64, minimum: 0 }
+
+    PurchaseCreditNoteTax:
+      type: object
+      required: [gst_rate_bps, taxable_paise, cgst_paise, sgst_paise, igst_paise, itc_ineligible]
+      properties:
+        gst_rate_bps: { type: integer }
+        taxable_paise: { type: integer, format: int64 }
+        cgst_paise: { type: integer, format: int64 }
+        sgst_paise: { type: integer, format: int64 }
+        igst_paise: { type: integer, format: int64 }
+        itc_ineligible: { type: boolean, description: "The share of lines whose input tax could not be claimed, so none is reversed" }
 
     PurchaseDebitNote:
       type: object
@@ -32035,6 +32061,7 @@ components:
         supplier_credit_ref: { type: string }
         supplier_credit_date: { type: string, format: date, description: "Absent until the supplier's credit note is recorded" }
         supplier_credit_paise: { type: integer, format: int64 }
+        supplier_credit_tax: { type: array, description: "Absent until the supplier's credit note is recorded", items: { $ref: '#/components/schemas/PurchaseCreditNoteTax' } }
         note_date: { type: string, format: date }
         reason_text: { type: string }
         lines: { type: array, items: { $ref: '#/components/schemas/PurchaseDebitNoteLine' } }

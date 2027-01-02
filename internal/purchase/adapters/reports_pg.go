@@ -146,7 +146,7 @@ func (r *Reader) PurchaseRegisterNotes(ctx context.Context, tid tenancy.ID, f qu
 		}
 		out = make([]query.PurchaseRegisterRow, 0, len(rows)+len(cancelled))
 		for _, v := range rows {
-			day := pgconv.TimeFromPgDate(v.NoteDate)
+			day := pgconv.TimeFromPgDate(v.CreditDate)
 			out = append(out, noteRow(v, expiry.DayStart(day, company.BusinessDayOffsetMinutes())))
 		}
 		for _, v := range cancelled {

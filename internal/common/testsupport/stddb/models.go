@@ -2542,6 +2542,7 @@ type PurchaseDebitNote struct {
 	ReasonText              string
 	SupplierCreditDate      pgtype.Date
 	SupplierCreditPaise     *int64
+	SupplierCreditTax       json.RawMessage
 }
 
 type PurchaseDocumentCounter struct {

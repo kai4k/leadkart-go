@@ -722,6 +722,7 @@ type DebitNoteDto struct {
 	// SupplierCreditDate and SupplierCreditPaise are the supplier's own credit note, once recorded.
 	SupplierCreditDate  *string            `json:"supplier_credit_date,omitzero"`
 	SupplierCreditPaise int64              `json:"supplier_credit_paise,omitzero"`
+	SupplierCreditTax   []CreditNoteTaxDto `json:"supplier_credit_tax,omitzero"`
 	NoteDate            string             `json:"note_date"`
 	ReasonText          string             `json:"reason_text"`
 	Lines               []DebitNoteLineDto `json:"lines"`
@@ -793,12 +794,34 @@ type DebitNoteRequest struct {
 	Lines      []DebitNoteLineRequest `json:"lines"`
 }
 
+// CreditNoteTaxDto is one rate's part of the supplier's credit note; the share of lines whose input tax could not
+// be claimed is its own row.
+type CreditNoteTaxDto struct {
+	GSTRateBps    int   `json:"gst_rate_bps"`
+	TaxablePaise  int64 `json:"taxable_paise"`
+	CGSTPaise     int64 `json:"cgst_paise"`
+	SGSTPaise     int64 `json:"sgst_paise"`
+	IGSTPaise     int64 `json:"igst_paise"`
+	ITCIneligible bool  `json:"itc_ineligible"`
+}
+
+// CreditNoteTaxRequest is what the supplier's credit note shows at one rate.
+type CreditNoteTaxRequest struct {
+	GSTRateBps   int   `json:"gst_rate_bps"`
+	TaxablePaise int64 `json:"taxable_paise"`
+	CGSTPaise    int64 `json:"cgst_paise"`
+	SGSTPaise    int64 `json:"sgst_paise"`
+	IGSTPaise    int64 `json:"igst_paise"`
+}
+
 // CreditNoteRequest is the body of POST /debit-notes/{id}/credit-notes: the supplier's credit note, sent
 // again to correct it.
 type CreditNoteRequest struct {
 	SupplierCreditRef string `json:"supplier_credit_ref"`
 	CreditNoteDate    string `json:"credit_note_date"`
 	AmountPaise       int64  `json:"amount_paise"`
+	// Tax is the credit note's value by rate; it sums to AmountPaise, less the credit note's round-off.
+	Tax []CreditNoteTaxRequest `json:"tax"`
 }
 
 // ----- job work ------------------------------------------------------------------------------

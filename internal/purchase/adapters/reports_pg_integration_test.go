@@ -60,6 +60,8 @@ func TestPurchaseRegisterNotes_ReverseTheCreditOfEligibleLinesOnly(t *testing.T)
 		require.NoError(t, err)
 		return rows
 	}
+	require.Empty(t, read(nil), "no credit is reversed until the supplier's credit note is recorded")
+	b.creditedBy(note.ID(), creditNow(), 17_700, debitnote.CreditNoteTax{GSTRateBps: 1800, TaxablePaise: 15_000, CGSTPaise: 1_350, SGSTPaise: 1_350})
 
 	all := read(nil)
 	require.Len(t, all, 1)
@@ -73,6 +75,15 @@ func TestPurchaseRegisterNotes_ReverseTheCreditOfEligibleLinesOnly(t *testing.T)
 	require.Len(t, ineligible, 1)
 	require.EqualValues(t, -5_000, ineligible[0].TaxablePaise)
 	require.Zero(t, ineligible[0].ITCPaise)
+}
+
+func (b openingBooks) creditedBy(id debitnote.ID, on time.Time, total int64, tax ...debitnote.CreditNoteTax) {
+	b.t.Helper()
+	require.NoError(b.t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		return adapters.NewDebitNoteRepository(purchasePool(b.t), b.tx).UpdateByID(ctx, b.tid, id, func(d *debitnote.DebitNote) (bool, error) {
+			return true, d.RecordCreditNote(debitnote.CreditNote{Ref: "CN-1", Date: on, AmountPaise: total, Tax: tax}, creditNow())
+		})
+	}))
 }
 
 // SQL-contract: a cancelled eligible bill reverses its input credit head by head.
@@ -124,7 +135,9 @@ func TestPurchaseRegisterAndStatement_ReverseACancelledDebitNote(t *testing.T) {
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	notes := adapters.NewDebitNoteRepository(purchasePool(t), b.tx)
-	note := b.issuedNoteAt(1, creditNow())
+	note := b.issuedNoteAt(1, creditNow().AddDate(0, 0, -5))
+	creditedOn := company.BusinessDay(creditNow()).AddDate(0, 0, -1)
+	b.creditedBy(note.ID(), creditedOn, 900, debitnote.CreditNoteTax{GSTRateBps: 0, TaxablePaise: 900})
 	cancelledAt := creditNow().AddDate(0, 1, 0)
 	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
 		return notes.UpdateByID(ctx, b.tid, note.ID(), func(d *debitnote.DebitNote) (bool, error) {
@@ -132,8 +145,8 @@ func TestPurchaseRegisterAndStatement_ReverseACancelledDebitNote(t *testing.T) {
 		})
 	}))
 	reader := adapters.NewReader(purchasePool(t), b.tx)
-	f := query.PurchaseRegisterFilter{From: creditNow().AddDate(0, 0, -1), To: cancelledAt.AddDate(0, 0, 1),
-		Start: creditNow().AddDate(0, 0, -1), End: cancelledAt.AddDate(0, 0, 1)}
+	f := query.PurchaseRegisterFilter{From: creditNow().AddDate(0, 0, -2), To: cancelledAt.AddDate(0, 0, 1),
+		Start: creditNow().AddDate(0, 0, -2), End: cancelledAt.AddDate(0, 0, 1)}
 
 	rows, err := reader.PurchaseRegisterNotes(ctx, b.tid, f, query.PurchaseRegisterAfter{}, 10)
 	require.NoError(t, err)
@@ -143,7 +156,8 @@ func TestPurchaseRegisterAndStatement_ReverseACancelledDebitNote(t *testing.T) {
 		byKind[r.Kind] = r
 	}
 	was, undone := byKind[query.RegisterDebitNote], byKind[query.RegisterDebitNoteCancellation]
-	require.Negative(t, was.TaxablePaise)
+	require.EqualValues(t, -900, was.TaxablePaise, "the supplier's figure, not the debit note's 1000")
+	require.True(t, company.BusinessDay(was.At).Equal(creditedOn), "dated by the supplier's credit note")
 	require.Equal(t, -was.TaxablePaise, undone.TaxablePaise)
 	require.Equal(t, -was.TaxPaise, undone.TaxPaise)
 	require.Equal(t, -was.ITCPaise, undone.ITCPaise)
