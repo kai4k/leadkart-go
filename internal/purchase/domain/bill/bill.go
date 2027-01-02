@@ -41,7 +41,7 @@ import (
 var (
 	// ErrInvalid is the sentinel for constructor and mutator invariant violations (422).
 	ErrInvalid = errors.New("bill: invalid")
-	// ErrNeedsReview — the bill is held for review of a rate variance and takes no payment (409).
+	// ErrNeedsReview — the bill is held for review of a rate variance and takes no payment or debit note (409).
 	ErrNeedsReview = errors.New("bill: held for review of a rate variance")
 	// ErrExceedsOutstanding — a payment or debit larger than what is still owed (409).
 	ErrExceedsOutstanding = errors.New("bill: more than the outstanding amount")
@@ -453,10 +453,13 @@ func (b *Bill) ApplyPayment(amount int64, now time.Time) error {
 	return nil
 }
 
-// ApplyDebit takes the amount of a debit note off what is owed.
+// ApplyDebit takes the amount of a debit note off what is owed. A held bill takes none.
 func (b *Bill) ApplyDebit(amount int64, now time.Time) error {
 	if b.status == StatusCancelled {
 		return ErrCancelled
+	}
+	if b.review == ReviewNeedsReview {
+		return ErrNeedsReview
 	}
 	if err := b.take(amount); err != nil {
 		return err

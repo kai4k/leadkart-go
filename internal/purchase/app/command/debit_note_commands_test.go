@@ -5,6 +5,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/memberid"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -33,7 +34,19 @@ func (w *world) billedExact(qty, taxable int64) (supplier.ID, bill.ID) {
 	out, err := w.billHandler("29").Handle(w.t.Context(), cmd)
 	require.NoError(w.t, err)
 	require.Equal(w.t, taxable, w.bills.Bills[out.BillID].Lines()[0].TaxablePaise)
+	w.release(out.BillID)
 	return sup, out.BillID
+}
+
+// release accepts the variance of a bill held for one: a held bill takes no note.
+func (w *world) release(id bill.ID) {
+	w.t.Helper()
+	require.NoError(w.t, w.bills.UpdateByID(w.t.Context(), w.tenantID, id, func(b *bill.Bill) (bool, error) {
+		if b.Review() != bill.ReviewNeedsReview {
+			return false, nil
+		}
+		return true, b.AcceptVariance(memberid.ID(newID()), fixedNow)
+	}))
 }
 
 func (w *world) issueNote(sup supplier.ID, b bill.ID, reason debitnote.Reason, line command.DebitNoteLine) (debitnote.ID, error) {
@@ -108,6 +121,7 @@ func TestDebitNote_RateDifferencesAndUnitsShareTheRounding(t *testing.T) {
 			bc := w.billCmd(sup, grn, 10, 10400)
 			posted, err := w.billHandler(tc.companyState).Handle(t.Context(), bc)
 			require.NoError(t, err)
+			w.release(posted.BillID)
 			notes := command.NewIssueDebitNoteHandler(w.uow, w.money, w.notes, w.bills, w.receipts, w.suppliers, fakeCompany{state: tc.companyState},
 				w.quarantine, w.nums, fakeSeller{}, clock, func() debitnote.ID { return debitnote.ID(newID()) })
 			for i, s := range tc.steps {
@@ -605,4 +619,23 @@ func TestIssueDebitNoteHandler_RebatchedUnitsUseTheSourceReceipt(t *testing.T) {
 	l := w.notes.Notes[out.NoteID].Lines()[0]
 	require.Equal(t, right, l.BatchID)
 	require.EqualValues(t, 5000, l.RatePaise)
+}
+
+// A bill held for a rate variance is not yet agreed: no note takes anything of it, named or not.
+func TestIssueDebitNoteHandler_RefusesAHeldBill(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, grn := w.received()
+	out, err := w.billHandler("29").Handle(t.Context(), w.billCmd(sup, grn, 40, 6000))
+	require.NoError(t, err)
+	require.Equal(t, bill.ReviewNeedsReview, out.Review)
+	batch := w.batchOf(out.BillID)
+	w.quarantine.held[batch] = 1
+
+	_, err = w.issueNote(sup, out.BillID, debitnote.ReasonShort, command.DebitNoteLine{BillLineNo: 1, Qty: 1})
+	require.ErrorIs(t, err, bill.ErrNeedsReview)
+	_, err = w.noteHandler().Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		Reason: debitnote.ReasonDamaged, Lines: []command.DebitNoteLine{{BatchID: batch, Qty: 1}}})
+	require.ErrorIs(t, err, bill.ErrNeedsReview)
+	require.Empty(t, w.notes.Notes)
 }

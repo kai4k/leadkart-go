@@ -136,6 +136,9 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 			if b.Status() == bill.StatusCancelled {
 				return bill.ErrCancelled
 			}
+			if b.Review() == bill.ReviewNeedsReview {
+				return bill.ErrNeedsReview
+			}
 		}
 		lines, roundOff, err := h.lines(ctx, cmd, b, sources, sup.Details(), companyState)
 		if err != nil {
@@ -333,6 +336,10 @@ func returnLines(cmd IssueDebitNoteCommand, l DebitNoteLine, cands []receiptLine
 			qty := min(left, returnable(c), unpaidUnits(ledger, bills, c), s.Qty-before.Qty)
 			if qty <= 0 || spentSlot(ledger, bills, s) {
 				continue
+			}
+			// a note drawing on a held bill is refused too: its rate is not agreed yet
+			if slices.ContainsFunc(bills, func(x *bill.Bill) bool { return x.ID().String() == s.BillID && x.Review() == bill.ReviewNeedsReview }) {
+				return nil, bill.ErrNeedsReview
 			}
 			whole := billLineOf(bills, s)
 			line := stamp(c, qty)

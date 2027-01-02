@@ -290,6 +290,7 @@ type BalanceRow struct {
 	QtySent           int64
 	QtyReturned       int64
 	QtyConsumed       int64
+	QtyLost           int64
 	Balance           int64
 	OldestChallanDate *time.Time
 }

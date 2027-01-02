@@ -79,6 +79,7 @@ var refusals = []refusal{
 	{bill.ErrNotFound, http.StatusNotFound, "bill_not_found"},
 	{bill.ErrDuplicate, http.StatusConflict, "duplicate_bill"},
 	{bill.ErrExceedsOutstanding, http.StatusConflict, settlement.CodeExceedsOutstanding},
+	{bill.ErrNeedsReview, http.StatusConflict, "bill_held"},
 	{bill.ErrNothingToAccept, http.StatusConflict, "no_variance_to_accept"},
 	{bill.ErrOwnBill, http.StatusForbidden, "own_bill"},
 	{bill.ErrHasSettlements, http.StatusConflict, "bill_has_settlements"},

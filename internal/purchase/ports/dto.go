@@ -879,6 +879,7 @@ type BalanceDto struct {
 	QtySent           int64   `json:"qty_sent"`
 	QtyReturned       int64   `json:"qty_returned"`
 	QtyConsumed       int64   `json:"qty_consumed"`
+	QtyLost           int64   `json:"qty_lost"`
 	Balance           int64   `json:"balance"`
 	OldestChallanDate *string `json:"oldest_challan_date,omitzero"`
 }
