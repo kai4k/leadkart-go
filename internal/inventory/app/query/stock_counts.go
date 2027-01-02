@@ -29,6 +29,9 @@ type StockCountView struct {
 	CountedCount    int64
 	DifferenceCount int64
 
+	// Reversible says something the posted count adjusted can still be asked back.
+	Reversible bool
+
 	// The names are resolved for the reader; blank when unknown.
 	StartedByName   string
 	SubmittedByName string

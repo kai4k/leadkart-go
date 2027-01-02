@@ -8,6 +8,8 @@ import "slices"
 var commandIDRoutes = []string{
 	"POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/dispatch",
 	"POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/redispatch",
+	"POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/shipment-amendments",
+	"POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/status-corrections",
 	"POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/in-transit",
 	"POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/delivered",
 	"POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/failed",
@@ -19,6 +21,8 @@ var commandIDRoutes = []string{
 	"POST /api/v1/inventory/adjustment-requests",
 	"POST /api/v1/inventory/adjustment-requests/{requestId}/approve",
 	"POST /api/v1/inventory/stock-counts/{countId}/approve",
+	"POST /api/v1/inventory/movements/{movementId}/reversals",
+	"POST /api/v1/inventory/stock-counts/{countId}/reversals",
 	"POST /api/v1/marketplace/purchases",
 	"POST /api/v1/marketplace/purchases/{purchaseId}/retry",
 	"POST /api/v1/orders/receipts",

@@ -38,6 +38,7 @@ type ConsignmentNoteView struct {
 	DeliveredAt        *time.Time
 	FailedAt           *time.Time
 	FailureReason      string
+	CorrectionReason   string
 	// the last dispatch attempt (design X4E §2): when it was asked, whether the answer is overdue (derived on
 	// read with the injected clock, never stored) and, for dispatch_failed, why and when.
 	DispatchRequestedAt *time.Time
@@ -90,6 +91,7 @@ func NewConsignmentNoteView(cn *consignmentnote.ConsignmentNote) ConsignmentNote
 		DeliveredAt:           cn.DeliveredAt(),
 		FailedAt:              cn.FailedAt(),
 		FailureReason:         cn.FailureReason(),
+		CorrectionReason:      cn.CorrectionReason(),
 		DispatchRequestedAt:   cn.DispatchRequestedAt(),
 		DispatchFailureCode:   cn.DispatchFailureCode().String(),
 		DispatchFailedAt:      cn.DispatchFailedAt(),

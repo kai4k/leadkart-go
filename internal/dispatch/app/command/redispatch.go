@@ -16,6 +16,8 @@ type Shipment struct {
 	AwaitsNote bool
 	// OutAndUnreturned: the goods were sent and none has been taken back by a credit note.
 	OutAndUnreturned bool
+	// Returned: some goods of the order came back on a credit note.
+	Returned bool
 }
 
 // ShipmentReader is Dispatch's port to Orders, a plain read asked before the note's own transaction.

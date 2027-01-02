@@ -69,3 +69,14 @@ type DispatchFailedEvent struct {
 }
 
 func (DispatchFailedEvent) isConsignmentNoteEvent() {}
+
+// DeliveryCorrectedEvent fires when a recorded delivery is taken back: the order is not delivered after all.
+type DeliveryCorrectedEvent struct {
+	ConsignmentNoteID ID
+	TenantID          tenancy.ID
+	OrderID           OrderID
+	CorrectedBy       memberid.ID
+	CorrectedAt       time.Time
+}
+
+func (DeliveryCorrectedEvent) isConsignmentNoteEvent() {}

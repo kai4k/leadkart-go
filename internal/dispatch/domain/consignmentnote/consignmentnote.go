@@ -101,6 +101,8 @@ type ConsignmentNote struct {
 	deliveredAt        *time.Time
 	failedAt           *time.Time
 	failureReason      string
+	// correctionReason says why the note was last corrected by hand; the row history keeps the earlier ones.
+	correctionReason string
 	// the saga of the last dispatch attempt (design X4E §2): its id, when and by whom it was asked, and how
 	// it ended when it failed. dispatchFailureCode and dispatchFailedAt are empty unless dispatch_failed.
 	dispatchAttemptID   string
@@ -245,6 +247,7 @@ type Snapshot struct {
 	DeliveredAt           *time.Time
 	FailedAt              *time.Time
 	FailureReason         string
+	CorrectionReason      string
 	DispatchAttemptID     string
 	DispatchRequestedAt   *time.Time
 	DispatchRequestedBy   memberid.ID
@@ -279,6 +282,7 @@ func UnmarshalFromDB(s Snapshot) *ConsignmentNote {
 		deliveredAt:         s.DeliveredAt,
 		failedAt:            s.FailedAt,
 		failureReason:       s.FailureReason,
+		correctionReason:    s.CorrectionReason,
 		dispatchAttemptID:   s.DispatchAttemptID,
 		dispatchRequestedAt: s.DispatchRequestedAt,
 		dispatchRequestedBy: s.DispatchRequestedBy,
@@ -342,6 +346,9 @@ func (cn *ConsignmentNote) FailedAt() *time.Time { return cn.failedAt }
 
 // FailureReason returns the carrier-supplied failure reason.
 func (cn *ConsignmentNote) FailureReason() string { return cn.failureReason }
+
+// CorrectionReason returns why the note was last corrected; empty when it never was.
+func (cn *ConsignmentNote) CorrectionReason() string { return cn.correctionReason }
 
 // CreatedAt returns the row-creation timestamp.
 func (cn *ConsignmentNote) CreatedAt() time.Time { return cn.createdAt }

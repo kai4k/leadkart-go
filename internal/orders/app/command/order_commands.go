@@ -511,30 +511,52 @@ type MarkOrderDeliveredCommand struct {
 	TenantID                 tenancy.ID
 	OrderID                  order.ID
 	TransitionedByMembership memberid.ID
+	// DeliveredAt is when Dispatch recorded the delivery.
+	DeliveredAt time.Time
 }
 
 // MarkOrderDeliveredHandler runs the delivered transition.
 type MarkOrderDeliveredHandler struct {
 	orders order.Repository
-	now    func() time.Time
 }
 
 // NewMarkOrderDeliveredHandler wires the handler.
-func NewMarkOrderDeliveredHandler(orders order.Repository, now func() time.Time) MarkOrderDeliveredHandler {
-	if now == nil {
-		panic("NewMarkOrderDeliveredHandler requires a clock")
-	}
-	return MarkOrderDeliveredHandler{orders: orders, now: now}
+func NewMarkOrderDeliveredHandler(orders order.Repository) MarkOrderDeliveredHandler {
+	return MarkOrderDeliveredHandler{orders: orders}
 }
 
 // Handle runs the delivered transition.
 func (h MarkOrderDeliveredHandler) Handle(ctx context.Context, cmd MarkOrderDeliveredCommand) error {
 	return h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
-		prior := o.State()
-		if err := o.MarkDelivered(cmd.TransitionedByMembership, h.now().UTC()); err != nil {
+		priorState, priorAt := o.State(), o.DeliveredAt()
+		if err := o.MarkDelivered(cmd.TransitionedByMembership, cmd.DeliveredAt); err != nil {
 			return false, fmt.Errorf("orders mark_delivered: %w", err)
 		}
-		return o.State() != prior, nil
+		return o.State() != priorState || o.DeliveredAt() != priorAt, nil
+	})
+}
+
+// UndoOrderDeliveryCommand takes a delivery back: Dispatch corrected it.
+type UndoOrderDeliveryCommand struct {
+	TenantID    tenancy.ID
+	OrderID     order.ID
+	CorrectedAt time.Time
+}
+
+// UndoOrderDeliveryHandler takes a delivery back.
+type UndoOrderDeliveryHandler struct {
+	orders order.Repository
+}
+
+// NewUndoOrderDeliveryHandler wires the handler.
+func NewUndoOrderDeliveryHandler(orders order.Repository) UndoOrderDeliveryHandler {
+	return UndoOrderDeliveryHandler{orders: orders}
+}
+
+// Handle takes the delivery back.
+func (h UndoOrderDeliveryHandler) Handle(ctx context.Context, cmd UndoOrderDeliveryCommand) error {
+	return h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
+		return o.UndoDelivery(cmd.CorrectedAt), nil
 	})
 }
 

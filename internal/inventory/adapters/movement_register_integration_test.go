@@ -48,7 +48,7 @@ func (r *stockRig) moved(t *testing.T, b *batch.Batch, typ batch.MovementType, a
 func readMovements(t *testing.T, rig *stockRig, q query.ListMovementRegisterQuery) []string {
 	t.Helper()
 	pool := repoFixture(t)
-	handler := query.NewListMovementRegisterHandler(adapters.NewMovementRegisterReader(pool, pg.NewTransactor(pool)), policytest.Default())
+	handler := query.NewListMovementRegisterHandler(adapters.NewMovementRegisterReader(pool, pg.NewTransactor(pool)), adapters.NewStockMovementRepository(pool, pg.NewTransactor(pool)), policytest.Default())
 	q.TenantID = rig.tid
 	got := []string{}
 	for pages := 0; ; pages++ {

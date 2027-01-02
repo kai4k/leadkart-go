@@ -14,6 +14,13 @@ import (
 // tenant scope. (Movements aren't soft-deleted; rows are append-only.)
 var ErrNotFound = errs.New(errs.KindNotFound, "stock_movement", "stock movement not found")
 
+var (
+	// ErrNotReversible refuses reversing a movement that was not made by hand.
+	ErrNotReversible = errs.New(errs.KindConflict, "stock_movement", "only a movement made by hand can be reversed")
+	// ErrAlreadyReversed refuses a second reversal.
+	ErrAlreadyReversed = errs.New(errs.KindConflict, "stock_movement", "the movement is already reversed or waiting to be")
+)
+
 // Repository persists Movement aggregates. Append-only — no Update path.
 //
 // The Movement INSERT runs on the SAME tx as the parent Batch UPDATE
@@ -46,6 +53,12 @@ type Repository interface {
 	// ListByBatchPage returns the per-batch ledger in the supplied
 	// tenant, keyset-paginated by (occurred_at DESC, id DESC) per ADR 0038.
 	ListByBatchPage(ctx context.Context, tenantID tenancy.ID, batchID batch.ID, req PageRequest) (pagination.Page[*Movement], error)
+
+	// ListByReference returns the tenant's movements carrying sourceReference, oldest first.
+	ListByReference(ctx context.Context, tenantID tenancy.ID, sourceReference string) ([]*Movement, error)
+
+	// ListReversed reports which of ids a reversal row points at.
+	ListReversed(ctx context.Context, tenantID tenancy.ID, ids []ID) (map[ID]bool, error)
 }
 
 // OutstandingReservation is the net still-held reserved quantity for one

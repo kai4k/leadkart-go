@@ -6529,6 +6529,33 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/inventory/movements/{movementId}/reversals:
+    post:
+      tags: [inventory]
+      summary: Reverse a stock movement
+      description: |
+        Requires `inventory.stock.manage`. Adds an opposite ledger row that names the original; nothing is erased, and a movement is reversed at most once. A quarantine or a release is undone at once; any other movement becomes a request that `inventory.stock.approve` decides.
+      parameters:
+        - $ref: '#/components/parameters/XCommandIdRequired'
+        - { name: movementId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReverseRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: The request waiting for approval (`request_id`), or the ledger row of a reversal that needed none (`movement_id`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReverseMovementResponse' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`movement_not_reversible`, `movement_already_reversed`, `insufficient_stock`, `insufficient_quarantined` or a concurrency conflict", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: a reason of 1 to 500 characters is required", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
   /api/v1/inventory/movements:
     get:
       tags: [inventory]
@@ -6551,7 +6578,7 @@ paths:
               - $ref: '#/components/schemas/ListSort'
               - enum: ['occurred:desc', 'occurred:asc']
             default: 'occurred:desc'
-        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal] } } }
+        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal, reversal] } } }
         - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: batch_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: occurred_from, in: query, required: false, schema: { type: string, format: date } }
@@ -7636,6 +7663,33 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '409': { description: "`count_wrong_state` or a concurrency conflict", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/inventory/stock-counts/{countId}/reversals:
+    post:
+      tags: [inventory]
+      summary: Reverse a posted stock count
+      description: |
+        Requires `inventory.stock.manage`. Asks to reverse every adjustment the count posted; each becomes a request that `inventory.stock.approve` decides.
+      parameters:
+        - $ref: '#/components/parameters/XCommandIdRequired'
+        - { name: countId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReverseRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: The requests waiting for approval
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReverseStockCountResponse' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`movement_not_reversible` (the count is not posted or changed no stock), `movement_already_reversed` or a concurrency conflict", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: a reason of 1 to 500 characters is required", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
   # ===== CRM ============================================================
   /api/v1/crm/calls:
     get:
@@ -10063,6 +10117,74 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { description: "`reason_too_long` — over 1000 characters; otherwise `invalid_body`; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/dispatch/consignment-notes/{consignmentNoteId}/shipment-amendments:
+    post:
+      tags: [dispatch]
+      summary: Correct the carrier and docket number of a dispatched consignment
+      description: Requires `dispatch.consignment_notes.manage`.
+      parameters:
+        - { $ref: '#/components/parameters/ConsignmentNoteId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AmendShipmentRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The updated consignment note, as `GET /dispatch/consignment-notes/{consignmentNoteId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`invalid_status_transition` — the note was never dispatched."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { description: "`invalid_body` — a missing or invalid field", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/dispatch/consignment-notes/{consignmentNoteId}/status-corrections:
+    post:
+      tags: [dispatch]
+      summary: Take back one wrongly recorded delivery status step (in_transit, delivered or failed)
+      description: Requires `dispatch.consignment_notes.manage`.
+      parameters:
+        - { $ref: '#/components/parameters/ConsignmentNoteId' }
+        - { $ref: '#/components/parameters/XCommandIdRequired' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CorrectStatusRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The updated consignment note, as `GET /dispatch/consignment-notes/{consignmentNoteId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`invalid_status_transition` — the note is no longer in `from_status`, the status cannot be taken back, or the goods already came back on a credit note."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { description: "`invalid_body` — a missing or invalid field", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/schemes:
@@ -27442,13 +27564,13 @@ components:
 
     MovementDto:
       type: object
-      required: [id, batch_id, product_id, tenant_id, type, quantity, quantity_on_hand_after, reason, occurred_at]
+      required: [id, batch_id, product_id, tenant_id, type, quantity, quantity_on_hand_after, reason, occurred_at, reversible]
       properties:
         id:                       { type: string, format: uuid }
         batch_id:                 { type: string, format: uuid }
         product_id:               { type: string, format: uuid }
         tenant_id:                { type: string, format: uuid }
-        type:                     { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal] }
+        type:                     { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker, purchase_reversal, rebatch_out, rebatch_in, customer_return, customer_return_quarantine, maker_return_reversal, reversal] }
         quantity:                 { type: integer, format: int64, description: 'Signed delta; Outbound is negative.' }
         quantity_on_hand_after:   { type: integer, format: int64, minimum: 0 }
         reason:                   { type: string, minLength: 1, maxLength: 500 }
@@ -27457,6 +27579,8 @@ components:
         source_reference:         { type: string, maxLength: 200, description: 'Optional opaque reference to where the movement came from. An opening stock a workbook import posted carries `import:<import_id>` (the import log line, `GET /api/v1/imports/{importId}`).' }
         occurred_at:              { type: string, format: date-time }
         direction:                { type: string, enum: [up, down], description: 'Only on an `adjustment` row (C-6): `up` when the count added stock, `down` when it took stock away (the sign of `quantity`). Absent on every other type.' }
+        reversible:               { type: boolean, description: 'Whether the movement can be reversed now.' }
+        reverses_movement_id:     { type: string, format: uuid, description: 'Only on a `reversal` row: the movement it takes back.' }
 
     ProductMovementDto:
       description: 'A ledger row of a whole product (C-5): the movement plus the number of the batch it moved, so a line names its batch without a lookup per line.'
@@ -27495,6 +27619,24 @@ components:
         quantity:  { type: integer, format: int64, minimum: 1 }
         reason:    { type: string, minLength: 1, maxLength: 500 }
 
+    ReverseRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+
+    ReverseMovementResponse:
+      type: object
+      properties:
+        request_id:  { type: string, format: uuid }
+        movement_id: { type: string, format: uuid }
+
+    ReverseStockCountResponse:
+      type: object
+      required: [request_ids]
+      properties:
+        request_ids: { type: array, items: { type: string, format: uuid } }
+
     RejectStockChangeRequest:
       type: object
       required: [reason]
@@ -27509,12 +27651,12 @@ components:
 
     StockChangeDto:
       type: object
-      required: [id, state, type, quantity, reason, batch, product, requested_by_name, requested_by_me, requested_at, version]
+      required: [id, state, type, quantity, reason, batch, product, requested_by_name, requested_by_me, requested_at, version, reversible]
       properties:
         version: { type: integer, format: int64, description: 'Counts the writes of the record: a changed value means it is no longer what was read.' }
         id:        { type: string, format: uuid }
         state:     { type: string, enum: [pending, approved, rejected, withdrawn] }
-        type:      { type: string, enum: [inbound, outbound, write_off, adjustment, rebatch] }
+        type:      { type: string, enum: [inbound, outbound, write_off, adjustment, rebatch, reversal] }
         direction: { type: string, enum: [up, down] }
         quantity:  { type: integer, format: int64, minimum: 1 }
         reason:    { type: string }
@@ -27547,6 +27689,17 @@ components:
         decided_by_name:     { type: string }
         decided_at:          { type: string, format: date-time }
         decision_reason:     { type: string }
+        movement_id:         { type: string, format: uuid, description: 'The ledger row the approval wrote.' }
+        reversible:          { type: boolean, description: 'Whether that row can still be asked back.' }
+        reverses_movement:
+          type: object
+          description: 'Only for a reversal: the movement it takes back.'
+          required: [id, type, quantity, occurred_at]
+          properties:
+            id:          { type: string, format: uuid }
+            type:        { type: string }
+            quantity:    { type: integer, format: int64, description: 'Signed, as on the ledger row.' }
+            occurred_at: { type: string, format: date-time }
 
     ListStockChangesResponse:
       type: object
@@ -27611,7 +27764,7 @@ components:
 
     StockCountDto:
       type: object
-      required: [id, state, line_count, counted_count, difference_count, started_by_name, started_at, submitted_by_me, version]
+      required: [id, state, line_count, counted_count, difference_count, started_by_name, started_at, submitted_by_me, version, reversible]
       properties:
         version: { type: integer, format: int64, description: 'Counts the writes of the record: a changed value means it is no longer what was read.' }
         id:                { type: string, format: uuid }
@@ -27629,6 +27782,7 @@ components:
         cancelled_by_name: { type: string }
         cancelled_at:      { type: string, format: date-time }
         return_reason:     { type: string }
+        reversible:        { type: boolean, description: 'Whether a posted count can still be taken back.' }
         lines:
           type: array
           description: Absent from the list.
@@ -27872,6 +28026,7 @@ components:
         delivered_at:             { type: string, format: date-time }
         failed_at:                { type: string, format: date-time }
         failure_reason:           { type: string }
+        correction_reason:        { type: string, description: 'Why the carrier, docket or status was last corrected; absent on a note never corrected' }
         dispatch_requested_at:    { type: string, format: date-time, description: 'When the last dispatch attempt was asked (the saga, design X4E, ADR 0086); absent on a note never asked' }
         stalled:                  { type: boolean, description: 'True while `dispatching` and no answer came within 5 minutes of `dispatch_requested_at`: the same press of Dispatch (same docket) sends the attempt again. Derived on read; absent when false' }
         dispatch_failure:
@@ -27980,6 +28135,21 @@ components:
       required: [docket_number]
       properties:
         docket_number: { type: string, minLength: 1 }
+
+    AmendShipmentRequest:
+      type: object
+      required: [carrier_name, docket_number, reason]
+      properties:
+        carrier_name:  { type: string, minLength: 1 }
+        docket_number: { type: string }
+        reason:        { type: string, minLength: 1, maxLength: 1000 }
+
+    CorrectStatusRequest:
+      type: object
+      required: [from_status, reason]
+      properties:
+        from_status: { type: string, enum: [in_transit, delivered, failed], description: 'The status the user is looking at; refused when the note has moved on' }
+        reason:      { type: string, minLength: 1, maxLength: 1000 }
 
     MarkFailedRequest:
       type: object

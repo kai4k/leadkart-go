@@ -29,6 +29,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/permission"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
@@ -49,6 +50,12 @@ import (
 var sharedPG *pgtest.Container
 
 func TestMain(m *testing.M) {
+	// The host's registry seals the list specs before it serves (ADR 0089).
+	for _, s := range inventoryports.ListSpecs() {
+		if err := listquery.Seal(s); err != nil {
+			panic(err)
+		}
+	}
 	code := pgtest.RunMain(m, pgtest.Config{}, func(c *pgtest.Container) { sharedPG = c })
 	if err := goleak.Find(pgtest.GoleakOptions()...); err != nil && code == 0 {
 		_, _ = os.Stderr.WriteString("goleak: " + err.Error() + "\n")
@@ -288,4 +295,69 @@ func TestComponent_AConfirmedOrderHoldsStockUntilItIsCancelled(t *testing.T) {
 		CancelledAtUTC: time.Now(), CancelledByMembership: c.asker,
 	})
 	c.assertStock(t, batchID, 10, 0)
+}
+
+// A movement made in error is taken back once, through the approval the original needed (PBI-87c).
+func TestComponent_AMovementAndAPostedCountAreReversedAfterApproval(t *testing.T) {
+	t.Parallel()
+	c := newComponent(t)
+	productID, batchID := c.stockedBatch(t, 10)
+	ledger := func() map[string]any {
+		items, _ := c.call(t, http.MethodGet, c.asker, "batches/"+batchID+"/movements", nil, http.StatusOK)["items"].([]any)
+		newest, _ := items[0].(map[string]any)
+		return newest
+	}
+
+	// A quarantine is undone at once.
+	c.call(t, http.MethodPost, c.asker, "batches/"+batchID+"/movements",
+		map[string]any{"type": "quarantine", "quantity": 3, "reason": "broken strips"}, http.StatusCreated)
+	held := ledger()
+	if held["reversible"] != true {
+		t.Fatalf("a quarantine can be reversed: %v", held)
+	}
+	path := "movements/" + held["id"].(string) + "/reversals"
+	done := c.call(t, http.MethodPost, c.asker, path, map[string]any{"reason": "wrong batch"}, http.StatusCreated)
+	if done["movement_id"] == nil || done["request_id"] != nil {
+		t.Fatalf("a quarantine needs no approval: %v", done)
+	}
+	if row := ledger(); row["reverses_movement_id"] != held["id"] {
+		t.Fatalf("the ledger names what was reversed: %v", row)
+	}
+	c.call(t, http.MethodPost, c.asker, path, map[string]any{"reason": "again"}, http.StatusConflict)
+
+	// A posted count's adjustment waits for a second person.
+	count := "stock-counts/" + c.call(t, http.MethodPost, c.asker, "stock-counts", map[string]any{}, http.StatusCreated)["id"].(string)
+	c.call(t, http.MethodPut, c.asker, count+"/lines",
+		map[string]any{"lines": []any{map[string]any{"batch_id": batchID, "counted": 8}}}, http.StatusOK)
+	c.call(t, http.MethodPost, c.asker, count+"/submissions", nil, http.StatusOK)
+	c.call(t, http.MethodPost, c.approver, count+"/approve", nil, http.StatusOK)
+	if got := c.call(t, http.MethodGet, c.asker, count, nil, http.StatusOK); got["reversible"] != true {
+		t.Fatalf("a posted count that moved stock can be reversed: %v", got)
+	}
+	requests, _ := c.call(t, http.MethodPost, c.asker, count+"/reversals", map[string]any{"reason": "counted the wrong shelf"}, http.StatusCreated)["request_ids"].([]any)
+	if len(requests) != 1 {
+		t.Fatalf("one request for the one adjustment: %v", requests)
+	}
+	c.assertStock(t, batchID, 8, 0)
+	c.call(t, http.MethodPost, c.asker, count+"/reversals", map[string]any{"reason": "again"}, http.StatusConflict)
+	one := "adjustment-requests/" + requests[0].(string)
+	asked := c.call(t, http.MethodGet, c.approver, one, nil, http.StatusOK)
+	if original, _ := asked["reverses_movement"].(map[string]any); asked["type"] != "reversal" || original["type"] != "adjustment" {
+		t.Fatalf("the approver sees what is reversed: %v", asked)
+	}
+	approved := c.call(t, http.MethodPost, c.approver, one+"/approve", nil, http.StatusOK)
+	c.assertStock(t, batchID, 10, 0)
+	if approved["reversible"] != false {
+		t.Fatalf("a reversal is not reversed again: %v", approved)
+	}
+
+	// The product's ledger and the company register say the same.
+	for _, list := range []string{"products/" + productID + "/movements", "movements"} {
+		items, _ := c.call(t, http.MethodGet, c.asker, list, nil, http.StatusOK)["items"].([]any)
+		for _, item := range items {
+			if row := item.(map[string]any); row["id"] == held["id"] && row["reversible"] != false {
+				t.Fatalf("%s offers to reverse a reversed movement: %v", list, row)
+			}
+		}
+	}
 }

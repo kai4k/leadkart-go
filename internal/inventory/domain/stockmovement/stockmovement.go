@@ -79,6 +79,10 @@ type Spec struct {
 	Reason              string
 	ActorMembershipID   memberid.ID
 	SourceReference     *string
+	// Correctable marks a movement made by hand, which can be reversed once.
+	Correctable bool
+	// ReversesMovementID is the movement this row takes back.
+	ReversesMovementID ID
 }
 
 // Movement is the aggregate root — an append-only ledger row.
@@ -97,6 +101,8 @@ type Movement struct {
 	operatorPersonID uuid.UUID
 	sourceReference  *string
 	occurredAt       time.Time
+	correctable      bool
+	reversesID       ID
 	events           []Event
 }
 
@@ -171,6 +177,16 @@ func build(id ID, spec Spec, now time.Time) (*Movement, error) {
 	if err := validateQuantityForType(spec.Type, spec.Quantity); err != nil {
 		return nil, err
 	}
+	if !spec.ReversesMovementID.IsZero() {
+		if err := validateUUID("reverses_movement_id", spec.ReversesMovementID.String()); err != nil {
+			return nil, err
+		}
+		if spec.Correctable {
+			return nil, fmt.Errorf("%w: a reversing row cannot be reversed", ErrInvalid)
+		}
+	} else if spec.Type == batch.MovementReversal {
+		return nil, fmt.Errorf("%w: reverses_movement_id required", ErrInvalid)
+	}
 	if spec.QuantityOnHandAfter < 0 {
 		return nil, fmt.Errorf("%w: quantity_on_hand_after must be >= 0 (got %d)", ErrInvalid, spec.QuantityOnHandAfter)
 	}
@@ -206,6 +222,8 @@ func build(id ID, spec Spec, now time.Time) (*Movement, error) {
 		actorMembershipID:   spec.ActorMembershipID,
 		sourceReference:     sr,
 		occurredAt:          now,
+		correctable:         spec.Correctable,
+		reversesID:          spec.ReversesMovementID,
 	}, nil
 }
 
@@ -224,9 +242,9 @@ func validateQuantityForType(mt batch.MovementType, q int64) error {
 		if q >= 0 {
 			return fmt.Errorf("%w: %s quantity must be < 0 (got %d)", ErrInvalid, mt, q)
 		}
-	case batch.MovementAdjustment:
+	case batch.MovementAdjustment, batch.MovementReversal:
 		if q == 0 {
-			return fmt.Errorf("%w: adjustment quantity must be non-zero", ErrInvalid)
+			return fmt.Errorf("%w: %s quantity must be non-zero", ErrInvalid, mt)
 		}
 	default:
 		return fmt.Errorf("%w: unknown movement type %q", ErrInvalid, mt)
@@ -276,6 +294,20 @@ func (m *Movement) SourceReference() *string { return m.sourceReference }
 // OccurredAt returns the timestamp the movement was logged.
 func (m *Movement) OccurredAt() time.Time { return m.occurredAt }
 
+// ReversesMovementID returns the movement this row takes back; zero when none.
+func (m *Movement) ReversesMovementID() ID { return m.reversesID }
+
+// Correctable reports a movement made by hand.
+func (m *Movement) Correctable() bool { return m.correctable }
+
+// CheckReversible refuses a movement that a document or an order wrote; it is corrected there.
+func (m *Movement) CheckReversible() error {
+	if !m.correctable {
+		return ErrNotReversible
+	}
+	return nil
+}
+
 // ----- Persistence DTO ------------------------------------------------------
 
 // Snapshot is the persistence-layer projection.
@@ -290,9 +322,11 @@ type Snapshot struct {
 	Reason              string
 	ActorMembershipID   memberid.ID
 	// OperatorPersonID is zero unless LeadKart staff posted the movement ([NewImported]).
-	OperatorPersonID uuid.UUID
-	SourceReference  *string
-	OccurredAt       time.Time
+	OperatorPersonID   uuid.UUID
+	SourceReference    *string
+	OccurredAt         time.Time
+	Correctable        bool
+	ReversesMovementID ID
 }
 
 // UnmarshalFromDB re-hydrates from persistence. Repository-only.
@@ -311,6 +345,8 @@ func UnmarshalFromDB(s Snapshot) *Movement {
 		operatorPersonID:    s.OperatorPersonID,
 		sourceReference:     s.SourceReference,
 		occurredAt:          s.OccurredAt.UTC(),
+		correctable:         s.Correctable,
+		reversesID:          s.ReversesMovementID,
 	}
 }
 

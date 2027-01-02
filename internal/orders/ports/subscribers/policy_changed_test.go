@@ -66,7 +66,7 @@ func TestPolicyChangedSubscriber_AppliesTheWholePolicyAndReplayIsHarmless(t *tes
 func TestHandlers_RegistersThePolicyChangedHandlerUnderItsStableName(t *testing.T) {
 	t.Parallel()
 	sub := subscribers.NewPolicyChangedSubscriber(command.NewApplyPolicyHandler(tenantUoW{}, &recordingStore{}))
-	hs := subscribers.Handlers(nil, nil, nil, nil, sub, nil)
+	hs := subscribers.Handlers(nil, nil, nil, nil, nil, sub, nil)
 	if len(hs) != 2 || hs[0].HandlerName() != subscribers.HandlerPolicyChanged || hs[1].HandlerName() != subscribers.HandlerPolicyRepublished || subscribers.HandlerPolicyChanged != "orders.subscribers.PolicyChanged" {
 		t.Fatalf("handlers = %v", hs)
 	}

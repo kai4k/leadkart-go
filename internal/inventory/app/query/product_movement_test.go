@@ -51,7 +51,7 @@ func ledgerRows(n int) []query.ProductMovementView {
 func TestListProductMovements_PagesAndTellsAMissingProductApart(t *testing.T) {
 	t.Parallel()
 	r := &fakeLedger{exists: true, rows: ledgerRows(3)}
-	page, err := query.NewListProductMovementsPageHandler(r).Handle(t.Context(), query.ListProductMovementsPageQuery{TenantID: "t", ProductID: "p", PageSize: 2, Type: batch.MovementInbound})
+	page, err := query.NewListProductMovementsPageHandler(r, undone{}).Handle(t.Context(), query.ListProductMovementsPageQuery{TenantID: "t", ProductID: "p", PageSize: 2, Type: batch.MovementInbound})
 	require.NoError(t, err)
 	require.Equal(t, 3, r.gotLim)
 	require.Equal(t, batch.MovementInbound, r.gotType)
@@ -60,12 +60,12 @@ func TestListProductMovements_PagesAndTellsAMissingProductApart(t *testing.T) {
 	require.Equal(t, "LOT-1", page.Items[0].BatchNumber)
 
 	missing := &fakeLedger{exists: false}
-	_, err = query.NewListProductMovementsPageHandler(missing).Handle(t.Context(), query.ListProductMovementsPageQuery{TenantID: "t", ProductID: "p"})
+	_, err = query.NewListProductMovementsPageHandler(missing, undone{}).Handle(t.Context(), query.ListProductMovementsPageQuery{TenantID: "t", ProductID: "p"})
 	require.ErrorIs(t, err, product.ErrNotFound)
 	require.False(t, missing.listed, "no ledger read for a product the company does not have")
 
 	empty := &fakeLedger{exists: true}
-	page, err = query.NewListProductMovementsPageHandler(empty).Handle(t.Context(), query.ListProductMovementsPageQuery{TenantID: "t", ProductID: "p"})
+	page, err = query.NewListProductMovementsPageHandler(empty, undone{}).Handle(t.Context(), query.ListProductMovementsPageQuery{TenantID: "t", ProductID: "p"})
 	require.NoError(t, err)
 	require.NotNil(t, page.Items)
 	require.Empty(t, page.Items)
@@ -73,9 +73,9 @@ func TestListProductMovements_PagesAndTellsAMissingProductApart(t *testing.T) {
 
 func TestListProductMovements_UnknownTypeAndReaderFailure(t *testing.T) {
 	t.Parallel()
-	_, err := query.NewListProductMovementsPageHandler(&fakeLedger{exists: true}).Handle(t.Context(), query.ListProductMovementsPageQuery{TenantID: "t", ProductID: "p", Type: "teleport"})
+	_, err := query.NewListProductMovementsPageHandler(&fakeLedger{exists: true}, undone{}).Handle(t.Context(), query.ListProductMovementsPageQuery{TenantID: "t", ProductID: "p", Type: "teleport"})
 	require.ErrorIs(t, err, stockmovement.ErrInvalid)
 	boom := errors.New("db down")
-	_, err = query.NewListProductMovementsPageHandler(&fakeLedger{exists: true, err: boom}).Handle(t.Context(), query.ListProductMovementsPageQuery{TenantID: "t", ProductID: "p"})
+	_, err = query.NewListProductMovementsPageHandler(&fakeLedger{exists: true, err: boom}, undone{}).Handle(t.Context(), query.ListProductMovementsPageQuery{TenantID: "t", ProductID: "p"})
 	require.ErrorIs(t, err, boom)
 }

@@ -49,7 +49,7 @@ func NewSubscribers(p Platform, n Neighbours) []cqrs.EventHandler {
 		Blocks: n.InvoiceParties, Batches: ordersadapters.NewBatchAllocations(pool, tx),
 	}, now, newOrdersInvoiceID)
 	ordersAttach := orderscommand.NewAttachConsignmentHandler(ordersOrderRepo)
-	ordersDeliver := orderscommand.NewMarkOrderDeliveredHandler(ordersOrderRepo, now)
+	ordersDeliver := orderscommand.NewMarkOrderDeliveredHandler(ordersOrderRepo)
 	ordersAccounts := ordersadapters.NewCustomerAccountRepository(pool, tx)
 	// The dispatch saga (design X4E §2): Dispatch asks, Orders decides against its ledger and hands the
 	// confirmed items to Inventory, and Inventory's answer settles the order.
@@ -62,6 +62,7 @@ func NewSubscribers(p Platform, n Neighbours) []cqrs.EventHandler {
 	ordersAutoInvoiceSub := orderssubscribers.NewAutoInvoiceSubscriber(ordersInvoiceOrder)
 	ordersConsignmentCreatedSub := orderssubscribers.NewConsignmentCreatedSubscriber(ordersAttach, logger)
 	ordersConsignmentDeliveredSub := orderssubscribers.NewConsignmentDeliveredSubscriber(ordersAttach, ordersDeliver, logger)
+	ordersDeliveryCorrectedSub := orderssubscribers.NewConsignmentDeliveryCorrectedSubscriber(orderscommand.NewUndoOrderDeliveryHandler(ordersOrderRepo))
 	// companysettings.policy_changed.v1 -> Orders' replica of the company commerce
 	// policy (ADR 0070): stored only when the version is newer, so replay is harmless.
 	ordersPolicyReplica := ordersadapters.NewPolicyReplicaRepository(pool, tx)
@@ -118,7 +119,7 @@ func NewSubscribers(p Platform, n Neighbours) []cqrs.EventHandler {
 		orderscommand.NewHoldEarmarkHandler(tx, ordersAccounts, ordersTokens),
 		orderscommand.NewReleaseEarmarkHandler(tx, ordersAccounts, ordersOrderRepo, ordersReceipts, now))
 
-	handlers := orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub, ordersHeldRowsReleasedSub)
+	handlers := orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersDeliveryCorrectedSub, ordersCancelCompensationSub, ordersPolicyChangedSub, ordersHeldRowsReleasedSub)
 	handlers = append(handlers, orderssubscribers.CustomerStandingHandlers(ordersStandingSub)...)
 	handlers = append(handlers, orderssubscribers.DispatchSagaHandlers(ordersDispatchSagaSub)...)
 	handlers = append(handlers, orderssubscribers.ChequeTokenHandlers(ordersChequeTokenSub)...)

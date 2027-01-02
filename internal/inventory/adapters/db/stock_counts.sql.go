@@ -58,7 +58,14 @@ func (q *Queries) GetStockCountForUpdate(ctx context.Context, arg GetStockCountF
 const getStockCountView = `-- name: GetStockCountView :one
 SELECT c.id, c.state, c.started_by_membership_id, c.started_at, c.submitted_by_membership_id, c.submitted_at,
        c.posted_by_membership_id, c.posted_at, c.cancelled_by_membership_id, c.cancelled_at, c.return_reason, c.version,
-       n.line_count, n.counted_count, n.difference_count
+       n.line_count, n.counted_count, n.difference_count,
+       EXISTS (
+           SELECT 1 FROM inventory.stock_movements m
+           WHERE  m.tenant_id = c.tenant_id AND m.source_reference = 'stock_count:' || c.id::text AND m.correctable
+           AND    NOT EXISTS (SELECT 1 FROM inventory.stock_movements x WHERE x.tenant_id = c.tenant_id AND x.reverses_movement_id = m.id)
+           AND    NOT EXISTS (SELECT 1 FROM inventory.stock_change_requests x
+                              WHERE x.tenant_id = c.tenant_id AND x.state = 'pending' AND x.reverses_movement_id = m.id)
+       ) AS reversible
 FROM   inventory.stock_counts c
 CROSS  JOIN LATERAL (
        SELECT count(*) AS line_count, count(l.counted_qty) AS counted_count,
@@ -89,6 +96,7 @@ type GetStockCountViewRow struct {
 	LineCount               int64
 	CountedCount            int64
 	DifferenceCount         int64
+	Reversible              bool
 }
 
 func (q *Queries) GetStockCountView(ctx context.Context, arg GetStockCountViewParams) (GetStockCountViewRow, error) {
@@ -110,6 +118,7 @@ func (q *Queries) GetStockCountView(ctx context.Context, arg GetStockCountViewPa
 		&i.LineCount,
 		&i.CountedCount,
 		&i.DifferenceCount,
+		&i.Reversible,
 	)
 	return i, err
 }
@@ -258,7 +267,14 @@ func (q *Queries) ListStockCountTallies(ctx context.Context, arg ListStockCountT
 const listStockCountViews = `-- name: ListStockCountViews :many
 SELECT c.id, c.state, c.started_by_membership_id, c.started_at, c.submitted_by_membership_id, c.submitted_at,
        c.posted_by_membership_id, c.posted_at, c.cancelled_by_membership_id, c.cancelled_at, c.return_reason, c.version,
-       n.line_count, n.counted_count, n.difference_count
+       n.line_count, n.counted_count, n.difference_count,
+       EXISTS (
+           SELECT 1 FROM inventory.stock_movements m
+           WHERE  m.tenant_id = c.tenant_id AND m.source_reference = 'stock_count:' || c.id::text AND m.correctable
+           AND    NOT EXISTS (SELECT 1 FROM inventory.stock_movements x WHERE x.tenant_id = c.tenant_id AND x.reverses_movement_id = m.id)
+           AND    NOT EXISTS (SELECT 1 FROM inventory.stock_change_requests x
+                              WHERE x.tenant_id = c.tenant_id AND x.state = 'pending' AND x.reverses_movement_id = m.id)
+       ) AS reversible
 FROM   inventory.stock_counts c
 CROSS  JOIN LATERAL (
        SELECT count(*) AS line_count, count(l.counted_qty) AS counted_count,
@@ -296,6 +312,7 @@ type ListStockCountViewsRow struct {
 	LineCount               int64
 	CountedCount            int64
 	DifferenceCount         int64
+	Reversible              bool
 }
 
 // Newest first. state ” = every state.
@@ -330,6 +347,7 @@ func (q *Queries) ListStockCountViews(ctx context.Context, arg ListStockCountVie
 			&i.LineCount,
 			&i.CountedCount,
 			&i.DifferenceCount,
+			&i.Reversible,
 		); err != nil {
 			return nil, err
 		}

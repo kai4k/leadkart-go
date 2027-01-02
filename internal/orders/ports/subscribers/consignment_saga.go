@@ -17,6 +17,7 @@ import (
 const (
 	HandlerConsignmentCreated   = "orders.subscribers.ConsignmentCreated"
 	HandlerConsignmentDelivered = "orders.subscribers.ConsignmentDelivered"
+	HandlerDeliveryCorrected    = "orders.subscribers.ConsignmentDeliveryCorrected"
 )
 
 // Idempotent by state-machine: every step is replay-tolerant at
@@ -99,8 +100,31 @@ func (h *ConsignmentDeliveredSubscriber) Handle(ctx context.Context, evt *dispat
 		TenantID:                 tid,
 		OrderID:                  oid,
 		TransitionedByMembership: actor,
+		DeliveredAt:              evt.DeliveredAtUTC,
 	}); err != nil {
 		return fmt.Errorf("orders consignment-delivered: deliver: %w", err)
+	}
+	return nil
+}
+
+// ConsignmentDeliveryCorrectedSubscriber takes the order's delivery back when Dispatch corrects it.
+type ConsignmentDeliveryCorrectedSubscriber struct {
+	undo command.UndoOrderDeliveryHandler
+}
+
+// NewConsignmentDeliveryCorrectedSubscriber wires the subscriber.
+func NewConsignmentDeliveryCorrectedSubscriber(undo command.UndoOrderDeliveryHandler) *ConsignmentDeliveryCorrectedSubscriber {
+	return &ConsignmentDeliveryCorrectedSubscriber{undo: undo}
+}
+
+// Handle is the typed cqrs handler for `dispatch.consignment_delivery_corrected.v1`.
+func (h *ConsignmentDeliveryCorrectedSubscriber) Handle(ctx context.Context, evt *dispatchevents.ConsignmentDeliveryCorrectedV1) error {
+	if err := h.undo.Handle(ctx, command.UndoOrderDeliveryCommand{
+		TenantID:    tenancy.ID(evt.TenantIDClaim.String()),
+		OrderID:     order.ID(evt.OrderID.String()),
+		CorrectedAt: evt.OccurredAtUTC,
+	}); err != nil {
+		return fmt.Errorf("orders delivery-corrected: %w", err)
 	}
 	return nil
 }

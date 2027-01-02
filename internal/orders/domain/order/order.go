@@ -104,14 +104,16 @@ type Order struct {
 
 	// Major-transition timestamps, surfaced on the row for read-side
 	// dashboards without hitting the outbox.
-	confirmedAt        *time.Time
-	packedAt           *time.Time
-	invoicedAt         *time.Time
-	dispatchedAt       *time.Time
-	deliveredAt        *time.Time
-	completedAt        *time.Time
-	cancelledAt        *time.Time
-	cancellationReason string
+	confirmedAt  *time.Time
+	packedAt     *time.Time
+	invoicedAt   *time.Time
+	dispatchedAt *time.Time
+	deliveredAt  *time.Time
+	completedAt  *time.Time
+	// deliveryCorrectedAt is when Dispatch last took a delivery back; a delivery no later than it is stale.
+	deliveryCorrectedAt *time.Time
+	cancelledAt         *time.Time
+	cancellationReason  string
 	// cancelMoney is what the cancel did with the money on the order: the person's choice, "" when none was on it.
 	cancelMoney MoneyChoice
 	// cancelRequest is the cancel's whole request to the settlement (see [CancelRequest]); zero until cancelled.
@@ -303,6 +305,7 @@ type Snapshot struct {
 	DispatchedAt        *time.Time
 	DeliveredAt         *time.Time
 	CompletedAt         *time.Time
+	DeliveryCorrectedAt *time.Time
 	CancelledAt         *time.Time
 	CancellationReason  string
 	// CancelMoney is the cancel's money choice, "" when none (not cancelled, or no money on the order).
@@ -359,6 +362,7 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		dispatchedAt:        s.DispatchedAt,
 		deliveredAt:         s.DeliveredAt,
 		completedAt:         s.CompletedAt,
+		deliveryCorrectedAt: s.DeliveryCorrectedAt,
 		cancelledAt:         s.CancelledAt,
 		cancellationReason:  s.CancellationReason,
 		cancelMoney:         s.CancelMoney,
@@ -482,6 +486,9 @@ func (o *Order) DispatchedAt() *time.Time { return o.dispatchedAt }
 
 // DeliveredAt returns the delivery timestamp.
 func (o *Order) DeliveredAt() *time.Time { return o.deliveredAt }
+
+// DeliveryCorrectedAt returns when a delivery was last taken back; nil when none was.
+func (o *Order) DeliveryCorrectedAt() *time.Time { return o.deliveryCorrectedAt }
 
 // CompletedAt returns the completion timestamp.
 func (o *Order) CompletedAt() *time.Time { return o.completedAt }
@@ -692,23 +699,6 @@ func (o *Order) ReverseDispatch(actor memberid.ID, now time.Time) error {
 		OrderID: o.id, TenantID: o.tenantID, PriorState: StateDispatching, NewState: StateInvoiced,
 		TransitionedAt: now, TransitionedByMembership: actor,
 	})
-	return nil
-}
-
-// MarkDelivered transitions dispatched → delivered. Driven by the Dispatch
-// subscriber on carrier delivery confirmation.
-//
-// Replay-tolerant: once deliveredAt is stamped, later replays are no-ops even
-// after the order completes (terminal) — the saga's at-least-once redelivery
-// must never error on an already-delivered order.
-func (o *Order) MarkDelivered(actor memberid.ID, now time.Time) error {
-	if o.deliveredAt != nil {
-		return nil // replay — already delivered (possibly already complete)
-	}
-	if err := o.advance(StateDelivered, actor, now); err != nil {
-		return err
-	}
-	o.deliveredAt = &now
 	return nil
 }
 

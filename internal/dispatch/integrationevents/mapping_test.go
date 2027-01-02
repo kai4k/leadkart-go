@@ -183,3 +183,21 @@ func TestFromDomainEvent_DispatchFailedMaps(t *testing.T) {
 	require.Equal(t, who, evt.RequestedByMembership.String())
 	require.Equal(t, tn, evt.TenantIDClaim.String())
 }
+
+// A delivery taken back reaches Orders with the moment it was corrected, which orders it against the deliveries.
+func TestFromDomainEvent_DeliveryCorrected(t *testing.T) {
+	t.Parallel()
+	cnID, tID, oID, mID := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
+
+	got, err := integrationevents.FromDomainEvent(consignmentnote.DeliveryCorrectedEvent{
+		ConsignmentNoteID: consignmentnote.ID(cnID), TenantID: tenancy.ID(tID), OrderID: consignmentnote.OrderID(oID),
+		CorrectedBy: memberid.ID(mID), CorrectedAt: fixedNow(),
+	})
+
+	require.NoError(t, err)
+	evt, ok := got.(integrationevents.ConsignmentDeliveryCorrectedV1)
+	require.True(t, ok, "%T", got)
+	require.Equal(t, []string{cnID, tID, oID, mID}, []string{evt.ConsignmentNoteID.String(), evt.TenantIDClaim.String(), evt.OrderID.String(), evt.CorrectedByMembership.String()})
+	require.Equal(t, fixedNow(), evt.OccurredAt())
+	require.Equal(t, "dispatch.consignment_delivery_corrected.v1", evt.Topic())
+}

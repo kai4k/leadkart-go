@@ -8,5 +8,5 @@ var (
 	// LedgerIssued are the movements of the "out" column; the ledger holds them as negative quantities.
 	LedgerIssued = []MovementType{MovementOutbound, MovementWriteOff, MovementReturnToMaker, MovementPurchaseReversal}
 	// LedgerAdjusted are the signed corrections.
-	LedgerAdjusted = []MovementType{MovementAdjustment, MovementRebatchIn, MovementRebatchOut}
+	LedgerAdjusted = []MovementType{MovementAdjustment, MovementRebatchIn, MovementRebatchOut, MovementReversal}
 )

@@ -128,6 +128,7 @@ func TestOrderShipmentBridge(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, c.awaits, got.AwaitsNote, c.state)
 		require.Equal(t, c.stillOut, got.OutAndUnreturned, c.state)
+		require.Equal(t, c.returned, got.Returned, c.state)
 	}
 }
 

@@ -39,14 +39,15 @@ type ListProductMovementsPageQuery struct {
 // ListProductMovementsPageHandler returns a page of a product's ledger, or [product.ErrNotFound].
 type ListProductMovementsPageHandler struct {
 	reader ProductMovementReader
+	undone UndoneMovementReader
 }
 
 // NewListProductMovementsPageHandler wires the handler.
-func NewListProductMovementsPageHandler(reader ProductMovementReader) ListProductMovementsPageHandler {
-	if reader == nil {
-		panic("query: NewListProductMovementsPageHandler reader required")
+func NewListProductMovementsPageHandler(reader ProductMovementReader, undone UndoneMovementReader) ListProductMovementsPageHandler {
+	if reader == nil || undone == nil {
+		panic("query: NewListProductMovementsPageHandler readers required")
 	}
-	return ListProductMovementsPageHandler{reader: reader}
+	return ListProductMovementsPageHandler{reader: reader, undone: undone}
 }
 
 // Handle asks the reader for one row more than the page holds. An unknown type is
@@ -76,6 +77,9 @@ func (h ListProductMovementsPageHandler) Handle(ctx context.Context, q ListProdu
 	}
 	if page.Items == nil {
 		page.Items = []ProductMovementView{}
+	}
+	if err := withdrawUndone(ctx, h.undone, q.TenantID, page.Items, func(v *ProductMovementView) *MovementView { return &v.MovementView }); err != nil {
+		return pagination.Page[ProductMovementView]{}, err
 	}
 	return page, nil
 }

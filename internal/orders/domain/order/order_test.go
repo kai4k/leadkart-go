@@ -614,7 +614,7 @@ func TestOrder_AttachConsignment_RejectsDifferentConsignment(t *testing.T) {
 func TestOrder_MarkDelivered_ReplayTolerant(t *testing.T) {
 	t.Parallel()
 	actor := memberid.ID(ids.NewV7().String())
-	later := fixedNow().Add(24 * time.Hour)
+	later := fixedNow() // a replay carries the moment it carried the first time
 
 	for _, state := range []order.State{order.StateDelivered, order.StateComplete} {
 		o := advanceTo(t, state)

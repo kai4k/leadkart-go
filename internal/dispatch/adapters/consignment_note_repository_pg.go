@@ -247,6 +247,7 @@ func updateConsignmentNoteRow(ctx context.Context, q *db.Queries, cn *consignmen
 		PendingRepackWeightGrams:        pending.weightGrams,
 		PendingRepackExpectedDeliveryAt: pending.expectedDeliveryAt,
 		PendingRepackByMembershipID:     pending.by,
+		CorrectionReason:                cn.CorrectionReason(),
 	}
 	if err := setEwayParams(&params, cn.EwayBill()); err != nil {
 		return err
@@ -275,6 +276,7 @@ func rowToConsignmentNote(row db.DispatchConsignmentNote) *consignmentnote.Consi
 		DeliveredAt:           pgconv.TimePtrFromPg(row.DeliveredAt),
 		FailedAt:              pgconv.TimePtrFromPg(row.FailedAt),
 		FailureReason:         row.FailureReason,
+		CorrectionReason:      row.CorrectionReason,
 		CreatedAt:             pgconv.TimeFromPg(row.CreatedAt),
 		Version:               row.Version,
 		CreatedByMembershipID: memberid.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),

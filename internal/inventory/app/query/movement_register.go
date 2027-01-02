@@ -64,15 +64,16 @@ type ListMovementRegisterQuery struct {
 // ListMovementRegisterHandler answers the movement register.
 type ListMovementRegisterHandler struct {
 	movements MovementRegisterReader
+	undone    UndoneMovementReader
 	policy    PolicyReader
 }
 
 // NewListMovementRegisterHandler wires the handler.
-func NewListMovementRegisterHandler(movements MovementRegisterReader, policy PolicyReader) ListMovementRegisterHandler {
-	if movements == nil || policy == nil {
-		panic("query: NewListMovementRegisterHandler reader and policy required")
+func NewListMovementRegisterHandler(movements MovementRegisterReader, undone UndoneMovementReader, policy PolicyReader) ListMovementRegisterHandler {
+	if movements == nil || undone == nil || policy == nil {
+		panic("query: NewListMovementRegisterHandler readers and policy required")
 	}
-	return ListMovementRegisterHandler{movements: movements, policy: policy}
+	return ListMovementRegisterHandler{movements: movements, undone: undone, policy: policy}
 }
 
 // Handle returns the page.
@@ -102,6 +103,9 @@ func (h ListMovementRegisterHandler) Handle(ctx context.Context, q ListMovementR
 	rows := scan.Rows
 	if rows == nil {
 		rows = []MovementRegisterView{}
+	}
+	if err := withdrawUndone(ctx, h.undone, q.TenantID, rows, func(v *MovementRegisterView) *MovementView { return &v.MovementView }); err != nil {
+		return none, err
 	}
 	bind := pagination.BindTenant(pagination.ListInventoryMovements, q.TenantID.String())
 	return pagination.BuildWalkPage(rows, size, scan.Resume, bind, func(v MovementRegisterView) pagination.Cursor {
