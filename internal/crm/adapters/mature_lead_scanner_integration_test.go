@@ -26,7 +26,8 @@ import (
 )
 
 // A lead that already has its pending mature reminder takes no place in the scan's limit, so the
-// leads behind it are reached.
+// leads behind it are reached. Once that reminder is settled the lead is read again, with the time it
+// was last raised, so the worker can tell a new quiet spell from the one already raised.
 func TestMatureLeadScanner_LeadsAlreadyRemindedDoNotFillTheWindow(t *testing.T) {
 	t.Parallel()
 	f := newReminderLockFixture(t)
@@ -50,22 +51,26 @@ func TestMatureLeadScanner_LeadsAlreadyRemindedDoNotFillTheWindow(t *testing.T) 
 	require.NoError(t, err)
 	require.NoError(t, f.reminders.Add(ctx, r))
 
-	got, err := adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), jobs.MatureLeadCandidate{}, 1)
+	// this company's leads only: another test's older lead must not take the one place in the batch
+	fromHere := jobs.MatureLeadCandidate{TenantID: f.tid, LeadID: crmlead.ID(uuid.Nil.String())}
+
+	got, err := adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), fromHere, 1)
 
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, waiting, got[0].LeadID)
 
-	// A reminder that was sent has been raised all the same.
+	// A reminder that was sent no longer holds the lead back.
 	require.NoError(t, f.reminders.UpdateByID(ctx, f.tid, r.ID(), func(x *reminder.Reminder) (bool, error) {
 		return true, x.MarkSent(assignee, f.now.Add(time.Minute))
 	}))
 
-	got, err = adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), jobs.MatureLeadCandidate{}, 1)
+	got, err = adapters.NewMatureLeadScannerPG(pool, f.tx).MatureLeads(t.Context(), converted.AddDate(1, 0, 0), fromHere, 1)
 
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	require.Equal(t, waiting, got[0].LeadID)
+	require.Equal(t, reminded, got[0].LeadID)
+	require.True(t, f.now.Truncate(time.Microsecond).Equal(got[0].LastRaisedAt), "got %s", got[0].LastRaisedAt)
 }
 
 // A lead is mature after its own company's number of days, not the default 90.

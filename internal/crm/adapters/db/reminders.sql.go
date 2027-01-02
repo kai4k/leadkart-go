@@ -211,11 +211,6 @@ type InsertReminderParams struct {
 //	ListPendingRemindersPage    → cursor-paginated pending list per ADR 0038
 //	FindPendingMatureForLead    → mature-lead idempotency probe
 //	ListConvertedLeadsForMatureScan → mature-lead daily scan input
-//
-// mature-lead scan v0.2 approximation: the BRD says "no reorder in 3
-// months" but crmlead doesn't track reorders at slice 1; the v0.2
-// approximation uses converted_at < cutoff. v0.3 wires actual reorder
-// tracking.
 func (q *Queries) InsertReminder(ctx context.Context, arg InsertReminderParams) error {
 	_, err := q.db.Exec(ctx, insertReminder,
 		arg.ID,
@@ -320,7 +315,9 @@ func (q *Queries) ListClosedRemindersPageByLead(ctx context.Context, arg ListClo
 
 const listConvertedLeadsForMatureScanAllTenants = `-- name: ListConvertedLeadsForMatureScanAllTenants :many
 SELECT l.id, l.tenant_id, l.assignee_membership_id, l.contact_name, l.converted_at,
-       COALESCE(s.mature_after_days, $1::int)::int AS mature_after_days
+       COALESCE(s.mature_after_days, $1::int)::int AS mature_after_days,
+       (SELECT max(r.created_at) FROM crm.reminders r
+        WHERE r.tenant_id = l.tenant_id AND r.lead_id = l.id AND r.type = 'mature_lead')::timestamptz AS last_raised_at
 FROM   crm.crm_leads l
 LEFT   JOIN crm.lead_settings s ON s.tenant_id = l.tenant_id
 WHERE  l.stage       = 'converted'
@@ -329,7 +326,7 @@ WHERE  l.stage       = 'converted'
   AND  l.assignee_membership_id IS NOT NULL
   AND  NOT EXISTS (SELECT 1 FROM crm.reminders r
                    WHERE r.tenant_id = l.tenant_id AND r.lead_id = l.id
-                     AND r.type = 'mature_lead')
+                     AND r.type = 'mature_lead' AND r.state = 'pending')
   AND  (l.tenant_id, l.converted_at, l.id) > ($3::uuid, $4::timestamptz, $5::uuid)
 ORDER  BY l.tenant_id, l.converted_at ASC, l.id ASC
 LIMIT  $6
@@ -351,15 +348,17 @@ type ListConvertedLeadsForMatureScanAllTenantsRow struct {
 	ContactName          string
 	ConvertedAt          pgtype.Timestamptz
 	MatureAfterDays      int32
+	LastRaisedAt         pgtype.Timestamptz
 }
 
 // Cross-tenant variant for the daily scan running under TxScopePlatform.
-// Returns (tenant_id, lead_id, assignee, contact_name, converted_at)
+// Returns (tenant_id, lead_id, assignee, contact_name, converted_at, mature_after_days, last_raised_at)
 // for every converted lead older than its company's mature days. The river worker
 // runs once per day for the whole installation; using a single
 // platform-scoped query avoids a per-tenant tx round-trip when most
 // tenants have no qualifying leads.
-// A lead is raised once: any mature reminder, pending or settled, excludes it. The caller pages by the
+// A pending reorder reminder excludes the lead. last_raised_at (settled ones) lets the worker, which asks
+// Orders for the last order, raise one reminder per quiet spell. The caller pages by the
 // last row it read (tenant, converted_at, id), so one run reaches every candidate.
 func (q *Queries) ListConvertedLeadsForMatureScanAllTenants(ctx context.Context, arg ListConvertedLeadsForMatureScanAllTenantsParams) ([]ListConvertedLeadsForMatureScanAllTenantsRow, error) {
 	rows, err := q.db.Query(ctx, listConvertedLeadsForMatureScanAllTenants,
@@ -384,6 +383,7 @@ func (q *Queries) ListConvertedLeadsForMatureScanAllTenants(ctx context.Context,
 			&i.ContactName,
 			&i.ConvertedAt,
 			&i.MatureAfterDays,
+			&i.LastRaisedAt,
 		); err != nil {
 			return nil, err
 		}

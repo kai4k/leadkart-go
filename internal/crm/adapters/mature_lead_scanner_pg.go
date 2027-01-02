@@ -80,6 +80,7 @@ func (s *MatureLeadScannerPG) MatureLeads(ctx context.Context, now time.Time, af
 				AssignedToMembershipID: uuidStringOrEmpty(row.AssigneeMembershipID),
 				ConvertedAt:            pgconv.TimeFromPg(row.ConvertedAt),
 				MatureAfterDays:        int(row.MatureAfterDays),
+				LastRaisedAt:           pgconv.TimeFromPg(row.LastRaisedAt),
 			})
 		}
 		return nil
